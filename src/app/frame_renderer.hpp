@@ -70,7 +70,9 @@
 #include "engine/renderer/motion_history.hpp"
 #include "engine/renderer/non_finite_counters.hpp"
 #include "engine/renderer/ocean_sim_pass.hpp"
+#include "engine/renderer/ocean_wake_pass.hpp"
 #include "engine/renderer/ocean_surface_pass.hpp"
+#include "engine/renderer/gi_spacing_advice.hpp"
 #include "engine/renderer/probe_volume.hpp"
 #include "engine/renderer/shadow_ao_settings.hpp"
 #include "engine/renderer/render_settings.hpp"
@@ -665,10 +667,14 @@ private:
     std::optional<engine::renderer::ProbeVolume>     gi_probes_;
     std::unique_ptr<engine::renderer::VoxelTracer>   gi_tracer_;
     bool                                             gi_reset_ = false; // camera cut
+    engine::renderer::GiSpacingMonitor               gi_spacing_; // warns once about coarse probes (#442)
     // R16.1: the FFT ocean's simulation (shared by both slots: its foam
     // carries over between frames) and the wave time it last ran at.
     std::optional<engine::renderer::OceanSimPass>    ocean_sim_;
     std::optional<double>                            ocean_time_s_;
+    float                                            ocean_dt_ = 0.0F; // wave time since last frame
+    std::optional<engine::renderer::OceanWakePass>   ocean_wake_;  // hull foam (R16.3)
+    bool ocean_wake_failed_ = false; // its creation failed (warned once; not retried)
     HdriStatus                                       hdri_status_;
     bool hdri_was_active_ = false; // last frame lit by the HDRI (SSR history reset on change)
     // Debug NaN/Inf counters of the bloom / TAA guards (issue #45); empty

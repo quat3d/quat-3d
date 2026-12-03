@@ -1,0 +1,3 @@
+Record a replay of the simulation: `{"op": "start"}` begins at the current tick (it snapshots the state), and `{"op": "stop", "path": "replays/name.qreplay"}` writes the replay under the project root and returns its `ticks`, `commands`, `bytes`, `start_tick` and `end_tick`. Stopping overwrites an existing file at that path.
+
+A replay holds the starting state, every command applied after it and the state hash after every tick: simulation only, no camera or UI. Play it back with `sim_replay` to reproduce a run exactly, or to check that the simulation still produces the same results (a determinism regression test).

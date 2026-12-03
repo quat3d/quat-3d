@@ -21,27 +21,27 @@
 
 import grass_common;
 
-[[vk::binding(0)]] ConstantBuffer<GrassParams> g_params;
-[[vk::binding(1)]] SamplerState                g_sampler; // linear, clamp to edge
-[[vk::binding(2)]] Texture2D                   g_height0;
-[[vk::binding(3)]] Texture2D                   g_height1;
-[[vk::binding(4)]] Texture2D                   g_height2;
-[[vk::binding(5)]] Texture2D                   g_height3;
-[[vk::binding(6)]] Texture2D                   g_depth;  // GBuffer depth
-[[vk::binding(7)]] [format("rgba8")] RWTexture2D<float4> g_albedo; // GBuffer albedo, in place
+ConstantBuffer<GrassParams> g_params;
+SamplerState                g_sampler; // linear, clamp to edge
+Texture2D                   g_height0;
+Texture2D                   g_height1;
+Texture2D                   g_height2;
+Texture2D                   g_height3;
+Texture2D                   g_depth;  // GBuffer depth
+[format("rgba8")] RWTexture2D<float4> g_albedo; // GBuffer albedo, in place
 // The height tiles' edit paint (G19.1): alpha is the grass-density mask, so
 // a painted-out path gets no grass cover either.
-[[vk::binding(8)]] Texture2D                   g_paint0;
-[[vk::binding(9)]] Texture2D                   g_paint1;
-[[vk::binding(10)]] Texture2D                  g_paint2;
-[[vk::binding(11)]] Texture2D                  g_paint3;
+Texture2D                   g_paint0;
+Texture2D                   g_paint1;
+Texture2D                  g_paint2;
+Texture2D                  g_paint3;
 // The height tiles' surface attributes (R26.1): no cover where water stands
 // (R14.1), so a puddle's bed and its muddy margin show the wet ground.
-[[vk::binding(12)]] Texture2D                  g_attr0;
-[[vk::binding(13)]] Texture2D                  g_attr1;
-[[vk::binding(14)]] Texture2D                  g_attr2;
-[[vk::binding(15)]] Texture2D                  g_attr3;
-[[vk::binding(16)]] Texture2D<float>           g_rain_occlusion; // read when water.y > 0.5
+Texture2D                  g_attr0;
+Texture2D                  g_attr1;
+Texture2D                  g_attr2;
+Texture2D                  g_attr3;
+Texture2D<float>           g_rain_occlusion; // read when water.y > 0.5
 
 float luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 

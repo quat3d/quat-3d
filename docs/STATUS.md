@@ -5,7 +5,7 @@ flight, what is verified, what is blocked, and what to do next. Whoever ends a
 work session updates it (keep it short — history belongs in git and
 `ROADMAP.md`).
 
-_Last updated: 2026-12-03 14:45 UTC by the orchestrator session `session_01EzvFJjKtQS4jA7RFjNzhXR`. This file and the PR bodies are the whole state; cloud sessions do not carry over between accounts._
+_Last updated: 2026-12-03 19:05 UTC by the orchestrator session `session_01EzvFJjKtQS4jA7RFjNzhXR`. This file and the PR bodies are the whole state; cloud sessions do not carry over between accounts._
 
 ## How work runs
 
@@ -266,3 +266,11 @@ Cloud sessions, their IDs, containers and scheduled tasks do not carry over; onl
   - **Workers:** Sonnet: #518 screenshots; CI/test reliability (#427, #522, #520, #494); A14 follow-ups (#510, #511, #514, #515). Opus, finishing their items then stopping: S11 (#405–#407), G21 (#463), decals (#453/#524), foliage (#455), net (#516), reflected bindings (#439), buoyancy (#482/#483). Modal caps: $0 for every new worker.
   - **Issues filed:** #522 (macOS profiler-test flake), #523 (auth timeout default).
   - **Owner decisions open:** #455 foliage look; #523 auth timeout (5 s default vs 30 s); the #518 re-bless; merge-queue build limit (3 → 5, then 6 after #518); #442 GI probe spacing; #367 tonemapper; v0.4.0 and v1.0 scope.
+- 2026-12-03 19:05: **Evening.**
+  - **Merged since the 14:45 entry:** #482 (R16.3a buoyancy), #492, #497, #486 (R15.2.1), #491 (R15.2.2), #490, #513 (R28 follow-ups), #519, #505 (A14 playtesting), #517 (apt retry), #521, #462 (G21.0.3), #525 (docs). Master 0206c73d.
+  - **In the merge queue (FIFO, 3 groups ≈ 1 h each):** #427, #526, #527 building; then #528, #405 (S11.3), #518 (look-target stabilisation; editor rows re-blessed with the owner's approval), #439 (reflected bindings), #498, #530, #516 (net e2e), #502, #536 (#504 GI regression test), #535 (#501/#491 follow-ups), #532 (#479 confinement follow-ups).
+  - **Ready next:** #463 (G21.0.4, retargeted to master at a823209b, waiting on CI). #483 (R16.3b hull foam) and #495 (GI) after #439 merges. #453 after #518. #406 → #407 after #405. #531 (cache-restore bounds, re-merged on #517).
+  - **Drafts in progress:** #534 (capture determinism, #529), #537 (A14.1 follow-ups), #538/#539 (net follow-ups #477/#488), #524 (R24.2).
+  - **Closed:** #533 (invalid: the ocean-buoyancy change was #482's intended look). #504 retitled and parked behind #442: the tracer does not leak through thin slabs (#536 pins that); the ~6 % is moments filtering.
+  - **Workers (Sonnet):** A14, CI reliability (#531), GI (#495 waiting), security/net (#477, #488), determinism (#534). Opus workers finish their items and stop: S11 (#406/#407), G21 (#463), buoyancy (#483), decals (#453/#524), foliage (#455), reflected bindings (#439).
+  - **Owner decisions open:** queue build limit 3 → 5 (the queue is the bottleneck: ~4 h backlog); #455 foliage look plus season-summer bless; #524's optional decals-courtyard re-bless; #523 auth timeout; #442 GI probe spacing; #367 tonemapper; v0.4.0 and v1.0 scope.

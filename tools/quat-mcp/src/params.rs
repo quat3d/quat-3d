@@ -40,6 +40,7 @@ param_groups! {
     profile,
     project,
     query,
+    rts,
     scatter,
     script,
     script_debug,

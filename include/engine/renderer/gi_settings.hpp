@@ -18,7 +18,14 @@ struct GiSettings {
     // should run in a few milliseconds but which takes most of a frame on a
     // software rasteriser; scenes that want bounced light turn it on.
     bool  enabled = false;
-    float probe_spacing_m = 1.5F; // distance between neighbouring probes
+    // Distance between neighbouring probes. A per-scene setting (#442): keep
+    // at least four probe rows between floor and ceiling, i.e. a spacing of
+    // at most a quarter of the free height (a 4 m room wants 1 m or less;
+    // assets/scenes/gi_room.json uses 0.75 m with 32 x 16 x 32 probes and 256
+    // rays, about 2.8 times the default settings' GI cost on lavapipe). Coarser
+    // probes read up to 1.2 to 1.9 times too bright between them in small
+    // rooms; gi_spacing_advice.hpp warns once when a scene breaks the rule.
+    float probe_spacing_m = 1.5F;
     int   probes_xz = 16;         // probes along x and z (the volume follows the camera)
     int   probes_y = 8;           // probes along y
     int   rays_per_probe = 128;   // rays traced from every probe each frame

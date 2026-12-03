@@ -261,5 +261,60 @@ class Users(unittest.TestCase):
             self.assertEqual(step["with"]["max-attempts"], 3)
 
 
+class Bounded(unittest.TestCase):
+    """A restore that stalls (cache service RateLimited or hung) must read as
+    a miss, not hold the job until its timeout (#494)."""
+
+    MAX_STEP_MINUTES = 2
+    WAIT_SECONDS = 71  # 60 s to the next window + 1 s + up to 10 s jitter
+
+    @staticmethod
+    def restores():
+        docs = [("ci.yml", load(CI)), ("release.yml", load(CI.with_name("release.yml")))]
+        docs += [(p.parent.name, load(p)) for p in (ROOT / ".github" / "actions").glob("*/action.yml")]
+        for name, doc in docs:
+            for job, steps in all_steps(doc):
+                for step in steps:
+                    if str(step.get("uses", "")).startswith(RESTORE):
+                        yield f"{name}/{job}: {step.get('name')}", step
+
+    def test_every_restore_is_time_limited_and_degrades_to_a_miss(self):
+        found = list(self.restores())
+        self.assertGreaterEqual(len(found), 16, "restore steps not found: the check would pass vacuously")
+        for where, step in found:
+            self.assertIs(step.get("continue-on-error"), True, f"{where}: a failed restore must read as a miss")
+            if where.split("/")[0] in ("ci.yml", "release.yml"):
+                limit = step.get("timeout-minutes")
+                self.assertIsInstance(limit, int, f"{where}: no timeout-minutes")
+                self.assertTrue(0 < limit <= self.MAX_STEP_MINUTES, f"{where}: timeout-minutes {limit}")
+            else:
+                # Composite steps reject timeout-minutes ("Unexpected value",
+                # run 47145529357): the cache action's own download bound.
+                self.assertNotIn("timeout-minutes", step, where)
+                bound = int(step.get("env", {}).get("SEGMENT_DOWNLOAD_TIMEOUT_MINS", 0))
+                self.assertTrue(0 < bound <= self.MAX_STEP_MINUTES, f"{where}: download bound {bound}")
+
+    def test_the_showcase_wrapper_calls_are_bounded_by_their_worst_case(self):
+        calls = [s for _, steps in all_steps(load(CI)) for s in steps if s.get("uses") == LOCAL]
+        self.assertEqual(len(calls), 3)
+        for step in calls:
+            self.assertIs(step.get("continue-on-error"), True)
+            worst = 3 * self.MAX_STEP_MINUTES + 2 * self.WAIT_SECONDS / 60
+            self.assertGreater(step["timeout-minutes"], worst)
+            self.assertLessEqual(step["timeout-minutes"], 15)
+
+    def test_the_wrappers_worst_case_fits_the_arithmetic_in_its_description(self):
+        action = load(WRAPPER)
+        attempt = int(next(s for s in action["runs"]["steps"] if s.get("id") == "attempt-1")["env"]["SEGMENT_DOWNLOAD_TIMEOUT_MINS"])
+        worst = {n: n * attempt + (n - 1) * self.WAIT_SECONDS / 60 for n in range(2, ATTEMPTS + 1)}
+        # The description states 14.7 / 8.4 / 5.2 min for 5 / 3 / 2 attempts.
+        self.assertAlmostEqual(worst[5], 14.7, delta=0.1)
+        self.assertAlmostEqual(worst[3], 8.4, delta=0.1)
+        self.assertAlmostEqual(worst[2], 5.2, delta=0.1)
+        for figure in ("14.7 min", "8.4 min", "5.2 min"):
+            self.assertIn(figure, action["description"])
+        self.assertLess(worst[ATTEMPTS], 20)
+
+
 if __name__ == "__main__":
     unittest.main()

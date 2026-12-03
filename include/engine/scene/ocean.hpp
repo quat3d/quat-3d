@@ -25,6 +25,7 @@
 #include <glm/glm.hpp>
 
 #include "engine/water/hull_buoyancy.hpp"
+#include "engine/water/wake_foam.hpp"
 #include "engine/water/ocean_prefetch.hpp"
 #include "engine/water/ocean_reference.hpp"
 
@@ -60,6 +61,7 @@ struct Ocean {
     float     foam = 1.0F;        // whitecap coverage multiplier (0 = none)
     float     foam_decay_s = 2.5F; // seconds a whitecap takes to fade to 1/e
     float     roughness = 0.03F;   // sub-texel wave slope roughness (GGX alpha^0.5)
+    float     wake_foam = 1.0F;    // white water floating hulls leave (R16.3), 0..4 (0 = none)
     // ---- physics ----
     float density_kg_m3 = 1025.0F; // sea water
     int   physics_cascades = 2;    // cascades buoyancy samples (shortest waves left out)
@@ -139,6 +141,10 @@ struct BuoyancyRuntime {
     water::HullForces forces; // the hull integral at the last tick
     glm::vec3       applied_force{0.0F};  // what reached the body, N
     glm::vec3       applied_torque{0.0F}; // N m
+    // The hull's waterline at that tick as foam stamps (world xz, R16.3) and
+    // the wave time they were made at (the frame drops stale ones).
+    std::vector<water::WakeSegment> wake;
+    double          wake_time_s = 0.0;
     float           added_mass = 0.0F;    // kg the solver carried that tick
     std::uint64_t   step = 0;             // PhysicsWorld::step_count() then
 };
@@ -167,6 +173,10 @@ struct OceanFrame {
     float  sea_level = 0.0F;
     double time_s = 0.0;
     Ocean  look;
+    // This frame's hull foam stamps (R16.3): the waterlines of the Buoyancy
+    // bodies physics floated in the last tick (Ocean::wake_foam scales the
+    // foam they make on the surface).
+    water::WakeStamps wake;
 };
 
 [[nodiscard]] entt::entity find_ocean(const entt::registry& registry);

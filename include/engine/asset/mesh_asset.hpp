@@ -14,11 +14,17 @@
 #include <vulkan/vulkan.h>
 
 #include "engine/asset/mesh_types.hpp"
+#include "engine/core/generation.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 
 namespace engine::asset {
 
 struct MeshAsset {
+    // Identifies this content: every MeshAsset gets a new one when constructed
+    // (a moved one keeps it), so caches keyed on it (the GI voxel scene's
+    // change tracking) tell a re-created mesh from the old one even where the
+    // allocator reuses its address.
+    std::uint64_t  generation = core::next_generation();
     rhi::GpuBuffer vertex_buffer;
     rhi::GpuBuffer index_buffer;
     // Skinned meshes only: per-vertex joints/weights (SkinVertex), parallel to the

@@ -111,6 +111,13 @@ public:
     // same at every cascade level). The volume's visibility test tolerates
     // it: an exact tracer (ray query) reports 0.
     [[nodiscard]] virtual float hit_distance_error() const { return 0.0F; }
+
+    // True when the tracer fills `ProbeTraceFrame::rays` by copy (a transfer
+    // write) instead of storing to it from a shader: the volume then
+    // creates the ray image with transfer-destination usage. Tests that
+    // upload known ray results do; production tracers (compute stores) do
+    // not, so the usage is not paid on every frame's transient (#495).
+    [[nodiscard]] virtual bool fills_rays_by_copy() const { return false; }
 };
 
 } // namespace engine::renderer

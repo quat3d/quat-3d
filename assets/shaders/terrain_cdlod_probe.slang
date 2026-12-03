@@ -3,7 +3,8 @@
 // curvature) for every grid vertex of the patches a view selected, so a
 // test can compare the GPU vertex with the CPU reference
 // (engine/terrain/cdlod.hpp) and check that edges shared by neighbouring
-// patches coincide (R27.2). Reads the same set 1 the draw pipelines bind.
+// patches coincide (R27.2). Reads the same CDLOD ParameterBlock the draw
+// pipelines bind (lib/terrain_cdlod_draw.slang).
 //
 // Thread i: patch i / 289 of the view (the selection's patch order), grid
 // vertex i % 289 (cdlod_grid_vertex). Output: lattice relative to the frame
@@ -12,7 +13,7 @@
 import terrain_cdlod;
 import terrain_cdlod_draw;
 
-[[vk::binding(0, 0)]] RWStructuredBuffer<float4> g_probe_out;
+RWStructuredBuffer<float4> g_probe_out;
 
 // Mirrors ProbePush in tests/render/terrain_cdlod_vertex_gpu_test.cpp.
 struct PushConstants {
@@ -31,7 +32,7 @@ void compute_main(uint3 tid: SV_DispatchThreadID) {
     if (i >= pc.patches * n) return;
     DrawData d;
     const CdlodHeader h = d.header();
-    const CdlodPatch patch = g_cdlod_patches[pc.view * CDLOD_PATCH_CAPACITY + i / n];
+    const CdlodPatch patch = g_cdlod.patches[pc.view * CDLOD_PATCH_CAPACITY + i / n];
     const uint2 g = cdlod_grid_vertex(i % n);
     const CdlodVertex v = cdlod_vertex(d, h, patch, g.x, g.y);
     g_probe_out[i] = float4(v.lattice, v.height, v.morph);

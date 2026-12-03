@@ -60,6 +60,16 @@ struct VoxelBox {
 [[nodiscard]] std::vector<VoxelRegion> scroll_slabs(const VoxelVolume& before,
                                                     const VoxelVolume& now);
 
+// The boxes of one voxelisation, ready for the GPU: `boxes` without the empty
+// ones, or the whole volume when more than k_voxel_clip_slots are left. The
+// terrain and resolve dispatches index the GPU's boxes by their position in
+// this list, and make_gpu_voxel_scene (probe_grid.hpp) silently drops empty
+// boxes and any past the slots, so a list that is not compacted once could
+// make GPU box c a different box than CPU box c (#501). The dispatches and
+// the constants are built from this one list.
+[[nodiscard]] std::vector<VoxelRegion> clip_boxes(std::vector<VoxelRegion> boxes,
+                                                  const VoxelVolume& volume);
+
 // The index of the first of `clips` holding `p`, or -1. A voxel in several
 // boxes belongs to the first: the voxeliser accumulates and the resolve
 // writes it only for that box, so it is built exactly once.

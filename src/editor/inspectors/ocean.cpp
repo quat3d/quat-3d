@@ -55,6 +55,8 @@ struct ComponentInspector<scene::Ocean> {
         (void)ui::prop_float("Foam decay", o.foam_decay_s,
                              {.speed = 0.05F, .min = 0.05F, .max = 30.0F, .format = "%.2f s"},
                              {.reset = d.foam_decay_s, .tooltip = "Time a whitecap takes to fade to 1/e"});
+        (void)ui::prop_float("Hull foam", o.wake_foam, {.speed = 0.01F, .min = 0.0F, .max = 4.0F},
+                             {.reset = d.wake_foam, .tooltip = "White water floating hulls leave (0 = none)"});
         (void)ui::prop_float("Roughness", o.roughness, {.speed = 0.001F, .min = 0.0F, .max = 0.5F},
                              {.reset = d.roughness, .tooltip = "Slope roughness below the finest cascade"});
         (void)ui::prop_float("Water density", o.density_kg_m3,

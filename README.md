@@ -223,7 +223,8 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   boats and crates float on it (`buoyancy` component): their hulls are
   clipped at the waves of a deterministic CPU model of the same sea and
   feel hydrostatic pressure, drag through the waves' moving water, slamming
-  on water entry and added mass per triangle (`ocean.set`, `ocean.velocity`,
+  on water entry and added mass per triangle, and churn up foam that trails
+  behind them on the GPU (`ocean.set`, `ocean.velocity`,
   `ocean.buoyancy`, Lua `ocean`, MCP `ocean_set` / `ocean_velocity` /
   `ocean_buoyancy`)
 - Jolt physics: rigid bodies, character controllers that collide with each
@@ -252,6 +253,15 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - Input actions: JSON action maps over keyboard, mouse and gamepad (chords,
   composites, triggers such as tap / hold / drag, dead zones, contexts),
   rebinding saved per player — see [`docs/input.md`](docs/input.md)
+- Deterministic simulation core for RTS-style games (G21.0): a fixed-point
+  (Q16.16) world ticking at a fixed rate (20 Hz by default) with render
+  interpolation, units created and changed only through commands, a
+  per-tick state hash that matches on Linux, Windows and macOS, and
+  record / verified replay that reports the first diverging tick. Add a
+  `sim_world` component and Play; drive it with `units.spawn` /
+  `units.query` / `sim.*` from Lua, the remote API or MCP — see
+  [`docs/design/rts.md`](docs/design/rts.md) and
+  [`docs/remote-control.md`](docs/remote-control.md#simulation-roadmap-g210)
 - Orbit / strategy camera rig: springs, pitch eased with zoom, grab-the-world
   drag, zoom to the cursor, ground following, bounds — see
   [`docs/camera-rig.md`](docs/camera-rig.md)
@@ -584,8 +594,13 @@ What the host enforces:
   connections from one IPv4 address (default 4), and an address whose client
   failed the hello, timed out or hung up before sending it is refused for
   `QUAT_NET_RETRY_BACKOFF` seconds (default 2). That backoff is also what
-  stops a squatter from reconnecting to stay younger than a newcomer, so
-  `QUAT_NET_RETRY_BACKOFF=0` turns that defence off. A host bound beyond loopback
+  stops a squatter from reconnecting to stay younger than a newcomer: the
+  host remembers how long the address has been connecting (8 backoffs, 16 s
+  by default), and a connection it opens after the backoff is evicted as old
+  as that, not as new. A squatter that rotates between groups of addresses
+  wins one round (a client slower than 2 s to authenticate can be evicted)
+  but then needs fresh addresses every round. `QUAT_NET_RETRY_BACKOFF=0`
+  turns that defence off. A host bound beyond loopback
   notes at startup that 127.0.0.1 is exempt.
 - **IPv4 only:** a peer with any other address is refused ("only IPv4 peers
   are accepted").

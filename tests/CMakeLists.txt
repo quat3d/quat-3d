@@ -30,6 +30,7 @@ add_executable(engine_tests
     ${PROJECT_SOURCE_DIR}/src/app/debug_overlays.cpp # debug overlay toggles and collection (#277)
     ${PROJECT_SOURCE_DIR}/src/app/module_methods.cpp # G17.1 (app layer, remote-only)
     ${PROJECT_SOURCE_DIR}/src/app/pick_requests.cpp # render.pick's queue and deadline (#333)
+    ${PROJECT_SOURCE_DIR}/src/app/screenshot_capture.cpp # which frame a screenshot is taken from (#510)
     ${ENGINE_TEST_SOURCES})
 # SDL3: the fly-look tests (#235) build SDL events and run the camera's event
 # handling, without SDL_Init (calls on a null window fail harmlessly).
@@ -235,6 +236,21 @@ if(Python3_Interpreter_FOUND)
     # (tools/modal/gpu_guard.py); no network, no Modal client.
     add_test(NAME modal_gpu_guard
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_gpu_guard_test.py)
+    # CI's real-GPU job: Modal or the lavapipe fallback, and the daily
+    # pacing cap (tools/modal/ci_policy.py, gpu_guard.py); no network.
+    add_test(NAME modal_ci_policy
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_ci_policy_test.py)
+    # Who may start a Modal run: lease admission over the app list, the
+    # token-bucket pacing, per-app reconciliation, deadlines (admission.py).
+    add_test(NAME modal_admission
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_admission_test.py)
+    # No workflow lets anyone without write access spend Modal credit
+    # (scripts/check-modal-ci.py; the changes job runs it too).
+    add_test(NAME modal_ci_isolation
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-modal-ci.py
+                --root ${PROJECT_SOURCE_DIR})
+    add_test(NAME modal_ci_isolation_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-modal-ci.py --self-test)
     # The PPM comparison of CI's determinism and headless checks (S11.3).
     add_test(NAME compare_ppm
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_ppm_test.py)

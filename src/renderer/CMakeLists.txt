@@ -25,10 +25,12 @@ add_library(engine_renderer STATIC
     lighting_pass.cpp
     probe_ambient.cpp
     probe_grid.cpp
+    gi_spacing_advice.cpp
     probe_volume.cpp
     voxel_regions.cpp
     voxel_scene.cpp
     voxel_scene_changes.cpp
+    voxel_scene_terrain.cpp
     voxel_tracer.cpp
     light_clusters.cpp
     light_cull_pass.cpp
@@ -99,6 +101,7 @@ add_library(engine_renderer STATIC
     ocean_lod.cpp
     ocean_sim_pass.cpp
     ocean_surface_pass.cpp
+    ocean_wake_pass.cpp
     cloud_shadow_pass.cpp
     cloud_noise.cpp
     cloud_noise_pass.cpp

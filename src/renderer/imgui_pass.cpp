@@ -22,14 +22,14 @@ namespace {
     return std::unexpected(core::Error{std::move(what)});
 }
 
-// UI descriptor set 0: the bound texture (font atlas for now) + its sampler.
-[[nodiscard]] std::array<rhi::DescriptorBinding, 2> ui_bindings() {
-    using rhi::DescriptorBinding;
-    return {{
-        {0, 0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT},
-        {0, 1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT},
-    }};
-}
+// UI descriptor set 0: the bound texture (font atlas, or the viewport's
+// scene image) and its sampler, bound by name (imgui.slang; slots from
+// reflection).
+enum UiSlot : std::size_t { u_texture, u_sampler, u_count };
+constexpr std::array<rhi::BindingRequest, u_count> kUiResources{{
+    {"g_texture", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_sampler", VK_DESCRIPTOR_TYPE_SAMPLER},
+}};
 
 // Push constants: framebuffer-pixel -> clip-space mapping (imgui.slang).
 struct UiPushConstants {
@@ -65,13 +65,15 @@ ImGuiPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
         return fail("imgui pass: descriptor buffer functions unavailable");
     }
 
-    const auto bindings = ui_bindings();
-    auto layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, bindings);
-    if (!layout) return std::unexpected(layout.error());
-    out.layout_ = std::move(*layout);
-
     auto shader = cache.load(cooked_shader_dir + "/imgui.spv");
     if (!shader) return std::unexpected(shader.error());
+    auto bindings = rhi::reflected_bindings((*shader)->reflection, kUiResources,
+                                            VK_SHADER_STAGE_FRAGMENT_BIT);
+    if (!bindings) return fail("imgui pass: " + bindings.error().message);
+    for (std::size_t i = 0; i < u_count; ++i) out.slots_[i] = (*bindings)[i].binding;
+    auto layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, *bindings);
+    if (!layout) return std::unexpected(layout.error());
+    out.layout_ = std::move(*layout);
 
     // Vertex input mirrors ImDrawVert (pos2 float, uv2 float, RGBA8 colour).
     const VkVertexInputBindingDescription vbind{0, sizeof(ImDrawVert),
@@ -181,9 +183,9 @@ std::expected<void, core::Error> ImGuiPass::add_to_graph(rhi::RenderGraph& graph
         auto db = rhi::DescriptorBuffer::create(*device_, *allocator_, db_fns_, layout_);
         if (!db) return std::unexpected(db.error());
         font_descriptor_ = std::move(*db);
-        font_descriptor_.write_sampled_image(0, font_view_.handle(),
+        font_descriptor_.write_sampled_image(slots_[u_texture], font_view_.handle(),
                                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        font_descriptor_.write_sampler(1, font_sampler_.handle());
+        font_descriptor_.write_sampler(slots_[u_sampler], font_sampler_.handle());
         font_descriptor_ready_ = true;
     }
     if (viewport.valid() && !viewport_descriptor_ready_) {
@@ -314,9 +316,9 @@ std::expected<void, core::Error> ImGuiPass::add_to_graph(rhi::RenderGraph& graph
             // changes when the panel is resized.
             if (viewport.valid()) {
                 viewport_descriptor_.write_sampled_image(
-                    0, ctx.resolve(viewport).unorm_view,
+                    slots_[u_texture], ctx.resolve(viewport).unorm_view,
                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-                viewport_descriptor_.write_sampler(1, font_sampler_.handle());
+                viewport_descriptor_.write_sampler(slots_[u_sampler], font_sampler_.handle());
             }
 
             VkRenderingAttachmentInfo color{};
