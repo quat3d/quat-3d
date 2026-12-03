@@ -823,7 +823,7 @@ without progress held `apt-get update` until a 75-min job timeout twice
 around the whole run (5 min for update, 10 min for install), so a hang
 becomes a failure and setup-build falls back to archive.ubuntu.com. The
 `dpkg --configure -a` repair before the fallback is bounded the same way
-(5 min). With both mirrors stalling, the step fails after about 38 min,
+(5 min). With both mirrors stalling, the step fails after about 40 min (the dpkg repair and the 2.5-min autoclean included),
 inside every job's timeout (#473). `tests/scripts/ci_apt_timeouts_test.py`
 checks every apt-get under `.github/`. It also runs the install step against
 a stub mirror that hangs.

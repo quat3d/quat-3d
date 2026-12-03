@@ -161,7 +161,7 @@ runs:
         # cold cache downloads ~300 MB), so a mirror that keeps a connection
         # alive without progress cannot hold the job until its own timeout
         # (#470). Worst case, both mirrors stalling: 2 x (5.5 + 10.5) min
-        # plus the 5.5-min dpkg repair, about 38 min, inside every job's
+        # plus the 5.5-min dpkg repair and the 2.5-min autoclean after it, about 40 min, inside every job's
         # timeout (#473). --kill-after: apt blocks some signals while dpkg
         # runs, so SIGTERM alone may not end it.
         sudo find /etc/apt/sources.list.d -maxdepth 1 -name 'microsoft*' -delete
