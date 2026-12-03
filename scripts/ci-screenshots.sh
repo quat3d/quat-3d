@@ -164,8 +164,7 @@ scene["entities"] += [
      "material": {"transmission": 1.0}},
     {"name": "blended_pane", "parent": -1,
      "transform": {"position": [-1.0, 1.0, 0.9], "scale": [1.2, 1.4, 0.04]},
-     "primitive": {"shape": "cube", "color": "#e0a040", "roughness": 0.6},
-     "material": {"base_color": [0.88, 0.63, 0.25, 0.6]}},
+     "primitive": {"shape": "cube", "color": "#e0a04099", "roughness": 0.6}},
 ]
 json.dump(scene, open(os.path.join(sys.argv[2], "gi_room_media.json"), "w"), indent=2)
 scene["render_settings"]["gi"]["enabled"] = False
