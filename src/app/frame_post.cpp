@@ -13,6 +13,7 @@
 #include <string>
 #include <utility>
 
+#include "app/app_config.hpp"
 #include "app/asset_root.hpp"
 #include "engine/renderer/photometry.hpp"
 #include "engine/asset/cube_lut.hpp"
