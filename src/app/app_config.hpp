@@ -119,4 +119,10 @@ struct AppConfig {
 // "neutral" (also "pbr_neutral"), case-insensitive. None for anything else.
 [[nodiscard]] std::optional<int> parse_tonemap_override(const char* text);
 
+// The operator a frame tonemaps with: the override when one is set, else the
+// scene's own (render_settings.tonemap.op) unchanged.
+[[nodiscard]] constexpr int effective_tonemap_op(int scene_op, std::optional<int> override_op) {
+    return override_op.value_or(scene_op);
+}
+
 } // namespace quat::app
