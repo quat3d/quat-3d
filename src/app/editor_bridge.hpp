@@ -155,9 +155,12 @@ public:
     void handle_ground_click();
     // `render` / `output`: the scene's render extent and the extent it is
     // upscaled to this frame (pixels), for the stats overlay and profiler.
+    // `mouse_captured`: the window holds the mouse (a fly look); the viewport
+    // says how to give it back (#514).
     [[nodiscard]] const ImDrawData* build_ui(float dt, int draw_count, VkExtent2D render,
                                              VkExtent2D output,
-                                             const engine::scene::CameraMatrices& cam);
+                                             const engine::scene::CameraMatrices& cam,
+                                             bool mouse_captured);
 
 private:
     // File > Build & Export...: resolves the project and output folder and

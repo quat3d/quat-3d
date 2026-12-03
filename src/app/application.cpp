@@ -816,7 +816,8 @@ bool Application::run_frame() {
         QUAT_ZONE_N("editor_ui");
         // record() calls this after batching, so the count is this frame's.
         return editor_.build_ui(dt, static_cast<int>(renderer_.draw_count()),
-                                renderer_.render_extent(), renderer_.draw_extent(), cam);
+                                renderer_.render_extent(), renderer_.draw_extent(), cam,
+                                camera_.looking());
     };
 #endif
     if (!renderer_.record(frame_inputs)) return false;

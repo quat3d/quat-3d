@@ -28,6 +28,7 @@ add_executable(engine_tests
     ${PROJECT_SOURCE_DIR}/src/app/app_config.cpp
     ${PROJECT_SOURCE_DIR}/src/app/present_mode.cpp # S11.3 present-mode selection
     ${PROJECT_SOURCE_DIR}/src/app/debug_overlays.cpp # debug overlay toggles and collection (#277)
+    ${PROJECT_SOURCE_DIR}/src/app/model_reload.cpp # asset.reload keys (#514)
     ${PROJECT_SOURCE_DIR}/src/app/module_methods.cpp # G17.1 (app layer, remote-only)
     ${PROJECT_SOURCE_DIR}/src/app/pick_requests.cpp # render.pick's queue and deadline (#333)
     ${PROJECT_SOURCE_DIR}/src/app/screenshot_capture.cpp # which frame a screenshot is taken from (#510)
