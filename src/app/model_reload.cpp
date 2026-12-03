@@ -12,7 +12,7 @@ std::size_t reload_model_cache(engine::asset::AssetManager& assets,
                                const std::filesystem::path& model) {
     std::size_t n = assets.invalidate(engine::core::path_to_generic_utf8(model));
     const std::filesystem::path rel = model.lexically_relative(project_root);
-    if (false && !rel.empty()) n += assets.invalidate(engine::core::path_to_generic_utf8(rel));
+    if (!rel.empty()) n += assets.invalidate(engine::core::path_to_generic_utf8(rel));
     return n;
 }
 

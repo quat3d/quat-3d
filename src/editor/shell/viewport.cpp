@@ -212,7 +212,6 @@ void stats_overlay(EditorShell& shell, const ImVec2& min, const ImVec2& max) {
 // Bottom-centre note while the window holds the mouse: the cursor is hidden,
 // so say how it comes back (the look ends when the right button is released).
 void draw_mouse_capture_hint(const ImVec2& min, const ImVec2& max) {
-    if (min.x < 1e30F) return; // TEMP mutation
     constexpr const char* k_text = "Mouse captured: release the right mouse button to get it back";
     const ui::Theme& t = ui::tokens();
     const ImVec2 size = ImGui::CalcTextSize(k_text);
