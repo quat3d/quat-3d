@@ -86,14 +86,19 @@ std::expected<CacheImages, Error> read_cache(quat::test::GpuContext& g, const r:
 }
 
 // probe_ambient at `points` on the GPU (gi_media_probe.slang), reading the
-// cache's atlases as they are after its last update, with constants `c`.
-std::expected<std::vector<glm::vec4>, Error> gpu_media(quat::test::GpuContext& g,
+// cache's atlases as they are after its last update, with constants `c`;
+// `debug`, 16 per point: what the finest level read per probe.
+struct GpuMedia {
+    std::vector<glm::vec4> out;
+    std::vector<glm::vec4> debug;
+};
+std::expected<GpuMedia, Error> gpu_media(quat::test::GpuContext& g,
                                                        const r::ProbeVolume& probes,
                                                        const r::GpuProbeVolume& c,
                                                        std::span<const glm::vec3> points) {
     const VkDevice vk = g.device.handle();
     const rhi::DescriptorBufferFunctions fns = rhi::DescriptorBufferFunctions::load(vk);
-    const std::array<rhi::BindingRequest, 7> bindings{{
+    const std::array<rhi::BindingRequest, 8> bindings{{
         {"g_volume", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
         {"g_ambient", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
         {"g_visibility", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
@@ -101,6 +106,7 @@ std::expected<std::vector<glm::vec4>, Error> gpu_media(quat::test::GpuContext& g
         {"g_linear", VK_DESCRIPTOR_TYPE_SAMPLER},
         {"g_in", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
         {"g_out", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+        {"g_debug", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     }};
     auto kernel = rd::build_compute_kernel(g.device, fns, g.cache, g.shader_dir, "gi_media_probe",
                                            bindings, sizeof(ProbePush), "gi media probe");
@@ -123,6 +129,8 @@ std::expected<std::vector<glm::vec4>, Error> gpu_media(quat::test::GpuContext& g
     if (!in_buf) return std::unexpected(in_buf.error());
     auto out_buf = host_buffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     if (!out_buf) return std::unexpected(out_buf.error());
+    auto debug_buf = host_buffer(16 * bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    if (!debug_buf) return std::unexpected(debug_buf.error());
     std::memcpy(in_buf->mapped(), in.data(), bytes);
     if (auto f = in_buf->flush(); !f) return std::unexpected(f.error());
 
@@ -147,6 +155,7 @@ std::expected<std::vector<glm::vec4>, Error> gpu_media(quat::test::GpuContext& g
     set->write_sampler(k[4], sampler->handle());
     set->write_storage_buffer(k[5], rhi::buffer_device_address(vk, *in_buf), bytes);
     set->write_storage_buffer(k[6], rhi::buffer_device_address(vk, *out_buf), bytes);
+    set->write_storage_buffer(k[7], rhi::buffer_device_address(vk, *debug_buf), 16 * bytes);
     ProbePush push;
     push.count = static_cast<std::uint32_t>(in.size());
     auto done = quat::test::submit_and_wait(g.device, [&](VkCommandBuffer cmd) {
@@ -165,8 +174,12 @@ std::expected<std::vector<glm::vec4>, Error> gpu_media(quat::test::GpuContext& g
     });
     if (!done) return std::unexpected(done.error());
     if (auto inv = out_buf->invalidate_mapped(); !inv) return std::unexpected(inv.error());
-    std::vector<glm::vec4> out(in.size());
-    std::memcpy(out.data(), out_buf->mapped(), bytes);
+    if (auto inv = debug_buf->invalidate_mapped(); !inv) return std::unexpected(inv.error());
+    GpuMedia out;
+    out.out.resize(in.size());
+    std::memcpy(out.out.data(), out_buf->mapped(), bytes);
+    out.debug.resize(16 * in.size());
+    std::memcpy(out.debug.data(), debug_buf->mapped(), 16 * bytes);
     return out;
 }
 
@@ -179,6 +192,40 @@ std::expected<void, Error> run_frame(quat::test::GpuContext& g, r::ProbeVolume& 
     if (!view) return std::unexpected(view.error());
     if (auto c = graph.compile(); !c) return std::unexpected(c.error());
     return quat::test::submit_and_wait(g.device, [&](VkCommandBuffer cmd) { graph.execute(cmd); });
+}
+
+// Prints, for the finest level's eight probes around `p`, what the GPU read
+// (`debug`, gi_media_probe.slang's layout) beside what the CPU mirror reads.
+void print_probes(const r::GpuProbeVolume& c, const CacheImages& images, const glm::vec3& p,
+                  std::span<const glm::vec4> debug) {
+    const r::GpuProbeLevel& lv = c.levels[0];
+    const glm::ivec3 counts(c.counts);
+    const glm::vec3 lo = glm::vec3(glm::ivec3(lv.base)) * lv.spacing.x;
+    const glm::ivec3 base = glm::clamp(glm::ivec3(glm::floor((p - lo) / lv.spacing.x)),
+                                       glm::ivec3(0), counts - 1);
+    const int n = c.atlas.y;
+    for (int i = 0; i < 8; ++i) {
+        const glm::ivec3 local = glm::clamp(base + glm::ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1),
+                                            glm::ivec3(0), counts - 1);
+        const glm::ivec3 lattice = glm::ivec3(lv.base) + local;
+        const glm::ivec3 slot = ((lattice % counts) + counts) % counts;
+        const glm::ivec2 tile = r::probe_tile(counts, slot, 0);
+        const glm::vec4 d = images.data[static_cast<std::size_t>(tile.y * images.width + tile.x)];
+        const glm::vec4 a = images.ambient[static_cast<std::size_t>(tile.y * images.width + tile.x)];
+        const glm::vec3 probe = glm::vec3(lattice) * lv.spacing.x + glm::vec3(d) * lv.spacing.x;
+        const float dist = glm::length(p - probe);
+        const glm::vec3 dir = dist > 1e-4F ? (p - probe) / dist : glm::vec3(0.0F, 1.0F, 0.0F);
+        const glm::vec2 at = glm::vec2(tile * (n + 2)) + 1.0F + (r::oct_encode(dir) * 0.5F + 0.5F) * static_cast<float>(n);
+        const glm::vec2 m = r::sample_moments({images.moments, images.atlas.x, images.atlas.y},
+                                              at / glm::vec2(images.atlas));
+        const float w = r::probe_crush(std::max(1e-6F, std::max(0.05F, r::probe_chebyshev(c, 0, dist, m))));
+        const glm::vec4 gw = debug[static_cast<std::size_t>(2 * i)];
+        const glm::vec4 gd = debug[static_cast<std::size_t>(2 * i + 1)];
+        std::printf("  probe %d %d %d  cpu w %.5f dist %.4f m (%.4f %.4f) off (%.3f %.3f %.3f) open %.2f state %.0f r %.3f\n"
+                    "              gpu w %.5f dist %.4f m (%.4f %.4f) off (%.3f %.3f %.3f) open %.2f\n",
+                    lattice.x, lattice.y, lattice.z, w, dist, m.x, m.y, d.x, d.y, d.z, a.a, d.w, a.r,
+                    gw.x, gw.y, gw.z, gw.w, gd.x, gd.y, gd.z, gd.w);
+    }
 }
 
 // The shader and the CPU mirror read the same fp16 images and do the same
@@ -282,13 +329,22 @@ TEST(GpuGiMediaLookup, ShaderMatchesItsCpuMirrorOnANonUniformCache) {
     ASSERT_GT(largest_move, 0.1F) << "relocation moved the walled probes off their floor";
     auto gpu = gpu_media(*g, *probes, c, points);
     ASSERT_OK(gpu);
+    std::printf("[ GI ] atlas %d x %d, interior %d, base %d %d %d\n", images->atlas.x,
+                images->atlas.y, c.atlas.y, c.levels[0].base.x, c.levels[0].base.y,
+                c.levels[0].base.z);
     const r::ProbeMediaImages media = images->media();
     int compared = 0;
     int rejected = 0; // points where a walled probe's visibility mattered
     for (std::size_t i = 0; i < points.size(); ++i) {
         const glm::vec4 cpu = r::probe_ambient(c, media, points[i]);
-        const glm::vec4 got = (*gpu)[i];
+        const glm::vec4 got = gpu->out[i];
         const float largest = std::max({std::abs(cpu.r), std::abs(cpu.g), std::abs(cpu.b), 1.0F});
+        bool near = true;
+        for (int ch = 0; ch < 4; ++ch) near = near && std::abs(got[ch] - cpu[ch]) <= bound(largest);
+        if (!near) {
+            print_probes(c, *images, points[i],
+                         std::span(gpu->debug).subspan(16 * i, 16));
+        }
         for (int ch = 0; ch < 4; ++ch) {
             ASSERT_NEAR(got[ch], cpu[ch], bound(largest))
                 << "channel " << ch << " at " << points[i].x << ", " << points[i].y << ", "
@@ -406,10 +462,10 @@ TEST(GpuGiMediaLookup, AClosedRoomsMediumSeesNoSkyThroughTheRoof) {
                                         {0.4F, 2.7F, 0.9F},  {0.3F, 5.0F, -0.2F}};
     auto got = gpu_media(*g, passes->probes, c, points);
     ASSERT_OK(got);
-    const float sky = gi::luminance(glm::vec3((*got)[3]));
+    const float sky = gi::luminance(glm::vec3(got->out[3]));
     ASSERT_GT(sky, 0.3F) << "above the roof the medium sees the sky";
     for (std::size_t i = 0; i < 3; ++i) {
-        const float under = gi::luminance(glm::vec3((*got)[i]));
+        const float under = gi::luminance(glm::vec3(got->out[i]));
         std::printf("[ GI ] medium under the roof at y %.1f: %.4f (above: %.4f)\n", points[i].y,
                     under, sky);
         EXPECT_LT(under, 0.1F * sky) << "point " << i;
