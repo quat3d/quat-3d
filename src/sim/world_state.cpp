@@ -118,6 +118,25 @@ std::expected<void, core::Error> SimWorld::load_blocks(std::span<const std::byte
     return {};
 }
 
+std::optional<std::uint32_t> SimWorld::tick_of(std::span<const std::byte> state) {
+    ByteReader r(state);
+    const std::uint32_t magic = r.u32();
+    const std::uint16_t version = r.u16();
+    const std::uint32_t count = r.u32();
+    if (!r.ok() || magic != k_magic || version != k_version || count > k_max_blocks) return std::nullopt;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const std::string name = r.str(128);
+        const auto data = r.take(r.u32());
+        if (!r.ok()) return std::nullopt;
+        if (name == "sim.core") {
+            ByteReader core(data);
+            const std::uint32_t tick = core.u32();
+            return core.ok() ? std::optional<std::uint32_t>(tick) : std::nullopt;
+        }
+    }
+    return std::nullopt;
+}
+
 void SimWorld::save_core(ByteWriter& w) const {
     w.u32(tick_);
     w.u32(tick_hz_);

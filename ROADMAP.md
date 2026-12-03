@@ -1292,7 +1292,7 @@ the engine.
     - [x] **G21.0.2** `SimId` storage, commands and their scheduler, the
       fixed-tick scheduler, `sim_state` serialisation and the per-tick hash
       (#461).
-    - [ ] **G21.0.3** Record and verified replay, and the cross-OS golden
+    - [x] **G21.0.3** Record and verified replay, and the cross-OS golden
       skirmish hash test (#462).
     - [ ] **G21.0.4** The `sim_world` component and the session in Play,
       `units.spawn` / `units.query`, `sim.*` remote / MCP / Lua (#463).
