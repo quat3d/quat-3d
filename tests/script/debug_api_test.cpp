@@ -250,7 +250,7 @@ TEST_F(ScriptDebug, PrintMakesNoLuaAllocations) {
 
 TEST_F(ScriptDebug, NeedsARunningSession) {
     write("probe.lua", k_probe);
-    runtime.emplace(engine::script::ScriptRuntime::Options{dir.path(), {}, false});
+    runtime.emplace(engine::script::ScriptRuntime::Options{engine::core::ConfinedRoot{dir.path(), {}}, {}, false});
     EXPECT_FALSE(runtime->eval("return 1", std::nullopt, 1000).has_value());
     EXPECT_FALSE(runtime->inspect(scene.create_entity("x"), {}).has_value());
 }
