@@ -14,6 +14,7 @@
 // Integer hashing (pcg3d) makes the lattices identical on both sides; the
 // float interpolation may differ by rounding only.
 
+#include <bit>
 #include <cstdint>
 #include <vector>
 
@@ -28,6 +29,10 @@ inline constexpr std::uint32_t k_detail_size = 32;  // detail volume edge
 inline constexpr std::uint32_t k_detail_mips = 6;
 inline constexpr std::uint32_t k_curl_size = 128;   // curl texture edge
 inline constexpr std::uint32_t k_weather_size = 512; // weather texture edge
+// The bakes evaluate texel centres as (i + 0.5) * (1 / size), exact only for
+// a power-of-two edge (#450); the detail's mip chain halves its edge.
+static_assert(std::has_single_bit(k_base_size) && std::has_single_bit(k_detail_size) &&
+              std::has_single_bit(k_curl_size) && std::has_single_bit(k_weather_size));
 
 inline constexpr std::uint32_t k_seed_perlin = 3;
 inline constexpr std::uint32_t k_seed_worley = 11;
@@ -67,9 +72,7 @@ using Texel = glm::u16vec4;
 inline constexpr float k_texel_max = 65535.0F;
 
 // UNORM16 quantisation, round half up: the bits the bakes store
-// (lib/cloud_noise.slang unorm16_bits, through an integer view). The mip
-// chain stores floats, which the device rounds (to nearest, or either
-// neighbour at a tie; tests allow for that).
+// (lib/cloud_noise.slang unorm16_bits, through an integer view).
 [[nodiscard]] std::uint16_t to_unorm16(float v);
 
 // Baked textures, texel-for-texel what CloudNoisePass writes (RGBA16 UNORM;
@@ -107,8 +110,8 @@ struct Volumes {
                                  glm::vec3 uvw, std::uint32_t sub_texel_bits = 0,
                                  float bias = 0.0F);
 // The next mip level of a power-of-two volume of edge `size`: each texel is
-// the mean of the 2x2x2 texels it covers, quantised back to UNORM16 (what
-// cloud_noise_mip.slang writes).
+// the mean of the 2x2x2 texels it covers, in integers to the nearest step
+// with ties up, (sum + 4) >> 3: the bits cloud_noise_mip.slang writes.
 [[nodiscard]] std::vector<Texel> downsample_volume(const std::vector<Texel>& texels,
                                                          std::uint32_t size);
 

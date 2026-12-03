@@ -385,6 +385,48 @@ TEST_F(RemoteRpcServer, OversizedLineIsRejectedAndTheClientReaped) {
     EXPECT_EQ(server->client_count(), 0U) << "dead clients not reaped";
 }
 
+// ---- Config validation (issue #445) -----------------------------------------
+
+// A config that would drop or refuse every client, quat-mcp included, is
+// refused by listen() with an error naming the field.
+TEST(RemoteRpcConfig, ConfigsThatLockEveryoneOutAreRefused) {
+    RpcServerConfig base;
+    base.port = 0;
+    base.token = k_token;
+    ASSERT_OK(engine::remote::validate(base));
+
+    struct Case {
+        const char* field;
+        void (*apply)(RpcServerConfig&);
+    };
+    const Case cases[] = {
+        {"token", [](RpcServerConfig& c) { c.token.clear(); }},
+        {"max_clients", [](RpcServerConfig& c) { c.max_clients = 0; }},
+        {"max_requests_per_poll", [](RpcServerConfig& c) { c.max_requests_per_poll = 0; }},
+        {"auth_timeout", [](RpcServerConfig& c) { c.auth_timeout = std::chrono::milliseconds{}; }},
+        {"auth_timeout",
+         [](RpcServerConfig& c) { c.auth_timeout = std::chrono::milliseconds(-5); }},
+        {"max_unauthenticated_bytes", [](RpcServerConfig& c) { c.max_unauthenticated_bytes = 0; }},
+        {"max_unauthenticated_bytes",
+         [](RpcServerConfig& c) { c.max_unauthenticated_bytes = 64; }},
+        {"max_message_bytes", [](RpcServerConfig& c) { c.max_message_bytes = 64; }},
+        // Untrusted tokens: not UTF-8 (a Latin-1 'é' from a shell profile)
+        // or carrying control characters. Must be refused, not abort.
+        {"token", [](RpcServerConfig& c) { c.token = "caf\xE9"; }},
+        {"token", [](RpcServerConfig& c) { c.token = "line\nbreak"; }},
+        // A long token needs a larger allowance than the default.
+        {"max_unauthenticated_bytes", [](RpcServerConfig& c) { c.token.assign(8192, 't'); }},
+    };
+    for (const Case& k : cases) {
+        RpcServerConfig c = base;
+        k.apply(c);
+        const auto ok = engine::remote::validate(c);
+        ASSERT_FALSE(ok.has_value()) << k.field;
+        EXPECT_NE(ok.error().message.find(k.field), std::string::npos) << ok.error().message;
+        EXPECT_FALSE(RpcServer::listen(c).has_value()) << k.field;
+    }
+}
+
 // ---- Slot squatting (issue #71) ---------------------------------------------
 
 // A one-slot server with a short authentication deadline.

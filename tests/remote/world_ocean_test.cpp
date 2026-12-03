@@ -1,12 +1,16 @@
-// ocean.get / ocean.set / ocean.height (ROADMAP R16.1).
+// ocean.get / ocean.set / ocean.height (ROADMAP R16.1), ocean.buoyancy
+// (R16.2).
 
 #include <cmath>
 #include <string>
 
 #include <gtest/gtest.h>
 
+#include "engine/physics/physics_world.hpp"
 #include "engine/scene/ocean.hpp"
+#include "engine/scene/scene.hpp"
 #include "remote/world_fixture.hpp"
+#include "support/expect_ok.hpp"
 
 namespace {
 
@@ -91,6 +95,42 @@ TEST_F(OceanCommands, HeightBoundsEveryBatchPoint) {
     const Json edge = ok("ocean.height", {{"points", {{1.0e6, -1.0e6}, {-1.0e6, 1.0e6}}}});
     ASSERT_EQ(edge["heights"].size(), 2U);
     for (const Json& h : edge["heights"]) EXPECT_TRUE(std::isfinite(h.get<float>())) << edge.dump();
+}
+
+// R16.2: what the water does to a floating crate, before and after the
+// physics ticks that float it.
+TEST_F(OceanCommands, BuoyancyReportsTheHullAndItsForces) {
+    using engine::physics::PhysicsWorld;
+    auto world = PhysicsWorld::create();
+    ASSERT_OK(world);
+    (void)ok("ocean.set", {{"amplitude", 0.0}, {"resolution", 64}, {"cascade_m", {200.0, 40.0, 8.0}}});
+    const Json id = ok("scene.create",
+                       {{"name", "Crate"},
+                        {"components",
+                         {{"transform", {{"position", {0, 0.3, 0}}}},
+                          {"collider", {{"shape", "box"}, {"half_extents", {1.0, 0.5, 1.0}}}},
+                          {"rigidbody", {{"motion", "dynamic"}, {"mass", 800}}},
+                          {"buoyancy", {{"resolution_m", 0.5}}}}}})["id"];
+    const Json before = ok("ocean.buoyancy", {{"entity", "Crate"}});
+    EXPECT_EQ(before["simulated"], false);
+    EXPECT_TRUE(before["hull"].is_null());
+    for (int i = 0; i < 3; ++i) s::physics_system(reg(), *world, PhysicsWorld::fixed_timestep);
+    const Json b = ok("ocean.buoyancy", {{"entity", id}});
+    EXPECT_EQ(b["entity"], id);
+    EXPECT_EQ(b["simulated"], true);
+    EXPECT_NEAR(b["hull"]["volume_m3"].get<double>(), 4.0, 1e-3);
+    EXPECT_EQ(b["hull"]["triangles"], 4 * (4 * 2 + 2 * 4 + 4 * 4));
+    // About 0.2 m of its 1 m draft under water.
+    EXPECT_NEAR(b["submerged_volume_m3"].get<double>(), 0.8, 0.1);
+    EXPECT_NEAR(b["submerged_fraction"].get<double>(), 0.2, 0.025);
+    EXPECT_GT(b["hydrostatic_force"][1].get<double>(), 0.0);
+    EXPECT_EQ(b["centre_of_buoyancy"].size(), 3U);
+    EXPECT_EQ(b["force"].size(), 3U);
+    // Precise errors.
+    (void)ok("scene.create", {{"name", "Lamp"}});
+    EXPECT_TRUE(contains(err("ocean.buoyancy", {{"entity", "Lamp"}}, code::invalid_params), "no buoyancy"));
+    EXPECT_TRUE(contains(err("ocean.buoyancy", Json::object(), code::invalid_params), "entity"));
+    EXPECT_TRUE(contains(err("ocean.buoyancy", {{"entity", "Crate"}, {"tick", 1}}, code::invalid_params), "tick"));
 }
 
 } // namespace

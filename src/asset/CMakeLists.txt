@@ -13,8 +13,10 @@ add_library(engine_image STATIC
     texture_data.cpp
     image_decode.cpp
     cube_lut.cpp
-    hdr_decode.cpp)
+    hdr_decode.cpp
+    material_parallax.cpp) # R28: graphics-free, read by the glTF importer and the cooker
 target_link_libraries(engine_image PUBLIC engine_flags)
+target_link_libraries(engine_image PRIVATE glm::glm nlohmann_json::nlohmann_json)
 target_link_libraries(engine_image PRIVATE engine_stb_image)
 target_include_directories(engine_image PUBLIC ${ENGINE_PUBLIC_INCLUDE})
 target_include_directories(engine_image PRIVATE ${Stb_INCLUDE_DIR})

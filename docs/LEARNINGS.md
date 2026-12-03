@@ -1230,3 +1230,20 @@ the queue is empty, or land them first and only then start the others' CI.
 - **Never `git stash -- <paths>` during an uncommitted merge;** it drops the merge state.
 
 - **A hung queue job holds its group for 3 hours (2026-12-01).** Queue run 46699580553's "Linux no-editor build" usually takes minutes, but it hung until the 3 h job timeout. The clang+libc++ gate then failed ("linux-noeditor: cancelled") and dropped #323 from the queue a 4th time. Rule: a queue job running far past its usual time is a hang; since 2026-12-01 21:36 the orchestrator may cancel superseded runs (owner's permission; see STATUS). Every job gets a `timeout-minutes` near 2× its p95 (#360, in #357), so a hang fails fast instead of holding a runner for 3 h.
+
+### Orchestrator and CI (2026-12-02 / 03)
+- **Find the failing step before diagnosing a red job** (#453). macOS logs list the informational Paravirtual GPU failures (#237/#109) even in green jobs. The orchestrator blamed a device-features change; the real failure was a SegFault in engine_tests_cpu. → Find the step that actually failed, and compare with a green macOS log from the same hour.
+- **A queue ejection is silent** (#405/#406, 22:53). A failed queue build removes its whole group, and `auto_merge` was already cleared when the PRs entered, so "auto_merge false, not merged" means either queued or dropped. #406 sat out of the queue for an hour. → `scripts/orchestrator/watchdog.py` reads each PR's last merge-queue timeline event and reports `REMOVED`.
+- **ALLGREEN grouping holds green entries** (#415). With `grouping_strategy: ALLGREEN`, a green entry waits for every build in its group, so one slow job holds them all.
+- **Re-arm the watchdog in the same turn you read it.** The orchestrator dropped it for ~25 min (23:10–23:34), and again after each worker restart. → Every hourly check-in starts with `pgrep -f watchdog.py`. `&` or `disown` in a foreground Bash call gives no completion notification; use `run_in_background`.
+- **Shard a suite before it reaches ~70 % of its timeout** (#458). The Windows GPU suite ran 894–1776 s against an 1800 s ctest limit and timed out the #405 group. Three shards fed from one build take 325–517 s each.
+- **Cache restores can fail silently** (#465). `actions/cache/restore` turns a 429 rate limit into a warning plus a miss, so the job cold-builds vcpkg for ~47 min. #468 retries expensive restores and warns on a cold build.
+- **apt can hang a job until its timeout** (#470). `apt-get update` on the Azure mirror stalled for 75 min twice (#453 shard 2/3; #379's queue run, which got #379 ejected). #468 puts every apt call under `timeout` with Acquire timeouts and a fallback mirror.
+- **Outage zombie runs** (#419). A pull_request run created during the 16:26 outage sat queued with zero jobs, and cancel returned 409. → The worker merges master and pushes to get a fresh run.
+- **Render drift has a cause on master first.** "Every row moved a few levels" on two PRs was #418's exact cloud-noise bake landing between master runs. → Diff against the newest master run that contains the base, and diff master against master before calling it nondeterminism.
+- **A reviewer catches UNORM ties before NVIDIA does** (#400: self-shadow 0.5 → 127.5, as in #393/#414). → Check every value written to an 8-bit UNORM target that a later decision compares with a threshold. Decode by snapping to the code first (`floor(a*255+0.5)`): NVIDIA's `a*255-128` was one ULP off.
+- **Worker lessons:**
+  - #453: `JsonFields` holds a reference, so never build one from a conditional with a temporary arm. Merged field sets need disjoint JSON keys. A descriptor index read from shared memory after a barrier is workgroup-uniform, so dynamic indexing suffices.
+  - #438: clang -O2 constant-folds `a*b+c` as fused even without FMA hardware.
+  - #455: set-less compute pipelines still need DESCRIPTOR_BUFFER_BIT (VUID-08117), and only `--validation` caught it.
+

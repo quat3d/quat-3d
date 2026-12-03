@@ -119,6 +119,18 @@ struct RpcServerConfig {
     std::size_t   max_unauthenticated_bytes = 4096;
 };
 
+// Smallest unauthenticated-input allowance listen() accepts: room for a
+// session.hello carrying the configured token plus this slack for the id,
+// spacing and extra params a client may add.
+inline constexpr std::size_t hello_slack_bytes = 256;
+
+// listen() refuses a config that would drop or refuse every client (#445):
+// an empty token, no client slots, no requests per poll, a non-positive
+// auth_timeout, or an inbound limit (max_message_bytes or
+// max_unauthenticated_bytes) too small for a session.hello with the token
+// plus hello_slack_bytes.
+[[nodiscard]] std::expected<void, core::Error> validate(const RpcServerConfig& config);
+
 struct MethodInfo {
     std::string name;
     std::string summary;
