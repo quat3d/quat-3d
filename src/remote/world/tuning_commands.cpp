@@ -58,9 +58,7 @@ RpcResult settings_get(Context& ctx, const Json& params) {
 [[nodiscard]] std::expected<void, RpcError> check_lut(Context& ctx, const std::string& path) {
     if (path.empty()) return {};
     if (!ctx.services.project_root) return unavailable("the project root (grading.lut)");
-    auto file = confine_to_root(ctx.services.project_root(), path);
-    if (!file) return bad_params("grading.lut: " + file.error().message);
-    if (auto lut = asset::load_cube_lut(*file); !lut) {
+    if (auto lut = asset::load_cube_lut(ctx.services.project_root(), path); !lut) {
         return bad_params("grading.lut: " + lut.error().message);
     }
     return {};
