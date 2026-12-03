@@ -252,7 +252,7 @@ def glare_share(width, height, data, box):
     return bright / max((x1 - x0) * (y1 - y0), 1)
 
 
-NEAR_WHITE_MIN = 150      # brightest channel (8-bit, display-referred); PBR Neutral (#367) maps sunlit snow to ~170, ACES to ~225
+NEAR_WHITE_MIN = 185      # brightest channel (8-bit, display-referred)
 NEAR_WHITE_FLAT = 0.78    # darkest channel at least this share of the brightest
 NEAR_WHITE_MAX_BLUE = 25  # blue above red by at most this much (sky is bluer)
 # Still water reflecting the sky (--standing-water): a blue sky's reflection
