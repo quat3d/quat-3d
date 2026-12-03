@@ -189,7 +189,8 @@ TEST_F(ScreenshotCamera, OverlaysTravelWithTheRequest) {
         reply = rpc("render.screenshot", {{"overlays", bad}});
         ASSERT_TRUE(reply.contains("error")) << bad.dump();
         EXPECT_EQ(reply["error"]["code"], engine::remote::rpc_code::invalid_params);
-        EXPECT_NE(reply["error"]["message"].get<std::string>().find("known: colliders"),
+        // Both errors (not an array, an unknown name) list the overlays.
+        EXPECT_NE(reply["error"]["message"].get<std::string>().find("colliders, navmesh, joints, routes"),
                   std::string::npos)
             << reply.dump();
     }
