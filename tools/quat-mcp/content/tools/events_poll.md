@@ -20,6 +20,7 @@ Scene events, read with `stream: "scene"` (a feed of their own, with its own `cu
 - `play_started` / `play_stopped`: play mode began or ended (`sim_play` / `sim_stop`, or the editor's buttons).
 - `sim_paused` / `sim_resumed`: the simulation clock paused or resumed (`debug_pause` / `debug_resume`).
 - `bt_status`: `entity_a`'s behaviour tree root changed `status` (`running`, `success`, `failure`). Only changes are reported, not every tick.
+- `script_stopped`: a script breakpoint or watch stopped the game (`script_break` / `script_watch`); `stop` is the stop's id, `entity_a` the script's entity. Read where with `script_debug`, then `debug_resume` or `debug_step`.
 
 Kinds of the other stream are refused. Each reply names its `stream` and `run`, an id that changes when the engine restarts (start again from cursor 0 then). To be told about scene changes instead of polling, subscribe to the `quat://` resources.
 

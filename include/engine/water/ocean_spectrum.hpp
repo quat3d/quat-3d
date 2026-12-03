@@ -121,6 +121,10 @@ struct CascadeSpectrum {
     // (kx indices) holding any: the CPU reference skips everything else.
     std::vector<std::uint32_t> active_bins;
     std::vector<std::uint32_t> active_columns;
+    // The cascade's representative wavenumber for the orbital velocity's
+    // decay with depth, e^{-k depth} (R16.3): the mean |k| weighted by each
+    // bin's velocity variance |h0|^2 w^2. 0 for an empty cascade.
+    float velocity_k = 0.0F;
 };
 
 [[nodiscard]] CascadeSpectrum build_cascade_spectrum(const OceanSpectrumParams& p,

@@ -1,0 +1,3 @@
+Spawn simulation units of one definition (`def`, e.g. "rifle_squad") for a `team` and an owning `player` slot (both 0..255, default 0), at `positions` (`[[x, z], ...]`, up to 10000) or on a `grid` (`origin`, `cols`, `rows`, `spacing`). Positions are on the ground plane in world metres: x and z (the simulation is 2D; units are drawn at height 0 for now). `facing_deg` is measured from +X toward +Z; `radius` defaults to 0.5 m.
+
+The spawn is a simulation command: it is applied at the next tick, returned as `tick`, so the units exist after that tick (immediately after `sim_step` when paused). Query them with `units_query` (e.g. by `def` and `team`). Each unit gets a `sim_id` (never reused) and a mirror entity in the scene named `<def>#<sim_id>`.

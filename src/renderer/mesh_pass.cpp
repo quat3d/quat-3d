@@ -16,6 +16,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "engine/asset/material_parallax.hpp"
 #include "engine/asset/material_season.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
@@ -41,8 +42,9 @@ constexpr std::uint32_t kMaterialMaxLod = material_sampler_max_lod;
 
 // Material descriptor set 0, matching PbrMaterial in material.slang (verified
 // against the gbuffer.slang SPIR-V): uniform params at 0, the five optional
-// textures as sampled images at 1..5, and the shared sampler at 6.
-[[nodiscard]] std::array<rhi::DescriptorBinding, 7> material_bindings() {
+// textures as sampled images at 1..5, the shared sampler at 6 and the
+// parallax height map at 7 (R28).
+[[nodiscard]] std::array<rhi::DescriptorBinding, 8> material_bindings() {
     using rhi::DescriptorBinding;
     return {{
         {0, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kMaterialStages},
@@ -52,12 +54,21 @@ constexpr std::uint32_t kMaterialMaxLod = material_sampler_max_lod;
         {0, 4, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
         {0, 5, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
         {0, 6, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kMaterialStages},
+        {0, 7, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
     }};
 }
 
-// Fragment entry point of each alpha mode in a GBuffer program, and of its
-// LOD-crossfade twin (R9.4.2).
-[[nodiscard]] const char* fragment_entry(GBufferAlphaMode alpha, bool dithered) {
+// Fragment entry point of each alpha mode in a GBuffer program, of its
+// LOD-crossfade twin (R9.4.2) and of its relief twin (R28; opaque and
+// alpha-tested only).
+[[nodiscard]] const char* fragment_entry(GBufferAlphaMode alpha, bool dithered,
+                                         bool parallax = false) {
+    if (parallax) {
+        if (alpha == GBufferAlphaMode::masked) {
+            return dithered ? "fragment_masked_parallax_dithered" : "fragment_masked_parallax";
+        }
+        return dithered ? "fragment_parallax_dithered" : "fragment_parallax";
+    }
     switch (alpha) {
     case GBufferAlphaMode::masked:
         return dithered ? "fragment_masked_dithered" : "fragment_masked";
@@ -88,7 +99,7 @@ constexpr std::array<GBufferAlphaMode, 3> kAlphaModes{
 create_gbuffer_pipeline(rhi::PipelineCache& cache, const rhi::LoadedShader& program,
                         VkDescriptorSetLayout set_layout,
                         GBufferAlphaMode alpha = GBufferAlphaMode::opaque,
-                        bool dithered = false, bool pick = false) {
+                        bool dithered = false, bool parallax = false, bool pick = false) {
     // Vertex input mirrors asset::Vertex.
     const VkVertexInputBindingDescription vbind{0, sizeof(asset::Vertex),
                                                 VK_VERTEX_INPUT_RATE_VERTEX};
@@ -104,7 +115,7 @@ create_gbuffer_pipeline(rhi::PipelineCache& cache, const rhi::LoadedShader& prog
     info.vertex = &program;
     info.fragment = &program;
     static constexpr std::array<VkFormat, 2> k_pick_formats{pick_id_format, pick_normal_format};
-    info.fragment_entry = pick ? pick_entry(alpha, dithered) : fragment_entry(alpha, dithered);
+    info.fragment_entry = pick ? pick_entry(alpha, dithered) : fragment_entry(alpha, dithered, parallax);
     // Every GBuffer variant writes every GBuffer target; the pick twins the
     // pick targets (pick_pass.hpp).
     info.color_formats = pick ? std::span<const VkFormat>(k_pick_formats)
@@ -150,6 +161,9 @@ GBufferVariant gbuffer_variant(const asset::MaterialAsset& material) {
     } else {
         v.alpha = (flags & asset::material_alpha_mask) != 0 ? GBufferAlphaMode::masked
                                                             : GBufferAlphaMode::opaque;
+        // Relief on the built-in program once its height map has loaded
+        // (authored programs and seasonal foliage draw flat).
+        v.parallax = asset::material_draws_relief(material);
     }
     return v;
 }
@@ -178,7 +192,7 @@ std::expected<void, core::Error> MeshPass::prepare_pick() {
     for (const GBufferAlphaMode alpha : kAlphaModes) {
         for (const bool dithered : {false, true}) {
             auto pick = create_gbuffer_pipeline(*cache_, *gbuffer_shader_, material_layout_.handle(), alpha,
-                                                dithered, /*pick=*/true);
+                                                dithered, /*parallax=*/false, /*pick=*/true);
             if (!pick) return std::unexpected(pick.error());
             built.insert_or_assign(GBufferVariant{{}, alpha, dithered}, std::move(*pick));
         }
@@ -246,7 +260,7 @@ MeshPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
         cache, cooked_shader_dir, std::string(rhi::material_shaders::variants[0].name), *shader,
         [&cache, set_layout](const rhi::LoadedShader& program) {
             return create_gbuffer_pipeline(cache, program, set_layout, GBufferAlphaMode::opaque,
-                                           false, /*pick=*/true);
+                                           false, /*parallax=*/false, /*pick=*/true);
         });
     out.epoch_ = std::chrono::steady_clock::now();
 
@@ -277,6 +291,33 @@ MeshPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!culler) return std::unexpected(culler.error());
     out.culler_ = std::move(*culler);
     return out;
+}
+
+std::expected<const rhi::ManagedPipeline*, core::Error>
+MeshPass::builtin_pipeline(const GBufferVariant& variant) {
+    if (const auto it = pipelines_.find(variant); it != pipelines_.end()) return &it->second;
+    if (!variant.parallax || variant.alpha == GBufferAlphaMode::seasonal || cache_ == nullptr ||
+        gbuffer_shader_ == nullptr) {
+        return fail("gbuffer pass: no built-in pipeline for the material's alpha mode");
+    }
+    // R28: the relief twins, built on the first draw that needs one.
+    auto pipeline = create_gbuffer_pipeline(*cache_, *gbuffer_shader_, material_layout_.handle(),
+                                            variant.alpha, variant.dithered, /*parallax=*/true);
+    if (!pipeline) return std::unexpected(pipeline.error());
+    return &pipelines_.insert_or_assign(variant, std::move(*pipeline)).first->second;
+}
+
+std::expected<void, core::Error> MeshPass::prewarm_relief() {
+    if (relief_ready_) return {};
+    for (const GBufferAlphaMode alpha : {GBufferAlphaMode::opaque, GBufferAlphaMode::masked}) {
+        for (const bool dithered : {false, true}) {
+            if (auto p = builtin_pipeline(GBufferVariant{{}, alpha, dithered, true}); !p) {
+                return std::unexpected(p.error());
+            }
+        }
+    }
+    relief_ready_ = true;
+    return {};
 }
 
 VkImageView MeshPass::texture_view_or_fallback(
@@ -341,6 +382,8 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
     frame_push_.jitter_ndc = motion.jitter_ndc;
     frame_push_.has_motion = frame_motion_ != 0 ? 1U : 0U;
     frame_push_.frame = dither_frame_;
+    frame_push_.sun = sun_ ? glm::vec4(glm::normalize(*sun_), 1.0F)
+                           : glm::vec4(0.0F, 1.0F, 0.0F, 0.0F);
 
     // R6 / R9.4: cull the instances against the camera on the GPU, and pick
     // their levels of detail (R9.4.2); the draws below read the survivors
@@ -386,6 +429,10 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
     // One descriptor buffer per distinct material this frame (batches already
     // merged identical mesh+material draws; meshes sharing a material share it).
     std::unordered_map<const asset::MaterialAsset*, std::uint32_t> descriptor_of;
+    const auto may_fade = [this](std::uint32_t draw) {
+        return culler_.may_fade(draw) && lod_settings_.crossfade_frames > 0 &&
+               lod_settings_.enabled;
+    };
     for (std::size_t draw_index = 0; draw_index < list.draws.size(); ++draw_index) {
         const InstancedDraw& d = list.draws[draw_index];
         if (d.mesh == nullptr || !d.mesh->valid() || d.instance_count == 0) continue;
@@ -416,7 +463,13 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
             db->write_sampled_image(4, texture_view_or_fallback(mat.textures.emissive), ro);
             db->write_sampled_image(5, texture_view_or_fallback(mat.textures.occlusion), ro);
             db->write_sampler(6, sampler_.handle());
+            db->write_sampled_image(7, texture_view_or_fallback(mat.textures.height), ro);
             frame_descriptors_.push_back(std::move(*db));
+            // Relief pipelines on the material's first frame, before its
+            // height map has streamed in (#459).
+            if (relief_ && asset::material_asks_for_relief(mat)) {
+                if (auto r = prewarm_relief(); !r) return std::unexpected(r.error());
+            }
         }
 
         FrameDraw fd;
@@ -441,20 +494,20 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
             fd.fade_pipeline = custom;
             fd.alpha = GBufferAlphaMode::masked;
         } else {
-            // The built-in program (also for a material shader not compiled yet).
-            const auto pipeline = pipelines_.find(GBufferVariant{{}, variant.alpha});
-            if (pipeline == pipelines_.end()) {
-                return fail("gbuffer pass: no built-in pipeline for the material's alpha mode");
-            }
-            fd.pipeline = &pipeline->second;
+            // The built-in program (also for a material shader not compiled
+            // yet, which then draws flat).
+            const bool parallax = relief_ && variant.parallax && variant.module.empty();
+            auto pipeline = builtin_pipeline(GBufferVariant{{}, variant.alpha, false, parallax});
+            if (!pipeline) return std::unexpected(pipeline.error());
+            fd.pipeline = *pipeline;
             fd.alpha = variant.alpha;
-            const auto fade = pipelines_.find(GBufferVariant{{}, variant.alpha, true});
-            if (fade != pipelines_.end()) fd.fade_pipeline = &fade->second;
+            if (may_fade(fd.draw)) {
+                auto fade = builtin_pipeline(GBufferVariant{{}, variant.alpha, true, parallax});
+                if (!fade) return std::unexpected(fade.error());
+                fd.fade_pipeline = *fade;
+            }
         }
-        if (!culler_.may_fade(fd.draw) || lod_settings_.crossfade_frames <= 0 ||
-            !lod_settings_.enabled) {
-            fd.fade_pipeline = nullptr;
-        }
+        if (!may_fade(fd.draw)) fd.fade_pipeline = nullptr;
         frame_draws_.push_back(fd);
     }
     // Opaque variants first, so the alpha-tested ones (no early depth test)

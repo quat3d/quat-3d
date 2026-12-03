@@ -51,6 +51,7 @@ class ShaderHotReload;
 namespace engine::scene {
 class Scene;
 struct CameraMatrices;
+struct DebugOverlays;
 } // namespace engine::scene
 
 namespace quat::app {
@@ -68,6 +69,9 @@ struct EditorBridgeTargets {
     FlyCamera*                   camera = nullptr;
     // Play/Stop (shared with the non-editor game; owned by the Application).
     PlayMode*                    play_mode = nullptr;
+    // The debug overlay toggles (#277): the viewport menu and the Physics /
+    // Animation panels edit them; the renderer draws them.
+    engine::scene::DebugOverlays* debug_overlays = nullptr;
     // Shader hot-reload state for the Stats panel (R2); null when off.
     const engine::rhi::ShaderHotReload* shader_reload = nullptr;
     // The renderer's settings: the Renderer panel edits them and scene files

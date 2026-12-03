@@ -51,12 +51,15 @@ include_guard(GLOBAL)
 
 set(_QUAT3D_GAME_CMAKE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 include("${CMAKE_CURRENT_LIST_DIR}/Quat3dRuntimeData.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/QuatToolStamp.cmake")
 
 # Material shaders are linked against the engine's pass-variant driver modules
 # exactly as cmake/CompileShaders.cmake cooks the engine's own materials (keep
-# the flags in sync with it and with ShaderCompiler::arguments).
+# the flags in sync with it and with ShaderCompiler::arguments). Like it, every
+# cook depends on slangc's fingerprint, so another compiler cooks again (#213).
 function(_quat_cook_materials owner dir out_var)
     file(GLOB sources CONFIGURE_DEPENDS ${dir}/*.slang)
+    quat_slangc_stamp(slangc_stamp "${QUAT3D_SLANGC}")
     set(lib_dir ${QUAT3D_DATA_DIR}/assets/shaders/lib)
     set(module_dir ${QUAT3D_DATA_DIR}/cooked/shaders)
     set(out_dir ${CMAKE_CURRENT_BINARY_DIR}/${owner}-materials)
@@ -73,13 +76,14 @@ function(_quat_cook_materials owner dir out_var)
                         ${src} ${module_dir}/material_pass_${variant}.slang-module
                         -target spirv -emit-spirv-directly -fvk-use-entrypoint-name
                         -o ${spv} -reflection-json ${json}
-                DEPENDS ${src}
+                DEPENDS ${src} ${slangc_stamp}
                 COMMENT "slangc material ${name}.slang (${variant}) -> SPIR-V + reflection"
                 VERBATIM)
             list(APPEND outputs ${spv} ${json})
         endforeach()
     endforeach()
     add_custom_target(${owner}_materials DEPENDS ${outputs})
+    add_dependencies(${owner}_materials ${slangc_stamp_TARGET})
     if(TARGET shaders) # engine source checkout: the driver modules are cooked there
         add_dependencies(${owner}_materials shaders)
     endif()

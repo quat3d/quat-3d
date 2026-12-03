@@ -28,4 +28,15 @@ struct VistaTexel {
 [[nodiscard]] VistaTexel vista_height_at(const GradientNoise& noise, const VistaShape& shape,
                                          const WorldMap& world, glm::vec2 gf, glm::vec2 local);
 
+// vista_height_at's two stages, split so their GPU twins can be tested on
+// their own (#448): the warped, derivative-damped ridged detail on the world
+// sample `w` at tile-lattice index `gf`, then the gully filter at `local`
+// metres, which updates the height and gradient in place.
+[[nodiscard]] VistaTexel vista_detail(const GradientNoise& noise, const VistaShape& shape,
+                                      const WorldSample& w, glm::vec2 gf);
+void vista_gullies(const VistaShape& shape, glm::vec2 local, float& height, glm::vec2& grad);
+// The gully filter's jittered feature point of cell `c` (whole cell indices,
+// negative included) in octave `octave`, in metres.
+[[nodiscard]] glm::vec2 gully_point(glm::vec2 c, std::uint32_t octave, float wavelength);
+
 } // namespace engine::terrain::detail

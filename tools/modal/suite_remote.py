@@ -13,18 +13,25 @@ from __future__ import annotations
 BUNDLE = "/bundle/gpu-tests.tar"
 
 
-def run_suite(gtest_filter: str, validation: bool, timeout_s: int,
+def run_suite(gtest_args: list[str], validation: bool, timeout_s: int,
               capture_frames: int = 0, capture_env: dict | None = None) -> dict:
-    """Runs inside the Modal container. Imports only the standard library.
-    With capture_frames, the bundle's game then renders that many frames in
-    headless present mode (QUAT_HEADLESS=1, no window surface) and the last
-    one comes back as PPM bytes."""
+    """Runs inside the Modal container. Self-contained (serialized by value).
+    `gtest_args` follow the binary (gpu_guard.gtest_args); `validation` also
+    sets QUAT_VALIDATION for the tests' child processes. With capture_frames,
+    the bundle's game then renders that many frames in headless present mode
+    (QUAT_HEADLESS=1, no window surface) and the last one comes back as
+    zlib-compressed PPM bytes (S11.3)."""
     import json as _json
     import os as _os
     import pathlib as _pathlib
     import subprocess as _subprocess
     import tarfile as _tarfile
     import time as _time
+    import zlib as _zlib
+
+    # The result is streamed in chunks (stream), so no inline limit applies;
+    # this only bounds what one capture can add to it.
+    max_capture_bytes = 1_500_000
 
     started = _time.monotonic()
 
@@ -59,22 +66,23 @@ def run_suite(gtest_filter: str, validation: bool, timeout_s: int,
         sh(["vulkaninfo", "--summary"], 60),
         sh(["ls", "-l", "/etc/vulkan/icd.d", "/usr/share/vulkan/icd.d"], 10),
     ])
-    # The tests the filter selects, from the same binary: the client checks
+    # The tests the filter selects, from the same binary (the filter alone:
+    # --gtest_list_tests lists DISABLED_ tests either way, and the client
+    # counts them only under --also-run-disabled): the client checks
     # that this many ran (a crash after a failed test would otherwise stop
     # the run early and still look like gtest's ordinary failure exit).
     # Its stdout only: stderr can carry loader noise between the lines.
     try:
         listing = _subprocess.run(
-            [str(tests), f"--gtest_filter={gtest_filter}", "--gtest_list_tests"], cwd=root,
+            [str(tests), *[a for a in gtest_args if a.startswith("--gtest_filter=")],
+             "--gtest_list_tests"], cwd=root,
             env=env, capture_output=True, text=True, errors="replace", timeout=60,
             check=False).stdout
     except (OSError, _subprocess.TimeoutExpired):
         listing = ""
     # Leave time to return the output before Modal's own timeout fires.
     remaining = max(30, timeout_s - int(_time.monotonic() - started) - 45)
-    cmd = [str(tests), f"--gtest_filter={gtest_filter}", "--require-gpu"]
-    if validation:
-        cmd.append("--validation")
+    cmd = [str(tests), *gtest_args]
     run_started = _time.monotonic()
     timed_out = False
     try:
@@ -110,8 +118,16 @@ def run_suite(gtest_filter: str, validation: bool, timeout_s: int,
                 frames=capture_frames,
                 log_tail="\n".join(lines[-60:]),
                 seconds=round(_time.monotonic() - cap_started, 1),
-                ppm=ppm.read_bytes() if ppm.is_file() else b"",
+                ppm_zlib=b"",
             )
+            if ppm.is_file():
+                packed = _zlib.compress(ppm.read_bytes(), 9)
+                if len(packed) <= max_capture_bytes:
+                    capture["ppm_zlib"] = packed
+                else:
+                    capture["error"] = (f"the frame is {len(packed)} bytes compressed, over the "
+                                        f"{max_capture_bytes}-byte capture limit: capture at a "
+                                        "smaller QUAT_WINDOW_SIZE")
     return {
         "capture": capture,
         "sha": manifest.get("sha"),

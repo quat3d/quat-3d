@@ -107,6 +107,7 @@ const water::HullMesh* ensure_hull(entt::registry& r, entt::entity e, const Buoy
     }
     rt->key = key;
     rt->built = true;
+    rt->slam.assign(rt->hull.indices.size() / 3, water::HullSlamState{});
     return &rt->hull;
 }
 
@@ -130,11 +131,16 @@ void float_bodies(entt::registry& r, physics::PhysicsWorld& world, const Ocean& 
         if (!st || !(st->mass > 0.0F)) continue;
         const water::HullMesh* hull = ensure_hull(r, e, b, rb.body, world.instance_id());
         if (hull == nullptr || hull->indices.empty()) continue;
-        // The wave height over every hull vertex (one tick's snapshot).
+        // The wave height over every hull vertex (one tick's snapshot) and,
+        // for wave-relative drag, the water's orbital velocity there at the
+        // vertex's depth (R16.3); both from the same inverted source point.
         water::hull_offsets(*hull, st->rotation, scratch);
+        const bool moving_water = b.wave_relative && snap.has_velocity();
         for (std::size_t i = 0; i < hull->vertices.size(); ++i) {
             const glm::vec3 p = st->position + scratch.offsets[i];
-            scratch.depth[i] = level + snap.height(glm::vec2(p.x, p.z)) - p.y;
+            const glm::vec2 x0 = snap.source(glm::vec2(p.x, p.z));
+            scratch.depth[i] = level + snap.displacement(x0).y - p.y;
+            if (moving_water) scratch.water_velocity[i] = snap.velocity_at_source(x0, scratch.depth[i]);
         }
         water::HullBody body;
         body.position = st->position;
@@ -146,9 +152,11 @@ void float_bodies(entt::registry& r, physics::PhysicsWorld& world, const Ocean& 
         const water::HullCoefficients k{.pressure_scale = b.volume_scale,
                                         .pressure_drag = b.pressure_drag,
                                         .suction_drag = b.suction_drag,
-                                        .skin_friction = b.skin_friction};
-        const water::HullForces f = water::hull_forces(*hull, body, water, k, step_dt, scratch);
+                                        .skin_friction = b.skin_friction,
+                                        .slamming = b.slamming,
+                                        .slam_accel_max = b.slam_accel_max};
         auto& rt = r.get<BuoyancyRuntime>(e);
+        const water::HullForces f = water::hull_forces(*hull, body, water, k, step_dt, scratch, rt.slam);
         rt.forces = f;
         rt.applied_force = glm::vec3(0.0F);
         rt.applied_torque = glm::vec3(0.0F);
@@ -182,6 +190,29 @@ void float_bodies(entt::registry& r, physics::PhysicsWorld& world, const Ocean& 
         if (torque != glm::vec3(0.0F)) world.add_torque(rb.body, torque, step_dt);
         rt.applied_force = force;
         rt.applied_torque = torque;
+        // The waterline as foam stamps (R16.3): white water where the hull
+        // moves through the water or hits it. Churn starts past 0.25 m/s of
+        // horizontal motion through the water (a bobbing hull leaves none)
+        // and is full at 2 m/s; a slam adds from a tenth of the hull's
+        // weight to all of it.
+        rt.wake.clear();
+        rt.wake_time_s = ort.time_s;
+        const glm::vec2 through = glm::vec2(st->linear_velocity.x - f.water_velocity.x,
+                                            st->linear_velocity.z - f.water_velocity.z);
+        const float weight = st->mass * water.gravity;
+        const float slam = weight > 0.0F ? glm::length(f.slamming_force) / weight : 0.0F;
+        const float moving = std::max((glm::length(through) - 0.25F) / 1.75F, 0.0F);
+        const float slamming = std::max((slam - 0.1F) / 0.9F, 0.0F);
+        const float churn = std::min(moving + slamming, 1.0F);
+        if (churn > 0.0F) {
+            const float half_width = std::max(0.5F, 0.12F * hull->length);
+            const glm::vec2 at(st->position.x, st->position.z);
+            for (std::size_t i = 0; i + 1 < scratch.waterline.size(); i += 2) {
+                rt.wake.push_back({at + glm::vec2(scratch.waterline[i].x, scratch.waterline[i].z),
+                                   at + glm::vec2(scratch.waterline[i + 1].x, scratch.waterline[i + 1].z),
+                                   half_width, churn});
+            }
+        }
     }
 }
 

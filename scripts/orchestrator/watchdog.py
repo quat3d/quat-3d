@@ -56,6 +56,8 @@ def snapshot() -> dict:
                     break
             if queued:
                 queue_event = f"{queued[-1]['event']}@{queued[-1].get('created_at', '')}"
+        if detail.get("merged") or detail.get("state") == "closed":
+            queue_event = None  # GitHub logs a removal when the queue merges a PR
         prs[n] = {
             "queue_event": queue_event,
             "title": pr["title"][:70],

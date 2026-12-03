@@ -27,8 +27,10 @@ add_executable(engine_tests
     ${PROJECT_SOURCE_DIR}/src/app/fly_camera_events.cpp # mouse-look routing (#235), SDL events only
     ${PROJECT_SOURCE_DIR}/src/app/app_config.cpp
     ${PROJECT_SOURCE_DIR}/src/app/present_mode.cpp # S11.3 present-mode selection
+    ${PROJECT_SOURCE_DIR}/src/app/debug_overlays.cpp # debug overlay toggles and collection (#277)
     ${PROJECT_SOURCE_DIR}/src/app/module_methods.cpp # G17.1 (app layer, remote-only)
     ${PROJECT_SOURCE_DIR}/src/app/pick_requests.cpp # render.pick's queue and deadline (#333)
+    ${PROJECT_SOURCE_DIR}/src/app/screenshot_capture.cpp # which frame a screenshot is taken from (#510)
     ${ENGINE_TEST_SOURCES})
 # SDL3: the fly-look tests (#235) build SDL events and run the camera's event
 # handling, without SDL_Init (calls on a null window fail harmlessly).
@@ -83,14 +85,8 @@ target_compile_definitions(engine_tests PRIVATE
 add_dependencies(engine_tests shaders)
 
 # The geometry tests compare generated meshes with golden hashes that must
-# hold on every platform, so the inputs they compute follow engine_geometry's
-# floating-point rules too (no contraction; root CMakeLists.txt).
-file(GLOB ENGINE_GEOMETRY_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/geometry/*_test.cpp)
-if(MSVC)
-    set_source_files_properties(${ENGINE_GEOMETRY_TEST_SOURCES} PROPERTIES COMPILE_OPTIONS /fp:precise)
-else()
-    set_source_files_properties(${ENGINE_GEOMETRY_TEST_SOURCES} PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
-endif()
+# hold on every platform; like every test they compile without floating-point
+# contraction (engine_flags, root CMakeLists.txt, #101).
 
 add_test(NAME engine_tests_cpu COMMAND engine_tests "--gtest_filter=-Gpu*")
 add_test(NAME engine_tests_gpu COMMAND engine_tests "--gtest_filter=Gpu*" --require-gpu)
@@ -187,6 +183,18 @@ add_test(NAME registration_generator
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/registration_generator
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/registration_generator_test.cmake)
 
+# Cook rules re-run when the tool they run changes (#213): a fixture project
+# built twice with the generator of this build, around a changed "compiler".
+set(tool_stamp_make_program)
+if(CMAKE_MAKE_PROGRAM)
+    set(tool_stamp_make_program -DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM})
+endif()
+add_test(NAME tool_stamp
+    COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR}
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/tool_stamp
+            "-DGENERATOR=${CMAKE_GENERATOR}" ${tool_stamp_make_program}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/tool_stamp_test.cmake)
+
 # The cook-time SPIR-V gate (#136) rejects VUID-StandaloneSpirv-None-10684 and
 # accepts the fixed module; runs the real quat_spirv_validate_command.
 if(ENGINE_VALIDATE_SHADERS)
@@ -243,6 +251,13 @@ if(Python3_Interpreter_FOUND)
                 --root ${PROJECT_SOURCE_DIR})
     add_test(NAME modal_ci_isolation_self_test
         COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-modal-ci.py --self-test)
+    # The PPM comparison of CI's determinism and headless checks (S11.3).
+    add_test(NAME compare_ppm
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_ppm_test.py)
+    # scripts/check-compile.sh compiles each file with its own target's
+    # include directories, so a path the target can't resolve fails (#241).
+    add_test(NAME check_compile_include_paths
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_compile_test.py)
     # CI's Modal screenshot job: path=modal or the lavapipe fallback for each
     # outcome (L4 ok, budget or pacing cap, Modal error, failed scene).
     add_test(NAME modal_ci_screenshots
@@ -258,9 +273,6 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci_modal_screenshots_flow_test.py)
     # Without PyYAML the test can't read ci.yml: reported as skipped.
     set_tests_properties(ci_modal_screenshots_flow PROPERTIES SKIP_RETURN_CODE 77)
-    # The PPM comparison of CI's determinism and headless checks (S11.3).
-    add_test(NAME compare_ppm
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_ppm_test.py)
     # GPU vs lavapipe screenshot sets, scene by scene (S11.5 phase B).
     # Which renderer drew a screenshot set (look targets and publishing are
     # per renderer: tests/looks/<renderer>/).
@@ -273,6 +285,10 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME ci_windows_shards
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci_windows_shards_test.py)
     set_tests_properties(ci_windows_shards PROPERTIES SKIP_RETURN_CODE 77) # no PyYAML off CI
+    # ci.yml's quat-mcp job off Linux (#520): macOS and Windows, gated on `rust`.
+    add_test(NAME ci_rust_platforms
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci_rust_platforms_test.py)
+    set_tests_properties(ci_rust_platforms PROPERTIES SKIP_RETURN_CODE 77) # no PyYAML off CI
     # Expensive cache restores go through the retrying wrapper (#465): a
     # rate-limited restore reads as a miss.
     add_test(NAME ci_cache_restore_retry

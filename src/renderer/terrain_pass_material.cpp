@@ -10,6 +10,7 @@
 
 #include "engine/renderer/terrain_pass.hpp"
 #include "engine/rhi/device.hpp"
+#include "terrain_pass_internal.hpp"
 
 namespace engine::renderer {
 
@@ -102,16 +103,19 @@ TerrainPass::make_set0(VkImageView heights, VkImageView paint, VkImageView attri
     auto db = rhi::DescriptorBuffer::create(*device_, *allocator_, db_fns_, layout_);
     if (!db) return std::unexpected(db.error());
     constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    db->write_sampled_image(0, heights, ro);
-    db->write_sampler(1, sampler_.handle());
-    db->write_sampled_image(2, paint, ro);
-    db->write_sampled_image(3, attributes, ro);
-    db->write_uniform_buffer(4, rhi::buffer_device_address(device_->handle(), material_buffer_),
+    using namespace terrain_detail;
+    const auto& sl = tile_slots_;
+    db->write_sampled_image(sl[t_heightmap], heights, ro);
+    db->write_sampler(sl[t_sampler], sampler_.handle());
+    db->write_sampled_image(sl[t_paint], paint, ro);
+    db->write_sampled_image(sl[t_attributes], attributes, ro);
+    db->write_uniform_buffer(sl[t_material],
+                             rhi::buffer_device_address(device_->handle(), material_buffer_),
                              sizeof(TerrainMaterialGpu));
-    db->write_sampled_image(5, textures_->albedo_view(), ro);
-    db->write_sampled_image(6, textures_->normal_view(), ro);
-    db->write_sampled_image(7, textures_->packed_view(), ro);
-    db->write_sampler(8, textures_->sampler());
+    db->write_sampled_image(sl[t_albedo], textures_->albedo_view(), ro);
+    db->write_sampled_image(sl[t_normal], textures_->normal_view(), ro);
+    db->write_sampled_image(sl[t_packed], textures_->packed_view(), ro);
+    db->write_sampler(sl[t_wrap], textures_->sampler());
     return std::move(*db);
 }
 

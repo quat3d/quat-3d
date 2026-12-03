@@ -22,6 +22,7 @@
 #include <entt/entity/entity.hpp>
 #include <imgui.h>
 
+#include "capture_mode.hpp"
 #include "../asset_browser.hpp"
 #include "../panels/inspector_parts.hpp"
 #include "../scene_hierarchy.hpp"
@@ -107,12 +108,15 @@ public:
     // Loads the saved layout (QUAT_EDITOR_LAYOUT=default ignores and does not
     // write it).
     void set_use_saved_layout(bool use) { use_saved_layout_ = use; }
+    // Deterministic captures (capture_mode.hpp).
+    void set_capture_mode(CaptureMode mode) { capture = std::move(mode); }
 
     // ---- State shared with the shell's own files ----------------------------
     // (public so menu.cpp / toolbar.cpp / ... stay free functions over it)
     CommandRegistry          commands;
     const EditorContext*     ctx = nullptr; // valid during draw()
     std::filesystem::path    project_root;
+    CaptureMode              capture;       // pinned timing text and Assets listing
     std::array<bool, k_panel_count> panel_open{};
     GizmoOp                  gizmo_op = GizmoOp::translate;
     GizmoSpace               gizmo_space = GizmoSpace::world;
@@ -129,7 +133,6 @@ public:
     std::vector<std::string> recent_scenes;          // newest first
     bool                     rename_pending = false; // F2: the hierarchy starts renaming
     AnimationPreviewState    anim_state;
-    PhysicsDebugState        physics_state;
     SplineGizmoState         spline_gizmo;  // G18.3 spline handles + draw mode
     HierarchyState                        hierarchy;
     AssetBrowserState                     assets;

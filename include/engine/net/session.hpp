@@ -53,7 +53,7 @@ public:
 
     // Host / join with an explicit configuration, tagging the scene's
     // replicated entities. Fails for an invalid config or a transport error.
-    [[nodiscard]] static std::expected<NetSession, core::Error> host(entt::registry& registry,
+    [[nodiscard]] static std::expected<NetSession, ListenError> host(entt::registry& registry,
                                                                      const HostConfig& config);
     [[nodiscard]] static std::expected<NetSession, core::Error> join(entt::registry& registry,
                                                                      const JoinConfig& config);

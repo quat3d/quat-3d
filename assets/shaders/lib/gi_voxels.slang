@@ -22,26 +22,37 @@
 //     (triangle_bounds_in_box: the part of a triangle inside a voxel).
 //
 // CPU reference of the volume's placement: voxel_volume_for in
-// engine/renderer/probe_grid.hpp.
+// engine/renderer/probe_grid.hpp; of its toroidal storage and the clip
+// boxes a voxelisation rebuilds: engine/renderer/voxel_regions.hpp (R15.2).
+
+import int_mod; // euclid_mod (toroidal storage)
+
+// Boxes one voxelisation of a level rebuilds at most (k_max_voxel_clips):
+// the slabs a scroll brought in (one per axis) and the region around what
+// changed in the scene.
+public static const int VOXEL_MAX_CLIPS = 4;
 
 // One cascade level of the voxel scene (mirrors
-// engine::renderer::GpuVoxelScene, std140, 96 bytes). Levels share the
+// engine::renderer::GpuVoxelScene, std140, 208 bytes). Levels share the
 // volume images, stacked along z (`dims.w` is this level's first z slice),
-// and the accumulation buffer (they voxelise one after another).
+// and the accumulation buffer (they voxelise one after another). The
+// images are addressed toroidally (voxel_texel): an absolute voxel keeps
+// its texel while the volume scrolls.
 public struct VoxelSceneConstants {
     public int4   base;  // xyz lattice voxel of the volume's minimum corner, w voxel count
     public int4   dims;  // xyz voxels per axis, w this level's z offset in the images
     public float4 voxel; // x voxel size m, y 1 / voxel size
     public float4 terrain_albedo; // rgb the terrain's mean diffuse albedo
-    // The voxels this voxelisation rebuilds (inclusive, volume indices): the
-    // whole volume, or the region around the draws that changed.
-    public int4   clip_lo;
-    public int4   clip_hi;
+    public int4   clips; // x the clip boxes this voxelisation rebuilds (0..VOXEL_MAX_CLIPS)
+    // The boxes (inclusive, volume indices). A voxel in several belongs to
+    // the first (voxel_clip_owner), so it is built once.
+    public int4   clip_lo[VOXEL_MAX_CLIPS];
+    public int4   clip_hi[VOXEL_MAX_CLIPS];
 }
 
 public static const int VOXEL_MAX_LEVELS = 3;
 
-// The cascade (mirrors engine::renderer::GpuVoxelCascade, 304 bytes).
+// The cascade (mirrors engine::renderer::GpuVoxelCascade, 640 bytes).
 public struct VoxelCascadeConstants {
     public VoxelSceneConstants levels[VOXEL_MAX_LEVELS];
     public int4                info; // x levels
@@ -310,9 +321,29 @@ public float voxel_exit_distance(VoxelSceneConstants v, float3 origin, float3 di
     return max(min(tmax.x, min(tmax.y, tmax.z)), 0.0);
 }
 
-// Texel of voxel `p` of level `v` in the stacked volume images.
+// Texel of voxel `p` (volume index) of level `v` in the stacked volume
+// images: its absolute lattice voxel wrapped into the dims (toroidal
+// storage, voxel_storage on the CPU; euclid_mod, as a negative absolute
+// voxel's % is not portable: #389), then the level's z offset.
 public int3 voxel_texel(VoxelSceneConstants v, int3 p) {
-    return int3(p.x, p.y, p.z + v.dims.w);
+    int3 t = euclid_mod(v.base.xyz + p, v.dims.xyz);
+    return int3(t.x, t.y, t.z + v.dims.w);
+}
+
+// The first clip box holding volume index `p`, or -1 (voxel_clip_owner on
+// the CPU).
+public int voxel_clip_owner(VoxelSceneConstants v, int3 p) {
+    for (int i = 0; i < min(v.clips.x, VOXEL_MAX_CLIPS); ++i) {
+        if (all(p >= v.clip_lo[i].xyz) && all(p <= v.clip_hi[i].xyz)) return i;
+    }
+    return -1;
+}
+
+// The world-space corner of volume index `p`, computed from its absolute
+// voxel, so a voxel rebuilt in a scroll slab gets the same corner, bit for
+// bit, as when the whole volume is voxelised where it now stands.
+public float3 voxel_corner(VoxelSceneConstants v, int3 p) {
+    return float3(v.base.xyz + p) * v.voxel.x;
 }
 
 // Voxel `p` is solid when its resolved albedo's alpha is set.

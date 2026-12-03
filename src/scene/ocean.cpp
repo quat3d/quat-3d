@@ -63,14 +63,14 @@ std::shared_ptr<const water::OceanReference> current_reference(entt::registry& r
 // A snapshot for queries at the clock's time, every cascade. Prepared once
 // per sea state and clock time: per-object queries in a frame (Lua's
 // ocean.height) share it, and rows resolve on demand.
-water::OceanSnapshot* prepared_snapshot(entt::registry& r, entt::entity e) {
+water::OceanSnapshot* prepared_snapshot(entt::registry& r, entt::entity e, bool velocity = false) {
     const std::shared_ptr<const water::OceanReference> ref = current_reference(r, e);
     if (!ref) return nullptr;
     OceanRuntime& rt = runtime(r, e);
     if (!rt.snapshot) rt.snapshot = std::make_shared<water::OceanSnapshot>();
     if (rt.snapshot_reference != ref || rt.snapshot->time_s() != rt.time_s ||
-        rt.snapshot->cascade_count() != water::k_ocean_cascades) {
-        rt.snapshot->prepare(*ref, rt.time_s, water::k_ocean_cascades);
+        rt.snapshot->cascade_count() != water::k_ocean_cascades || (velocity && !rt.snapshot->has_velocity())) {
+        rt.snapshot->prepare(*ref, rt.time_s, water::k_ocean_cascades, velocity);
         rt.snapshot_reference = ref;
     }
     return rt.snapshot.get();
@@ -127,6 +127,19 @@ std::optional<OceanFrame> frame_ocean(const entt::registry& r) {
     // whole ticks only).
     f.time_s = rt != nullptr ? wrap_time(rt->time_s + static_cast<double>(rt->render_lead_s)) : 0.0;
     f.look = o;
+    // Hull foam (R16.3): stamps made at the last physics tick (the surface
+    // applies wake_foam as a gain after the map, so above 1 full churn
+    // still brightens); older ones (physics stopped, the body left the
+    // water) are dropped. wake_foam 0 makes none.
+    if (rt != nullptr && o.wake_foam > 0.0F) {
+        for (const auto [be, brt] : r.view<const BuoyancyRuntime>().each()) {
+            if (brt.wake.empty()) continue;
+            double age = rt->time_s - brt.wake_time_s;
+            if (age < 0.0) age += water::k_ocean_repeat_s; // the clock wrapped
+            if (age > 0.1) continue;
+            water::add_wake_body(f.wake, brt.wake);
+        }
+    }
     return f;
 }
 
@@ -145,6 +158,17 @@ std::optional<std::vector<float>> ocean_heights_at(entt::registry& r, std::span<
     std::vector<float> out;
     out.reserve(xz.size());
     for (const glm::vec2 p : xz) out.push_back(level + snap->height(p));
+    return out;
+}
+
+std::optional<std::vector<glm::vec3>> ocean_velocities_at(entt::registry& r, std::span<const glm::vec2> xz) {
+    const entt::entity e = find_ocean(r);
+    if (e == entt::null || !r.get<Ocean>(e).enabled) return std::nullopt;
+    water::OceanSnapshot* snap = prepared_snapshot(r, e, true);
+    if (snap == nullptr) return std::nullopt;
+    std::vector<glm::vec3> out;
+    out.reserve(xz.size());
+    for (const glm::vec2 p : xz) out.push_back(snap->velocity_at_source(snap->source(p)));
     return out;
 }
 
@@ -185,15 +209,18 @@ void ocean_buoyancy_step(entt::registry& r, physics::PhysicsWorld& world, float 
     const double next_time = wrap_time(rt.time_s + static_cast<double>(step_dt));
     if (ref) {
         const int cascades = std::clamp(ocean.physics_cascades, 1, water::k_ocean_cascades);
+        // The orbital velocity (R16.3) only when a body drags through it.
+        bool velocity = false;
+        for (auto [be, b, rb] : bodies.each()) velocity = velocity || b.wave_relative;
         if (!rt.prefetch) rt.prefetch = std::make_shared<water::OceanPrefetcher>();
-        water::OceanSnapshot& snap = rt.prefetch->acquire(ref, rt.time_s, cascades);
+        water::OceanSnapshot& snap = rt.prefetch->acquire(ref, rt.time_s, cascades, velocity);
         std::vector<water::OceanPrefetcher::Region> regions;
         float_bodies(r, world, ocean, rt, snap, sea_level(r, e), step_dt, regions);
         // Prepare the next tick's surface while this tick steps. The rows the
         // choppy displacement can reach: crests move sideways by about the
         // significant wave height times the choppiness.
         const float margin = 1.0F + ref->params().choppiness * water::significant_height(ref->params().spectrum);
-        rt.prefetch->request(ref, next_time, cascades, std::move(regions), margin);
+        rt.prefetch->request(ref, next_time, cascades, std::move(regions), margin, velocity);
     }
     rt.time_s = next_time;
 }

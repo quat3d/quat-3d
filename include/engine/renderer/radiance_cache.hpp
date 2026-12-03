@@ -38,6 +38,10 @@ inline constexpr VkFormat gi_irradiance_format = VK_FORMAT_R16G16B16A16_SFLOAT; 
 inline constexpr VkFormat gi_visibility_format = VK_FORMAT_R16G16_SFLOAT; // mean, mean^2 distance
 inline constexpr VkFormat gi_probe_data_format = VK_FORMAT_R16G16B16A16_SFLOAT; // offset, state
 inline constexpr VkFormat gi_ray_format = VK_FORMAT_R32G32B32A32_SFLOAT; // radiance, distance
+// One texel per probe (the probe-data layout): rgb its mean incident radiance
+// over the sphere (L0), a the share of its rays that did not start inside
+// geometry. Participating media read it (lib/gi_lookup.slang, R15.2).
+inline constexpr VkFormat gi_ambient_format = VK_FORMAT_R16G16B16A16_SFLOAT;
 
 // Rays per probe traced in fixed directions ahead of the rotated ones
 // (relocation and classification read them; lib/probe_volume.slang).
@@ -50,11 +54,13 @@ struct RadianceCacheView {
     rhi::ResourceHandle irradiance{};
     rhi::ResourceHandle visibility{};
     rhi::ResourceHandle probe_data{};
+    rhi::ResourceHandle ambient{}; // gi_ambient_format
     VkDeviceAddress     constants = 0; // ProbeVolumeConstants (GpuProbeVolume)
     float               intensity = 1.0F;
 
     [[nodiscard]] bool valid() const {
-        return irradiance.valid() && visibility.valid() && probe_data.valid() && constants != 0;
+        return irradiance.valid() && visibility.valid() && probe_data.valid() &&
+               ambient.valid() && constants != 0;
     }
 };
 
@@ -105,6 +111,13 @@ public:
     // same at every cascade level). The volume's visibility test tolerates
     // it: an exact tracer (ray query) reports 0.
     [[nodiscard]] virtual float hit_distance_error() const { return 0.0F; }
+
+    // True when the tracer fills `ProbeTraceFrame::rays` by copy (a transfer
+    // write) instead of storing to it from a shader: the volume then
+    // creates the ray image with transfer-destination usage. Tests that
+    // upload known ray results do; production tracers (compute stores) do
+    // not, so the usage is not paid on every frame's transient (#495).
+    [[nodiscard]] virtual bool fills_rays_by_copy() const { return false; }
 };
 
 } // namespace engine::renderer

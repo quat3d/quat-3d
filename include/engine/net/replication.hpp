@@ -129,11 +129,10 @@ private:
         bool      has_smoothed = false; // starts from the entity's own pose
     };
     std::unordered_map<std::uint32_t, Target> targets_;
-    // Net ids of the local NetReplicated entities, rebuilt by each apply()
-    // (once per frame); receive() builds it only before the first apply()
-    // or after reset().
-    // Sorted net ids of local NetReplicated entities. A vector reused across
-    // frames: rebuilding it allocates nothing once it has grown (#445).
+    // Sorted net ids of the local NetReplicated entities, rebuilt by each
+    // apply() (once per frame); receive() builds it only before the first
+    // apply() or after reset(). A vector reused across frames: rebuilding it
+    // allocates nothing once it has grown (#445).
     std::vector<std::uint32_t>        known_;
     bool                              known_stale_ = true;
 };

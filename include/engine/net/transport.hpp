@@ -80,6 +80,7 @@ inline constexpr std::string_view loopback_address = "127.0.0.1";
 inline constexpr std::uint32_t    default_max_clients = 8;
 
 struct ServerConfig {
+    // 1-65535 (GameNetworkingSockets cannot listen on an OS-chosen port 0).
     std::uint16_t port = 0;
     // IPv4 address to listen on. Loopback (local play only) by default;
     // "0.0.0.0" listens on every interface and has to be asked for.
@@ -104,7 +105,8 @@ struct ServerConfig {
     bool limit_loopback = false;
 };
 
-// Bind address parses, max_clients and max_per_address >= 1, finite
+// Bind address parses, port is 1-65535 (GameNetworkingSockets cannot listen
+// on an OS-chosen port 0), max_clients and max_per_address >= 1, finite
 // non-negative eviction_grace and failure_backoff.
 [[nodiscard]] std::expected<void, core::Error> validate(const ServerConfig& config);
 
@@ -115,11 +117,30 @@ struct ServerConfig {
 // the bind is loopback or loopback is limited.
 [[nodiscard]] std::optional<std::string> loopback_exemption_warning(const ServerConfig& config);
 
+// Why a listen failed, so callers branch on it instead of on message text
+// (#488).
+enum class ListenFailure : std::uint8_t {
+    invalid_config, // validate() refused the config, or the transport could not start
+    // GameNetworkingSockets could not create the listen socket. It reports no
+    // errno, so "port in use", "port in an excluded range" (Windows,
+    // WSAEACCES) and "no such interface" look the same; a retry on another
+    // port is the right answer to the first two.
+    socket_failed,
+};
+
+struct ListenError {
+    ListenFailure kind = ListenFailure::invalid_config;
+    std::string   message;
+
+    // Where only the text matters (logs, core::Error results).
+    operator core::Error() const { return core::Error{message}; } // NOLINT(google-explicit-constructor)
+};
+
 class NetServer {
 public:
     // 127.0.0.1:`port` with the default connection cap.
-    [[nodiscard]] static std::expected<NetServer, core::Error> listen(std::uint16_t port);
-    [[nodiscard]] static std::expected<NetServer, core::Error> listen(const ServerConfig& config);
+    [[nodiscard]] static std::expected<NetServer, ListenError> listen(std::uint16_t port);
+    [[nodiscard]] static std::expected<NetServer, ListenError> listen(const ServerConfig& config);
 
     NetServer();
     NetServer(NetServer&&) noexcept;
@@ -155,6 +176,10 @@ public:
     // A connection evicted for a newcomer (CloseReason::evicted) that had
     // finished its handshake is reported by poll() as a disconnected event.
     [[nodiscard]] std::size_t connection_count() const;
+
+    // The port the server listens on, read from the listen socket; 0 when
+    // invalid.
+    [[nodiscard]] std::uint16_t port() const;
 
     struct Impl; // PIMPL; public name so the .cpp's callback router can refer to it
 

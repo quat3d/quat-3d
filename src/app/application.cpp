@@ -419,6 +419,7 @@ bool Application::init_subsystems() {
                   .world = &world_,
                   .camera = &camera_,
                   .play_mode = &play_mode_,
+                  .debug_overlays = &debug_overlays_.overlays(),
                   .shader_reload = shader_reload_.get(),
                   .render_settings = &renderer_.render_settings(),
                   .reset_temporal = [this] { renderer_.reset_temporal(); },
@@ -429,6 +430,15 @@ bool Application::init_subsystems() {
                   .remote = &*remote_,
                   .game = config_.game ? &*config_.game : nullptr,
                   .build_job = &build_job_});
+    // The editor shows colliders, the navmesh and patrol routes by default,
+    // as it did before they moved to the renderer (#277); a game without the
+    // editor UI starts with every overlay off.
+    if (editor_.active()) {
+        engine::scene::DebugOverlays& overlays = debug_overlays_.overlays();
+        overlays.colliders = true;
+        overlays.navmesh = true;
+        overlays.routes = true;
+    }
 #endif
     return true;
 }
@@ -449,6 +459,8 @@ void Application::init_scripts() {
     services.spawn_model = [this](const std::filesystem::path& absolute) {
         return remote_->spawn_model(absolute);
     };
+    // Script breakpoints and watches (#331) stop the game by pausing it.
+    services.sim_clock = &remote_->sim_clock();
     world_.init_scripts(project_root(), std::move(services));
     // Start in Play (the transition runs on the first frame) for QUAT_PLAY=1
     // and, without the editor, for a QUAT_SCENE game. The showcase, glTF and
@@ -507,6 +519,17 @@ void Application::connect_remote() {
     remote_targets.material_overrides = &renderer_.material_overrides();
     remote_targets.dynamic_meshes = &renderer_.dynamic_meshes();
     remote_targets.reset_temporal = [this] { renderer_.reset_temporal(); };
+    remote_targets.mouse_captured = [this] { return camera_.looking(); };
+    remote_targets.release_mouse = [this] { // as the right button's release does (#235)
+        if (!camera_.looking()) return;
+        const auto anchor = camera_.look_anchor();
+        camera_.end_look(platform_.window, true);
+#ifdef ENGINE_EDITOR
+        editor_.set_mouse_look(false, anchor[0], anchor[1]);
+#else
+        (void)anchor;
+#endif
+    };
     remote_targets.input = &input_runtime_;
     remote_targets.viewing_game_camera = [this] {
 #ifdef ENGINE_EDITOR
@@ -546,6 +569,7 @@ void Application::connect_remote() {
     remote_targets.allow_endpoint = config_.remote_allowed;
     remote_targets.game = config_.game ? &*config_.game : nullptr;
     remote_targets.build_job = &build_job_;
+    remote_targets.debug_overlays = &debug_overlays_.overlays(); // debug.overlays (#277)
     remote_.emplace(std::move(remote_targets), k_frames_in_flight);
 }
 
@@ -725,9 +749,13 @@ bool Application::run_frame() {
     // #41); terrain streaming, audio and the editor UI stay with the user's view.
 #if defined(QUAT_SHIPPING)
     const engine::scene::CameraMatrices& view = cam; // no remote screenshots
+    const std::optional<engine::scene::DebugOverlays> shot_overlays;
 #else
     const std::optional<engine::remote::CameraPose> shot = remote_->screenshot_view();
     const engine::scene::CameraMatrices view = shot ? shot_view(*shot, aspect) : cam;
+    // A screenshot that names its overlays draws those this frame (#277).
+    const std::optional<engine::scene::DebugOverlays> shot_overlays =
+        remote_->screenshot_overlays();
 #endif
     // A camera cut (a remote teleport, or a screenshot's own camera and the
     // frame returning from it): the temporal history restarts instead of
@@ -759,6 +787,8 @@ bool Application::run_frame() {
     // rendered from a screenshot's own camera.
     if (!shot) frame_inputs.pick = remote_->pick_query();
 #endif
+    frame_inputs.debug_lines =
+        debug_overlays_.collect(scene_.registry(), &world_.navmesh().mesh, shot_overlays);
     frame_inputs.grass = world_.grass();
     frame_inputs.particles = world_.particles();
     if (PrecipitationRuntime* precipitation = world_.precipitation()) {

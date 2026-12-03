@@ -23,6 +23,7 @@
 #include "engine/core/pixel_scale.hpp"
 #include "engine/renderer/imgui_pass.hpp" // viewport_texture_id
 #include "engine/scene/components.hpp"
+#include "engine/scene/debug_lines.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/scene/scene_changes.hpp"
 
@@ -149,18 +150,22 @@ void overlay_toolbar(EditorShell& shell, const ImVec2& min) {
     }
     ui::end_toolbar();
     if (ImGui::BeginPopup("##overlays")) {
-        PhysicsDebugState& p = shell.physics_state;
-        ImGui::SeparatorText("Physics");
-        ImGui::MenuItem("Colliders", nullptr, &p.enabled);
-        ImGui::BeginDisabled(!p.enabled);
-        ImGui::MenuItem("    Static", nullptr, &p.show_static);
-        ImGui::MenuItem("    Dynamic / kinematic", nullptr, &p.show_dynamic);
-        ImGui::MenuItem("    Sensors", nullptr, &p.show_sensors);
-        ImGui::EndDisabled();
-        ImGui::SeparatorText("Navigation");
-        ImGui::MenuItem("Navmesh", nullptr, &p.show_navmesh);
-        ImGui::SeparatorText("Animation");
-        ImGui::MenuItem("Skeleton joints", nullptr, &shell.anim_state.show_joints);
+        // The renderer's debug overlays (#277): the same state the remote
+        // debug.overlays method reads and writes.
+        if (scene::DebugOverlays* o = shell.ctx->debug_overlays; o != nullptr) {
+            ImGui::SeparatorText("Physics");
+            ImGui::MenuItem("Colliders", nullptr, &o->colliders);
+            ImGui::BeginDisabled(!o->colliders);
+            ImGui::MenuItem("    Static", nullptr, &o->static_bodies);
+            ImGui::MenuItem("    Dynamic / kinematic", nullptr, &o->dynamic_bodies);
+            ImGui::MenuItem("    Sensors", nullptr, &o->sensors);
+            ImGui::EndDisabled();
+            ImGui::SeparatorText("Navigation");
+            ImGui::MenuItem("Navmesh", nullptr, &o->navmesh);
+            ImGui::MenuItem("Patrol routes", nullptr, &o->routes);
+            ImGui::SeparatorText("Animation");
+            ImGui::MenuItem("Skeleton joints", nullptr, &o->joints);
+        }
         ImGui::EndPopup();
     }
 }
@@ -171,7 +176,7 @@ void stats_overlay(EditorShell& shell, const ImVec2& min, const ImVec2& max) {
     const EditorContext& ctx = *shell.ctx;
     const ui::Theme& t = ui::tokens();
     ui::FontScope mono(ui::FontRole::mono);
-    const float fps = ImGui::GetIO().Framerate;
+    const float fps = displayed_fps(shell.capture, ImGui::GetIO().Framerate);
     // Resolutions in framebuffer pixels: the scene's render size (before the
     // upscaler) and the output it is resolved to (the panel's pixel size).
     const FrameResolution& res = ctx.resolution;
@@ -182,7 +187,7 @@ void stats_overlay(EditorShell& shell, const ImVec2& min, const ImVec2& max) {
     constexpr int k_lines = 5;
     char lines[k_lines][64];
     std::snprintf(lines[0], sizeof(lines[0]), "%6.1f fps", static_cast<double>(fps));
-    std::snprintf(lines[1], sizeof(lines[1]), "%6.2f ms cpu", static_cast<double>(ctx.frame_ms));
+    std::snprintf(lines[1], sizeof(lines[1]), "%6.2f ms cpu", static_cast<double>(displayed_frame_ms(shell.capture, ctx.frame_ms)));
     std::snprintf(lines[2], sizeof(lines[2]), "%6d draws", ctx.draw_count);
     std::snprintf(lines[3], sizeof(lines[3]), "render %u x %u", render_w, render_h);
     std::snprintf(lines[4], sizeof(lines[4]), "output %u x %u", out_w, out_h);

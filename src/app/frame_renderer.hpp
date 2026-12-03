@@ -30,6 +30,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -69,7 +70,9 @@
 #include "engine/renderer/motion_history.hpp"
 #include "engine/renderer/non_finite_counters.hpp"
 #include "engine/renderer/ocean_sim_pass.hpp"
+#include "engine/renderer/ocean_wake_pass.hpp"
 #include "engine/renderer/ocean_surface_pass.hpp"
+#include "engine/renderer/gi_spacing_advice.hpp"
 #include "engine/renderer/probe_volume.hpp"
 #include "engine/renderer/shadow_ao_settings.hpp"
 #include "engine/renderer/render_settings.hpp"
@@ -79,6 +82,7 @@
 #include "engine/renderer/skinning_pass.hpp"
 #include "engine/renderer/ssr_pass.hpp"
 #include "engine/renderer/tonemap_pass.hpp"
+#include "engine/renderer/debug_line_pass.hpp"
 #include "engine/renderer/transparent_pass.hpp"
 #include "engine/renderer/cloud_shadow_pass.hpp"
 #include "engine/renderer/wind_field_pass.hpp"
@@ -193,6 +197,7 @@ struct DeferredFrame {
     engine::renderer::LightCullPass  light_cull;
     engine::renderer::LightingPass   lighting;
     engine::renderer::TonemapPass    tonemap;
+    engine::renderer::DebugLinePass  debug_lines; // overlays over the LDR image (#277)
     engine::renderer::MorphPass      morph;
     engine::renderer::SkinningPass   skinning;
     engine::renderer::ShadowPass     shadow;
@@ -294,6 +299,9 @@ struct FrameInputs {
     // render.pick (#333): a point to pick on this frame (its answer comes
     // from take_pick() once the frame's slot completes).
     std::optional<PickQuery> pick;
+    // Debug overlay lines (#277) drawn over the tonemapped image, under the
+    // editor UI and inside what screenshots capture; empty: none.
+    std::span<const engine::renderer::DebugLine> debug_lines;
 #ifdef ENGINE_EDITOR
     // Builds the editor UI (after the scene passes are declared) and returns
     // its draw data, drawn over the swapchain as the last pass.
@@ -539,6 +547,7 @@ private:
                          const engine::renderer::CloudShadowMap& cloud_shadow,
                          const engine::renderer::ClusteredLights& lights,
                          const engine::renderer::IblViewSet& ibl,
+                         const engine::renderer::RadianceCacheView& gi,
                          const entt::registry* registry);
     // The media add_volumetrics composited this frame (none without
     // volumetrics), for the passes drawn over the composite (R27.4).
@@ -554,7 +563,8 @@ private:
                            const engine::scene::CameraMatrices& cam,
                            const engine::renderer::OceanSimOutput& sim,
                            const engine::renderer::GBufferTargets& gbuffer, engine::rhi::ResourceHandle hdr,
-                           const engine::renderer::IblViewSet& ibl);
+                           const engine::renderer::IblViewSet& ibl,
+                           const engine::renderer::RadianceCacheView& gi);
     // The editor's R12 settings (defaults in headless builds).
     // R22.2.1 night sky (frame_night_sky.cpp): the exposure this frame's
     // HDR is pre-exposed with, the sky-view LUT's extra lights, and the star
@@ -654,10 +664,14 @@ private:
     std::optional<engine::renderer::ProbeVolume>     gi_probes_;
     std::unique_ptr<engine::renderer::VoxelTracer>   gi_tracer_;
     bool                                             gi_reset_ = false; // camera cut
+    engine::renderer::GiSpacingMonitor               gi_spacing_; // warns once about coarse probes (#442)
     // R16.1: the FFT ocean's simulation (shared by both slots: its foam
     // carries over between frames) and the wave time it last ran at.
     std::optional<engine::renderer::OceanSimPass>    ocean_sim_;
     std::optional<double>                            ocean_time_s_;
+    float                                            ocean_dt_ = 0.0F; // wave time since last frame
+    std::optional<engine::renderer::OceanWakePass>   ocean_wake_;  // hull foam (R16.3)
+    bool ocean_wake_failed_ = false; // its creation failed (warned once; not retried)
     HdriStatus                                       hdri_status_;
     bool hdri_was_active_ = false; // last frame lit by the HDRI (SSR history reset on change)
     // Debug NaN/Inf counters of the bloom / TAA guards (issue #45); empty

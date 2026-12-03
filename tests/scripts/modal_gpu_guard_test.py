@@ -43,6 +43,7 @@ class Args(unittest.TestCase):
         self.assertEqual(a.budget_usd, Decimal("25"))
         self.assertEqual(a.filter, "Gpu*")
         self.assertFalse(a.no_validation)
+        self.assertFalse(a.also_run_disabled)
 
     def test_other_gpu_needs_explicit_flag(self):
         for gpu in ("H100", "A100-80GB", "T4"):
@@ -84,10 +85,6 @@ class Args(unittest.TestCase):
         with self.assertRaises(guard.GuardError):
             guard.parse_args(["--filter", "Gpu*; rm -rf /"])
 
-    def test_sources_are_exclusive(self):
-        with self.assertRaises(SystemExit):
-            guard.parse_args(["--run-id", "1", "--bundle", "x.tar"])
-
     def test_no_capture_by_default(self):
         a = guard.parse_args([])
         self.assertEqual(a.capture_frames, 0)
@@ -112,6 +109,18 @@ class Args(unittest.TestCase):
                 guard.parse_args(["--capture-frames", bad])
         with self.assertRaises(guard.GuardError):
             guard.parse_args(["--capture-env", "QUAT_NO_UI=1"])  # without a capture
+
+    def test_gtest_args(self):
+        self.assertEqual(guard.gtest_args(guard.parse_args([])),
+                         ["--gtest_filter=Gpu*", "--require-gpu", "--validation"])
+        a = guard.parse_args(["--filter", "GpuGiTiming.*", "--no-validation",
+                              "--also-run-disabled"])
+        self.assertEqual(guard.gtest_args(a), ["--gtest_filter=GpuGiTiming.*", "--require-gpu",
+                                              "--gtest_also_run_disabled_tests"])
+
+    def test_sources_are_exclusive(self):
+        with self.assertRaises(SystemExit):
+            guard.parse_args(["--run-id", "1", "--bundle", "x.tar"])
 
 
 class Cost(unittest.TestCase):

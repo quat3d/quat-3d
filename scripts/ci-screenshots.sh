@@ -125,11 +125,9 @@ while IFS= read -r -u 3 hdri; do
   "$ROOT/scripts/fetch-hdri.sh" $hdri >/dev/null || echo "::warning::could not fetch HDRI $hdri"
 done 3<<<"$hdris"
 
-# The last $2 lines of log $1 without the line libc++'s libunwind prints for
-# every function lavapipe's LLVM JIT registers (hundreds per run; they would
-# push everything useful out of the tail).
+# The last $2 lines of log $1.
 log_tail() {
-  grep -v -e '__unw_add_dynamic_fde' "$1" | tail -n "$2"
+  tail -n "$2" "$1"
 }
 
 # PPM width from the header the engine writes ("P6\n<w> <h>\n255\n").
@@ -140,6 +138,13 @@ ppm_width() {
   printf '%s' "$w"
 }
 
+# The runner's CPU model: lavapipe's LLVM JIT picks code by CPU features, so
+# runs on different hosts can differ by a few levels. Recorded in host.txt
+# (uploaded with the shard) and the summary, to tell host noise from a real
+# nondeterminism.
+host_cpu="$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | sed 's/^[^:]*: *//')"
+[ -n "$host_cpu" ] || host_cpu="unknown CPU"
+printf '%s\n' "$host_cpu" >"$OUT/host.txt"
 results="$OUT/results.tsv"
 summary="$OUT/summary.md"
 : >"$results"
@@ -148,6 +153,8 @@ summary="$OUT/summary.md"
   echo "## Screenshots"
   echo
   echo "Rendered $mode_note (\`scripts/ci-screenshots.sh\`, ${TIMEOUT} s timeout per scene unless a scene sets more); the renderer is below."
+  echo
+  echo "Host: ${host_cpu} (lavapipe JIT code depends on the CPU; compare it when a row moves by a few levels with no render change)."
   echo
   echo "| Scene | Result | Time | Setup |"
   echo "|---|---|---|---|"
@@ -164,6 +171,52 @@ import json, sys
 scene = json.load(open(sys.argv[1]))
 scene["render_settings"]["gi"]["enabled"] = False
 json.dump(scene, open(sys.argv[2], "w"), indent=2)
+PY
+fi
+# gi-room-media(-off) (R15.2): gi_room.json with a fog volume filling the
+# room, a glass pane and a blended pane, with GI on and off: the forward
+# passes and the froxel fog take the radiance cache's light.
+if grep -qx -e gi-room-media -e gi-room-media-off <<<"$listed"; then
+  python3 - "$ROOT/assets/scenes/gi_room.json" "$OUT" <<'PY' || die "gi_room_media.json"
+import json, os, sys
+scene = json.load(open(sys.argv[1]))
+scene["entities"] += [
+    {"name": "room_fog", "parent": -1,
+     "transform": {"position": [0.0, 2.0, 0.0], "scale": [10.0, 4.0, 8.0]},
+     "fog_volume": {"shape": "box", "density": 0.12, "albedo": [0.9, 0.9, 0.9],
+                    "edge_fade": 0.05, "height_falloff": 0.0}},
+    {"name": "glass", "parent": -1,
+     "transform": {"position": [1.3, 1.0, 0.4], "scale": [1.6, 1.8, 0.04]},
+     "primitive": {"shape": "cube", "color": "#cfe3f0", "roughness": 0.05},
+     "material": {"transmission": 1.0}},
+    {"name": "blended_pane", "parent": -1,
+     "transform": {"position": [-1.0, 1.0, 0.9], "scale": [1.2, 1.4, 0.04]},
+     "primitive": {"shape": "cube", "color": "#e0a04099", "roughness": 0.6}},
+]
+json.dump(scene, open(os.path.join(sys.argv[2], "gi_room_media.json"), "w"), indent=2)
+scene["render_settings"]["gi"]["enabled"] = False
+json.dump(scene, open(os.path.join(sys.argv[2], "gi_room_media_off.json"), "w"), indent=2)
+PY
+fi
+
+# The parallax rows' variants of parallax_courtyard.json (R28): relief off
+# (render_settings.parallax.enabled false) and a grazing close-up of the wall
+# foot and the cobbles, each on and off, for the owner's before / after.
+if grep -qE '^parallax-(courtyard-off|closeup|closeup-off)$' <<<"$listed"; then
+  python3 - "$ROOT/assets/scenes/parallax_courtyard.json" "$OUT" <<'PY' || die "parallax variants"
+import copy, json, os, sys
+base = json.load(open(sys.argv[1]))
+def variant(name, relief, camera=None):
+    scene = copy.deepcopy(base)
+    scene["render_settings"]["parallax"] = {"enabled": relief}
+    if camera is not None:
+        cam = next(e for e in scene["entities"] if e.get("name") == "Camera")
+        cam["transform"]["position"], cam["transform"]["look_at"] = camera
+    json.dump(scene, open(os.path.join(sys.argv[2], name), "w"), indent=2)
+closeup = ([0.3, 0.45, -2.1], [-2.5, 0.15, -2.95])
+variant("parallax_courtyard_off.json", False)
+variant("parallax_closeup.json", True, closeup)
+variant("parallax_closeup_off.json", False, closeup)
 PY
 fi
 
@@ -219,6 +272,11 @@ while IFS='|' read -r -u 3 name frames row_timeout editor row_checks scene_env m
     status="crashed (exit $code)"
   elif [ ! -s "$ppm" ]; then
     status="no image"
+  elif grep -q '^libunwind: ' "$log"; then
+    # lavapipe's JIT registered its unwind tables with LLVM's libunwind
+    # instead of libgcc_s (#194; engine_flags' link options in the root
+    # CMakeLists.txt keep libgcc_s first).
+    status="libunwind errors ($(grep -c '^libunwind: ' "$log") lines, #194)"
   else
     status="ok"
     # scripts/check_capture.py: no exact-black block (a NaN/Inf spreading

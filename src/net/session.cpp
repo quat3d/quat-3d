@@ -71,9 +71,11 @@ NetSession NetSession::from_environment(entt::registry& registry) {
     return {};
 }
 
-std::expected<NetSession, core::Error> NetSession::host(entt::registry& registry,
+std::expected<NetSession, ListenError> NetSession::host(entt::registry& registry,
                                                         const HostConfig& config) {
-    if (auto ok = validate(config.access); !ok) return std::unexpected(ok.error());
+    if (auto ok = validate(config.access); !ok) {
+        return std::unexpected(ListenError{ListenFailure::invalid_config, ok.error().message});
+    }
     auto server = NetServer::listen(config.server);
     if (!server) return std::unexpected(server.error());
 
@@ -85,7 +87,7 @@ std::expected<NetSession, core::Error> NetSession::host(entt::registry& registry
     // listen() accepted the address, so it parses; 127.0.0.0/8 is loopback.
     const bool loopback = (parse_ipv4(config.server.bind).value_or(0U) >> 24U) == 127U;
     std::fprintf(stderr, "[net] hosting on %s:%u (%s, up to %u connections, %s%s)\n",
-                 config.server.bind.c_str(), static_cast<unsigned>(config.server.port),
+                 config.server.bind.c_str(), static_cast<unsigned>(session.server_->port()),
                  loopback ? "this machine only" : "reachable from the network",
                  config.server.max_clients,
                  config.access.join_token.empty() ? "no join token" : "join token required",
