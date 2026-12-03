@@ -187,4 +187,24 @@ TEST(AlphaVariantShaders, GBufferEntryPointsWriteTheSameTargets) {
     EXPECT_EQ(output_locations(gbuffer, "fragment_seasonal_dithered"), opaque);
 }
 
+// render.pick (#333): each GBuffer variant's pick twin has the same coverage
+// (opaque never discards, the rest may) and writes the pick targets: the id
+// and the normal.
+TEST(AlphaVariantShaders, PickEntryPointsMatchTheGBufferCoverage) {
+    if (!std::filesystem::is_directory(QUAT_COOKED_SHADER_DIR)) {
+        GTEST_SKIP() << "no cooked shaders at " << QUAT_COOKED_SHADER_DIR;
+    }
+    const Module gbuffer = load("gbuffer.spv");
+    for (const char* name : {"fragment_main", "fragment_masked", "fragment_seasonal",
+                             "fragment_dithered", "fragment_masked_dithered",
+                             "fragment_seasonal_dithered"}) {
+        const std::string pick = "pick" + std::string(name).substr(std::string("fragment").size());
+        EXPECT_EQ(can_discard(gbuffer, pick), can_discard(gbuffer, name)) << pick;
+        EXPECT_EQ(output_locations(gbuffer, pick), (std::set<std::uint32_t>{0, 1})) << pick;
+    }
+    const Module terrain = load("terrain.spv");
+    EXPECT_EQ(can_discard(terrain, "pick_main"), 0);
+    EXPECT_EQ(output_locations(terrain, "pick_main"), (std::set<std::uint32_t>{0, 1}));
+}
+
 } // namespace

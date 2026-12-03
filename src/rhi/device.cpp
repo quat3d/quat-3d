@@ -60,6 +60,23 @@ constexpr const char* k_validation_layer = "VK_LAYER_KHRONOS_validation";
     return std::unexpected(core::Error{std::move(what)});
 }
 
+// The message text with its message ID (VUID, or e.g. SYNC-HAZARD-WRITE-AFTER-WRITE)
+// in front, as "[ <id> ] <text>". Validation layers up to 1.4.30x put that
+// header into pMessage themselves; newer ones (the 1.4.321 SDK on Windows CI)
+// pass only the text and leave the ID in pMessageIdName, so it is added here
+// unless the text already names it. Sinks and the log then see the same
+// format whatever the layer version.
+[[nodiscard]] std::string with_message_id(const VkDebugUtilsMessengerCallbackDataEXT* data) {
+    const std::string_view text = data != nullptr && data->pMessage != nullptr
+                                      ? std::string_view(data->pMessage)
+                                      : std::string_view("(no message)");
+    const std::string_view id = data != nullptr && data->pMessageIdName != nullptr
+                                    ? std::string_view(data->pMessageIdName)
+                                    : std::string_view();
+    if (id.empty() || text.find(id) != std::string_view::npos) return std::string(text);
+    return std::format("[ {} ] {}", id, text);
+}
+
 VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(
     VkDebugUtilsMessageSeverityFlagBitsEXT severity,
     VkDebugUtilsMessageTypeFlagsEXT /*types*/,
@@ -71,8 +88,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(
     core::LogLevel level = core::LogLevel::info;
     if (is_error)                                                        level = core::LogLevel::error;
     else if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) level = core::LogLevel::warn;
-    const char* message = data != nullptr && data->pMessage != nullptr ? data->pMessage
-                                                                       : "(no message)";
+    const std::string message = with_message_id(data);
     core::log(level, "vulkan", "{}", message);
     if (user != nullptr) {
         const auto& sink = *static_cast<const DebugMessageFn*>(user);
@@ -323,6 +339,10 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
     if (want_validation) {
         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
         layers.push_back(k_validation_layer);
+        // Provided by the validation layer itself.
+        if (info.synchronization_validation) {
+            extensions.push_back(VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);
+        }
     }
     // Present fences (VK_EXT_swapchain_maintenance1, #234) need
     // VK_EXT_surface_maintenance1 and VK_KHR_get_surface_capabilities2 on the
@@ -363,6 +383,17 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
     instance_info.ppEnabledLayerNames = layers.data();
     if (want_validation) {
         instance_info.pNext = &debug_info; // also covers create/destroy messages
+    }
+    // Synchronization validation, chained ahead of the messenger.
+    const VkValidationFeatureEnableEXT sync_feature =
+        VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT;
+    VkValidationFeaturesEXT validation_features{};
+    validation_features.sType = VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT;
+    validation_features.enabledValidationFeatureCount = 1;
+    validation_features.pEnabledValidationFeatures = &sync_feature;
+    if (want_validation && info.synchronization_validation) {
+        validation_features.pNext = instance_info.pNext;
+        instance_info.pNext = &validation_features;
     }
 #ifdef ENGINE_DESCRIPTOR_SETS_FALLBACK
     if (enumerate_portability) {

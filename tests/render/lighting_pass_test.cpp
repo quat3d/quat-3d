@@ -10,6 +10,8 @@
 #include <cstdint>
 #include <cstring>
 #include <expected>
+#include <format>
+#include <string>
 #include <utility>
 
 #include <glm/glm.hpp>
@@ -99,12 +101,15 @@ std::expected<HostImage, Error> render_lit(quat::test::GpuContext& g, const Scen
 
 // A smooth metal: diffuse is killed (metallic = 1), so the lit value is pure
 // Cook-Torrance specular — a strong head-on highlight a Lambert shader could
-// never produce, sensitive to the whole BRDF (D/Vis/F). Values land exactly on
-// 8-bit UNORM steps so GPU and std::round agree (0.3 would hit the 76.5
-// half-step where the two round differently).
-constexpr glm::vec3 k_metal_base{0.25F, 0.5F, 0.75F};
-constexpr float     k_metal_metallic = 1.0F;  // 255
-constexpr float     k_metal_roughness = 0.5F; // 127.5 -> 128 either way
+// never produce, sensitive to the whole BRDF (D/Vis/F). Every value is k / 255,
+// which times 255 is exactly k in float: the GBuffer's float -> UNORM8 store
+// then has nothing to round (Vulkan fixes the result only for an integer). A
+// half step is a tie the device may round either way: 0.5 (127.5) was stored
+// as 127 on an NVIDIA L4, which moved the GGX peak by (127/128)^-4 = +3.2 %
+// on every channel and green's f0 by another -0.8 % (#393).
+constexpr glm::vec3 k_metal_base{64.0F / 255.0F, 128.0F / 255.0F, 191.0F / 255.0F};
+constexpr float     k_metal_metallic = 1.0F;             // 255
+constexpr float     k_metal_roughness = 128.0F / 255.0F; // 128
 
 const std::expected<HostImage, Error>& lit_metal(quat::test::GpuContext& g) {
     static const std::expected<HostImage, Error> image = [&] {
@@ -176,7 +181,20 @@ TEST(GpuLighting, LitPixelMatchesThePbrReference) {
         quat::test::pbr_ref::direct(base_q, quant8(k_metal_metallic), quant8(k_metal_roughness),
                                     n, view, n, glm::vec3(1.0F), 1.0F);
     const glm::vec3 lit = centre_rgb(*hdr);
-    for (int k = 0; k < 3; ++k) EXPECT_NEAR(lit[k], expected[k], 0.02F) << "channel " << k;
+    // On failure, every channel's value, reference and ratio, and the excess
+    // per unit of reference x f0 (#393: the NVIDIA L4 put blue 3 % over).
+    // A constant ratio points at a lobe term (D, Vis, the light); a constant
+    // excess / (reference x f0) at an f0-weighted term such as the
+    // multiple-scattering compensation (1 + f0 (1 / Ess - 1)).
+    std::string channels;
+    for (int k = 0; k < 3; ++k) {
+        channels += std::format("\n  {}: lit {:.5f} ref {:.5f} ratio {:.4f} excess/(ref*f0) {:.4f}",
+                                "rgb"[k], lit[k], expected[k], lit[k] / expected[k],
+                                (lit[k] - expected[k]) / (expected[k] * base_q[k]));
+    }
+    for (int k = 0; k < 3; ++k) {
+        EXPECT_NEAR(lit[k], expected[k], 0.02F) << "channel " << k << channels;
+    }
 }
 
 // Issue #45: a mirror-smooth metal seen exactly at the sun's reflection has a

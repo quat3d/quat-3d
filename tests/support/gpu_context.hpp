@@ -43,6 +43,9 @@ struct GpuContext {
 struct GpuOptions {
     bool require_gpu = false;
     bool validation = false;
+    // --sync-validation / QUAT_SYNC_VALIDATION=1: validation plus the layer's
+    // synchronization validation (hazards from missing barriers fail the test).
+    bool sync_validation = false;
 };
 GpuOptions& gpu_options();
 
