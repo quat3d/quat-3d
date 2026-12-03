@@ -6,9 +6,12 @@ actions/cache/restore reports a refused restore ("(429) Too Many Requests")
 only as a warning and a miss. For the caches whose miss is expensive (vcpkg's
 binary cache: a cold dependency build of ~47 min on Windows; the showcase's
 cooked models: a re-cook of every model) CI restores through a wrapper that
-retries a miss twice, 20 s and then 60 s later, and warns when every attempt
-missed. These checks pin the wrapper's steps and the places that must use it,
-and walk its step conditions through each sequence of hits and misses.
+retries a miss up to four times (max-attempts), each retry 1-10 s after the
+next minute boundary, where the service's per-minute limit resets (#473),
+and annotates the run when every attempt missed. These checks pin the
+wrapper's steps and the places that must use it, run its input check and its
+wait with stubbed `date` and `sleep`, and walk its step conditions through
+each sequence of hits and misses.
 
 Needs PyYAML: without it, exits 77 (a ctest skip) locally and fails on CI.
 """
@@ -16,7 +19,10 @@ Needs PyYAML: without it, exits 77 (a ctest skip) locally and fails on CI.
 import os
 import pathlib
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 
 try:
@@ -46,51 +52,121 @@ def all_steps(doc):
         yield name, job.get("steps", [])
 
 
+def run_bash(script, env=None, path_dir=None):
+    """Runs a step's script the way a composite bash step does."""
+    full_env = dict(os.environ, **(env or {}))
+    if path_dir:
+        full_env["PATH"] = f"{path_dir}:{full_env['PATH']}"
+    return subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
+                          env=full_env, capture_output=True, text=True, timeout=30, check=False)
+
+
+ATTEMPTS = 5
+
+
 class Wrapper(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.action = load(WRAPPER)
         cls.steps = cls.action["runs"]["steps"]
         cls.restores = [s for s in cls.steps if str(s.get("uses", "")).startswith(RESTORE)]
+        cls.waits = [s for s in cls.steps if s.get("name", "").startswith("Wait")]
 
-    def test_three_identical_restore_attempts(self):
-        self.assertEqual([s["id"] for s in self.restores], ["attempt-1", "attempt-2", "attempt-3"])
+    def test_identical_restore_attempts(self):
+        self.assertEqual([s["id"] for s in self.restores], [f"attempt-{n}" for n in range(1, ATTEMPTS + 1)])
         for step in self.restores:
             self.assertEqual(step["uses"], self.restores[0]["uses"])  # one pinned version
             self.assertEqual(step["with"], {"path": "${{ inputs.path }}", "key": "${{ inputs.key }}",
                                             "restore-keys": "${{ inputs.restore-keys }}"})
+        self.assertEqual(self.action["inputs"]["max-attempts"]["default"], str(ATTEMPTS))
 
-    def test_waits_back_off_between_attempts(self):
-        sleeps = [int(m) for s in self.steps for m in re.findall(r"\bsleep (\d+)", s.get("run", ""))]
-        self.assertEqual(sleeps, [20, 60])
+    def test_inputs_are_checked_before_anything_is_restored(self):
+        check = self.steps[0]
+        self.assertEqual(check["name"], "Check inputs")
+        self.assertNotIn("if", check)
+        for level, maximum, ok in [("warning", "5", True), ("notice", "2", True), ("warning", "3", True),
+                                   ("error", "5", False), ("", "5", False), ("warning", "1", False),
+                                   ("warning", "6", False), ("warning", "three", False)]:
+            result = run_bash(check["run"], {"LEVEL": level, "MAX": maximum})
+            self.assertEqual(result.returncode == 0, ok, (level, maximum, result.stdout))
+            if not ok:
+                self.assertIn("::error title=cache-restore-retry::", result.stdout)
 
-    def run_sequence(self, matched):
+    @unittest.skipUnless(shutil.which("bash"), "needs bash")
+    def test_each_retry_waits_for_the_next_rate_limit_window(self):
+        # The service's limit resets on the wall-clock minute (run
+        # 47043213268: "will reset in 26 s" at :34, "in 6 s" at :54). A
+        # fixed back-off of 60 s lands at the same, exhausted, point of the
+        # next window; every retry must land 1-10 s after a minute boundary.
+        self.assertEqual(len(self.waits), ATTEMPTS - 1)
+        for wait in self.waits:
+            self.assertEqual(wait["run"], self.waits[0]["run"])
+            self.assertEqual(wait["env"]["LABEL"], "${{ inputs.label }}")
+        with tempfile.TemporaryDirectory() as scratch:
+            stubs = pathlib.Path(scratch)
+            delays = set()
+            for now in ("00", "01", "07", "34", "54", "59"):
+                (stubs / "date").write_text(f"#!/usr/bin/env bash\necho {now}\n")
+                (stubs / "sleep").write_text(f'#!/usr/bin/env bash\necho "$1" > "{stubs}/slept"\n')
+                for stub in ("date", "sleep"):
+                    (stubs / stub).chmod(0o755)
+                for _ in range(20):  # RANDOM jitter
+                    result = run_bash(self.waits[0]["run"], {"LABEL": "vcpkg binary cache", "MISSED": "1",
+                                                             "MAX": "5"}, stubs)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    delay = int((stubs / "slept").read_text())
+                    delays.add((int(now) + delay) % 60)
+                    arrival = int(now) + delay
+                    self.assertGreater(arrival, 60, (now, delay))
+                    self.assertLessEqual(arrival, 70, (now, delay))
+                    self.assertIn(f"retrying in {delay} s", result.stdout)
+            # Jittered: jobs refused in the same window don't all retry in
+            # the same second of the next one.
+            self.assertGreater(len(delays), 3, delays)
+        # No other waiting in the wrapper.
+        others = [s for s in self.steps if s not in self.waits and "sleep" in s.get("run", "")]
+        self.assertEqual(others, [])
+
+    def run_sequence(self, matched, max_attempts=ATTEMPTS):
         """The steps whose `if` holds when attempt N restores matched[N-1]
-        (a key, or '' for a miss); a step without `if` always runs."""
+        (a key, or '' for a miss) and max-attempts is max_attempts; a step
+        without `if` always runs."""
         outputs, ran = {}, []
         for step in self.steps:
-            condition = step.get("if", "")
-            terms = re.findall(r"steps\.(attempt-\d)\.outputs\.cache-matched-key == ''", condition)
-            # Only conjunctions of "attempt N missed" are expected here.
-            self.assertEqual(condition.replace("\n", " ").count("&&"), max(len(terms) - 1, 0), condition)
-            if all(outputs.get(t, "") == "" for t in terms):
+            terms = [t.strip() for t in step.get("if", "").replace("\n", " ").split("&&") if t.strip()]
+            holds = True
+            for term in terms:
+                missed = re.fullmatch(r"steps\.(attempt-\d)\.outputs\.cache-matched-key == ''", term)
+                limit = re.fullmatch(r"fromJSON\(inputs\.max-attempts\) >= (\d)", term)
+                # Only conjunctions of these two kinds of term are expected.
+                self.assertTrue(missed or limit, f"{step.get('name')}: unexpected term {term!r}")
+                holds &= outputs.get(missed.group(1), "") == "" if missed else max_attempts >= int(limit.group(1))
+            if holds:
                 ran.append(step.get("id") or step["name"])
                 if step.get("id", "").startswith("attempt-"):
                     outputs[step["id"]] = matched[int(step["id"][-1]) - 1]
         return ran
 
-    def test_a_hit_stops_the_retries_and_every_miss_is_retried(self):
-        self.assertEqual(self.run_sequence(["k", "", ""]), ["attempt-1"])
-        self.assertEqual(self.run_sequence(["", "k", ""]),
-                         ["attempt-1", "Wait before retrying", "attempt-2"])
-        self.assertEqual(self.run_sequence(["", "", "k"]),
-                         ["attempt-1", "Wait before retrying", "attempt-2",
-                          "Wait before the last retry", "attempt-3"])
-        self.assertEqual(self.run_sequence(["", "", ""]),
-                         ["attempt-1", "Wait before retrying", "attempt-2",
-                          "Wait before the last retry", "attempt-3", "Report a cache miss"])
+    def expected(self, last_attempt, report=False):
+        ran = ["Check inputs", "attempt-1"]
+        for n in range(2, last_attempt + 1):
+            ran += [f"Wait for the next rate-limit window ({n - 1})", f"attempt-{n}"]
+        return ran + (["Report a cache miss"] if report else [])
 
-    def test_a_final_miss_is_a_warning_naming_the_cache(self):
+    def test_a_hit_stops_the_retries_and_every_miss_is_retried(self):
+        for hit in range(1, ATTEMPTS + 1):
+            matched = [""] * ATTEMPTS
+            matched[hit - 1] = "k"
+            self.assertEqual(self.run_sequence(matched), self.expected(hit), hit)
+        self.assertEqual(self.run_sequence([""] * ATTEMPTS), self.expected(ATTEMPTS, report=True))
+
+    def test_max_attempts_bounds_the_retries(self):
+        for maximum in range(2, ATTEMPTS + 1):
+            self.assertEqual(self.run_sequence([""] * ATTEMPTS, maximum), self.expected(maximum, report=True))
+        # A key that only a later attempt would find is never reached.
+        self.assertEqual(self.run_sequence(["", "", "", "k", ""], 3), self.expected(3, report=True))
+
+    def test_a_final_miss_is_an_annotation_naming_the_cache(self):
         report = next(s for s in self.steps if s.get("name") == "Report a cache miss")
         self.assertIn("::${LEVEL} title=Cache miss (${LABEL})::", report["run"])
         # Workflow-command properties end at ':' or ',': the title has neither.
@@ -98,6 +174,8 @@ class Wrapper(unittest.TestCase):
         self.assertNotIn(",", title)
         self.assertEqual(report["env"]["LABEL"], "${{ inputs.label }}")
         self.assertEqual(report["env"]["COST"], "${{ inputs.miss-cost }}")
+        self.assertEqual(report["env"]["LEVEL"], "${{ inputs.miss-level }}")
+        self.assertEqual(self.action["inputs"]["miss-level"]["default"], "warning")
 
     def test_outputs_are_those_of_actions_cache_restore(self):
         # Exact expressions (#473): a hit from any attempt counts, the first
@@ -105,26 +183,16 @@ class Wrapper(unittest.TestCase):
         # always runs. Taken from a skipped attempt, the primary key would
         # be empty and every vcpkg save (`cache-key != ''`) would skip.
         outputs = {name: out["value"] for name, out in self.action["outputs"].items()}
-        self.assertEqual(outputs["cache-hit"],
-                         "${{ steps.attempt-1.outputs.cache-hit == 'true' || "
-                         "steps.attempt-2.outputs.cache-hit == 'true' || "
-                         "steps.attempt-3.outputs.cache-hit == 'true' }}")
-        self.assertEqual(outputs["cache-matched-key"],
-                         "${{ steps.attempt-1.outputs.cache-matched-key || "
-                         "steps.attempt-2.outputs.cache-matched-key || "
-                         "steps.attempt-3.outputs.cache-matched-key }}")
+        attempts = range(1, ATTEMPTS + 1)
+        self.assertEqual(outputs["cache-hit"], "${{ " + " || ".join(
+            f"steps.attempt-{n}.outputs.cache-hit == 'true'" for n in attempts) + " }}")
+        self.assertEqual(outputs["cache-matched-key"], "${{ " + " || ".join(
+            f"steps.attempt-{n}.outputs.cache-matched-key" for n in attempts) + " }}")
         self.assertEqual(outputs["cache-primary-key"], "${{ steps.attempt-1.outputs.cache-primary-key }}")
+        self.assertEqual(outputs["attempts"], "${{ " + " || ".join(
+            f"steps.attempt-{n}.outcome != 'skipped' && '{n}'" for n in reversed(attempts) if n > 1) + " || '1' }}")
         # attempt-1 is the one restore without an `if`.
         self.assertNotIn("if", self.restores[0])
-
-    def test_a_final_miss_is_a_warning_unless_the_caller_expects_misses(self):
-        self.assertEqual(self.action["inputs"]["miss-level"]["default"], "warning")
-        report = next(s for s in self.steps if s.get("name") == "Report a cache miss")
-        self.assertEqual(report["env"]["LEVEL"], "${{ inputs.miss-level }}")
-        self.assertIn('echo "::${LEVEL} title=', report["run"])
-        # Anything but warning or notice is refused, not emitted as a command.
-        self.assertIn("warning|notice) ;;", report["run"])
-        self.assertIn("exit 1", report["run"])
 
 
 class Users(unittest.TestCase):
@@ -134,8 +202,10 @@ class Users(unittest.TestCase):
         self.assertEqual(step["uses"], LOCAL)
         self.assertIn(".vcpkg-archives", step["with"]["path"])
         self.assertTrue(step["with"]["label"] and step["with"]["miss-cost"])
-        # A vcpkg miss is never expected: it stays a warning.
+        # A vcpkg miss is never expected: it stays a warning, with every
+        # retry (a miss costs a cold dependency build, 46-47 min).
         self.assertNotIn("miss-level", step["with"])
+        self.assertNotIn("max-attempts", step["with"])
         # ci.yml saves under this key (setup-build's cache-key output).
         self.assertEqual(setup["outputs"]["cache-key"]["value"],
                          "${{ steps.vcpkg-cache.outputs.cache-primary-key }}")
@@ -160,6 +230,9 @@ class Users(unittest.TestCase):
             # Keyed on the quat-cook binary: a cooker change is a genuine,
             # expected miss, so a notice rather than a warning (#473).
             self.assertEqual(step["with"]["miss-level"], "notice")
+            # No restore-keys: a genuine miss pays every wait, so fewer.
+            self.assertNotIn("restore-keys", step["with"])
+            self.assertEqual(step["with"]["max-attempts"], 3)
 
 
 if __name__ == "__main__":
