@@ -882,6 +882,27 @@ Gates and policies:
   (`scripts/compare_ppm.py`); on failure the PPMs are uploaded as
   `linux-determinism-<shard index>`. New per-frame state must read the frame
   `dt`, not a clock.
+- **Frame sequences (#455):** `QUAT_SCREENSHOT_SEQUENCE=<first>:<last>`
+  with `QUAT_SCREENSHOT=<dir>/frame_%05d.ppm` writes every frame of the
+  inclusive range, numbered by frame index, and ends the run after `last`
+  (`max_frames = last + 1`; `QUAT_MAX_FRAMES` may be set but must equal
+  that). The index is the one `QUAT_MAX_FRAMES` counts, so frame k is the
+  single capture of `QUAT_MAX_FRAMES=k+1`, byte for byte under the same
+  `QUAT_FIXED_DT`. `app_config.cpp` parses and validates it
+  (`CaptureSequence::parse`: decimal indices, `first <= last`, at most 3600
+  frames and index 10^9, exactly one `%0<N>d`, N = 1..9, in the file name;
+  anything else sets `AppConfig::config_error` and `Application::run` exits
+  1 with the reason before opening a window, instead of capturing something
+  else). Capture reuses the single capture's copy (`record_readback_copy`)
+  and PPM writer (`write_ppm`); `CaptureSequenceWriter` keeps one
+  host-visible buffer per frame slot, takes a slot's pixels right after the
+  fence wait the frame loop already makes, and converts and writes on worker
+  threads (four in flight at most), so only the last frame waits for the GPU,
+  as a single capture does. The settle wait (above) runs before the first
+  frame of the range only; holding mid-range would freeze the motion being
+  recorded. PPM, not PNG: the PNG encoder lives in the remote library, which
+  shipping players do not link. Turn the frames into a video with
+  `ffmpeg -framerate 60 -i out/frame_%05d.ppm -pix_fmt yuv420p out.mp4`.
 - **Docs-only pull requests:** pushes skip CI by path, but every pull
   request starts a run, so the required checks always report (branch
   protection and the merge queue wait for them). Its `changes` job

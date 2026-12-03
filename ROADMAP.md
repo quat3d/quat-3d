@@ -116,6 +116,12 @@ chain on separate workers; it does not reorder it.
        daily cap ($0.80) and falls back to lavapipe, so budget never blocks
        a merge.
     3. Lavapipe screenshots drop to a small sanity subset on PRs.
+  - [x] **S11.6 — Frame-sequence capture** (#455's wind video). `QUAT_SCREENSHOT_SEQUENCE=<first>:<last>`
+    with a `QUAT_SCREENSHOT=out/frame_%05d.ppm` pattern writes every frame of the range
+    from a readback ring that never stalls the GPU per frame (`src/app/capture_sequence.hpp`);
+    frame k equals the single capture of frame k. Works wherever a run renders, so it needs
+    no window once S11.3 lands. The remote `view.screenshot` stays one image per call (see
+    the PR for why, and the follow-up issue).
   - [ ] **S11.4 — Synchronisation validation in CI.** Run the GPU tests with
     the validation layer's synchronization validation on lavapipe, so
     hazards fail before they reach real hardware.

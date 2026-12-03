@@ -429,6 +429,10 @@ bool FrameRenderer::create_frame_sync(std::uint64_t gpu_timeout_ns) {
 
 void FrameRenderer::destroy_frame_sync() {
     material_overrides_.clear(); // the device is idle: no frame reads them
+    if (sequence_) { // copies that landed before the run ended still get written
+        sequence_->flush();
+        sequence_.reset();
+    }
     dynamic_meshes_.clear();
     gpu_profiler_.destroy();
     if (device_ == nullptr || command_pool_ == VK_NULL_HANDLE) return;
@@ -468,6 +472,7 @@ std::expected<std::uint32_t, GpuFault> FrameRenderer::wait_for_slot() {
         }
     }
     collect_gpu_timings();
+    if (sequence_) sequence_->on_slot_complete(frame_); // the slot's capture landed
     if (non_finite_) {
         const auto counts = non_finite_->collect(frame_);
         bool any = false;
@@ -550,10 +555,13 @@ CaptureSource FrameRenderer::capture_source() const {
     return capture;
 }
 
-bool FrameRenderer::submit_and_present(bool screenshot_frame) {
+bool FrameRenderer::submit_and_present(bool screenshot_frame,
+                                       std::optional<std::uint64_t> sequence_frame) {
     VkCommandBuffer cmd = command_buffers_[frame_];
     const bool screenshot_recorded =
         screenshot_frame && screenshot_path_.has_value() && record_screenshot_copy(cmd);
+    const bool sequence_recorded =
+        sequence_frame.has_value() && record_sequence_copy(cmd, *sequence_frame);
 
     gpu_profiler_.end_frame(cmd);
     vkEndCommandBuffer(cmd);
@@ -644,6 +652,18 @@ bool FrameRenderer::submit_and_present(bool screenshot_frame) {
             return false;
         }
         write_screenshot();
+    }
+    if (sequence_recorded && *sequence_frame == sequence_->sequence().last()) {
+        // The last frame ends the run: every copy must have landed before the
+        // files are finished. The only wait of a sequence.
+        if (auto waited = fences_.wait_all(); !waited) {
+            std::fprintf(stderr, "[fatal] %s\n", describe_gpu_fault(waited.error()).c_str());
+            return false;
+        }
+        sequence_->flush();
+        std::fprintf(stderr, "[screenshot] wrote %llu frames (%llu failed)\n",
+                     static_cast<unsigned long long>(sequence_->written()),
+                     static_cast<unsigned long long>(sequence_->failed()));
     }
 
     frame_ = (frame_ + 1) % k_frames_in_flight;
