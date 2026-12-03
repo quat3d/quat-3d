@@ -140,6 +140,16 @@ today's value (0.0175, 0.0087, 0.0194), so more specks fail; set them to
 0.002 when it is fixed. A region `flip_p99` of 0.05 guards the same pixels
 against the reference (master vs a despeckled copy: 0.059).
 
+**Decals** (`decals-courtyard`, ROADMAP R24.1): seeded from `runs/pr-453/51058341`
+with the default global bands, plus a region per decal and the bare surface
+next to it. Relations hold each decal at roughly 60–70 % of its margin there:
+the moss ≥ 10 C\* more saturated than the bare wall (15.6) with a green hue
+(110–145°, 128°); the grate, oil stain and crack ≥ 30 / 18 / 12 levels under
+the floor (48, 30, 20); the arrow's head and shaft ≥ 60 / 55 levels over it
+(94, 81; draw order itself is the GPU test `GpuDecals.StackInSortOrder`). The
+crate's lower side lies inside the oil stain's box: the angle fade keeps it
+≥ 20 levels over the oil (31) and its chroma ≥ 25 (35.9).
+
 **Ocean** (`ocean-afternoon`, `ocean-coast`, `ocean-sunset`, from #282):
 seeded from master `17056b44` with the default bands. Tightening them with
 regions belongs with the ocean's next look work.
