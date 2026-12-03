@@ -253,6 +253,14 @@ destroyed once the frames in flight are done.
   `layout()` when recording.
 - `QUAT_SLANGC=<path>` overrides which slangc is used.
 
+Offline cooking re-runs when the compiler changes, not only when a `.slang`
+file does (#213): every cook command (engine shaders, materials, and a game's
+materials through the SDK) depends on a fingerprint of slangc
+(`cmake/QuatToolStamp.cmake`: SHA-256 of `slangc` and of libslang next to
+it, plus `slangc -v`), and on spirv-val's when `ENGINE_VALIDATE_SHADERS` is
+on. The fingerprint is taken on every build (about 0.4 s) and only a change
+re-cooks, whatever the files' timestamps say.
+
 ## Material shaders
 
 Authored materials (ROADMAP A6) are Slang modules in
@@ -1398,8 +1406,17 @@ compression, `cmake/FetchAcl.cmake`) with git from GitHub. Offline, pass
 ### Compile-checking without vcpkg
 
 When vcpkg can't download (blocked network), clone the dependency headers at
-the versions vcpkg pins (`grep '"version' ~/vcpkg/ports/<port>/vcpkg.json`) and
-syntax-check translation units with the engine's warning flags:
+the versions vcpkg pins (`grep '"version' ~/vcpkg/ports/<port>/vcpkg.json`)
+into `~/deps` and run `scripts/check-compile.sh <files...>`. It configures the
+real project once in `build/check-compile` with header-only stand-ins for the
+vcpkg packages (`scripts/check-compile/stub-packages.cmake`, which maps each
+package to its clone), then compiles each file with `-fsyntax-only` exactly as
+`compile_commands.json` says its CMake target does: that target's include
+directories, definitions and flags (#241). A file compiled by several targets
+is checked once per target (the application layer for `game`, `quat-player`
+and `quat-player-shipping`), and an include the target can't resolve fails as
+it does in CI. The configure takes about a second and re-runs only when a
+CMake file changed; compiles run in parallel (`CHECK_JOBS`).
 
 ```sh
 mkdir -p ~/deps && cd ~/deps
@@ -1412,58 +1429,61 @@ git clone --depth 1 https://github.com/nothings/stb.git
 git clone --depth 1 --branch release-3.4.10 https://github.com/libsdl-org/SDL.git sdl
 git clone --depth 1 --branch 0.11.25 https://github.com/mackron/miniaudio.git
 git clone --depth 1 --branch v1.92.8-docking https://github.com/ocornut/imgui.git
+git clone --depth 1 https://github.com/CedricGuillemet/ImGuizmo.git imguizmo
 # imgui-node-editor (Behaviour panel): the vcpkg port's tag plus its patches,
-# which make 0.9.3 build against imgui 1.92
+# which make 0.9.3 build against imgui 1.92; vcpkg also installs its headers
+# under imgui-node-editor/, which ine-inc/ stands in for
 git clone --depth 1 --branch v0.9.3 https://github.com/thedmd/imgui-node-editor.git
+for p in fix-vec2-math-operators remove-getkeyindex fix-imgui-v1.92.5; do
+  patch -d imgui-node-editor -p1 < ~/vcpkg/ports/imgui-node-editor/$p.patch; done
+mkdir -p ine-inc && ln -sfn ~/deps/imgui-node-editor ine-inc/imgui-node-editor
 GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --branch v4.4.2 https://github.com/KhronosGroup/KTX-Software.git ktx
 git clone --depth 1 --branch v1.1.1 https://github.com/zeux/meshoptimizer.git
 # simdjson: fastgltf's parser, read directly for glTF extras (R25.2)
 git clone --depth 1 https://github.com/simdjson/simdjson.git
 # engine_geometry (R23.1): triangulation (Clipper2 is vendored in src/geometry/vendor)
 git clone --depth 1 --branch v2.2.4 https://github.com/mapbox/earcut.hpp.git earcut
-for p in fix-vec2-math-operators remove-getkeyindex fix-imgui-v1.92.5; do
-  patch -d imgui-node-editor -p1 < ~/vcpkg/ports/imgui-node-editor/$p.patch; done
 # ACL + RTM (animation compression; not in vcpkg — cmake/FetchAcl.cmake pins them)
 git clone --depth 1 --branch v2.1.0 https://github.com/nfrechette/acl.git
 git clone --depth 1 --branch v2.2.0 https://github.com/nfrechette/rtm.git
-apt-get install -y nlohmann-json3-dev libglm-dev libvulkan-dev
+# Lua + sol2 (engine_script, G7); glm as vcpkg pins it (Ubuntu's 0.9.9.8 is
+# laxer, see LEARNINGS); GoogleTest for tests/
+git clone --depth 1 --branch v3.5.0 https://github.com/ThePhD/sol2.git
+git clone --depth 1 --branch v5.4.8 https://github.com/lua/lua.git
+git clone --depth 1 --branch 1.0.3 https://github.com/g-truc/glm.git
+git clone --depth 1 --branch v1.17.0 https://github.com/google/googletest.git
+# Recast/Detour as vcpkg installs them (<recastnavigation/Recast.h>), and
+# GameNetworkingSockets' headers
+git clone --depth 1 --branch v1.6.0 https://github.com/recastnavigation/recastnavigation.git
+mkdir -p recast-inc/recastnavigation && cp recastnavigation/{Recast,Detour,DetourCrowd,DetourTileCache,DebugUtils}/Include/*.h recast-inc/recastnavigation/
+git clone --depth 1 --branch v1.4.1 https://github.com/ValveSoftware/GameNetworkingSockets.git gns
+apt-get install -y nlohmann-json3-dev libvulkan-dev libc++-dev libc++abi-dev ninja-build
 
-D=~/deps; cd ~/quat-3d
-clang++ -std=c++23 -stdlib=libc++ -Wall -Wextra -Wshadow -fno-exceptions -fno-rtti -fsyntax-only \
-  -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_FORCE_RADIANS -DENGINE_EDITOR \
-  -DQUAT_COOKED_SHADER_DIR='"x"' -DQUAT_PROJECT_ROOT='"x"' -Iinclude -Isrc -Isrc/remote \
-  -isystem $D/entt/src -isystem $D/vma/include -isystem $D/jolt -isystem $D/fastgltf/include \
-  -isystem $D/stb -isystem $D/sdl/include  src/scene/scene.cpp
+cd <repo>
+scripts/check-compile.sh src/scene/scene.cpp tests/scene/*_test.cpp
 ```
 
-Lua and sol2 (engine_script, G7) are not in that list: clone sol2 v3.5.0
-(header-only) and Lua v5.4.8 into a scratch directory and pass both through
-`EXTRA_FLAGS`. Lua builds into a static library with one compiler call per
-file, so the script tests can be linked and run locally:
-
-```sh
-git clone --depth 1 --branch v3.5.0 https://github.com/ThePhD/sol2.git $S/sol2
-git clone --depth 1 --branch v5.4.8 https://github.com/lua/lua.git $S/lua
-(cd $S/lua && for f in l*.c; do case $f in lua.c|ltests.c) continue;; esac
-   cc -O2 -DLUA_USE_POSIX -c $f; done && ar rcs liblua.a l*.o)
-EXTRA_FLAGS="-isystem $S/sol2/include -isystem $S/lua" scripts/check-compile.sh src/script/*.cpp
-```
-
-Both profiling configurations must compile: the default above is
-`ENGINE_PROFILE=OFF`. For `ON`, clone Tracy at the vcpkg version
+Environment (see `scripts/check_compile.py`): `DEPS` (default `~/deps`),
+`EXTRA_FLAGS` appended to every command (e.g.
+`-Wshorten-64-to-32 -Wconversion` for MSVC's narrowing errors),
+`COMPILE_COMMANDS` to use a real build's database instead of configuring,
+`CHECK_CMAKE_ARGS` / `CHECK_BUILD_DIR` for another configuration. The default
+is the editor build with `ENGINE_PROFILE=OFF`; both profiling configurations
+must compile, so for `ON` clone Tracy at the vcpkg version
 (`git clone --depth 1 --branch v0.13.1 https://github.com/wolfpld/tracy.git`)
-and add `EXTRA_FLAGS="-DQUAT_TRACY -DTRACY_ENABLE -DTRACY_ON_DEMAND -isystem
-<tracy>/public"`.
+and run with `CHECK_CMAKE_ARGS=-DENGINE_PROFILE=ON
+CHECK_BUILD_DIR=build/check-compile-profile`. A package the project newly
+finds needs a stand-in line in `stub-packages.cmake` (the check's configure
+fails with CMake's "could not find package" until it has one).
 
 This catches compile errors and warnings, not link errors or test failures.
-`scripts/check-compile.sh <files...>` wraps exactly this (set `DEPS` if the
-clones live elsewhere than `~/deps`). Files under `src/app/` and
-`src/player/` are checked three times — the editor build, `quat-player`
-(no `ENGINE_EDITOR`) and `quat-player-shipping` (`QUAT_SHIPPING`) — the
-last two without the source-tree path macros. Also needed for the whole tree:
-ImGuizmo (`-isystem <clone>/src`), nlohmann-json, glm and the Vulkan headers
-(through `EXTRA_FLAGS` when not installed), and libc++ (`apt-get install
-libc++-dev libc++abi-dev`).
+Lua builds into a static library with one compiler call per file, so the
+script tests can be linked and run locally:
+
+```sh
+(cd ~/deps/lua && for f in l*.c; do case $f in lua.c|ltests.c) continue;; esac
+   cc -O2 -DLUA_USE_POSIX -c $f; done && ar rcs liblua.a l*.o)
+```
 
 The `quat_player_shipping_has_no_remote` check (`cmake/CheckNoRemoteControl.cmake`)
 can be approximated without a link: compile the shipping player's app-layer
@@ -1624,6 +1644,19 @@ tarball you built yourself. `tests/scripts/modal_gpu_guard_test.py` (ctest
   the `x64-linux-libcxx` triplet (see `triplets/`), or linking fails. macOS
   uses `arm64-osx-14` only to pin the minimum OS (Apple clang defaults to
   libc++); Windows uses MSVC's STL throughout.
+- **No floating-point contraction (#101).** `engine_flags` compiles every
+  first-party target (libraries, tools, tests, and games through the SDK)
+  with `-ffp-contract=off` (`/fp:precise` on MSVC), so `a*b+c` never becomes
+  a fused multiply-add: clang fuses by default wherever the target has FMA
+  (arm64, x86-64 with `-mfma`), GCC even across statements, and the result
+  differs in the last bit. Nav and networked prediction, scatter, splines,
+  geometry hashes and the terrain / water / cloud CPU references promise
+  the same bits on Linux, Windows and macOS. Their determinism tests (and
+  `FpContraction.*`) must pass on all three OSes; a red one on one OS is a
+  real divergence, not flakiness. Configure refuses global flags that undo
+  it (`-ffast-math`, `-Ofast`, `-ffp-contract=fast|on`, `/fp:fast`,
+  `/fp:contract`). Code that wants an FMA writes `std::fma`. Loop and SLP
+  vectorisation still apply (checked with `-Rpass=slp-vectorizer`).
 - **MSVC builds at `/W4` with no warnings.** Third-party headers must come in
   through SYSTEM include directories (`/external:I`, warning level 0) — use
   `target_include_directories(<t> SYSTEM ...)` for any non-imported

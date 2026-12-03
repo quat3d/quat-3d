@@ -118,9 +118,5 @@ if(ENGINE_EDITOR)
 endif()
 
 # The cloud-noise CPU mirror is the reference the GPU bake (loaded without
-# contraction, CloudNoisePass) is tested against texel for texel (#391): no
-# floating-point contraction here either (clang fuses by default on arm64;
-# MSVC's default /fp:precise does not contract).
-if(NOT MSVC)
-    set_source_files_properties(cloud_noise.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
-endif()
+# contraction, CloudNoisePass) is tested against texel for texel (#391): it
+# relies on engine_flags' project-wide "no floating-point contraction" (#101).
