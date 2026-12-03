@@ -9,12 +9,20 @@
 // connection meets them:
 //
 //   1. Backoff: an address whose connection was dropped for auth_failed or
-//      auth_timeout is refused (retry_later) for failure_backoff seconds.
+//      auth_timeout, or closed by the peer before it authenticated, is
+//      refused (retry_later) for failure_backoff seconds. Counting the
+//      peer's own pre-auth closes stops reconnect churn (#445): without it an
+//      attacker with a few addresses could keep reopening its connections so
+//      that every one stays younger than an honest newcomer, which would
+//      then be the eviction victim.
 //   2. Per-address cap: at most max_per_address connections from one IPv4
 //      address, in any state (address_limit).
 //   3. Eviction instead of refusal: when every slot is taken, the oldest
 //      unauthenticated connection that has had at least eviction_grace
-//      seconds to authenticate is closed (evicted) to make room. Authenticated
+//      seconds and eviction_min_polls host polls to authenticate is closed
+//      (evicted) to make room. The poll count keeps a host hitch (level load,
+//      breakpoint) from evicting peers whose hello is queued but not yet
+//      read: a hitch adds seconds but no polls (#445). Authenticated
 //      peers are never evicted; with no candidate the newcomer gets
 //      server_full. This is the SYN-cache idea (RFC 4987 §3.5: evict the
 //      oldest half-open entry rather than refuse new ones): an honest peer
@@ -32,6 +40,7 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
+#include <span>
 #include <unordered_map>
 
 #include "engine/core/error.hpp"
@@ -41,9 +50,24 @@ namespace engine::net {
 
 using ConnectionKey = std::uint32_t;
 
+// Host polls (tick()) an unauthenticated connection must have been through
+// before it can be evicted: the poll that admitted it, plus one full poll
+// whose messages the session read after it.
+inline constexpr std::uint64_t eviction_min_polls = 2;
+
 // Distinct source addresses whose backoff is remembered at once; past it the
 // entry closest to expiring is forgotten first (the map stays bounded).
 inline constexpr std::size_t max_backoff_entries = 4096;
+
+// The IPv4 address (host order) of a peer whose 16-byte address is IPv4 or
+// IPv4-mapped IPv6 (::ffff:a.b.c.d, how GameNetworkingSockets stores IPv4);
+// nullopt for any other IPv6 address. The host's socket is IPv4-only, but a
+// non-IPv4 peer is refused explicitly (CloseReason::unsupported_address)
+// rather than sharing one admission bucket, so enabling dual-stack later
+// cannot silently pool every IPv6 peer under address 0 (#445). Keying IPv6
+// on its /64 prefix is the work to do if IPv6 is ever accepted.
+[[nodiscard]] std::optional<std::uint32_t>
+ipv4_of_peer(std::span<const std::uint8_t, 16> ipv6_bytes);
 
 class ConnectionAdmission {
 public:
@@ -59,6 +83,9 @@ public:
         std::optional<ConnectionKey> evict;
     };
 
+    // One host poll began (NetServer::poll, before callbacks run).
+    void tick() { ++polls_; }
+
     // A new connection from IPv4 `address` (host order) at time `now`. When
     // admitted it is tracked from here on.
     [[nodiscard]] Decision request(ConnectionKey key, std::uint32_t address, double now);
@@ -67,6 +94,9 @@ public:
     // The connection ended (either side). auth_failed / auth_timeout start
     // the address's backoff.
     void closed(ConnectionKey key, CloseReason reason, double now);
+    // The peer closed the connection, or it failed on the network. Before
+    // authentication this starts the address's backoff, like auth_failed.
+    void closed_by_peer(ConnectionKey key, double now);
 
     [[nodiscard]] std::size_t count() const { return connections_.size(); }
     [[nodiscard]] std::size_t unauthenticated_count() const;
@@ -76,15 +106,18 @@ private:
     struct Connection {
         std::uint32_t address = 0;
         double        since = 0.0;
+        std::uint64_t since_poll = 0;
         bool          authenticated = false;
     };
 
     [[nodiscard]] bool limited(std::uint32_t address) const;
     void prune_backoff(double now);
+    void back_off(std::uint32_t address, double now);
 
     ServerConfig                                  config_;
     std::unordered_map<ConnectionKey, Connection> connections_;
     std::unordered_map<std::uint32_t, double>     backoff_until_;
+    std::uint64_t                                 polls_ = 0;
 };
 
 } // namespace engine::net

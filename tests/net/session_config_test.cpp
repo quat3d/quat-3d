@@ -83,6 +83,35 @@ TEST(NetSessionConfig, JoinCarriesTheToken) {
     EXPECT_EQ(config->join->token, "letmein");
 }
 
+// #445: the shared-address policy can be tuned for players behind one NAT,
+// and loopback can be limited for hosts behind a local relay.
+TEST(NetSessionConfig, AdmissionPolicyKnobs) {
+    FakeEnv env;
+    env.vars["QUAT_HOST"] = "27015";
+    auto defaults = session_config_from_env(env.lookup());
+    ASSERT_OK(defaults);
+    EXPECT_EQ(defaults->host->server.max_per_address, engine::net::ServerConfig{}.max_per_address);
+    EXPECT_FALSE(defaults->host->server.limit_loopback);
+
+    env.vars["QUAT_NET_MAX_PER_ADDRESS"] = "16";
+    env.vars["QUAT_NET_RETRY_BACKOFF"] = "0.25";
+    env.vars["QUAT_NET_LIMIT_LOOPBACK"] = "1";
+    const auto config = session_config_from_env(env.lookup());
+    ASSERT_OK(config);
+    EXPECT_EQ(config->host->server.max_per_address, 16U);
+    EXPECT_FLOAT_EQ(config->host->server.failure_backoff, 0.25F);
+    EXPECT_TRUE(config->host->server.limit_loopback);
+
+    env.vars["QUAT_NET_RETRY_BACKOFF"] = "0";
+    env.vars["QUAT_NET_LIMIT_LOOPBACK"] = "0";
+    const auto off = session_config_from_env(env.lookup());
+    ASSERT_OK(off);
+    EXPECT_EQ(off->host->server.failure_backoff, 0.0F);
+    EXPECT_FALSE(off->host->server.limit_loopback);
+    env.vars["QUAT_NET_RETRY_BACKOFF"] = "60";
+    ASSERT_OK(session_config_from_env(env.lookup()));
+}
+
 TEST(NetSessionConfig, InvalidValuesAreErrors) {
     const std::map<std::string, std::string> cases[] = {
         {{"QUAT_HOST", "0"}},
@@ -93,6 +122,16 @@ TEST(NetSessionConfig, InvalidValuesAreErrors) {
         {{"QUAT_HOST", "27015"}, {"QUAT_NET_MAX_CLIENTS", "-1"}},
         {{"QUAT_HOST", "27015"}, {"QUAT_NET_MAX_CLIENTS", "100000"}},
         {{"QUAT_HOST", "27015"}, {"QUAT_NET_TOKEN", std::string(300, 'x')}},
+        {{"QUAT_HOST", "27015"}, {"QUAT_NET_MAX_PER_ADDRESS", "0"}},
+        {{"QUAT_HOST", "27015"}, {"QUAT_NET_MAX_PER_ADDRESS", "4096"}},
+        {{"QUAT_HOST", "27015"}, {"QUAT_NET_RETRY_BACKOFF", "-1"}},
+        {{"QUAT_HOST", "27015"}, {"QUAT_NET_RETRY_BACKOFF", "60.5"}},
+        {{"QUAT_HOST", "27015"}, {"QUAT_NET_RETRY_BACKOFF", "1."}},
+        {{"QUAT_HOST", "27015"}, {"QUAT_NET_RETRY_BACKOFF", ".5"}},
+        {{"QUAT_HOST", "27015"}, {"QUAT_NET_RETRY_BACKOFF", "0.1234"}},
+        {{"QUAT_HOST", "27015"}, {"QUAT_NET_RETRY_BACKOFF", "1e3"}},
+        {{"QUAT_HOST", "27015"}, {"QUAT_NET_RETRY_BACKOFF", "nan"}},
+        {{"QUAT_HOST", "27015"}, {"QUAT_NET_LIMIT_LOOPBACK", "yes"}},
         {{"QUAT_JOIN", "127.0.0.1"}},
         {{"QUAT_JOIN", "host.example:27015"}},
         {{"QUAT_JOIN", "127.0.0.1:"}},

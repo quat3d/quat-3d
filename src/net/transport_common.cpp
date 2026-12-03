@@ -55,9 +55,12 @@ std::string close_reason_name(std::int32_t end_reason) {
     case CloseReason::address_limit:
         return "too many connections from this address";
     case CloseReason::retry_later:
-        return "authentication failed recently; retry later";
+        return "a connection from this address failed or quit before authenticating; retry "
+               "later";
     case CloseReason::evicted:
         return "not authenticated in time to keep a slot on a full server";
+    case CloseReason::unsupported_address:
+        return "only IPv4 peers are accepted";
     }
     return "transport end code " + std::to_string(end_reason);
 }
@@ -83,6 +86,14 @@ std::expected<void, core::Error> validate(const ServerConfig& config) {
             core::make_error("net: failure_backoff must be a finite number of seconds >= 0"));
     }
     return {};
+}
+
+std::optional<std::string> loopback_exemption_warning(const ServerConfig& config) {
+    const std::optional<std::uint32_t> bind = parse_ipv4(config.bind);
+    if (!bind || (*bind >> 24U) == 127U || config.limit_loopback) return std::nullopt;
+    return "[net] note: peers arriving from 127.0.0.0/8 skip the per-address connection cap "
+           "and retry backoff; if a local relay or tunnel forwards remote players, set "
+           "QUAT_NET_LIMIT_LOOPBACK=1";
 }
 
 } // namespace engine::net
