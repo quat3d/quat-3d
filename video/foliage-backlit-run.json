@@ -1,0 +1,19 @@
+{
+  "container_seconds": 25.0,
+  "fps": 30,
+  "frames_expected": 180,
+  "frames_written": 180,
+  "log_tail": "[info] data root (build tree): /home/runner/work/quat-3d/quat-3d\n[crash] crash reports go to /home/runner/work/quat-3d/quat-3d/logs/crashes\n[warn] icon: That operation is not supported\n[rhi] selected GPU: NVIDIA L4 (Vulkan 1.4.357, queues g=0 c=2 t=1 p=none, descriptors: descriptor_buffer)\n[rhi] driver: NVIDIA 620.70.06 (id 4, driverVersion 0x9b118180, Vulkan 1.4.357) on NVIDIA L4; VK_ICD_FILENAMES=/etc/vulkan/icd.d/nvidia_icd.json\n[app] headless present mode: 2 offscreen images of 1280x720 px, format 50, with UNORM views (no window surface)\n[app] swapchain 1280x720 px for a 1280x720 window (pixel density 1.00, display scale 1.00)\n[rhi] pipeline cache: starting empty (cannot stat /root/.cache/quat-3d/pipeline-cache/pipelines-000010de-000027b8-b7804c1529ae91ca804f58faa4de2d55.bin: No such file or directory)\n[shader] hot reload on (native watcher, /opt/slang/bin/slangc)\n[info] loaded scene /home/runner/work/quat-3d/quat-3d/assets/scenes/foliage_backlit.json\n[info] atmosphere LUTs ready\n[rhi] strict float: the device leaves out DenormPreserve (32-bit float controls); strict shaders rely on its defaults there\n[info] dynamic IBL probe ready\n[info] star field: 9096 stars\n[input] action map /home/runner/work/quat-3d/quat-3d/assets/input/actions.json (14 actions)\n[audio] no device, 48000 Hz, 2 channels\n[app] swapchain recreated: 1280x720 px (window 1280x720 px)\n[capture] settled after 0.00 s (0 held frames)\n[screenshot] wrote 180 frames (0 failed)\n[stats] avg frame 6.90 ms (145.0 fps) over 209 frames\n[rhi] pipeline cache: saved to /root/.cache/quat-3d/pipeline-cache/pipelines-000010de-000027b8-b7804c1529ae91ca804f58faa4de2d55.bin",
+  "range": "30:209",
+  "render_seconds": 19.3,
+  "returncode": 0,
+  "scene": "foliage-backlit",
+  "sha": "d2b7efd153490b7f48ad8f9eaaaf514bb2a45a10",
+  "strip_frames": [
+    30,
+    90,
+    149,
+    209
+  ],
+  "timed_out": false
+}
