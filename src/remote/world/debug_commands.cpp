@@ -244,7 +244,7 @@ void debug_step(const ContextPtr& ctx, const Json& params, Responder responder) 
             // stopped the game (script.debug has the stop) or debug.resume
             // dropped them (#511).
             const std::uint64_t ran = ctx->services.sim_clock->state().steps_run;
-            if (false && ran < target_steps) {
+            if (ran < target_steps) {
                 clock_state["cut_short"] = true;
                 clock_state["steps_missed"] = target_steps - ran;
             }
