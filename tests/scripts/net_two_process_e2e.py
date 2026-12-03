@@ -72,6 +72,11 @@ REPLICA_OFFSET_M = 2.0
 REPLICA_NAME = "point_warm"  # a named light: replicated, moved by nothing else
 STARTUP_S = 180.0  # lavapipe compiles every pipeline on first use
 PHASE_S = 60.0
+# The host's auth deadline (QUAT_NET_AUTH_TIMEOUT). A client sends its hello
+# from its frame loop, and a game on a CPU rasterizer (lavapipe on a CI
+# runner) can spend longer than the 5 s default in its first frames. The
+# deadline has its own tests (tests/net); this test is about the session.
+AUTH_TIMEOUT_S = 120
 PORT_ATTEMPTS = 3
 NO_DEVICE_MARKERS = (
     "no suitable Vulkan device",
@@ -246,7 +251,8 @@ def start_host(args, workdir, games, net_token):
     for attempt in range(PORT_ATTEMPTS):
         port = free_port(socket.SOCK_DGRAM)
         env = base_env()
-        env.update(QUAT_HOST=str(port), QUAT_NET_TOKEN=net_token)
+        env.update(QUAT_HOST=str(port), QUAT_NET_TOKEN=net_token,
+                   QUAT_NET_AUTH_TIMEOUT=str(AUTH_TIMEOUT_S))
         host = Game(f"host{attempt}", args, workdir, env)
         games.append(host)
         host.connect(STARTUP_S)
