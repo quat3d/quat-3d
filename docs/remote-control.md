@@ -1959,7 +1959,9 @@ spectrum (decaying below the surface as Airy's e^{k z}, per cascade). With
 relative to that moving water. Faces hitting the water get Kerner's
 slamming force: the force that would stop their share of the hull's
 momentum within the tick, relaxed by how fast the water they sweep changes
-against `slam_accel_max` (squared ramp); `slamming` multiplies it.
+against `slam_accel_max` (squared ramp); `slamming` multiplies it. A hull's
+first tick (after spawning, play start or a shape change) only records what
+its faces sweep, so a body placed afloat in moving water does not slam.
 `ocean.velocity` samples the water's velocity.
 R16.1 scene files still load: without a `hull`, their `samples` / `drag`
 keys mark them as R16.1, so they float their `half_extents` box

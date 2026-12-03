@@ -119,9 +119,13 @@ struct HullCoefficients {
 };
 
 // One triangle's water entry at the last tick (R16.3): A_sub v, the water
-// its submerged part swept per second. Zero for a dry triangle.
+// its submerged part swept per second (zero for a dry triangle). A state
+// that has not seen a tick yet (a hull just built, e.g. spawned afloat in
+// moving water) only records its first tick: the slam compares against
+// what the face swept before, not against nothing.
 struct HullSlamState {
     glm::vec3 swept{0.0F};
+    bool      primed = false; // swept holds a previous tick
 };
 
 struct HullForces {
@@ -154,7 +158,9 @@ void hull_offsets(const HullMesh& mesh, const glm::quat& rotation, HullScratch& 
 
 // The forces on `mesh` for the depths in `scratch`, for a tick of `dt`.
 // With `slam` (one state per triangle, carried from tick to tick) it adds
-// the slamming force and updates the states; without, no slamming.
+// the slamming force and updates the states, also while
+// coefficients.slamming is 0 (so turning it on compares against the last
+// tick); without, no slamming.
 [[nodiscard]] HullForces hull_forces(const HullMesh& mesh, const HullBody& body,
                                      const HullWater& water, const HullCoefficients& coefficients,
                                      float dt, HullScratch& scratch);
