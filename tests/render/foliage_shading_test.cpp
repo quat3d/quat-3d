@@ -71,8 +71,9 @@ struct Foliage {
 
 struct Rendered {
     HostImage hdr;
-    HostImage material;  // RGBA8: a = shading model
+    HostImage material;  // RGBA8: a = coverage (and relief self-shadow)
     HostImage clearcoat; // RG8: the foliage lobe
+    HostImage albedo;    // RGBA8: a = shading model + canopy extinction
 };
 
 // The lit triangle under a white sun toward `to_light` (no ambient), drawn
@@ -112,7 +113,7 @@ std::expected<Rendered, Error> render(quat::test::GpuContext& g, const Foliage& 
 
     const r::DrawItem item{&*mesh, &*material, glm::mat4(1.0F)};
     Rendered out;
-    for (int target = 0; target < 3; ++target) {
+    for (int target = 0; target < 4; ++target) {
         rhi::TransientImagePool pool(g.device, g.allocator);
         rhi::RenderGraph graph(pool);
         auto t = mesh_pass->add_to_graph(graph, k_extent, glm::mat4(1.0F), {&item, 1});
@@ -121,6 +122,12 @@ std::expected<Rendered, Error> render(quat::test::GpuContext& g, const Foliage& 
             auto img = quat::test::render_to_host(g, graph, t->material, k_extent, 4);
             if (!img) return std::unexpected(img.error());
             out.material = std::move(*img);
+            continue;
+        }
+        if (target == 3) {
+            auto img = quat::test::render_to_host(g, graph, t->albedo, k_extent, 4);
+            if (!img) return std::unexpected(img.error());
+            out.albedo = std::move(*img);
             continue;
         }
         if (target == 2) {
@@ -179,8 +186,9 @@ TEST(FoliageShading, ForwardLobeConservesTheTransmittedEnergy) {
     }
 }
 
-// The GBuffer marks foliage with its shading model and lobe; standard
-// materials keep alpha 1 (the background test is unchanged).
+// The GBuffer marks foliage with its shading model (albedo alpha, a thin
+// leaf's code) and lobe; standard materials keep albedo alpha 1, and the
+// material alpha stays the coverage mask either way.
 TEST(GpuFoliageShading, GBufferCarriesTheModelAndLobe) {
     QUAT_REQUIRE_GPU(g);
     const Foliage f{0.5F, 0.6F, 0.3F};
@@ -189,7 +197,10 @@ TEST(GpuFoliageShading, GBufferCarriesTheModelAndLobe) {
     auto plain = render(*g, f, {0.0F, 0.0F, -1.0F}, false);
     ASSERT_OK(plain);
     const glm::uvec2 c = leaf->material.centre();
-    EXPECT_EQ(leaf->material.rgba8(c.x, c.y).a, 254); // 1 - SHADING_MODEL_FOLIAGE / 255
+    const std::uint8_t leaf_code = leaf->albedo.rgba8(c.x, c.y).a;
+    EXPECT_TRUE(leaf_code == 253 || leaf_code == 254) << int(leaf_code); // a thin leaf
+    EXPECT_EQ(plain->albedo.rgba8(c.x, c.y).a, 255);
+    EXPECT_EQ(leaf->material.rgba8(c.x, c.y).a, 255); // coverage, no relief shadow
     EXPECT_EQ(plain->material.rgba8(c.x, c.y).a, 255);
     EXPECT_EQ(leaf->material.rgba8(0, 0).a, 0); // background
     const std::uint8_t* lobe = leaf->clearcoat.at(c.x, c.y);

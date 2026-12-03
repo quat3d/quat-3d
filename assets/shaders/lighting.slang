@@ -6,7 +6,10 @@
 // visibility, Schlick Fresnel) plus a flat ambient term, writing linear HDR
 // colour. World position is reconstructed from depth via the inverse view-proj,
 // giving the per-pixel view vector specular needs. The material target's alpha is
-// the coverage mask (1 where geometry was rasterised, 0 for background).
+// the coverage mask (>= 0.5 where geometry was rasterised, 0 for background);
+// on geometry it carries the parallax relief's self-shadow toward the sun on
+// the 8-bit codes 128..255 (R28, lib/relief_shadow.slang; 255 for every
+// surface without relief).
 // Point/spot lights are clustered (R10.1): each pixel loops only over the light
 // list of the froxel it falls in, built by the light_cull compute pass.
 // R12: the sun is shadowed by the cascaded shadow map (lib/csm.slang) times a
@@ -48,6 +51,7 @@ import brdf_energy;
 import diffuse_transmission; // thin-surface translucency (emissive.a)
 import shading_model;        // the GBuffer's shading-model ID (R14.2)
 import probe_volume; // R15: the radiance cache (indirect diffuse)
+import relief_shadow; // R28: the relief self-shadow in the material alpha
 
 static const float PI = 3.14159265358979;
 
@@ -485,7 +489,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float  ccr      = max(coat.g, 0.03); // floor keeps the smooth-coat GGX finite
     // R14.2: foliage keeps its back-lighting lobe in the clearcoat target
     // (it has no coat).
-    const bool foliage = shading_model_decode(mat.a) == SHADING_MODEL_FOLIAGE;
+    const bool foliage = shading_model_decode(albedo.a) == SHADING_MODEL_FOLIAGE;
     FoliageLobe lobe = foliage_lobe_unpack(coat);
     // Crown shells: the canopy's extinction (0 = thin leaves).
     const float canopy = foliage ? foliage_canopy_unpack(albedo.a) : 0.0;
@@ -567,6 +571,9 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         world_pos + float3(0.0, 1.0, 0.0) * (surface.hidden_lift * surface.hidden);
     float3 shadow =
         sun_visibility(coord, uint2(width, height), shadow_pos, n_shadow, ldir, cascade);
+    // R28: the relief's own soft self-shadow (parallax occlusion), finer than
+    // the cascades resolve. Exactly 1 without relief (a = 1, code 255).
+    shadow *= relief_shadow_decode(mat.a);
     if (g_frame.weather_b.x > 0.5 && max(shadow.r, max(shadow.g, shadow.b)) > 0.0) {
         // Cloud shadows: the sun through the cloud layer above this point
         // (grey: composes with the coloured transmissive-caster shadow).

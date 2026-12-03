@@ -3,8 +3,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <fstream>
-#include <iterator>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -16,6 +14,7 @@
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/core/confined_file.hpp"
 #include "internal.hpp"
 
 namespace engine::remote::world {
@@ -39,14 +38,13 @@ constexpr std::uintmax_t k_max_scene_bytes = 256ULL << 20;
 }
 
 // An existing file may only be overwritten by scene.save when it already is
-// a scene file — so a bad path cannot clobber the project's other JSON.
-[[nodiscard]] bool looks_like_scene_file(const fs::path& path) {
-    std::error_code ec;
-    const std::uintmax_t size = fs::file_size(path, ec);
-    if (ec || size > k_max_scene_bytes) return false;
-    std::ifstream in(path, std::ios::binary);
-    if (!in) return false;
-    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+// a scene file — so a bad path cannot clobber the project's other JSON. Read
+// through the same confined walk the save writes with (#385), so the guard
+// and the write see the same file.
+[[nodiscard]] bool looks_like_scene_file(const fs::path& root, const std::string& relative) {
+    auto bytes = core::read_confined(root, relative, k_max_scene_bytes);
+    if (!bytes) return false;
+    const std::string text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
     const Json doc = Json::parse(text, nullptr, /*allow_exceptions=*/false);
     return !doc.is_discarded() && doc.is_object() && doc.contains("entities") &&
            doc["entities"].is_array();
@@ -181,7 +179,7 @@ RpcResult save_scene(Context& ctx, const Json& params) {
     if (!path) return std::unexpected(path.error());
     if (lower_extension(*path) != ".json") return bad_params("path: scene files end in .json");
     std::error_code ec;
-    if (fs::exists(*path, ec) && !looks_like_scene_file(*path)) {
+    if (fs::exists(*path, ec) && !looks_like_scene_file(ctx.services.project_root(), relative)) {
         return bad_params("path: '" + relative +
                           "' exists and is not a scene file; refusing to overwrite it");
     }

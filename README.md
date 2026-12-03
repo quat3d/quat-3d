@@ -53,6 +53,14 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - Alpha-cut materials (glTF `MASK`: leaves, grass cards, fences) cut holes in
   the surface and in its shadow, and keep their shape at a distance
   (coverage-preserving mipmaps); double-sided leaves are lit on both sides
+- Parallax occlusion mapping: a material with a height map (brick walls,
+  cobblestones) draws real-looking relief: recessed parts are hidden behind
+  the raised ones, shade themselves toward the sun, and meet other objects,
+  shadows and motion blur at their apparent depth. Authored in the glTF
+  material's `extras` (`quat_parallax`) and tuned per object
+  (`height_scale`, `height_reference`) in the scene file, the editor or MCP;
+  the `parallax.enabled` render setting turns it off everywhere (low-end GPUs,
+  A/B comparisons)
 - Physically based sky with a moving sun and volumetric clouds (Horizon Zero
   Dawn-style: cumulus, stratocumulus, stratus and cirrus driven by the
   weather, lit by the sun and the moon, rendered at quarter resolution and
@@ -209,8 +217,10 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   fetch, depth, swell) simulated on the GPU in three cascades, with
   whitecaps, sun glitter, sky and screen-space reflections, the colour of
   the water column over what lies beneath, and light through thin crests;
-  boats and crates float on it (`buoyancy` component) through a deterministic
-  CPU model of the same waves (`ocean.set`, Lua `ocean`, MCP `ocean_set`)
+  boats and crates float on it (`buoyancy` component): their hulls are
+  clipped at the waves of a deterministic CPU model of the same sea and
+  feel hydrostatic pressure, drag and added mass per triangle (`ocean.set`,
+  `ocean.buoyancy`, Lua `ocean`, MCP `ocean_set` / `ocean_buoyancy`)
 - Jolt physics: rigid bodies, character controllers that collide with each
   other, triggers, terrain collision, joints (fixed, point, hinge, slider,
   distance) with limits and motors, contact and trigger events, and gravity
@@ -494,6 +504,9 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_HOST=<port>` / `QUAT_JOIN=<ip:port>` | Host or join a networked session (host listens on 127.0.0.1 only unless `QUAT_NET_BIND` says otherwise) — see [Networking](#networking) |
 | `QUAT_NET_BIND=<ipv4>` | Host: interface to listen on (default `127.0.0.1`; `0.0.0.0` = every interface, for LAN/internet play) |
 | `QUAT_NET_MAX_CLIENTS=<n>` | Host: connections held at once (default 8, max 1024); more are refused as "server full" |
+| `QUAT_NET_MAX_PER_ADDRESS=<n>` | Host: connections from one IPv4 address (default 4, max 1024); raise it for players sharing one NAT |
+| `QUAT_NET_RETRY_BACKOFF=<seconds>` | Host: how long an address is refused after one of its clients failed or quit before authenticating (default 2, 0-60). `0` turns the backoff off, and with it the defence against reconnect churn |
+| `QUAT_NET_LIMIT_LOOPBACK=1` | Host (`1`/`true`/`yes`/`on`): apply the per-address limits to 127.0.0.1 too (needed behind a local relay or tunnel, where every remote player arrives as 127.0.0.1) |
 | `QUAT_NET_TOKEN=<secret>` | Host: join token every client must present; client: the token it presents |
 | `QUAT_NET_OWNER_TOKEN=<secret>` | Host: only a client presenting this token (as its `QUAT_NET_TOKEN`) controls the player character |
 | `QUAT_REMOTE=<port>` | Open the remote-control endpoint for AI tools (`1` = port 7878). It always requires a session token: a random one per run, written to a file only you can read, where quat-mcp finds it — see [`docs/remote-control.md`](docs/remote-control.md#session-token) |
@@ -514,6 +527,7 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_NON_FINITE_CHECK=1` | Count NaN/Inf values the bloom / TAA guards replace and log them per frame (always on in debug builds) |
 | `QUAT_MAX_FRAMES=<n>` + `QUAT_SCREENSHOT=<file.ppm>` | Render n frames, save the last one, exit (headless checks). Frames then advance by a fixed 1/60 s, so the capture is the same on every machine |
 | `QUAT_FIXED_DT=<seconds>` | Advance every frame by this fixed time instead of the measured one (`0`: measured, also in `QUAT_MAX_FRAMES` runs). CI's captures use 1/15 s |
+| `QUAT_SETTLE_TIMEOUT_S=<s>` | Longest wall-clock wait, in a `QUAT_MAX_FRAMES` + `QUAT_SCREENSHOT` run, for asynchronous work (terrain tiles, vista, texture sets, flipbooks) before the captured frame; the world is frozen while it waits (default 120, 0: no wait; writes `<screenshot>.settle.tsv`) |
 | `QUAT_SETTLE_EXPOSURE=0\|1` | Auto exposure takes each frame's metered value at once instead of adapting over time (default: on in `QUAT_MAX_FRAMES` runs, so a short capture shows the settled exposure) |
 | `QUAT_GPU_TIMEOUT_MS=<ms>` | How long a frame may run on the GPU before it counts as a GPU hang (default 10000, range 100 to 3600000) |
 | `QUAT_PIPELINE_CACHE=0` | Don't keep compiled pipelines between runs. By default the driver's pipeline cache is saved per GPU and driver (`$XDG_CACHE_HOME/quat-3d/pipeline-cache/`, by default `~/.cache/quat-3d/pipeline-cache/`, on Linux, `~/Library/Caches/quat-3d/pipeline-cache/` on macOS, `%LOCALAPPDATA%\quat-3d\pipeline-cache\` on Windows) at exit and every minute while new pipelines appear, so later launches start faster. A file from another GPU, driver or build, or a damaged one (its contents are checksummed), is ignored rather than handed to the driver |
@@ -552,7 +566,22 @@ What the host enforces:
 - **Bind address:** loopback unless `QUAT_NET_BIND` names another IPv4
   interface. A host bound beyond loopback without a token logs a warning.
 - **Connection cap:** at most `QUAT_NET_MAX_CLIENTS` connections (default 8),
-  counting ones still handshaking; extra ones are refused as "server full".
+  counting ones still handshaking. When it is full, a newcomer takes the slot
+  of the oldest client that has not sent its hello for 2 s of host time:
+  the 2 s count only up to the last full host frame, so a host stall never
+  costs a client whose hello is waiting to be read. With no such client the
+  newcomer is refused as "server full".
+  Authenticated clients are never pushed out.
+- **Per-address limits** (non-loopback addresses only, unless
+  `QUAT_NET_LIMIT_LOOPBACK=1`): at most `QUAT_NET_MAX_PER_ADDRESS`
+  connections from one IPv4 address (default 4), and an address whose client
+  failed the hello, timed out or hung up before sending it is refused for
+  `QUAT_NET_RETRY_BACKOFF` seconds (default 2). That backoff is also what
+  stops a squatter from reconnecting to stay younger than a newcomer, so
+  `QUAT_NET_RETRY_BACKOFF=0` turns that defence off. A host bound beyond loopback
+  notes at startup that 127.0.0.1 is exempt.
+- **IPv4 only:** a peer with any other address is refused ("only IPv4 peers
+  are accepted").
 - **Join handshake:** a client's first message is a hello carrying the
   protocol version and `QUAT_NET_TOKEN`. Until it arrives the client gets no
   snapshots and cannot control anything. A wrong token, a version mismatch or

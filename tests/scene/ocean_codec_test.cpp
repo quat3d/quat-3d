@@ -1,4 +1,4 @@
-// Ocean and Buoyancy component codecs (R16.1): scene files, scene.* remote
+// Ocean and Buoyancy component codecs (R16.1, R16.2): scene files, scene.* remote
 // methods, Lua and the editor read and write the ocean through them.
 
 #include <string>
@@ -86,16 +86,64 @@ TEST(BuoyancyCodec, RoundTripsAndValidates) {
     entt::registry r;
     const entt::entity e = r.create();
     ASSERT_OK(s::apply_component(r, e, "buoyancy",
-                                 {{"half_extents", {2.0, 0.5, 6.0}}, {"samples", 6}, {"drag", 2.0},
-                                  {"volume_scale", 0.8}},
+                                 {{"hull", "box"},
+                                  {"half_extents", {2.0, 0.5, 6.0}},
+                                  {"resolution_m", 0.25},
+                                  {"volume_scale", 0.8},
+                                  {"pressure_drag", 1.5},
+                                  {"suction_drag", 0.2},
+                                  {"skin_friction", 2.0},
+                                  {"added_mass", 1.0},
+                                  {"linear_drag", 2.0},
+                                  {"angular_drag", 3.0}},
                                  true));
     const s::Buoyancy& b = r.get<s::Buoyancy>(e);
-    EXPECT_EQ(b.samples, 6);
+    EXPECT_EQ(b.hull, s::BuoyancyHull::box);
     EXPECT_FLOAT_EQ(b.half_extents.z, 6.0F);
+    EXPECT_FLOAT_EQ(b.added_mass, 1.0F);
     const json back = s::encode_components(r, e)["buoyancy"];
-    EXPECT_EQ(back["samples"], 6);
+    EXPECT_EQ(back["hull"], "box");
     EXPECT_NEAR(back["volume_scale"].get<double>(), 0.8, 1e-6);
+    EXPECT_NEAR(back["resolution_m"].get<double>(), 0.25, 1e-6);
+    EXPECT_NEAR(back["angular_drag"].get<double>(), 3.0, 1e-6);
+    // Round trip through a fresh entity gives the same fields.
+    const entt::entity copy = r.create();
+    ASSERT_OK(s::apply_component(r, copy, "buoyancy", back, true));
+    EXPECT_EQ(s::encode_components(r, copy)["buoyancy"], back);
+    // The defaults float on the collider.
+    const entt::entity plain = r.create();
+    ASSERT_OK(s::apply_component(r, plain, "buoyancy", json::object(), true));
+    EXPECT_EQ(r.get<s::Buoyancy>(plain).hull, s::BuoyancyHull::collider);
     EXPECT_FALSE(s::apply_component(r, e, "buoyancy", {{"half_extents", {0.0, 1.0, 1.0}}}, true));
+    EXPECT_FALSE(s::apply_component(r, e, "buoyancy", {{"hull", "mesh"}}, true));
+    EXPECT_FALSE(s::apply_component(r, e, "buoyancy", {{"resolution_m", 0.001}}, true));
+    EXPECT_FALSE(s::apply_component(r, e, "buoyancy", {{"added_mass", 3.0}}, true));
+    EXPECT_FALSE(s::apply_component(r, e, "buoyancy", {{"linear_drag", -1.0}}, true));
+    // R16.1 scenes still load: `drag` is the linear drag, `samples` is read
+    // (and range-checked) but no longer used; neither is written back.
+    const entt::entity old = r.create();
+    ASSERT_OK(s::apply_component(r, old, "buoyancy",
+                                 {{"half_extents", {2.0, 0.5, 6.0}}, {"samples", 6}, {"drag", 2.5},
+                                  {"volume_scale", 0.8}},
+                                 true));
+    EXPECT_FLOAT_EQ(r.get<s::Buoyancy>(old).linear_drag, 2.5F);
+    EXPECT_FLOAT_EQ(r.get<s::Buoyancy>(old).volume_scale, 0.8F);
+    // ... and it floated its authored box, not the collider.
+    EXPECT_EQ(r.get<s::Buoyancy>(old).hull, s::BuoyancyHull::box);
+    EXPECT_EQ(r.get<s::Buoyancy>(old).half_extents, glm::vec3(2.0F, 0.5F, 6.0F));
+    const json old_back = s::encode_components(r, old)["buoyancy"];
+    EXPECT_FALSE(old_back.contains("samples"));
+    EXPECT_FALSE(old_back.contains("drag"));
+    EXPECT_EQ(old_back["hull"], "box");
+    EXPECT_EQ(old_back["half_extents"], json({2.0, 0.5, 6.0}));
+    const entt::entity again = r.create();
+    ASSERT_OK(s::apply_component(r, again, "buoyancy", old_back, true));
+    EXPECT_EQ(r.get<s::Buoyancy>(again).hull, s::BuoyancyHull::box);
+    EXPECT_EQ(r.get<s::Buoyancy>(again).half_extents, glm::vec3(2.0F, 0.5F, 6.0F));
+    // An explicit hull wins over the legacy keys.
+    const entt::entity both = r.create();
+    ASSERT_OK(s::apply_component(r, both, "buoyancy", {{"hull", "collider"}, {"drag", 1.0}}, true));
+    EXPECT_EQ(r.get<s::Buoyancy>(both).hull, s::BuoyancyHull::collider);
     EXPECT_FALSE(s::apply_component(r, e, "buoyancy", {{"samples", 9}}, true));
 }
 

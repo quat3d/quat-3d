@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "engine/asset/material_parallax.hpp"
 #include "engine/asset/material_season.hpp"
 #include "engine/renderer/mesh_pass.hpp"
 #include "engine/renderer/shadow_pass.hpp"
@@ -31,11 +32,12 @@ constexpr VkShaderStageFlags kMaterialStages = VK_SHADER_STAGE_FRAGMENT_BIT;
 constexpr VkShaderStageFlags kPushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
 // shadow_material.slang's material resources by name (slots from reflection).
-enum MaterialSlot : std::uint8_t { m_params, m_base_color, m_sampler, m_count };
+enum MaterialSlot : std::uint8_t { m_params, m_base_color, m_sampler, m_height, m_count };
 constexpr std::array<rhi::BindingRequest, m_count> kMaterialResources{{
     {"g_params", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
     {"g_base_color", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_samp", VK_DESCRIPTOR_TYPE_SAMPLER},
+    {"g_height", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE}, // relief casters (R28)
 }};
 
 // What the previous frame (either slot) may still be doing with the shared
@@ -45,9 +47,9 @@ constexpr VkPipelineStageFlags2 kTranslucentPrevStages =
     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
 constexpr VkAccessFlags2 kTranslucentPrevAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
 
-enum class CasterKind : std::uint8_t { opaque, masked, seasonal, translucent };
+enum class CasterKind : std::uint8_t { opaque, masked, seasonal, relief, translucent };
 
-[[nodiscard]] CasterKind caster_kind(const asset::MaterialAsset* material) {
+[[nodiscard]] CasterKind caster_kind(const asset::MaterialAsset* material, bool relief) {
     if (material == nullptr || !material->valid()) return CasterKind::opaque;
     const std::uint32_t flags = material->params.flags;
     if ((flags & (asset::material_blend | asset::material_transmission)) != 0) {
@@ -56,6 +58,12 @@ enum class CasterKind : std::uint8_t { opaque, masked, seasonal, translucent };
     // The GBuffer's test (gbuffer_variant), so the leaf drop shades and
     // shadows the same surfaces.
     if (asset::material_is_seasonal(*material)) return CasterKind::seasonal;
+    // R28: the GBuffer's relief test (gbuffer_variant: the built-in program),
+    // so relief shades and shadows the same surfaces. Its caster also runs
+    // the alpha test of MASK materials.
+    if (relief && material->shader.empty() && asset::material_has_relief(material->params)) {
+        return CasterKind::relief;
+    }
     return (flags & asset::material_alpha_mask) != 0 ? CasterKind::masked : CasterKind::opaque;
 }
 
@@ -97,6 +105,8 @@ ShadowPass::create_material_casters(rhi::PipelineCache& cache,
                                             kMaterialStages);
     if (!bindings) return fail("shadow pass: " + bindings.error().message);
     for (std::size_t i = 0; i < m_count; ++i) material_slots_[i] = (*bindings)[i].binding;
+    cache_ = &cache;
+    shader_dir_ = cooked_shader_dir;
     auto layout = rhi::DescriptorSetLayout::create(*device_, db_fns_, *bindings);
     if (!layout) return std::unexpected(layout.error());
     material_layout_ = std::move(*layout);
@@ -183,6 +193,44 @@ ShadowPass::create_material_casters(rhi::PipelineCache& cache,
     return {};
 }
 
+std::expected<void, core::Error> ShadowPass::ensure_relief_casters() {
+    if (relief_pipeline_.handle() != VK_NULL_HANDLE) return {};
+    if (cache_ == nullptr) return fail("shadow pass: not created");
+    auto shader = cache_->load(shader_dir_ + "/shadow_material.spv");
+    if (!shader) return std::unexpected(shader.error());
+    const VkDescriptorSetLayout set_layout = material_layout_.handle();
+    const VkVertexInputBindingDescription vbind{0, sizeof(asset::Vertex),
+                                                VK_VERTEX_INPUT_RATE_VERTEX};
+    const std::array<VkVertexInputAttributeDescription, 3> attrs{{
+        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(asset::Vertex, position)},
+        {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(asset::Vertex, normal)},
+        {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(asset::Vertex, uv)},
+    }};
+    const VkPushConstantRange pc{kPushStages, 0, sizeof(ShadowMaterialPushConstants)};
+    // The depth cascades' state, as the alpha-tested casters.
+    rhi::GraphicsPipeline::CreateInfo info{};
+    info.vertex = *shader;
+    info.fragment = *shader;
+    info.vertex_entry = "vertex_parallax";
+    info.fragment_entry = "fragment_parallax";
+    info.depth_format = shared_->format_;
+    info.depth_clamp = shared_->pancaked_;
+    info.depth_compare_op = VK_COMPARE_OP_LESS_OR_EQUAL;
+    info.cull_mode = VK_CULL_MODE_NONE;
+    info.vertex_bindings = {&vbind, 1};
+    info.vertex_attributes = attrs;
+    info.push_constants = {&pc, 1};
+    info.set_layouts = {&set_layout, 1};
+    auto relief = cache_->create_graphics_pipeline(info);
+    if (!relief) return std::unexpected(relief.error());
+    info.fragment_entry = "fragment_parallax_dithered";
+    auto dithered = cache_->create_graphics_pipeline(info);
+    if (!dithered) return std::unexpected(dithered.error());
+    relief_pipeline_ = std::move(*relief);
+    relief_dithered_pipeline_ = std::move(*dithered);
+    return {};
+}
+
 std::expected<void, core::Error> ShadowPass::add_caster(const InstancedDraw& d,
                                                         std::uint32_t index) {
     FrameDraw fd;
@@ -194,7 +242,7 @@ std::expected<void, core::Error> ShadowPass::add_caster(const InstancedDraw& d,
     fd.first_instance = d.first_instance;
     fd.instance_count = d.instance_count;
     fd.wind_draw = frame_wind_.active() ? frame_wind_.index(index) : foliage_wind_none;
-    const CasterKind kind = caster_kind(d.material);
+    const CasterKind kind = caster_kind(d.material, relief_);
     if (kind == CasterKind::opaque) {
         frame_draws_.push_back(fd);
         return {};
@@ -215,12 +263,22 @@ std::expected<void, core::Error> ShadowPass::add_caster(const InstancedDraw& d,
                                          : fallback_view_.handle(),
                                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         db->write_sampler(material_slots_[m_sampler], material_sampler_.handle());
+        const bool height = mat.textures.height.valid() && mat.textures.height.is_loaded() &&
+                            mat.textures.height->valid();
+        db->write_sampled_image(material_slots_[m_height],
+                                height ? mat.textures.height->view.handle()
+                                       : fallback_view_.handle(),
+                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         frame_descriptors_.push_back(std::move(*db));
     }
     fd.descriptor = slot->second;
     switch (kind) {
     case CasterKind::masked: frame_masked_.push_back(fd); break;
     case CasterKind::seasonal: frame_seasonal_.push_back(fd); break;
+    case CasterKind::relief:
+        if (auto r = ensure_relief_casters(); !r) return r;
+        frame_relief_.push_back(fd);
+        break;
     case CasterKind::translucent: frame_translucent_.push_back(fd); break;
     case CasterKind::opaque: break; // drawn above
     }
@@ -229,7 +287,8 @@ std::expected<void, core::Error> ShadowPass::add_caster(const InstancedDraw& d,
 
 rhi::ResourceHandle ShadowPass::add_fallback_clear(rhi::RenderGraph& graph) {
     if (fallback_ready_ ||
-        (frame_masked_.empty() && frame_seasonal_.empty() && frame_translucent_.empty())) {
+        (frame_masked_.empty() && frame_seasonal_.empty() && frame_relief_.empty() &&
+         frame_translucent_.empty())) {
         return {};
     }
     fallback_ready_ = true;

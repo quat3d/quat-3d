@@ -104,18 +104,23 @@ struct GBufferTargets {
 // colour ramp, R25.2) entry point of the built-in program. The two cut-out
 // modes draw after the opaque one. `dithered` picks its LOD-crossfade twin
 // (R9.4.2), which draws the instances blending between two levels.
+// `parallax` picks the relief twin (parallax occlusion, R28) of the built-in
+// opaque and alpha-tested entry points: materials with a height map and a
+// height scale > 0 (asset::material_has_relief). Its pipelines are created
+// on first use, so scenes without relief never build them.
 enum class GBufferAlphaMode : std::uint8_t { opaque, masked, seasonal };
 struct GBufferVariant {
     std::string      module;
     GBufferAlphaMode alpha = GBufferAlphaMode::opaque;
     bool             dithered = false;
+    bool             parallax = false;
 
     [[nodiscard]] auto operator<=>(const GBufferVariant&) const = default;
 };
 [[nodiscard]] GBufferVariant gbuffer_variant(const asset::MaterialAsset& material);
 
 // Push-constant block, mirrors GBufferPushConstants in lib/gbuffer_common.slang
-// (240 bytes): the jittered view-projection, last frame's unjittered one, the
+// (256 bytes): the jittered view-projection, last frame's unjittered one, the
 // device addresses of the InstanceData and InstanceMotion arrays, this frame's
 // jitter, the material clock and the camera (materials' view direction), all
 // per pass; and, per draw, the address of last frame's skinned positions
@@ -140,6 +145,9 @@ struct GBufferPushConstants {
     // xyz = camera position, w = 1; orthographic: xyz = unit direction toward
     // the camera, w = 0.
     glm::vec4       camera{0.0F, 0.0F, 0.0F, 1.0F};
+    // xyz = unit direction toward the sun, w = 1 when relief self-shadows
+    // toward it (R28); w = 0: no sun.
+    glm::vec4       sun{0.0F, 1.0F, 0.0F, 0.0F};
     // Foliage wind (R14.2, FoliageWindBinding): per pass the InstanceWind
     // and FoliageWindDraw arrays, per draw its record (foliage_wind_none:
     // the draw does not bend).
@@ -150,9 +158,9 @@ struct GBufferPushConstants {
 };
 static_assert(sizeof(GBufferPushConstants) <= rhi::required_push_constant_bytes,
               "over the push-constant budget (engine/rhi/push_constants.hpp)");
-static_assert(sizeof(GBufferPushConstants) == 240, "must match gbuffer_common.slang");
-static_assert(offsetof(GBufferPushConstants, wind) == 208, "must match gbuffer_common.slang");
-static_assert(offsetof(GBufferPushConstants, wind_draw) == 224, "must match gbuffer_common.slang");
+static_assert(sizeof(GBufferPushConstants) == 256, "must match gbuffer_common.slang");
+static_assert(offsetof(GBufferPushConstants, wind) == 224, "must match gbuffer_common.slang");
+static_assert(offsetof(GBufferPushConstants, wind_draw) == 240, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, instances) == 128, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, visible) == 144, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, has_prev_positions) == 164,
@@ -165,6 +173,7 @@ static_assert(offsetof(GBufferPushConstants, prev_positions) == 176,
               "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, frame) == 184, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, camera) == 192, "must match gbuffer_common.slang");
+static_assert(offsetof(GBufferPushConstants, sun) == 208, "must match gbuffer_common.slang");
 
 class MeshPass {
 public:
@@ -235,6 +244,12 @@ public:
     // scene has no season: seasonal materials then draw their base colour in
     // full foliage.
     void set_season_phase(std::optional<float> phase) { season_phase_ = phase; }
+    // The sun relief self-shadows toward (parallax occlusion, R28): the unit
+    // direction toward it, or nullopt (no sun: no relief self-shadow).
+    void set_sun(std::optional<glm::vec3> to_sun) { sun_ = to_sun; }
+    // Whether relief materials draw their relief (render setting
+    // parallax.enabled, R28); off: they draw flat, on the plain pipelines.
+    void set_relief(bool enabled) { relief_ = enabled; }
     // This frame's wind for the draws that bend (R14.2, foliage_wind_pass.hpp);
     // the default (disabled) leaves every draw still.
     void set_foliage_wind(const FoliageWindInput& wind) { wind_input_ = wind; }
@@ -286,6 +301,11 @@ private:
     create_variants(rhi::PipelineCache& cache, const std::string& module,
                     const rhi::LoadedShader& shader);
 
+    // The built-in program's pipeline for `variant` (relief variants are
+    // created on first use).
+    [[nodiscard]] std::expected<const rhi::ManagedPipeline*, core::Error>
+    builtin_pipeline(const GBufferVariant& variant);
+
     [[nodiscard]] VkImageView texture_view_or_fallback(
         const asset::AssetHandle<asset::TextureAsset>& handle) const;
 
@@ -303,13 +323,16 @@ private:
     // The pick pass's twins of both (add_pick_to_graph); the built-in ones
     // are created on the first pick (ensure_pick_pipelines).
     std::map<GBufferVariant, rhi::ManagedPipeline> pick_pipelines_;
-    rhi::PipelineCache*       cache_ = nullptr;          // non-owning
+    // Non-owning: the lazily built twins (pick pipelines; R28 relief variants).
+    rhi::PipelineCache*       cache_ = nullptr;
     const rhi::LoadedShader*  gbuffer_shader_ = nullptr; // the built-in program (cache-owned)
     MaterialPipelines              pick_materials_;
 
     std::chrono::steady_clock::time_point epoch_{};
     std::optional<float>                  fixed_time_;
     std::optional<float>                  season_phase_;
+    std::optional<glm::vec3>              sun_;
+    bool                                  relief_ = true;
 
     rhi::Sampler         sampler_;            // shared sampler (binding 6)
     float                lod_bias_ = 0.0F;    // the sampler's mipLodBias

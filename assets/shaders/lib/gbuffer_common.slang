@@ -24,10 +24,12 @@ import instancing;
 import demote;
 import pbr;
 import velocity;
+import parallax;
+import relief_shadow;
 __exported import pick;
 import shading_model;
 
-// Mirrors engine::renderer::GBufferPushConstants (240 bytes). Everything is
+// Mirrors engine::renderer::GBufferPushConstants (256 bytes). Everything is
 // per pass except has_prev_positions / prev_positions and wind_draw, which
 // the pass pushes per draw.
 //
@@ -67,6 +69,9 @@ public struct GBufferPushConstants {
     // xyz = camera position, w = 1; for an orthographic view w = 0 and xyz is
     // the unit direction toward the camera.
     public float4          camera;
+    // xyz = unit direction toward the sun, w = 1 when relief self-shadows
+    // toward it (parallax occlusion, R28); w = 0: no sun.
+    public float4          sun;
     // Foliage wind (R14.2, lib/foliage_wind.slang): the per-instance wind
     // (parallel to `instances`) and the bending draws' records, both valid
     // when some draw bends; per draw, its record or FOLIAGE_WIND_NONE.
@@ -118,7 +123,7 @@ public struct GBufferVsOut {
 }
 
 public struct GBufferOut {
-    public float4 albedo    : SV_Target0;   // rgb albedo, a = alpha
+    public float4 albedo    : SV_Target0;   // rgb albedo, a = shading model (lib/shading_model.slang)
     public float2 normal    : SV_Target1;   // oct-encoded world normal
     public float4 material  : SV_Target2;   // r metallic, g roughness, b occlusion
     public float2 clearcoat : SV_Target3;   // r coat strength, g coat perceptual roughness
@@ -235,16 +240,119 @@ public SurfaceSample gbuffer_evaluate<M : IMaterial>(GBufferVsOut input) {
     return M::evaluate(gbuffer_material_input(input));
 }
 
+// ---- Relief (parallax occlusion mapping, R28) --------------------------------
+
+// What the relief variant changes at a fragment: the displaced uv the
+// material is read at, the displaced point (world offset from the polygon,
+// along the view ray), and the self-shadow toward the sun.
+public struct GBufferRelief {
+    public float2 uv;
+    public float3 offset;    // world-space, displaced point minus the polygon point
+    public float  shadow;    // 1 lit .. 0 (the sun only)
+    public float2 ddx_uv;    // the undisplaced pixel's uv derivatives
+    public float2 ddy_uv;
+}
+
+// The shading normal's side: glTF doubleSided back faces are lit with the
+// reversed normal (gbuffer_pack).
+public float3 gbuffer_side_normal(GBufferVsOut input, bool front_face) {
+    const bool outside = front_face != input.mirrored();
+    float3 n = normalize(input.world_n);
+    if (!outside && (g_material.params.flags & MATERIAL_DOUBLE_SIDED) != 0) n = -n;
+    return n;
+}
+
+// A relief mode (the parallax march; future: other height-field surfaces):
+// march() takes its fragment derivatives first, in uniform control flow;
+// evaluate() reads the material at the displaced uv.
+public interface IRelief {
+    static GBufferRelief march(GBufferVsOut input, bool front_face);
+    static SurfaceSample evaluate(GBufferVsOut input, GBufferRelief relief);
+}
+
+// The material's height map, marched along the view ray (lib/parallax.slang).
+public struct ParallaxOcclusion : IRelief {
+    public static GBufferRelief march(GBufferVsOut input, bool front_face) {
+        GBufferRelief r;
+        r.ddx_uv = ddx(input.uv);
+        r.ddy_uv = ddy(input.uv);
+        const float3 dpdx = ddx(input.world_pos);
+        const float3 dpdy = ddy(input.world_pos);
+        r.uv = input.uv;
+        r.offset = float3(0.0, 0.0, 0.0);
+        r.shadow = 1.0;
+        const PbrMaterialParams mp = g_material.params;
+        const float3 n = gbuffer_side_normal(input, front_face);
+        const ParallaxFrame frame = parallax_frame(dpdx, dpdy, r.ddx_uv, r.ddy_uv, n);
+        ParallaxParams p;
+        p.uv = input.uv;
+        p.scale = mp.parallax.x;
+        p.reference = mp.parallax.y;
+        p.fade_with_lod = true;
+        const float4 m = mp.uv_mat[MATERIAL_SLOT_NORMAL];
+        const float4 packed = mp.uv_offset[MATERIAL_SLOT_NORMAL >> 1];
+        const float2 offset = (MATERIAL_SLOT_NORMAL & 1u) == 0u ? packed.xy : packed.zw;
+        const TextureHeightField field =
+            texture_height_field(g_material.height_tex, g_material.samp, m, offset, r.ddx_uv,
+                                 r.ddy_uv, p.texels_per_uv, p.lod);
+        const float3 to_eye = pc.camera.w != 0.0 ? normalize(pc.camera.xyz - input.world_pos)
+                                                 : normalize(pc.camera.xyz);
+        const ParallaxHit hit = parallax_march(field, frame, to_eye, p);
+        r.uv = hit.uv;
+        r.offset = -to_eye * hit.travel;
+        if (pc.sun.w > 0.0) r.shadow = parallax_self_shadow(field, frame, hit, pc.sun.xyz, p);
+        return r;
+    }
+    public static SurfaceSample evaluate(GBufferVsOut input, GBufferRelief relief) {
+        GradientLookup lookup;
+        lookup.ddx_uv = relief.ddx_uv;
+        lookup.ddy_uv = relief.ddy_uv;
+        return g_material.evaluate_with(relief.uv, lookup);
+    }
+}
+
+// The GBuffer targets plus the displaced depth: conservative (never in
+// front of the polygon), so the pipeline keeps its early depth test.
+public struct GBufferReliefOut {
+    public float4 albedo    : SV_Target0;
+    public float2 normal    : SV_Target1;
+    public float4 material  : SV_Target2;
+    public float2 clearcoat : SV_Target3;
+    public float4 emissive  : SV_Target4;
+    public float2 velocity  : SV_Target5;
+    public float  depth     : SV_DepthGreaterEqual;
+}
+
+// The relief's GBuffer output: the displaced point's depth and velocity (its
+// offset rides on both frames' clip positions; for a moving instance the
+// offset is taken as rigidly translated, exact for static and translating
+// surfaces), and the self-shadow in the material target's alpha. The alpha
+// stays the coverage mask (>= 0.5 on geometry): the shadow sits on the 8-bit
+// codes 128..255 (lib/relief_shadow.slang), which lighting.slang decodes; 1
+// (no relief shadow) everywhere else.
+public GBufferReliefOut gbuffer_relief_output(GBufferVsOut input, GBufferRelief relief,
+                                              GBufferOut g) {
+    GBufferReliefOut o;
+    o.albedo = g.albedo;
+    o.normal = g.normal;
+    o.material = float4(g.material.rgb, relief_shadow_encode(relief.shadow));
+    o.clearcoat = g.clearcoat;
+    o.emissive = g.emissive;
+    const float4 cur = input.cur_clip + mul(pc.view_proj, float4(relief.offset, 0.0));
+    const float4 prev = input.prev_clip + mul(pc.prev_view_proj, float4(relief.offset, 0.0));
+    o.velocity = surface_velocity(cur, prev, pc.jitter_ndc);
+    // SV_Position.z is the polygon's depth at this pixel.
+    o.depth = max(cur.z / max(cur.w, 1e-6), input.clip.z);
+    return o;
+}
+
 // The pick targets (lib/pick.slang) of this fragment: the instance and the
 // world normal as the GBuffer shades it before normal mapping, reversed on
 // the back of a double-sided surface. `front_face` is SV_IsFrontFace.
 public PickOut gbuffer_pick(GBufferVsOut input, bool front_face) {
-    bool outside = front_face != input.mirrored();
-    float3 n = normalize(input.world_n);
-    if (!outside && (g_material.params.flags & MATERIAL_DOUBLE_SIDED) != 0) n = -n;
     PickOut o;
     o.id = input.instance_slot + 1u;
-    o.normal = float4(n, input.cur_clip.w);
+    o.normal = float4(gbuffer_side_normal(input, front_face), input.cur_clip.w);
     return o;
 }
 
@@ -271,16 +379,17 @@ public GBufferOut gbuffer_pack(GBufferVsOut input, SurfaceSample s, bool front_f
     float coat_roughness = pbr_specular_aa(world_n, saturate(s.clearcoat_roughness));
 
     GBufferOut o;
-    o.albedo    = float4(saturate(s.albedo), s.alpha);
+    // Albedo alpha: the shading model (lib/shading_model.slang), 1 = standard.
+    o.albedo    = float4(saturate(s.albedo), 1.0);
     o.normal    = oct_encode(world_n);
     o.material  = float4(saturate(s.metallic), roughness, saturate(s.occlusion), 1.0);
     o.clearcoat = float2(saturate(s.clearcoat), coat_roughness);
     // R14.2: foliage materials shade with the two-sided foliage model, its
-    // back-lighting lobe in place of the coat (lib/shading_model.slang).
+    // canopy extinction in the albedo alpha and its back-lighting lobe in
+    // place of the coat (lib/shading_model.slang).
     if ((g_material.params.flags & MATERIAL_FOLIAGE) != 0) {
-        o.material.a = shading_model_encode(SHADING_MODEL_FOLIAGE);
+        o.albedo.a = foliage_albedo_alpha(g_material.params.foliage_canopy.x);
         o.clearcoat = foliage_lobe_pack(g_material.params.foliage.x, g_material.params.foliage.y);
-        o.albedo.a = foliage_canopy_pack(g_material.params.foliage_canopy.x);
     }
     o.emissive  = float4(max(s.emissive, float3(0.0)), saturate(s.transmission));
     o.velocity  = surface_velocity(input.cur_clip, input.prev_clip, pc.jitter_ndc);

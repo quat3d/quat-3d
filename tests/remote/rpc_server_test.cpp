@@ -1,6 +1,7 @@
 // Remote-control JSON-RPC server over loopback TCP: authentication, sync and
 // deferred calls, notifications, protocol errors, the oversize-line guard,
-// and the cross-protocol (browser HTTP POST) defences of issue #56.
+// the cross-protocol (browser HTTP POST) defences of issue #56, and the
+// authentication deadline / pre-auth input cap of issue #71.
 
 #include <chrono>
 #include <optional>
@@ -382,6 +383,141 @@ TEST_F(RemoteRpcServer, OversizedLineIsRejectedAndTheClientReaped) {
     EXPECT_TRUE(c.closed_by(*server)) << "oversize connection not closed";
     for (int i = 0; i < 10; ++i) server->poll();
     EXPECT_EQ(server->client_count(), 0U) << "dead clients not reaped";
+}
+
+// ---- Config validation (issue #445) -----------------------------------------
+
+// A config that would drop or refuse every client, quat-mcp included, is
+// refused by listen() with an error naming the field.
+TEST(RemoteRpcConfig, ConfigsThatLockEveryoneOutAreRefused) {
+    RpcServerConfig base;
+    base.port = 0;
+    base.token = k_token;
+    ASSERT_OK(engine::remote::validate(base));
+
+    struct Case {
+        const char* field;
+        void (*apply)(RpcServerConfig&);
+    };
+    const Case cases[] = {
+        {"token", [](RpcServerConfig& c) { c.token.clear(); }},
+        {"max_clients", [](RpcServerConfig& c) { c.max_clients = 0; }},
+        {"max_requests_per_poll", [](RpcServerConfig& c) { c.max_requests_per_poll = 0; }},
+        {"auth_timeout", [](RpcServerConfig& c) { c.auth_timeout = std::chrono::milliseconds{}; }},
+        {"auth_timeout",
+         [](RpcServerConfig& c) { c.auth_timeout = std::chrono::milliseconds(-5); }},
+        {"max_unauthenticated_bytes", [](RpcServerConfig& c) { c.max_unauthenticated_bytes = 0; }},
+        {"max_unauthenticated_bytes",
+         [](RpcServerConfig& c) { c.max_unauthenticated_bytes = 64; }},
+        {"max_message_bytes", [](RpcServerConfig& c) { c.max_message_bytes = 64; }},
+        // Untrusted tokens: not UTF-8 (a Latin-1 'é' from a shell profile)
+        // or carrying control characters. Must be refused, not abort.
+        {"token", [](RpcServerConfig& c) { c.token = "caf\xE9"; }},
+        {"token", [](RpcServerConfig& c) { c.token = "line\nbreak"; }},
+        // A long token needs a larger allowance than the default.
+        {"max_unauthenticated_bytes", [](RpcServerConfig& c) { c.token.assign(8192, 't'); }},
+    };
+    for (const Case& k : cases) {
+        RpcServerConfig c = base;
+        k.apply(c);
+        const auto ok = engine::remote::validate(c);
+        ASSERT_FALSE(ok.has_value()) << k.field;
+        EXPECT_NE(ok.error().message.find(k.field), std::string::npos) << ok.error().message;
+        EXPECT_FALSE(RpcServer::listen(c).has_value()) << k.field;
+    }
+}
+
+// ---- Slot squatting (issue #71) ---------------------------------------------
+
+// A one-slot server with a short authentication deadline.
+[[nodiscard]] RpcServer squat_server(std::chrono::milliseconds auth_timeout,
+                                     std::size_t max_unauthenticated_bytes = 4096) {
+    RpcServerConfig config;
+    config.port = 0;
+    config.token = k_token;
+    config.max_clients = 1;
+    config.auth_timeout = auth_timeout;
+    config.max_unauthenticated_bytes = max_unauthenticated_bytes;
+    auto listened = RpcServer::listen(config);
+    EXPECT_OK(listened);
+    return listened ? std::move(*listened) : RpcServer();
+}
+
+[[nodiscard]] TestClient connect_to(const RpcServer& server) {
+    auto sock = detail::connect_loopback(server.port());
+    EXPECT_OK(sock);
+    TestClient c;
+    if (sock) c.sock = std::move(*sock);
+    return c;
+}
+
+// Polls until `server` holds `n` clients (or ~5 s pass).
+[[nodiscard]] bool wait_clients(RpcServer& server, std::size_t n) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline) {
+        server.poll();
+        if (server.client_count() == n) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return false;
+}
+
+TEST(RemoteRpcSlots, IdleUnauthenticatedClientIsDroppedAtTheDeadline) {
+    RpcServer server = squat_server(std::chrono::milliseconds(150));
+    ASSERT_TRUE(server.listening());
+    TestClient idle = connect_to(server);
+    ASSERT_TRUE(wait_clients(server, 1));
+
+    // The only slot is held: a second client is refused while the idler is
+    // inside its deadline.
+    TestClient early = connect_to(server);
+    EXPECT_EQ(error_code_of(early.read_reply(server)), rpc_code::unavailable);
+
+    // Past the deadline the idler is told why and closed; its slot frees up.
+    const Json reply = idle.read_reply(server);
+    EXPECT_EQ(error_code_of(reply), rpc_code::unauthorized) << text(reply);
+    EXPECT_TRUE(idle.closed_by(server));
+    ASSERT_TRUE(wait_clients(server, 0));
+
+    TestClient real = connect_to(server);
+    const Json hello = real.request(server, call_msg(1, "session.hello", {{"token", k_token}}));
+    EXPECT_TRUE(hello.is_object() && hello.contains("result")) << text(hello);
+}
+
+TEST(RemoteRpcSlots, AuthenticatedClientOutlivesTheDeadline) {
+    RpcServer server = squat_server(std::chrono::milliseconds(50));
+    ASSERT_TRUE(server.listening());
+    TestClient c = connect_to(server);
+    const Json hello = c.request(server, call_msg(1, "session.hello", {{"token", k_token}}));
+    ASSERT_TRUE(hello.is_object() && hello.contains("result")) << text(hello);
+    for (int i = 0; i < 50; ++i) {
+        server.poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(4));
+    }
+    EXPECT_EQ(server.client_count(), 1U);
+    const Json methods = c.request(server, call_msg(2, "rpc.methods"));
+    EXPECT_TRUE(methods.is_object() && methods.contains("result")) << text(methods);
+}
+
+// Before session.hello a client may only buffer a few KiB, newline or not;
+// the full message limit applies once it has authenticated.
+TEST(RemoteRpcSlots, OversizedInputBeforeHelloIsRefused) {
+    RpcServer server = squat_server(std::chrono::seconds(30), 1024);
+    ASSERT_TRUE(server.listening());
+    TestClient c = connect_to(server);
+    ASSERT_TRUE(c.send_raw(std::string(2048, ' '))); // a partial line, no newline
+    const Json reply = c.read_reply(server);
+    EXPECT_EQ(error_code_of(reply), rpc_code::invalid_request) << text(reply);
+    EXPECT_TRUE(c.closed_by(server));
+    EXPECT_TRUE(wait_clients(server, 0));
+
+    TestClient ok = connect_to(server);
+    const Json hello = ok.request(server, call_msg(1, "session.hello", {{"token", k_token}}));
+    ASSERT_TRUE(hello.is_object() && hello.contains("result")) << text(hello);
+    // 2 KiB after authenticating is fine (the 16 MiB default applies).
+    const Json sum = ok.request(
+        server, call_msg(2, "rpc.methods", Json{{"padding", std::string(2048, 'p')}}));
+    EXPECT_TRUE(sum.is_object() && sum.contains("result")) << text(sum);
 }
 
 } // namespace

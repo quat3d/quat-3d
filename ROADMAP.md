@@ -88,6 +88,37 @@ chain on separate workers; it does not reorder it.
     `checks` (`scripts/screenshots/<scene>.json`, #369), and bless `gi-room` from a
     good run with hand-set `chroma` / `p5_luma` invariants so a re-bless
     cannot drift into the washed-out look.
+- [ ] **S11 — Real-GPU testing** *(owner, 2026-12-02: Modal credits, $30
+  total cap)*. CI runs only lavapipe, which executes in submission order and
+  hides synchronisation and precision bugs. The first L4 run found 16
+  NVIDIA-only failures with validation clean.
+  - [ ] **S11.1 — Modal GPU runner** (#387). CI packs the test bundle, and
+    `tools/modal/gpu_tests.py` runs it on an ephemeral L4/A10G behind a
+    billing-report cost guard.
+  - [ ] **S11.2 — NVIDIA-only failures.** #389 GI occlusion (high), #388 night
+    IBL, #390 instance LOD, #391 cloud-noise bake, #392 terrain height, #393
+    PBR blue, #237 half-float ULPs.
+  - [ ] **S11.3 — Headless present mode** (#394; owner: top priority). The app renders without a
+    window surface: an offscreen image ring behind a swapchain interface, on
+    a surface-less device. NVIDIA on Modal has no `VK_EXT_headless_surface`.
+    This unlocks real-GPU profiling (the #285 GI timings on A10G, after
+    #389) and lets the CI screenshots drop Xvfb.
+  - [ ] **S11.5 — Fast PR feedback** *(owner, 2026-12-02: "don't want to
+    wait 60 mins for a PR"; top priority with S11.3)*. Three steps:
+    1. PR screenshots in three shards, with a tighter render classifier so
+       tool, docs and CI-only PRs skip them.
+    2. **Owner's choice (2026-12-02): CI's screenshot job runs on a Modal
+       GPU instead of GitHub's CPU runners.** Phase A: the GPU test suite
+       on a Modal L4 in CI now. Phase B: the screenshot suite once S11.3
+       lands, with GPU-blessed references (the owner approves the re-bless).
+       It runs on PRs from this repo (never forks), the merge queue and
+       master, with the token in Actions secrets. The cost guard enforces a
+       daily cap ($0.80) and falls back to lavapipe, so budget never blocks
+       a merge.
+    3. Lavapipe screenshots drop to a small sanity subset on PRs.
+  - [ ] **S11.4 — Synchronisation validation in CI.** Run the GPU tests with
+    the validation layer's synchronization validation on lavapipe, so
+    hazards fail before they reach real hardware.
 
 ## A — AI tooling: MCP server in Rust
 
@@ -238,6 +269,30 @@ JSON-RPC over loopback TCP to the engine.
     they need land: debug-physics-glitch with A10.1 physics control (#54: velocities,
     contacts, events), playtest with A10.4 (`input.inject`,
     `sim.run_until`) and R4 profiling (`profile_*`).
+
+- [ ] **A14 — Comprehensive MCP: debug and editing** *(owner, 2026-12-01: the
+  engine's edge is "a good comprehensive MCP that has debug capabilities as well
+  as editing capabilities", together with G21's RTS blocks)*. One worker closes
+  gaps continuously, by priority, alongside feature work. The gap list comes from
+  the 2026-12-01 coverage audit (`docs/mcp-coverage.md`), and every gap has its
+  own issue. The per-PR parity rule (CLAUDE.md) still applies to new features.
+  - [ ] **A14.1 Parity gaps.** The audit found strict parity almost complete
+    (132 typed tools; every remote method and codec reachable). What remains:
+    overlays in screenshots (#277), the game camera, teleport and model
+    reload (#305, #309), viewport picking and skeleton pose (#333).
+  - [ ] **A14.2 Debugging.** Physics, nav and AI debug draw visible to
+    screenshots (#277). Lua error stacks with breakpoints and watches.
+    Per-entity event traces. Frame stepping while paused. Entity queries by
+    component or predicate. World-state diffs between two moments. Crash and
+    assert report retrieval. Builds on A5. Issues: #326 query, #327 Lua
+    inspect/eval, #328 snapshot/diff, #329 crash reports, #330 trace,
+    #331 Lua breakpoints, #332 GPU capture.
+  - [ ] **A14.3 Editing.** Undo and redo over MCP (E1), multi-entity
+    transactions (#334), prefabs (E3), animation state machines and audio
+    buses (#336), input maps, `game.json` and data files (#335).
+  - [ ] **A14.4 RTS tools** (with G21): spawn and command many units, query
+    the selection, crowd and flow-field debug views, fog-of-war view,
+    deterministic record and replay (#337).
 
 ## R — Rendering & performance
 
@@ -487,14 +542,16 @@ JSON-RPC over loopback TCP to the engine.
     `foliage_wind.hpp`), the velocity target uses last frame's model, wind and
     time, LOD crossfade halves share the draw's record, and culling bounds
     are padded by the reach. A two-sided foliage shading-model ID in the
-    GBuffer (`lib/shading_model.slang`, material alpha 1 - id / 255) with
+    GBuffer (`lib/shading_model.slang`: the albedo alpha, 255 standard,
+    128..253 foliage with its canopy extinction; the material alpha stays
+    coverage plus the R28 relief shadow) with
     thin-translucency back lighting: McAuley's energy-conserving wrap and a
     normalised Henyey–Greenstein forward lobe; grass shades with it. Hashed
     alpha (R26.3) keeps its coverage under the bend (object-space domain).
     Authored in glTF extras `quat_foliage` (the generated trees carry it),
     tuned by material override fields, `instanced_mesh.wind_scale` and the
     `foliage` render settings, all over remote / MCP. Crown shells (a
-    material's `canopy_extinction` > 0, in the GBuffer albedo alpha) are lit
+    material's `canopy_extinction` > 0) are lit
     from behind through their thickness: Beer–Lambert over the sun shadow
     map's light depth minus first-caster depth (Dachsbacher & Stamminger
     2003, Jimenez et al. 2010; `csm_transmittance`), extinction = G × leaf
@@ -532,6 +589,23 @@ JSON-RPC over loopback TCP to the engine.
 - [ ] **R16 — Water.** FFT ocean (JONSWAP) with single-layer water shading and
   Jolt buoyancy from a deterministic CPU height reference; later heightfield /
   shallow-water local sims and rivers from R10.2 erosion flow. *(medium)*
+  - [x] **R16.1 FFT ocean.** JONSWAP cascades simulated and shaded on the
+    GPU, a deterministic CPU reference of the same waves (bit-identical on
+    every platform), box-cell buoyancy; remote, Lua and MCP control (#282).
+  - [x] **R16.2 Hull buoyancy.** Kerner's (2015) per-triangle model on the
+    CPU reference: hulls from the collider (or a box) clipped at the
+    per-vertex waterline, the exact hydrostatic integral per submerged
+    triangle with its centre of pressure, pressure / suction drag and ITTC
+    1957 skin friction, added mass carried by the solver (loads on deck
+    float at the right draft) and implicit linear / angular drag;
+    `ocean.buoyancy` (remote, Lua, MCP), an inspector readout and an
+    `ocean-buoyancy` screenshot row.
+  - [ ] **R16.3 Wave-relative hydrodynamics.** Drag against the waves'
+    orbital velocity (the CPU reference differenced in time), Kerner's
+    slamming force, and hull wakes and foam fed into the ocean simulation.
+  - [ ] **R16.4 Local water simulation.** A heightfield / shallow-water sim
+    around the camera with two-way coupling to floating bodies.
+  - [ ] **R16.5 Rivers and lakes** from R10.2's erosion flow.
 - [x] **R17 — Asset cooker formats.** KTX2 + Basis Universal textures,
   meshoptimizer codecs and quantisation. *(quick win)* Simplified mesh LODs
   were cut from R17 (no consumer yet) and moved to R17.1.
@@ -918,6 +992,33 @@ JSON-RPC over loopback TCP to the engine.
     Muijden, *GPU-based procedural placement in Horizon Zero Dawn*;
     Cordonnier et al. 2017), feeding R9.2 scatter on the GPU; octahedral
     impostors (R14) so whole forests render to the horizon.
+- [x] **R28 — Parallax occlusion mapping** *(owner request 2026-12-02:
+  "parallax makes normal mapping look better on surfaces like brick
+  walls")*. Height-field relief on materials (#400).
+  - [x] **R28.1 The march, pixel depth offset, self-shadow, material data.**
+    Per-pixel ray march of a height map (Tatarchuk, GDC 2006, *Practical
+    parallax occlusion mapping*) with a secant refinement. Steps scale with
+    view angle and are capped by the texels crossed, and the relief fades
+    out with the mip level. The tangent frame comes from screen derivatives
+    (Schüler 2006). The GBuffer, shadow and velocity passes write the
+    displaced depth (conservative), and soft self-shadowing toward the sun
+    is applied. Slang interfaces (`IRelief`, `ITextureLookup`), no
+    `#ifdef`s. The height channel comes from glTF `extras.quat_parallax`,
+    with height scale and reference plane, and the cooker packs it. Scene
+    JSON, the remote API, MCP and the editor can set it (`height_scale`,
+    `height_reference`). Lua has no material API.
+  - [x] **R28.2 CI scene.** `parallax-courtyard`: brick and cobble (CC0
+    Poly Haven) at grazing angles.
+  - [x] **R28.3 Quality switch and before/after.** The `parallax.enabled`
+    render setting (GBuffer and casters together; MCP parity). The rows
+    `parallax-courtyard-off`, `parallax-closeup` and
+    `parallax-closeup-off`, with their look targets.
+  - [x] **R28.4 Review fixes.** The self-shadow sits on whole 8-bit codes,
+    so it never ties at the coverage threshold. GPU tests cover the relief
+    shadow casters.
+  - Moved out of scope: terrain relief (its hex-tiled triplanar layer
+    blend needs its own march) is #399. Timing on the Modal A10G waits for
+    headless profiling (S11).
 
 ## P — Platforms & shipping
 
@@ -1185,6 +1286,44 @@ the engine.
     terrain pass, Jolt height fields, Scatter revisions, the grass mask and
     nav regions; `terrain.edit.*` remote / MCP / Lua and a `TerrainEdits`
     service. *(needs R10.2)*
+
+- [ ] **G21 — RTS building blocks** *(owner, 2026-12-01: "RTS could be the
+  engine's edge". The sample RTS skirmish is v0.6.0's shipped game; proposal
+  #325)*. Generic engine blocks with Lua and MCP parity (A14.4); game rules
+  stay in the game. These build on G15.1's strategy camera, terrain, the
+  navmesh, G2 behaviour trees and instanced GPU rendering. Design:
+  [`docs/design/rts.md`](docs/design/rts.md) (staging in its §15). Owner's
+  decisions (2026-12-02, all §18 recommendations): a fixed-point simulation
+  at 20 Hz; combat, economy and production in C++, with Lua for AI and
+  missions acting through commands; CPU paths first, and GPU stages on by
+  default in v0.6.0 only if the CPU/GPU equality tests pass on all three OSes;
+  simulation-only replays in G21.0; 1 km² maps for v0.6.0, designed for
+  4 km²; two factions of about six unit types, with CC0 stand-in art in the
+  public repo and paid art only in packaged builds; skinned instancing for all
+  games, lifting `never_cull` in G21.4a with its own tests.
+  - [ ] **G21.0 Simulation core** (L). An `engine_sim` library: `Fix32` and
+    `Angle16` math, the fixed-tick scheduler with render interpolation,
+    `SimId` storage, the sim RNG, commands and their scheduler, `sim_state`
+    serialisation, a per-tick state hash, record and replay, a cross-OS
+    golden-hash test, `units.spawn`/`units.query`, and `sim.*` MCP and Lua.
+  - [ ] **G21.0b Map bake** (M, after G21.0). An `*.rtsmap` holding the
+    movement grid, sectors and portals, baked from terrain, colliders and the
+    navmesh, with a stale check and `rts.map.bake`.
+  - [ ] **G21.1 Selection and orders.** Box selection from a screen rect to
+    entities (GPU-assisted for large counts), control groups, a command queue
+    (move, attack, build, patrol), and formations.
+  - [ ] **G21.2 Crowds.** Local avoidance (RVO/ORCA or Detour's crowd) and
+    flow fields for large groups sharing a goal, with a GPU path for large
+    counts and a CPU reference where determinism matters.
+  - [ ] **G21.3 Fog of war.** A GPU visibility grid fed by sight radii, with a
+    rendered overlay and Lua and MCP queries.
+  - [ ] **G21.4 Crowd animation.** Animation LOD and crowd rendering for
+    thousands of units: vertex-animation textures, or shared animation updates
+    per clip and time bucket.
+  - [ ] **G21.5 RTS sample skirmish** (v0.6.0). Single player against a G2 AI
+    opponent, with G6.1 UI (HUD, unit panel, minimap), packaged on every OS.
+  - [ ] **G21.6 Deterministic lockstep multiplayer** (later). A deterministic
+    simulation end to end (`det_math`), command lockstep and desync detection.
 
 ## E — Editor (production readiness)
 

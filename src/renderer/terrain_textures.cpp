@@ -10,6 +10,7 @@
 #include <system_error>
 
 #include "engine/asset/ktx2_texture.hpp"
+#include "engine/core/confined_file.hpp"
 #include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/terrain/texture_set.hpp"
@@ -90,7 +91,7 @@ void TerrainTextures::set_roots(const std::filesystem::path& project_root,
     dirty_ = true;
 }
 
-std::expected<std::filesystem::path, core::Error>
+std::expected<TerrainTextures::SetLocation, core::Error>
 TerrainTextures::set_dir(const std::string& set) const {
     if (auto ok = terrain::validate_texture_set_name(set); !ok) return fail(ok.error().message);
     const std::filesystem::path rel = terrain::texture_set_folder(set);
@@ -100,16 +101,18 @@ TerrainTextures::set_dir(const std::string& set) const {
         // project folder during development).
         // Same rule as quat-pack: a copy counts only when it is complete.
         const std::filesystem::path own = project_root_ / rel;
-        if (terrain::has_cooked_texture_set(own)) return own;
+        if (terrain::has_cooked_texture_set(own)) {
+            return SetLocation{project_root_, core::path_to_generic_utf8(rel)};
+        }
         if (!engine_root_.empty() && std::filesystem::is_directory(engine_root_ / rel, ec)) {
-            return engine_root_ / rel;
+            return SetLocation{engine_root_, core::path_to_generic_utf8(rel)};
         }
         return fail("set not cooked (" + core::path_to_generic_utf8(rel) +
                     "; fetch it with scripts/fetch-polyhaven.py assets/terrain/layers.json)");
     }
     // Project sets: a validated relative path, confined to the project root.
-    auto dir = core::confine_to_root(project_root_.empty() ? std::filesystem::path(".") : project_root_,
-                                     set);
+    const std::filesystem::path root = project_root_.empty() ? std::filesystem::path(".") : project_root_;
+    auto dir = core::confine_to_root(root, set);
     if (!dir) return fail("'" + set + "': " + dir.error().message);
     switch (terrain::texture_set_state(*dir)) {
         case terrain::TextureSetState::missing:
@@ -124,7 +127,7 @@ TerrainTextures::set_dir(const std::string& set) const {
             break;
         case terrain::TextureSetState::cooked: break;
     }
-    return *dir;
+    return SetLocation{root, core::path_to_generic_utf8(core::path_from_utf8(set).lexically_normal())};
 }
 
 std::string TerrainTextures::files_stamp(const std::string& set) const {
@@ -166,33 +169,35 @@ void TerrainTextures::start(const std::string& set, Entry& entry) {
     // that a terrain finds its sets (#187).
     if (where) {
         std::fprintf(stderr, "[terrain] texture set \"%s\" found: %s\n", set.c_str(),
-                     core::path_to_utf8(*where).c_str());
+                     core::path_to_utf8(where->root / core::path_from_utf8(where->folder)).c_str());
     }
     asset::Ktx2DecodeOptions options;
     options.caps = transfer_.texture_caps;
     entry.pending = std::async(std::launch::async, [where = std::move(where), options]() mutable
                                -> std::expected<SetTextures, core::Error> {
         if (!where) return std::unexpected(where.error());
-        const std::filesystem::path& dir = *where;
+        const SetLocation& at = *where;
         std::error_code ec;
-        if (!std::filesystem::is_directory(dir, ec)) {
-            return fail("set not cooked (" + core::path_to_utf8(dir) + ")");
+        if (!std::filesystem::is_directory(at.root / core::path_from_utf8(at.folder), ec)) {
+            return fail("set not cooked (" + at.folder + ")");
         }
         SetTextures t;
         const auto load = [&](const char* file, asset::TextureRole role,
                               asset::TextureColorSpace space, asset::TextureData& out)
             -> std::expected<void, core::Error> {
-            const std::filesystem::path path = dir / file;
-            const std::uintmax_t bytes = std::filesystem::file_size(path, ec);
-            if (ec) return fail(std::string(file) + ": missing");
-            if (bytes > k_max_cooked_bytes) {
-                return fail(std::string(file) + ": " + std::to_string(bytes) +
-                            " bytes, over the limit of " + std::to_string(k_max_cooked_bytes));
+            // Read by walking from the root (#385): a folder swapped for a
+            // symlink after set_dir checked it cannot redirect the read.
+            auto bytes = core::read_confined(at.root, at.folder + "/" + file, k_max_cooked_bytes);
+            if (!bytes) {
+                if (bytes.error().kind == core::ConfinedError::Kind::not_found) {
+                    return fail(std::string(file) + ": missing");
+                }
+                return fail(std::string(file) + ": " + bytes.error().message);
             }
             asset::Ktx2DecodeOptions o = options;
             o.role = role;
             o.color_space = space;
-            auto data = asset::load_ktx2_file(path, o);
+            auto data = asset::decode_ktx2(*bytes, o);
             if (!data) return fail(std::string(file) + ": " + data.error().message);
             if (data->levels.empty()) return fail(std::string(file) + ": no mip levels");
             if (data->width != data->height || (data->width & (data->width - 1)) != 0 ||

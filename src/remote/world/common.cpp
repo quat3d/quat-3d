@@ -21,6 +21,7 @@
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/core/confined_file.hpp"
 #include "internal.hpp"
 
 namespace engine::remote {
@@ -259,10 +260,10 @@ std::expected<std::filesystem::path, RpcError> open_game_root(const Context& ctx
     return game->root;
 }
 
-std::expected<void, RpcError> write_project_file(const std::filesystem::path& file, std::string_view text,
-                                                 std::string_view what) {
+std::expected<void, RpcError> write_project_file(const std::filesystem::path& root, std::string_view relative,
+                                                 std::string_view text, std::string_view what) {
     const auto* bytes = reinterpret_cast<const std::byte*>(text.data());
-    if (auto ok = core::write_file_durably(file, std::span<const std::byte>(bytes, text.size())); !ok) {
+    if (auto ok = core::write_confined(root, relative, std::span<const std::byte>(bytes, text.size())); !ok) {
         return rpc_fail(rpc_code::failed, "could not write " + std::string(what) + ": " + ok.error().message);
     }
     return {};

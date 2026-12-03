@@ -7,6 +7,9 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## Agents and orchestration
 
+- **A new account's environment blocks the hosts the factory needs** (2026-12-02): Modal needs `api.modal.com` *and* the function input plane (`input-plane.us-east.modal.com`); `gpu_tests.py --branch` downloads CI bundles from GitHub's artifact storage (`productionresultssa<N>.blob.core.windows.net`); vcpkg needs `codeload.github.com`. Each surfaced as a separate failure. → On a new environment, allow all of them up front (STATUS lists them). A Modal client that dies mid-launch can leave its ephemeral app running, and `gpu_tests.py` then refuses to start: stop only that app id (`modal app stop -y <id>`), never every app (CI's may be live).
+- **An unquoted heredoc stripped a review's text** (#405 reviewer): `$`-expressions and backticks in the review body were expanded by the shell. → Post review JSON from a quoted heredoc (`<<'EOF'`) or a file.
+- **An orchestrator that waits for hourly check-ins lets red CI sit for an hour** (2026-12-02, new account: #395's Windows failure was found only when the owner asked why nothing moved). PR event subscriptions don't cover PRs another account opened, CI success or the merge queue. → From the first minute, run `scripts/orchestrator/watchdog.py` in the background (it polls every PR's checks, mergeability, the queue, master and new issues and exits on the first actionable change); handle the events, then re-arm it. A failed check gets a root cause and an owner (worker or a new small worker) within minutes.
 - **"[skip ci]" in a worker's commit is refused as undermining oversight.**
   Workers were told to mark WIP pushes `[skip ci]` to protect a queued run;
   the permission classifier refused the #150 push, and heads pushed that way
@@ -140,6 +143,28 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
   them; parallel edits always conflict.
 
 ## Build and CI
+
+- **Size job timeouts for a cold dependency build** (#357). Merge-queue runs restore only master's cache, so they build vcpkg ports cold after any bump; a timeout sized on warm runs strands the bump in the queue (a re-run only continues within the same run). Use ~2× p95 per job (DEVELOPMENT.md table) and re-measure when a job grows.
+- **A screenshot row that fails must be visible outside the red job** (#357, #355). It used to show as "—" on the ci-screenshots table and read as "no change". Rows carry their timeout, rows at ≥ 80 % of it warn, and `entry.md` lists every scene without an image on a "Not rendered" line.
+
+- **With `GTEST_BRIEF` and a piped stdout, the last stderr line is the only position a hung run reports** (#362). stdout is block-buffered (4 KB) and lost when ctest kills the process. CI sets `QUAT_TEST_PROGRESS=1`, and the per-test watchdog names a hang within 120 s (CPU) instead of 900 s.
+- **Before calling a hang new, search older failed jobs for the same last line** (#361 had three occurrences, not two). Repeating the suspect window blindly (300× on Windows) didn't reproduce it; keep the watchdog on so the next natural occurrence names its test and stacks.
+
+- **vcpkg can build in a plain cloud container** (A14 worker, #378). The proxy refuses github.com archive URLs, but `git clone` works, and GitHub's tarballs are byte-identical to `git archive --format=tar --prefix=<repo>-<ref without v>/ <tag> | gzip -n` (default level). Use an `X_VCPKG_ASSET_SOURCES="x-script,<script> {url} {sha512} {dst}"` script that clones and archives, so downloads pass vcpkg's SHA-512 check, and export `GIT_LFS_SKIP_SMUDGE=1` (archives hold LFS pointer files; KTX failed without it). This replaces the "no-vcpkg local build" workaround for full local builds; see #378's body for the script.
+- **A pass that must match what the GBuffer shows reuses its programs, not copies** (#378). Pick entry points live in the same Slang modules and share `gbuffer_shade`'s body order, so they inherit every future material, alpha or LOD change; a SPIR-V test pins that each twin's discard behaviour matches.
+
+- **`gh api` corrupts binary responses unless you ask for raw** (#322). With `Accept: application/vnd.github.raw+json` it failed on PNGs ("transform: short source buffer"). For binary files through the contents API use `-H "Accept: application/vnd.github.raw"`.
+- **Look-target bands are calibrated on the published PNG, not the PPM** (#322). The PNG is 2× box-downscaled, so thresholds read differently (twilight glare share 26 % on the PPM vs 17.5 % on the PNG). Calibrate on the PNG the reference is blessed from; it's also the only one a session can read.
+- **Append new test classes at the end of a shared test file** (#322). Two PRs adding classes at the same anchor in `check_capture_test.py` conflicted with #285 and #292. Also `git merge-tree` against every open PR that touches the file.
+
+- **A public header goes in three lists** (#314): `docs/sdk.md`, `cmake/Quat3dSdkHeaders.cmake` and the §3.4 table of `docs/design/cozy-builder.md`; `sdk_docs_check` compares all three. Run `cmake -DROOT=$PWD -P cmake/CheckSdkDocs.cmake` after adding one.
+- **Changing a sample game's camera breaks the tests that drive its old one** (#314). `tests/app/coin_collector_camera_test.cpp` and `tests/script/demo_test.cpp` run Coin Collector with its scripts; grep `tests/` for the scene and script names before changing a sample.
+
+- **A macOS-only red in the merge queue on a PR that skipped macOS** (#349's PR tier) means `scripts/ci-changes.sh`'s `macos` path list missed something (extend it), or the PR needed `ci:full`. The tier trades macOS compile coverage of renderer and gameplay code for runner capacity: Apple clang/libc++ and `uint64_t` vs `unsigned long` differences break only there.
+- **A cache verifier must cover everything the consumer uses** (#349). The sccache action puts its whole tool-cache directory on PATH, so checking only the binary's digest left room for a shim.
+- **Shared tool caches are saved only by default-branch pushes** (#348). PR and merge-queue cache scopes are private to their ref, so a cache saved from a PR helps nobody else. To demo a master-only cache from a PR, push a temporary "PR saves too" commit and revert it in the next push.
+- **apt caching:** `_apt` cannot read `/home/runner`, and docker-clean style hooks empty `/var/cache/apt/archives`. Point `Dir::Cache::Archives` at a separate directory (e.g. `/var/cache/apt/quat-archives`) created before the restore and handed to `_apt` (#348).
+- **After caching downloads, grep the warm run's log for every `releases/download`** (#348). vcpkg itself fetches the CMake it needs from GitHub releases during configure, which stayed invisible until the other tools stopped downloading.
 
 - **A PR that conflicts with its base gets no `pull_request` CI run** (#87).
   GitHub cannot build the merge commit, so it skips the workflow without
@@ -467,6 +492,35 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
   above printed only "vkCreateGraphicsPipelines failed"; the RHI's errors
   now include the result code.
 
+## Rendering and look development (2026-12-02, #316)
+
+- **When fixes trade failures, look for the shared model limit.** Black rain decks, dark cumulus bases and black night clouds were all the octave multiple scattering's missing diffusion through thick cloud; ambient-estimator tweaks traded one symptom for another. Fix it with the established model (two-stream, Stephens eq. 15.20b), not by tuning estimators.
+- **A two-stream "γ" is a closure choice, not a constant.** Hemispheric, quadrature and Eddington closures differ by up to 2× (Toon et al. 1989, Table 1). For thick clouds use the one with the correct diffusion limit (Eddington, 3(1−g)/4).
+- **A look metric is only as good as its tonemapping.** A harness luma-std proxy said a frame had more cloud form; CI's tonemapped frame said less, because the clouds sat on the tonemapper's shoulder. Score looks on HDR output through the game's exposure and tonemap, and calibrate the proxy against a CI row before trusting it.
+- **Judge a sky change on the real sky, not the harness's flat background.** Read cloud radiance with and without aerial perspective (and sky/ground terms one at a time) before calling a look done, then diff the CI rows.
+- **A per-texel artefact that survives temporal accumulation is a deterministic estimator, not noise.** Instrument the march at the bad texel against its neighbours before tuning jitter or frame counts.
+- **When a shader stretches a stored value, its stored precision must cover the stretch.** 8-bit noise under a ~10× shape/coverage gain terraced visibly; check one stored step × gain stays below visibility, with a requantisation test. Judge streak fixes on an autocontrasted A/B crop, not FFT metrics on the composite PNG.
+- **Talk formulas assume clamped inputs** (Nubis): the in-scatter exponent goes negative below h = 0.3 and `pow(0, −x) × 0` is NaN. A CPU-twin test over the full input grid catches it.
+- **A capture check calibrated on one sky breaks when the sky changes.** #292's puddle rule (blue ≥ green) encoded a blue sky. Calibrate reflection/sky-lit checks under every sky the scene's caption allows, and say in the comment what the check cannot tell apart.
+
+## Global illumination (2026-12-02, #285)
+
+- **A fallback that equals "off" proves nothing.** The furnace test passed while the cache never covered the floor and lighting fell back to flat ambient, the expected value. → Every GI or cache test also asserts a change only the cache can cause (intensity 0.5 halves the light).
+- **A restart must not inject a stand-in that the history keeps.** Using the sky as the first frame's bounce lit a closed room at 4.7 % of outside for many frames (hysteresis). → On restart the cache reports "dark, covered" inside its volume. Likewise, reset state *before* placing it: `ensure()` reallocating after placement reset the levels, and the first frame traced an empty scene.
+- **When a feature replaces one lighting term, check every term sharing its assumption.** GI was energy-correct yet the frame washed out: GI darkened diffuse while the IBL specular stayed at full-sky level, and auto exposure amplified the imbalance. → Compare each term's *share* with and without the feature, at matched auto exposure.
+- **Pin a value-plus-weight contract at partial weight.** `irradiance()` returned radiance premultiplied by coverage, and all three callers blended by coverage again. → Test the fade band, not only 0 and 1.
+- **A regression test must fail on the unfixed code.** Two first-draft tests (floor on the probe lattice; walls beyond every probe) passed with the bug in place. → Run each new test against the old code and keep it only once it fails there.
+- **Buffer-device-address structs use the relaxed block layout:** a `float3` at offset 12 straddles a 16-byte boundary and fails spirv-val. → Mirror vertex layouts with scalar members.
+- **Lavapipe tolerates spec-limit violations** (oversized dispatches, saturating far float→int). → Run new GPU tests locally with `--validation`, as CI does.
+- **Hand-written local builds need header dependencies.** Without `-MMD`, objects that only included a grown constants header kept binding the old 160-byte range, which looked like a shader layout bug. → Build with ninja and `-MMD`, or rebuild every TU that includes an edited header, before debugging the GPU side. Whole-tree `check-compile.sh` now takes ~2 h on 4 cores; check the TUs that include changed headers instead.
+
+## Real-GPU access (2026-12-02)
+
+- **"Could not get vkCreateInstance via vk_icdGetInstanceProcAddr" for libGLX_nvidia means missing user-space libraries, not a blocked GPU.** The first Modal probe blamed gVisor and stopped. The owner pushed back, and a second probe with `libglvnd0 libgl1 libglx0 libegl1 libgles2` got NVIDIA Vulkan 1.4 on an L4. → Before calling a platform incapable, rule out the cheap explanation (missing libraries, `ldd ... | grep "not found"`) and check the vendor's own claims. From a cloud session, the Modal client also needs `modal[api-proxy-support]` for HTTPS_PROXY. Debian's libgl1 pulls in Mesa's llvmpipe as a second device: pick the device by vendorID.
+
+- **Modal's function `timeout` does not bound a container that never starts.** #406's first CI-path run crash-looped for about 10 min (up to $0.29): `run_suite` was pickled by reference to a module the container couldn't import. → Ship remote code with `add_local_python_source`, and enforce a client-side deadline (timeout + 180 s) that cancels the call and terminates its containers. The cost guard's lag allowance then correctly refused further runs.
+- **Real GPUs find what lavapipe hides.** The first L4 run found 16 NVIDIA-only failures with validation clean, among them #389 (GI): the L4 driver evaluates a negative `OpSRem` as an unsigned remainder (`-1 % 12 = 3`). → Never use `%` on possibly negative ints in shaders; use `lib/int_mod.slang`'s `euclid_mod`.
+
 ## Releases, packaging and macOS
 
 - **Packaged-binary regressions are caught only by the release dry run.**
@@ -524,6 +578,27 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
   under a minute.
 
 ## C++ in this codebase
+
+- **Ubuntu's glm (0.9.9.8) doesn't enforce `GLM_ENABLE_EXPERIMENTAL`; vcpkg's (1.0.3) does** (#373). check-compile passed `gtx/euler_angles.hpp` without the define and CI failed on every OS. Check against the vcpkg glm (`git clone --depth 1 --branch 1.0.3 https://github.com/g-truc/glm.git ~/deps/glm`, `EXTRA_FLAGS="-isystem ~/deps/glm"`), or use the full local vcpkg build.
+- **A dry run on a snapshot copy is a cheap, general rollback for scene-only edits** (#374). Running commands against a scratch `Scene` with empty services validates everything without side effects (no change-log events, no physics), so a live rollback is rarely needed; keep it for divergence.
+
+- **check-compile.sh's `-Isrc` hides missing include paths** (A14 worker, #378). Engine targets have no `src/` include path, so `#include "renderer/mesh_pass_internal.hpp"` compiles under check-compile but fails in CI. Include module-private headers relative to their own directory (`#include "mesh_pass_internal.hpp"`), or verify with a full local build (vcpkg recipe under Build and CI).
+
+- **When a parser rejects a valid file, read its source before working around it** (#352). fastgltf 0.9.0 rejects any node with `weights` (an inverted check); the fix is a one-line overlay port (#353), not a loader workaround.
+- **Every per-entity GPU map in a frame slot needs pruning** (#352). `skin_gpu` had none, so every skinned entity ever drawn kept its buffers.
+
+- **Lexical path confinement is not confinement** (#342). Checking `relative_inside` on a normalised path plus "the last component is not a link" let a symlinked directory below the root escape. Confine untrusted paths on the resolved (`canonical`) forms of both root and candidate, as `core::confine_to_root` does.
+- **MSVC narrowing errors pass clang's `-Wall -Wextra`** (#342). C4267 (`size_t` → `uint32_t`) broke Windows after check-compile passed. Before pushing new C++, also check-compile with `EXTRA_FLAGS="-Wshorten-64-to-32 -Wconversion"`.
+- **Converters that write untrusted-derived output re-validate it with the runtime parser before moving it into place** (#342). A truncated ASCII FBX that ufbx parses leniently produced a GLB with an empty buffer; the converter's own re-parse refused it.
+- **When a third-party-format fixture disagrees with the library, check the spec before changing the converter** (#342). The FBX cluster `Transform` is inverse(link) × mesh, not the bind matrix; ufbx was right and the fixture wrong. Test skinned conversions through the runtime's product `Σ w · jointWorld · inverseBind · v`, not intermediate matrices (Z-up files put the axis change in the inverse binds).
+
+- **`std::function` allocates once a capture outgrows its inline buffer, and the buffer differs by library** (#314): 16 bytes in libstdc++, 24 in libc++. A per-frame closure capturing a reference plus a span allocates on GCC but not on Clang. Rule: a per-frame closure captures one pointer to a context struct on the stack. For physics queries in a loop, use a closest-hit collector with a body filter, not an all-hits query that returns a vector.
+- **Jolt asserts need NDEBUG to match the library** (#314). Linking engine physics sources against a Release Jolt without `-DNDEBUG` leaves `JPH::AssertFailed` unresolved. Compile with the library's exact `JPH_*` defines and NDEBUG (read them from `ninja -t commands`).
+- **A camera collision chain starts at the target, not the damped pivot** (#314 review). Spring lag, look-ahead and script hooks all move the pivot, so a cast starting there can begin inside or past a wall. A minimum distance never pushes the eye past a hit; report it instead (fade the target).
+- **A clamp can mask the branch it backs up** (#314). The follow rig's "pull in at once" branch was also implied by the ease-out branch's lower clamp, so deleting the branch alone passed every test. When checking that a test fails without a fix, mutate the behaviour, not one line.
+
+- **A legacy ImGui renderer needs the atlas built before `NewFrame`** (#320, PR #323). With Dear ImGui ≥ 1.92 and no `ImGuiBackendFlags_RendererHasTextures`, `NewFrame` locks the atlas, and an unbuilt atlas gives a null `ImFontBaked`. Release builds crash on the first text; debug builds assert. Rule: whoever rebuilds fonts builds the atlas in the same call. A renderer re-upload later in the frame is too late. Moving to dynamic fonts is #339.
+- **Reproduce UI crashes headlessly at the ImGui version vcpkg resolves** (#323). Read the version from `ports/imgui/vcpkg.json` at the `builtin-baseline` (raw.githubusercontent.com is reachable) and clone `v<ver>-docking`. ImGui's `master` and `docking` heads are a minor version ahead and behave differently.
 
 - **An sRGB attachment decides the blending space, and ImGui's is gamma**
   (#92). Linearising ImGui's vertex colours round-tripped flat colours but
@@ -1080,6 +1155,20 @@ the queue is empty, or land them first and only then start the others' CI.
 
 ## Factory and merge-queue lessons (2026-11-29 / 30)
 
+- **PR CI skips the GPU tier, so GPU validation errors surface only in the merge queue, and a failing entry takes its whole queue group down** (#378, 2026-12-02): GpuPick failed VUID-vkCmdCopyImageToBuffer-srcImage-07975 (an unaligned buffer offset for an RGBA32F copy) and also dropped #387's first attempt. → PRs touching rhi, renderer, shaders or GPU tests run with `--validation` locally and carry `ci:full` before they are queued. In a cloud container, `apt-get install vulkan-validationlayers` first; without it `--validation` fails the GPU tests rather than skipping them.
+- **A queue entry that conflicts with an entry ahead of it stalls silently** (#378, 2026-12-02). It shows "added to merge queue", no removal event, and never gets a merge_group run, while later entries build. → Before enqueueing, merge-tree the PR against the queue's tip: `git ls-remote origin "refs/heads/gh-readonly-queue/*"`, the newest entry's head, not just master. Parallel A14 PRs collide in docs/remote-control.md and tools/quat-mcp/README.md every time (the S9 pattern again).
+- **Auto-merge survives a push** (2026-12-02, #373). Auto-merge set on a reviewed head stays enabled when the worker pushes a later fix, so the new head joined the queue on green CI before its reviewer had checked the delta. Rule: tell workers with auto-merge set not to push without asking. If a push is needed, the orchestrator disables auto-merge first (`gh api -X DELETE repos/quat3d/quat-3d/pulls/<N>/ccr/auto_merge`, if available) or re-enables it only after the re-review.
+
+- **Never `git restore --staged` a directory mid-merge** (#316). It unstaged files the merge added, and the next commit recorded them as deleted. Commit the merge resolution first, then edit on top; check `git diff <master> HEAD -- <dir>` is empty before pushing.
+- **A local test subset is not the suite** (#316). Before pushing, grep the tests for every function whose behaviour changed and run those too.
+
+- **A merge can open a new path around a cross-cutting rule** (#342 × #313). #313's terrain-set staging copied a folder's records directly, bypassing the collector where the licence rule lived; neither PR's diff showed it. After merging master into a PR that enforces a rule (licences, confinement), grep master's new code for every path that copies into the output and check each honours it.
+- **Two validators can disagree** (#342). The engine loads `../Textures/x.png` from a glTF, but quat-mcp's import check refused any `..`. Test imports against real pack layouts (models and textures in sibling folders), not only flat fixtures.
+
+- **Push first, then add `ci:full` (2026-12-01, #362).** Adding the label starts a full-tier run on the current head; a push a second later then wastes it. Push the commit, then label. The `changes` job reads the label at run time, so the run on the pushed head runs the full tier.
+- **The engine already has hue-preserving tonemappers (2026-12-01, #316/#367).** A "colour looks wrong" look target can be the default per-channel ACES fit skewing bright saturated colours (orange → yellow) rather than the lighting. Invert sRGB + ACES to scene-referred values and compare against a CPU reference before blaming the renderer; AgX and PBR Neutral exist (`TonemapOperator`).
+- **Look targets encode master's look, including its bugs (2026-12-01, #316).** A PR that corrects lighting can fail invariants written around the old, wrong frame (e.g. near-white sunset tops). Dry-run `look_targets.py bless` first; for each refused invariant, show from physics or the issue's requirement why the new bound is right, and never derive it from "measured value minus a margin".
+
 ### Merging and the queue
 - **Merging a broad PR first sends the rest back for master merges.** Merging #171 and #135 at the head of the pile forced re-merges of five PRs, one with a 14-file conflict. → Before merging, run `git merge-tree` of every other ready PR against the would-be master. Land the release-critical PR first and broad renderer PRs (shared gbuffer, shadow or material paths) last.
 - **The merge queue is required; a direct merge returns 405.** → Queue with `enable_pr_auto_merge` (MERGE). Queued PRs build stacked and in parallel, so simulate the stack with `merge-tree` before queueing.
@@ -1089,6 +1178,15 @@ the queue is empty, or land them first and only then start the others' CI.
 - **A release tag's target is the release PR's own merge commit,** not whatever master is when tagging; queued PRs land on top within minutes.
 
 ### CI
+- **"Re-run failed jobs" can't fix a screenshot failure** (2026-12-02, #425/#419): artifacts are named `linux-game-${{ github.run_attempt }}`, so attempt 2's shards look for `linux-game-2`, which only a re-run build job would upload. → Until that is fixed, re-run the whole run (`POST runs/<id>/rerun`) when a build or shard was cancelled; after the fix, artifacts are found across attempts.
+- **Check githubstatus.com before diagnosing CI** (2026-12-02): an Actions outage (16:26 UTC, "Incident with Webhooks and Actions") showed up as externally cancelled jobs, pushes with no visible runs, and 15+ runs stuck queued. It was first blamed on the owner's plan change, and runs were dispatched in duplicate. → When jobs cancel without a push or runs stop starting, read `https://www.githubstatus.com/api/v2/incidents/unresolved.json` first; during an outage, dispatch and re-run nothing, then re-run cancelled jobs and re-queue dropped PRs after recovery.
+- **The `ci:full` helper went red whenever runners were busy** (#421, #425, 2026-12-02): `ci-full-rerun.sh` waited 5 min for a Changes job still queued for a runner. → A Changes job that hasn't started reads the label itself; only an in-progress one needs handling. Helper jobs must never wait on runner capacity (they also hold a runner while waiting).
+- **Diff renders against the master run at the PR's merge base,** not the newest row of `index.tsv` (on 2026-12-02 it was 20+ commits old and every scene read 20–37 off).
+- **Ten-plus workers pushing saturates the runners and starves the merge queue** (2026-12-01: queue entries waited 45+ min for a runner, macOS jobs were cancelled with "not acquired by Runner", and nothing merged for ~1.5 h). → Workers push only when they need a CI result (one push per round of fixes), commit WIP locally in between, and re-run only confirmed infra failures, once. Size the worker count to runner capacity, not to the agent budget.
+- **GitHub release downloads can fail for hours with HTTP 618** (vcpkg-tool, Slang, plus the apt mirror once; about 8 jobs on 2026-12-01). `Invoke-WebRequest -MaximumRetryCount` never retries a 618, and vendor bootstrap scripts are hidden network steps. → Pinned tools come from a checksummed cache (#340, #348), never a per-run download.
+- **cinematic / terrain-forest render in one of two states from run to run** (#319). First blamed on the PR shard layout, then on a one-time master flip; both wrong. PR runs of render-neutral PRs (#291, #282, #323) and master runs each land in either state. → Never explain a render row by the CI layout or a "flip" without diffing two runs of the same code. Until #319 is fixed, table those two rows as "#319 bistable" when the pair (0.046 / 60, 0.021 / 29) matches exactly.
+- **A fix to `ci.yml` does not reach PRs whose runs predate it, and re-running those runs does not help** (#299, 2026-12-01). A `pull_request` re-run reuses the original event's merge commit and workflow file, so #282, #285 and #292 kept failing "no results from any screenshot shard" after `c36c8251` fixed the merge step. → After a CI-workflow fix, PRs that need it get one new push (a master merge is the allowed exception to "merge master only on conflict"); don't re-run their old runs.
+- **Splitting a CI job multiplies its exposure to setup flakes:** every parallel job repeats the downloads (#296). → Retry every network step in shared setup before splitting, not after the first dropped queue entry.
 - **A green run doesn't mean the scenes rendered.** #169's three scenes failed to load and CI passed. → Read `entry.md` for non-ok rows; #125 now fails such runs.
 - **The `ci:full` label can't be a `labeled` trigger on ci.yml.** Any label would then re-run required checks as "skipped", which counts as success (#244). → Use a separate re-run workflow (#258).
 - **sccache starts cold.** After #244 the first queue runs were as slow as before; the speed-up shows once master's push run has written the cache.
@@ -1118,6 +1216,11 @@ the queue is empty, or land them first and only then start the others' CI.
 - **A textually clean merge can break a frame-loop invariant** (#149's swapchain recreate vs #123's bounded waits). After merging master into a frame or RHI PR, re-read every wait and submit path the other side touched. For each header whose signature your branch changes, check-compile every TU in the merged tree that includes it.
 
 ### Sessions and review
+- **Nothing wakes an idle worker when its CI finishes** (2026-12-01: six workers idled as "review ready" with runs pending; one PR sat `dirty` with no CI). → Workers schedule their own `send_later` check before idling on CI; the brief template says so. The orchestrator's check-in reads each idle worker's `status_detail` and nudges.
+- **Sessions' stop hook counts commits pushed only to `<branch>-wip` as unpushed** (clouds worker, 2026-12-01), so the "WIP to `-wip` while CI must finish" rule fights the hook and the worker ends up pushing to the PR branch, cancelling its run. → Accept the cancelled run and table the final head. Workers who need an intermediate CI result push it first and keep later commits local only briefly.
+- **This account's sessions cannot delete branches** (git push `--delete` disconnects; REST returns 403). → List merged `-wip` and release branches for the owner in STATUS.
+- **A hunk-level split needs `-U0`.** Splitting one working tree into per-issue commits by `git diff` hunks merged neighbouring table rows from different issues into one hunk at the default context (#286). → Generate per-issue patches with `git diff -U0`, apply them with `git apply --cached --unidiff-zero`, and compile-check each intermediate commit in a throwaway worktree.
+- **`Option<Option<T>>` fails clippy pedantic** (`option_option`, #286). For "null means X, absent means Y" MCP parameters, use an untagged enum with a `()` variant (#291 uses `SelectTarget { Entity(..), Nothing(()) }`), so a missing field is refused rather than read as null.
 - **A repository rename strands every session bound to the old name** (quat3d move, 2026-11-30). Workers, reviewers, the Scanner and Visual QA could still read but every GitHub write and push was refused, and the old orchestrator lost API access. → After a move, start code-writing sessions on the new name; old sessions do read-only work and send their text to the orchestrator, which posts it. Keep PR bodies complete so any session can post or resume them.
 - **Usage can stop every session at once.** → Workers push compiling WIP at least every ~30 min and keep the PR body's Handoff section current after each push; the orchestrator keeps STATUS.md's open-PR and live-session tables current in a docs PR, so a new account can resume from GitHub alone.
 - **Review renders numerically.** Visual review by eye missed a missing terrain shadow across several heads (#183). → Compute mean abs and max per scene against master. Any unintended row over ~2 blocks until its explanation is checked against the pixels it claims to explain.
@@ -1125,3 +1228,22 @@ the queue is empty, or land them first and only then start the others' CI.
 - **Never `git checkout -B` in a second worktree a branch the main checkout has open** (again, 2026-11-30; see "A temporary worktree moved another worktree's branch"). The main checkout then shows thousands of staged changes. Restore it with `git checkout -f <branch>`, after checking that the index tree equals a commit already on the remote.
 - **Holding a local master merge conflicts with workers' stop hooks,** and backup-branch pushes are refused. → Record the held resolutions in the PR body; with the merge queue, PRs rarely need to pre-merge master.
 - **Never `git stash -- <paths>` during an uncommitted merge;** it drops the merge state.
+
+- **A hung queue job holds its group for 3 hours (2026-12-01).** Queue run 46699580553's "Linux no-editor build" usually takes minutes, but it hung until the 3 h job timeout. The clang+libc++ gate then failed ("linux-noeditor: cancelled") and dropped #323 from the queue a 4th time. Rule: a queue job running far past its usual time is a hang; since 2026-12-01 21:36 the orchestrator may cancel superseded runs (owner's permission; see STATUS). Every job gets a `timeout-minutes` near 2× its p95 (#360, in #357), so a hang fails fast instead of holding a runner for 3 h.
+
+### Orchestrator and CI (2026-12-02 / 03)
+- **Find the failing step before diagnosing a red job** (#453). macOS logs list the informational Paravirtual GPU failures (#237/#109) even in green jobs. The orchestrator blamed a device-features change; the real failure was a SegFault in engine_tests_cpu. → Find the step that actually failed, and compare with a green macOS log from the same hour.
+- **A queue ejection is silent** (#405/#406, 22:53). A failed queue build removes its whole group, and `auto_merge` was already cleared when the PRs entered, so "auto_merge false, not merged" means either queued or dropped. #406 sat out of the queue for an hour. → `scripts/orchestrator/watchdog.py` reads each PR's last merge-queue timeline event and reports `REMOVED`.
+- **ALLGREEN grouping holds green entries** (#415). With `grouping_strategy: ALLGREEN`, a green entry waits for every build in its group, so one slow job holds them all.
+- **Re-arm the watchdog in the same turn you read it.** The orchestrator dropped it for ~25 min (23:10–23:34), and again after each worker restart. → Every hourly check-in starts with `pgrep -f watchdog.py`. `&` or `disown` in a foreground Bash call gives no completion notification; use `run_in_background`.
+- **Shard a suite before it reaches ~70 % of its timeout** (#458). The Windows GPU suite ran 894–1776 s against an 1800 s ctest limit and timed out the #405 group. Three shards fed from one build take 325–517 s each.
+- **Cache restores can fail silently** (#465). `actions/cache/restore` turns a 429 rate limit into a warning plus a miss, so the job cold-builds vcpkg for ~47 min. #468 retries expensive restores and warns on a cold build.
+- **apt can hang a job until its timeout** (#470). `apt-get update` on the Azure mirror stalled for 75 min twice (#453 shard 2/3; #379's queue run, which got #379 ejected). #468 puts every apt call under `timeout` with Acquire timeouts and a fallback mirror.
+- **Outage zombie runs** (#419). A pull_request run created during the 16:26 outage sat queued with zero jobs, and cancel returned 409. → The worker merges master and pushes to get a fresh run.
+- **Render drift has a cause on master first.** "Every row moved a few levels" on two PRs was #418's exact cloud-noise bake landing between master runs. → Diff against the newest master run that contains the base, and diff master against master before calling it nondeterminism.
+- **A reviewer catches UNORM ties before NVIDIA does** (#400: self-shadow 0.5 → 127.5, as in #393/#414). → Check every value written to an 8-bit UNORM target that a later decision compares with a threshold. Decode by snapping to the code first (`floor(a*255+0.5)`): NVIDIA's `a*255-128` was one ULP off.
+- **Worker lessons:**
+  - #453: `JsonFields` holds a reference, so never build one from a conditional with a temporary arm. Merged field sets need disjoint JSON keys. A descriptor index read from shared memory after a barrier is workgroup-uniform, so dynamic indexing suffices.
+  - #438: clang -O2 constant-folds `a*b+c` as fused even without FMA hardware.
+  - #455: set-less compute pipelines still need DESCRIPTOR_BUFFER_BIT (VUID-08117), and only `--validation` caught it.
+

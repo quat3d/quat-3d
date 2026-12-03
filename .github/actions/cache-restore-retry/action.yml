@@ -1,0 +1,195 @@
+name: Restore a cache, retrying a miss
+description: >
+  actions/cache/restore with up to five attempts (max-attempts), each retry
+  just after the cache service's next per-minute rate-limit window, for
+  caches whose miss is expensive (#465, #473). GitHub's cache service
+  rate-limits restores under load ("Failed to GetCacheEntryDownloadURL:
+  Rate limited: (429) Too Many Requests"), and actions/cache/restore reports
+  that only as a warning and a miss: a vcpkg binary cache "miss" then cold-
+  builds every dependency (~46 min on Linux, ~47 min on Windows). The limit
+  resets on the wall-clock minute, so a fixed back-off can land in an
+  exhausted window every time (run 47043213268: attempts 20 s and 60 s
+  apart, all refused); each retry waits for the next window instead, with
+  1-10 s of jitter so jobs retrying together spread out. The
+  restore action does not say why it missed, so every miss is retried; a
+  genuine miss (a new key) costs about a minute per retry. When every
+  attempt misses, an annotation names the cache so the cold build is visible
+  in the run's annotations. The outputs are actions/cache/restore's.
+
+inputs:
+  label:
+    description: What the cache holds, for the log and the warning (e.g. "vcpkg binary cache").
+    required: true
+  path:
+    description: As actions/cache/restore's `path`.
+    required: true
+  key:
+    description: As actions/cache/restore's `key`.
+    required: true
+  restore-keys:
+    description: As actions/cache/restore's `restore-keys`.
+    default: ""
+  miss-cost:
+    description: What a miss costs, for the warning (e.g. "every vcpkg dependency is built from source").
+    required: true
+  miss-level:
+    description: >
+      How a final miss is annotated: 'warning' (default) for a cache that
+      should always be there, 'notice' for one whose key changes in the
+      normal course of work (the showcase's cooked models are keyed on the
+      quat-cook binary, so any cooker change is a genuine miss).
+    default: warning
+  max-attempts:
+    description: >
+      Restore attempts, 2 to 5 (default 5), each in its own rate-limit
+      window, so up to about a minute of waiting per extra attempt. Lower it
+      for a cache whose key often changes and has no restore-keys fallback,
+      where a genuine miss is common and pays every wait.
+    default: "5"
+
+outputs:
+  cache-hit:
+    description: >
+      'true' when an attempt restored the exact key, else 'false'. Unlike
+      actions/cache/restore, which leaves cache-hit unset after a miss
+      (actions/cache#1466), this is 'false' then: compare with != 'true'.
+    value: ${{ steps.attempt-1.outputs.cache-hit == 'true' || steps.attempt-2.outputs.cache-hit == 'true' || steps.attempt-3.outputs.cache-hit == 'true' || steps.attempt-4.outputs.cache-hit == 'true' || steps.attempt-5.outputs.cache-hit == 'true' }}
+  cache-matched-key:
+    description: The key an attempt restored (exact or by a restore-keys prefix); empty after a miss.
+    value: ${{ steps.attempt-1.outputs.cache-matched-key || steps.attempt-2.outputs.cache-matched-key || steps.attempt-3.outputs.cache-matched-key || steps.attempt-4.outputs.cache-matched-key || steps.attempt-5.outputs.cache-matched-key }}
+  cache-primary-key:
+    description: >
+      The key asked for, from attempt 1, which always runs (later attempts
+      are skipped on a normal run). Callers save under it: from a skipped
+      attempt it would be empty and every save would skip silently.
+    value: ${{ steps.attempt-1.outputs.cache-primary-key }}
+  attempts:
+    description: How many restore attempts ran (1-5).
+    value: ${{ steps.attempt-5.outcome != 'skipped' && '5' || steps.attempt-4.outcome != 'skipped' && '4' || steps.attempt-3.outcome != 'skipped' && '3' || steps.attempt-2.outcome != 'skipped' && '2' || '1' }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check inputs
+      shell: bash
+      env:
+        LEVEL: ${{ inputs.miss-level }}
+        MAX: ${{ inputs.max-attempts }}
+      run: |
+        case "$LEVEL" in
+          warning|notice) ;;
+          *) echo "::error title=cache-restore-retry::miss-level must be warning or notice, got '${LEVEL}'"; exit 1 ;;
+        esac
+        case "$MAX" in
+          2|3|4|5) ;;
+          *) echo "::error title=cache-restore-retry::max-attempts must be 2 to 5, got '${MAX}'"; exit 1 ;;
+        esac
+
+    - name: Restore (attempt 1)
+      id: attempt-1
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}
+        restore-keys: ${{ inputs.restore-keys }}
+
+    - name: Wait for the next rate-limit window (1)
+      if: fromJSON(inputs.max-attempts) >= 2 && steps.attempt-1.outputs.cache-matched-key == ''
+      shell: bash
+      env:
+        LABEL: ${{ inputs.label }}
+        MISSED: "1"
+        MAX: ${{ inputs.max-attempts }}
+      run: |
+        delay=$((60 - 10#$(date -u +%S) + 1 + RANDOM % 10))
+        echo "$LABEL: nothing restored on attempt $MISSED of $MAX. A rate-limited restore reads as a miss, and the cache service's limit resets on the minute: retrying in $delay s (#465)."
+        sleep "$delay"
+
+    - name: Restore (attempt 2)
+      id: attempt-2
+      if: fromJSON(inputs.max-attempts) >= 2 && steps.attempt-1.outputs.cache-matched-key == ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}
+        restore-keys: ${{ inputs.restore-keys }}
+
+    - name: Wait for the next rate-limit window (2)
+      if: fromJSON(inputs.max-attempts) >= 3 && steps.attempt-1.outputs.cache-matched-key == '' && steps.attempt-2.outputs.cache-matched-key == ''
+      shell: bash
+      env:
+        LABEL: ${{ inputs.label }}
+        MISSED: "2"
+        MAX: ${{ inputs.max-attempts }}
+      run: |
+        delay=$((60 - 10#$(date -u +%S) + 1 + RANDOM % 10))
+        echo "$LABEL: nothing restored on attempt $MISSED of $MAX. A rate-limited restore reads as a miss, and the cache service's limit resets on the minute: retrying in $delay s (#465)."
+        sleep "$delay"
+
+    - name: Restore (attempt 3)
+      id: attempt-3
+      if: fromJSON(inputs.max-attempts) >= 3 && steps.attempt-1.outputs.cache-matched-key == '' && steps.attempt-2.outputs.cache-matched-key == ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}
+        restore-keys: ${{ inputs.restore-keys }}
+
+    - name: Wait for the next rate-limit window (3)
+      if: fromJSON(inputs.max-attempts) >= 4 && steps.attempt-1.outputs.cache-matched-key == '' && steps.attempt-2.outputs.cache-matched-key == '' && steps.attempt-3.outputs.cache-matched-key == ''
+      shell: bash
+      env:
+        LABEL: ${{ inputs.label }}
+        MISSED: "3"
+        MAX: ${{ inputs.max-attempts }}
+      run: |
+        delay=$((60 - 10#$(date -u +%S) + 1 + RANDOM % 10))
+        echo "$LABEL: nothing restored on attempt $MISSED of $MAX. A rate-limited restore reads as a miss, and the cache service's limit resets on the minute: retrying in $delay s (#465)."
+        sleep "$delay"
+
+    - name: Restore (attempt 4)
+      id: attempt-4
+      if: fromJSON(inputs.max-attempts) >= 4 && steps.attempt-1.outputs.cache-matched-key == '' && steps.attempt-2.outputs.cache-matched-key == '' && steps.attempt-3.outputs.cache-matched-key == ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}
+        restore-keys: ${{ inputs.restore-keys }}
+
+    - name: Wait for the next rate-limit window (4)
+      if: fromJSON(inputs.max-attempts) >= 5 && steps.attempt-1.outputs.cache-matched-key == '' && steps.attempt-2.outputs.cache-matched-key == '' && steps.attempt-3.outputs.cache-matched-key == '' && steps.attempt-4.outputs.cache-matched-key == ''
+      shell: bash
+      env:
+        LABEL: ${{ inputs.label }}
+        MISSED: "4"
+        MAX: ${{ inputs.max-attempts }}
+      run: |
+        delay=$((60 - 10#$(date -u +%S) + 1 + RANDOM % 10))
+        echo "$LABEL: nothing restored on attempt $MISSED of $MAX. A rate-limited restore reads as a miss, and the cache service's limit resets on the minute: retrying in $delay s (#465)."
+        sleep "$delay"
+
+    - name: Restore (attempt 5)
+      id: attempt-5
+      if: fromJSON(inputs.max-attempts) >= 5 && steps.attempt-1.outputs.cache-matched-key == '' && steps.attempt-2.outputs.cache-matched-key == '' && steps.attempt-3.outputs.cache-matched-key == '' && steps.attempt-4.outputs.cache-matched-key == ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}
+        restore-keys: ${{ inputs.restore-keys }}
+
+    - name: Report a cache miss
+      if: >-
+        steps.attempt-1.outputs.cache-matched-key == '' &&
+        steps.attempt-2.outputs.cache-matched-key == '' &&
+        steps.attempt-3.outputs.cache-matched-key == '' &&
+        steps.attempt-4.outputs.cache-matched-key == '' &&
+        steps.attempt-5.outputs.cache-matched-key == ''
+      shell: bash
+      env:
+        LABEL: ${{ inputs.label }}
+        KEY: ${{ inputs.key }}
+        COST: ${{ inputs.miss-cost }}
+        LEVEL: ${{ inputs.miss-level }}
+        MAX: ${{ inputs.max-attempts }}
+      run: |
+        echo "::${LEVEL} title=Cache miss (${LABEL})::Nothing restored for ${KEY} after ${MAX} attempts (a new key, or the cache service refusing restores); ${COST}."

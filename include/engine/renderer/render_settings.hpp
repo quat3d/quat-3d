@@ -85,6 +85,13 @@ struct IblSettings {
     bool  horizon_occlusion = true;
 };
 
+// Parallax occlusion relief (R28): materials with a height map march it in
+// the GBuffer and shadow passes. Off draws every material flat (its normal
+// map only): a quality switch for low-end GPUs and an A/B comparison.
+struct ParallaxSettings {
+    bool enabled = true;
+};
+
 // The night sky over the world clock (R22.2.1).
 struct NightSkySettings {
     bool  stars = true;         // the bright star catalogue
@@ -100,6 +107,7 @@ struct RenderSettings {
     LodSettings      lod;             // instance levels of detail (R9.4.2)
     GtaoSettings     ao;              // ground-truth ambient occlusion (R12)
     ContactShadowSettings contact_shadows; // screen-space contact shadows (R12)
+    ParallaxSettings parallax;        // R28: parallax occlusion relief
     IblSettings      ibl;
     EnvironmentSettings environment; // R21: sky source (procedural / HDRI)
     SsrSettings      ssr;            // R21: screen-space reflections

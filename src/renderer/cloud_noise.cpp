@@ -35,6 +35,15 @@ namespace {
 
 [[nodiscard]] float lerp(float a, float b, float t) { return a + (b - a) * t; }
 
+// lib/cloud_noise.slang dot_ref: glm::dot's order, written out.
+[[nodiscard]] float dot_ref(glm::vec3 d) { return (d.x * d.x + d.y * d.y) + d.z * d.z; }
+
+// (i + 0.5) / size as the bakes compute it: times the exact reciprocal of
+// the power-of-two edge (cloud_noise_bake.slang).
+[[nodiscard]] float texel_centre(std::uint32_t i, std::uint32_t size) {
+    return (static_cast<float>(i) + 0.5F) * (1.0F / static_cast<float>(size));
+}
+
 [[nodiscard]] float saturate(float v) { return std::clamp(v, 0.0F, 1.0F); }
 
 // Runs fn(z) for z in [0, count) on the hardware threads.
@@ -116,7 +125,7 @@ float worley_noise(glm::vec3 p, int period, std::uint32_t seed) {
                 const glm::ivec3 o(x, y, z);
                 const glm::vec3 feature = glm::vec3(o) + hash33(wrap3(i + o, period), seed);
                 const glm::vec3 d = feature - f;
-                best = std::min(best, glm::dot(d, d));
+                best = std::min(best, dot_ref(d));
             }
         }
     }
@@ -187,7 +196,11 @@ glm::vec4 weather_noise(glm::vec2 uv) {
 }
 
 std::uint16_t to_unorm16(float v) {
-    return static_cast<std::uint16_t>(std::lround(saturate(v) * k_texel_max));
+    // floor(x + 0.5) in float, operation for operation as unorm16_bits
+    // (this file is built without contraction): the same bits for the same
+    // value. std::lround on the exact product could round the other way
+    // where x + 0.5 rounds up to an integer.
+    return static_cast<std::uint16_t>(std::floor(saturate(v) * k_texel_max + 0.5F));
 }
 
 Volumes bake_cpu(std::uint32_t base_only_slices) {
@@ -198,7 +211,7 @@ Volumes bake_cpu(std::uint32_t base_only_slices) {
     parallel_slices(base_slices, [&](std::uint32_t z) {
         for (std::uint32_t y = 0; y < b; ++y) {
             for (std::uint32_t x = 0; x < b; ++x) {
-                const glm::vec3 uvw = (glm::vec3(x, y, z) + 0.5F) / static_cast<float>(b);
+                const glm::vec3 uvw(texel_centre(x, b), texel_centre(y, b), texel_centre(z, b));
                 out.base[(static_cast<std::size_t>(z) * b + y) * b + x] = quantise(base_noise(uvw));
             }
         }
@@ -209,7 +222,7 @@ Volumes bake_cpu(std::uint32_t base_only_slices) {
     parallel_slices(d, [&](std::uint32_t z) {
         for (std::uint32_t y = 0; y < d; ++y) {
             for (std::uint32_t x = 0; x < d; ++x) {
-                const glm::vec3 uvw = (glm::vec3(x, y, z) + 0.5F) / static_cast<float>(d);
+                const glm::vec3 uvw(texel_centre(x, d), texel_centre(y, d), texel_centre(z, d));
                 out.detail[(static_cast<std::size_t>(z) * d + y) * d + x] =
                     quantise(detail_noise(uvw));
             }
@@ -225,7 +238,7 @@ Volumes bake_cpu(std::uint32_t base_only_slices) {
     out.curl.assign(static_cast<std::size_t>(c) * c, Texel(0));
     parallel_slices(c, [&](std::uint32_t y) {
         for (std::uint32_t x = 0; x < c; ++x) {
-            const glm::vec2 uv = (glm::vec2(x, y) + 0.5F) / static_cast<float>(c);
+            const glm::vec2 uv(texel_centre(x, c), texel_centre(y, c));
             out.curl[static_cast<std::size_t>(y) * c + x] =
                 quantise(glm::vec4(curl_noise(uv), 0.0F, 1.0F));
         }
@@ -234,7 +247,7 @@ Volumes bake_cpu(std::uint32_t base_only_slices) {
     out.weather.assign(static_cast<std::size_t>(w) * w, Texel(0));
     parallel_slices(w, [&](std::uint32_t y) {
         for (std::uint32_t x = 0; x < w; ++x) {
-            const glm::vec2 uv = (glm::vec2(x, y) + 0.5F) / static_cast<float>(w);
+            const glm::vec2 uv(texel_centre(x, w), texel_centre(y, w));
             out.weather[static_cast<std::size_t>(y) * w + x] = quantise(weather_noise(uv));
         }
     });
@@ -281,16 +294,17 @@ std::vector<Texel> downsample_volume(const std::vector<Texel>& texels,
     const std::uint32_t n = std::max(size / 2U, 1U);
     std::vector<Texel> out(static_cast<std::size_t>(n) * n * n);
     const auto at = [&](std::uint32_t x, std::uint32_t y, std::uint32_t z) {
-        return glm::vec4(texels[(static_cast<std::size_t>(z) * size + y) * size + x]) / k_texel_max;
+        return glm::uvec4(texels[(static_cast<std::size_t>(z) * size + y) * size + x]);
     };
     for (std::uint32_t z = 0; z < n; ++z) {
         for (std::uint32_t y = 0; y < n; ++y) {
             for (std::uint32_t x = 0; x < n; ++x) {
-                glm::vec4 sum(0.0F);
+                glm::uvec4 sum(0U);
                 for (std::uint32_t i = 0; i < 8; ++i) {
                     sum += at(2 * x + (i & 1U), 2 * y + ((i >> 1U) & 1U), 2 * z + ((i >> 2U) & 1U));
                 }
-                out[(static_cast<std::size_t>(z) * n + y) * n + x] = quantise(sum * 0.125F);
+                // cloud_noise_mip.slang: the nearest step, ties up.
+                out[(static_cast<std::size_t>(z) * n + y) * n + x] = Texel((sum + 4U) >> 3U);
             }
         }
     }

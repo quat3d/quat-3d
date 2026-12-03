@@ -1,12 +1,17 @@
 #include "engine/net/transport.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
 
 #include <steam/isteamnetworkingsockets.h>
 #include <steam/steamnetworkingsockets.h>
+
+#include "engine/net/admission.hpp"
 
 namespace engine::net {
 
@@ -51,7 +56,10 @@ constexpr bool in_app_range(CloseReason r) {
 static_assert(in_app_range(CloseReason::server_full) && in_app_range(CloseReason::auth_failed) &&
                   in_app_range(CloseReason::auth_timeout) &&
                   in_app_range(CloseReason::rate_limited) && in_app_range(CloseReason::kicked) &&
-                  in_app_range(CloseReason::shutdown),
+                  in_app_range(CloseReason::shutdown) &&
+                  in_app_range(CloseReason::address_limit) &&
+                  in_app_range(CloseReason::retry_later) && in_app_range(CloseReason::evicted) &&
+                  in_app_range(CloseReason::unsupported_address),
               "close reasons must be in GNS's application range");
 
 void close_with(ISteamNetworkingSockets* sockets, HSteamNetConnection conn, CloseReason reason) {
@@ -84,12 +92,19 @@ struct NetServer::Impl {
     ISteamNetworkingSockets* sockets = nullptr;
     HSteamListenSocket       listen_socket = k_HSteamListenSocket_Invalid;
     HSteamNetPollGroup       poll_group = k_HSteamNetPollGroup_Invalid;
-    std::uint32_t            max_clients = default_max_clients;
+    ConnectionAdmission      admission;
+    std::chrono::steady_clock::time_point epoch = std::chrono::steady_clock::now();
     ClientId                 next_id = 1;
     std::unordered_map<HSteamNetConnection, ClientId> clients;
     std::unordered_map<ClientId, HSteamNetConnection> connections;
     std::vector<NetEvent> pending;
 
+    [[nodiscard]] double now() const {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - epoch).count();
+    }
+    // Closes `conn` for admission reasons, reporting a disconnected event if
+    // it had finished its handshake.
+    void evict(HSteamNetConnection conn);
     void on_status(SteamNetConnectionStatusChangedCallback_t* info);
     ~Impl();
 };
@@ -134,15 +149,24 @@ void unregister(std::vector<T*>& v, T* p) {
 
 void NetServer::Impl::on_status(SteamNetConnectionStatusChangedCallback_t* info) {
     switch (info->m_info.m_eState) {
-    case k_ESteamNetworkingConnectionState_Connecting:
-        // Only the cap is enforced here; authentication is the session's
+    case k_ESteamNetworkingConnectionState_Connecting: {
+        // Admission only (admission.hpp); authentication is the session's
         // (host_access.hpp). Handshaking connections count, so a flood of
-        // half-open connections cannot exceed it either.
-        if (clients.size() >= max_clients) {
-            close_with(sockets, info->m_hConn, CloseReason::server_full);
+        // half-open connections cannot exceed the cap either.
+        const std::optional<std::uint32_t> address =
+            ipv4_of_peer(std::span<const std::uint8_t, 16>(info->m_info.m_addrRemote.m_ipv6));
+        if (!address) {
+            close_with(sockets, info->m_hConn, CloseReason::unsupported_address);
             break;
         }
+        const ConnectionAdmission::Decision d = admission.request(info->m_hConn, *address, now());
+        if (!d.admit) {
+            close_with(sockets, info->m_hConn, d.refusal);
+            break;
+        }
+        if (d.evict) evict(*d.evict);
         if (sockets->AcceptConnection(info->m_hConn) != k_EResultOK) {
+            admission.closed(info->m_hConn, CloseReason::none, now());
             sockets->CloseConnection(info->m_hConn, 0, "accept failed", false);
             break;
         }
@@ -150,6 +174,7 @@ void NetServer::Impl::on_status(SteamNetConnectionStatusChangedCallback_t* info)
         // Claim the connection now so later events route here.
         clients.emplace(info->m_hConn, invalid_client);
         break;
+    }
     case k_ESteamNetworkingConnectionState_Connected: {
         const ClientId id = next_id++;
         clients[info->m_hConn] = id;
@@ -172,12 +197,27 @@ void NetServer::Impl::on_status(SteamNetConnectionStatusChangedCallback_t* info)
             }
             clients.erase(it);
         }
+        admission.closed_by_peer(info->m_hConn, now());
         sockets->CloseConnection(info->m_hConn, 0, nullptr, false);
         break;
     }
     default:
         break;
     }
+}
+
+void NetServer::Impl::evict(HSteamNetConnection conn) {
+    if (const auto it = clients.find(conn); it != clients.end()) {
+        if (it->second != invalid_client) {
+            NetEvent ev;
+            ev.type = NetEvent::Type::disconnected;
+            ev.client = it->second;
+            pending.push_back(std::move(ev));
+            connections.erase(it->second);
+        }
+        clients.erase(it);
+    }
+    close_with(sockets, conn, CloseReason::evicted);
 }
 
 NetServer::Impl::~Impl() {
@@ -208,18 +248,15 @@ std::expected<NetServer, core::Error> NetServer::listen(std::uint16_t port) {
 
 std::expected<NetServer, core::Error> NetServer::listen(const ServerConfig& config) {
     // Validate before touching GNS.
+    if (auto ok = validate(config); !ok) return std::unexpected(ok.error());
     const std::optional<std::uint32_t> ip = parse_ipv4(config.bind);
-    if (!ip) {
-        return fail("net: bad bind address '" + config.bind +
-                    "' (expected an IPv4 address such as 127.0.0.1 or 0.0.0.0)");
-    }
-    if (config.max_clients == 0) return fail("net: max_clients must be at least 1");
+    if (!ip) return fail("net: bad bind address '" + config.bind + "'");
     if (auto r = gns_acquire(); !r) return std::unexpected(r.error());
 
     NetServer out;
     out.impl_ = std::make_unique<Impl>();
     out.impl_->sockets = SteamNetworkingSockets();
-    out.impl_->max_clients = config.max_clients;
+    out.impl_->admission = ConnectionAdmission(config);
 
     // An IPv4 address (0.0.0.0 included) binds an IPv4-only socket on that
     // interface; GNS's dual-stack "all zeros" IPv6 bind is never used.
@@ -242,6 +279,7 @@ std::expected<NetServer, core::Error> NetServer::listen(const ServerConfig& conf
 
 std::vector<NetEvent> NetServer::poll() {
     if (!valid()) return {};
+    impl_->admission.tick(impl_->now());
     impl_->sockets->RunCallbacks();
 
     std::vector<NetEvent> events = std::move(impl_->pending);
@@ -298,8 +336,16 @@ void NetServer::disconnect(ClientId client, CloseReason reason) {
     if (!valid()) return;
     if (const auto it = impl_->connections.find(client); it != impl_->connections.end()) {
         close_with(impl_->sockets, it->second, reason);
+        impl_->admission.closed(it->second, reason, impl_->now());
         impl_->clients.erase(it->second);
         impl_->connections.erase(it);
+    }
+}
+
+void NetServer::mark_authenticated(ClientId client) {
+    if (!valid()) return;
+    if (const auto it = impl_->connections.find(client); it != impl_->connections.end()) {
+        impl_->admission.authenticated(it->second);
     }
 }
 

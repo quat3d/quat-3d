@@ -33,10 +33,14 @@ enum MaterialTextureFlags : std::uint32_t {
     // colour and thins the surface by the year phase (material_season.hpp).
     // Drawn with the alpha-tested pipelines, since leaves drop.
     material_seasonal               = 1u << 10,
+    // Parallax occlusion mapping (ROADMAP R28, material_parallax.hpp): a
+    // height map is bound (MaterialTextures::height). Relief is drawn while
+    // `parallax.x` (the height scale) is also > 0.
+    material_has_height             = 1u << 11,
     // Foliage (ROADMAP R14.2, material_foliage.hpp): the GBuffer's two-sided
     // foliage shading model (thin-translucency back lighting with the lobe
     // in `foliage`), and the wind bending of the model it is part of.
-    material_foliage                = 1u << 11,
+    material_foliage                = 1u << 12,
 };
 
 // Texture slot indices for the per-slot KHR_texture_transform arrays below.
@@ -51,7 +55,7 @@ enum MaterialTextureSlot : std::size_t {
     material_slot_count,
 };
 
-// GPU uniform-buffer layout, std140-compatible (384 bytes). Field order and
+// GPU uniform-buffer layout, std140-compatible (416 bytes). Field order and
 // padding mirror PbrMaterialParams in material.slang exactly.
 struct PbrMaterialParams {
     glm::vec4     base_color_factor{1.0F, 1.0F, 1.0F, 1.0F};
@@ -98,6 +102,12 @@ struct PbrMaterialParams {
     // x = per-instance spread of the phase (years, full width): neighbouring
     // trees turn and drop days apart; yzw spare.
     glm::vec4 season{0.0F};
+    // Parallax occlusion mapping (material_has_height; R28,
+    // material_parallax.hpp): x = height scale, the relief's full depth in
+    // TEXCOORD_0 units (0 = off); y = reference plane, the height-map value
+    // that lies on the polygon (0 = the map's top, everything recessed;
+    // 1 = its bottom); zw spare.
+    glm::vec4 parallax{0.0F};
     // Foliage (material_foliage; R14.2, material_foliage.hpp): x = forward-
     // scatter anisotropy g, y = back-face wrap, z = leaf flutter amplitude
     // (object units at 10 m/s), w = detail wave rate (Hz).
@@ -113,8 +123,8 @@ struct PbrMaterialParams {
     // spare.
     glm::vec4 foliage_canopy{0.0F};
 };
-static_assert(sizeof(PbrMaterialParams) == 400,
-              "PbrMaterialParams must stay 400 bytes and std140-compatible to "
+static_assert(sizeof(PbrMaterialParams) == 416,
+              "PbrMaterialParams must stay 416 bytes and std140-compatible to "
               "match material.slang");
 
 } // namespace engine::asset

@@ -1,0 +1,18 @@
+{
+  "order": 3962,
+  "frames": 30,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_PLAY": "1",
+    "QUAT_GAME_CAMERA": "1",
+    "QUAT_SCENE": "@OUT@/parallax_closeup.json"
+  },
+  "caption": "Parallax occlusion (R28), grazing close-up: the foot of the brick wall and the cobbles beside it, about 3 m away, the view skimming both surfaces",
+  "assets": "assets/showcase/parallax/assets.json",
+  "notes": [
+    "R28: parallax_courtyard.json with the camera low by the wall (written to",
+    "OUT_DIR by ci-screenshots.sh): at this grazing angle the near stones and",
+    "bricks hide the recesses behind them, the depth offset meets the wall",
+    "and floor along a stepped seam, and the low sun self-shadows the relief."
+  ]
+}

@@ -52,6 +52,7 @@ pub enum SettingsGroup {
     Ao,
     #[serde(rename = "contact_shadows")]
     ContactShadows,
+    Parallax,
     Ibl,
     Environment,
     Ssr,
@@ -350,6 +351,15 @@ pub struct ContactShadowParams {
     pub intensity: Option<f64>,
 }
 
+/// The `parallax` group: parallax occlusion relief (ROADMAP R28).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ParallaxParams {
+    /// Height-map relief on materials that have one (default true); false draws them flat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IblParams {
@@ -437,6 +447,9 @@ pub struct RenderSettingsSetParams {
     /// Screen-space contact shadows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact_shadows: Option<ContactShadowParams>,
+    /// Parallax occlusion relief of materials with a height map.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parallax: Option<ParallaxParams>,
     /// Image-based (sky) ambient light and reflections.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ibl: Option<IblParams>,
@@ -499,6 +512,7 @@ impl RenderSettingsSetParams {
             && self.lod.is_none()
             && self.ao.is_none()
             && self.contact_shadows.is_none()
+            && self.parallax.is_none()
             && self.ibl.is_none()
             && self.environment.is_none()
             && self.ssr.is_none()
@@ -536,6 +550,9 @@ pub enum MaterialField {
     Thickness,
     Clearcoat,
     ClearcoatRoughness,
+    DiffuseTransmission,
+    HeightScale,
+    HeightReference,
 }
 
 /// Material factors; omitted fields keep their values.
@@ -587,6 +604,12 @@ pub struct MaterialValues {
     /// Light let through thin surfaces lit from behind (leaves, grass), 0..1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diffuse_transmission: Option<f64>,
+    /// Parallax relief depth in texture (UV) units, 0..0.25; 0 = off. Needs a height map (`textures` lists "height"); 0.01 on a texture tiled every 2 m is 2 cm deep.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height_scale: Option<f64>,
+    /// Height-map value lying on the surface, 0..1: 0 = the map's top (everything recessed), 1 = its bottom.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height_reference: Option<f64>,
     /// 1 = two-sided foliage shading and wind bending (sets the default lobe), 0 = standard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub foliage: Option<f64>,
@@ -685,6 +708,16 @@ mod tests {
     }
 
     #[test]
+    fn parallax_group_carries_enabled() {
+        let p: RenderSettingsSetParams =
+            serde_json::from_value(json!({"parallax": {"enabled": false}})).unwrap();
+        assert!(!p.is_empty());
+        assert_eq!(serde_json::to_value(&p).unwrap(), json!({"parallax": {"enabled": false}}));
+        let group: SettingsGroup = serde_json::from_value(json!("parallax")).unwrap();
+        assert_eq!(group, SettingsGroup::Parallax);
+    }
+
+    #[test]
     fn reflection_settings_round_trip() {
         let request = json!({
             "ibl": {"multiscatter": false},
@@ -733,5 +766,22 @@ mod tests {
         );
         let empty: MaterialSetParams = serde_json::from_value(json!({"entity": 3})).unwrap();
         assert_eq!(empty.to_engine(), None);
+    }
+
+    #[test]
+    fn material_set_carries_parallax_fields() {
+        let p: MaterialSetParams = serde_json::from_value(json!({
+            "entity": "wall",
+            "material": {"height_scale": 0.02, "height_reference": 0.5},
+            "revert": ["diffuse_transmission", "height_scale"]
+        }))
+        .unwrap();
+        // A set and a revert of the same field: the revert (null) wins, as in the engine.
+        assert_eq!(
+            p.to_engine(),
+            Some(json!({"entity": "wall", "material": {
+                "height_scale": null, "height_reference": 0.5,
+                "diffuse_transmission": null}}))
+        );
     }
 }

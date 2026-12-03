@@ -12,6 +12,7 @@
 //     ground it is unchanged. Without it the reflection of an unoccluded sky
 //     dominated gi-room once exposure adapted to the darker room.
 
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <optional>
@@ -239,11 +240,23 @@ TEST(GpuGiEnvironment, ClosedRoomDimsTheSkysReflection) {
         {{-4.0F, 3.0F, -4.0F}, {4.0F, 3.4F, 4.0F}},
     };
     const occ::Camera inside = occ::look_at({0.0F, 2.0F, 2.5F}, {0.0F, 0.0F, -1.0F});
-    const occ::Camera outside = occ::look_at({0.0F, 2.0F, 14.0F}, {0.0F, 0.0F, 10.0F});
-    float ratio[2] = {0.0F, 0.0F}; // GI on / GI off: inside, outside
-    for (int i = 0; i < 2; ++i) {
-        const occ::Camera& cam = i == 0 ? inside : outside;
-        const glm::vec3 p = i == 0 ? glm::vec3(0.0F, 0.0F, -1.0F) : glm::vec3(0.0F, 0.0F, 10.0F);
+    // Outside the room, near it and far from it. At 6 m (z = 10) its walls
+    // hide 4.2 % of the floor's cosine-weighted sky (Monte Carlo against the
+    // box), a real occlusion the cache sees and the IBL does not; at 26 m
+    // (z = 30) 0.08 %. The far point checks that the open floor reflects all
+    // of the sky, the near one that the room's occlusion does not leak onto
+    // the open floor beside it beyond what it really hides (#389: measured
+    // at z = 10 against 1.0, lavapipe read 0.948 and the NVIDIA L4 0.938).
+    const occ::Camera near_room = occ::look_at({0.0F, 2.0F, 14.0F}, {0.0F, 0.0F, 10.0F});
+    const occ::Camera far_room = occ::look_at({0.0F, 2.0F, 34.0F}, {0.0F, 0.0F, 30.0F});
+    const std::array<const occ::Camera*, 3> cams{&inside, &near_room, &far_room};
+    const std::array<glm::vec3, 3> points{glm::vec3(0.0F, 0.0F, -1.0F),
+                                          glm::vec3(0.0F, 0.0F, 10.0F),
+                                          glm::vec3(0.0F, 0.0F, 30.0F)};
+    std::array<float, 3> ratio{}; // GI on / GI off: inside, near, far
+    for (std::size_t i = 0; i < cams.size(); ++i) {
+        const occ::Camera& cam = *cams[i];
+        const glm::vec3 p = points[i];
         auto scene = make_scene(*g, room, 0.0F, 0.35F, cam);
         ASSERT_OK(scene);
         auto on = render(*g, *env, *scene, test_gi(true), 16);
@@ -255,11 +268,14 @@ TEST(GpuGiEnvironment, ClosedRoomDimsTheSkysReflection) {
         ratio[i] = luminance(at(*on, cam, p)) / lit_off;
     }
     RecordProperty("inside", std::to_string(ratio[0]));
-    RecordProperty("outside", std::to_string(ratio[1]));
+    RecordProperty("near", std::to_string(ratio[1]));
+    RecordProperty("outside", std::to_string(ratio[2]));
     // The closed room sees no sky: its reflection of the sky is gone...
     EXPECT_LT(ratio[0], 0.05F);
-    // ...while the open floor still reflects all of it.
-    EXPECT_NEAR(ratio[1], 1.0F, 0.06F);
+    // ...the floor beside it loses what the room hides, and no more...
+    EXPECT_NEAR(ratio[1], 1.0F - 0.042F, 0.06F);
+    // ...and the open floor far from it reflects all of it.
+    EXPECT_NEAR(ratio[2], 1.0F, 0.06F);
 }
 
 } // namespace

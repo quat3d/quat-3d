@@ -236,7 +236,7 @@ int sandbox_require(lua_State* L) {
         if (!file) {
             std::snprintf(error, sizeof(error), "require '%s': %s", name,
                           file.error().message.c_str());
-        } else if (auto source = read_script(*file); !source) {
+        } else if (auto source = read_script(vm_of(L)->scripts_root, rel); !source) {
             std::snprintf(error, sizeof(error), "require '%s': %s", name,
                           source.error().message.c_str());
         } else {
@@ -397,6 +397,29 @@ std::expected<sol::table, std::string> LuaVm::load_module(std::string_view path,
     sol::table module(L, -1);
     lua_settop(L, base);
     return module;
+}
+
+std::expected<sol::table, std::string> LuaVm::load_chunk(std::string_view code,
+                                                         std::string_view name) {
+    lua_State* L = state();
+    const int base = lua_gettop(L);
+    const std::string chunk_name = "=" + std::string(name);
+    if (luaL_loadbufferx(L, code.data(), code.size(), chunk_name.c_str(), "t") != LUA_OK) {
+        std::string msg = lua_tostring(L, -1) != nullptr ? lua_tostring(L, -1) : "compile error";
+        lua_settop(L, base);
+        return std::unexpected(std::move(msg));
+    }
+    sandbox_.push(L);
+    set_environment(L, base + 1, -1);
+    lua_pop(L, 1);
+    lua_getupvalue(L, base + 1, 1); // the environment
+    sol::table env(L, -1);
+    lua_pop(L, 1); // leaves the function on top
+    return env;
+}
+
+std::uint64_t LuaVm::set_call_instructions(std::uint64_t instructions) {
+    return std::exchange(vm_->limits.call_instructions, instructions);
 }
 
 std::expected<void, std::string> LuaVm::finish_call(int base, int nargs, int nresults) {

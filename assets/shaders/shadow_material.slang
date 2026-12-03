@@ -12,6 +12,11 @@
 //     casters fading out over the last metres of their caster distance
 //     (R9.4.2): the dither discard composes with the alpha test and the leaf
 //     drop, as the GBuffer's *_dithered entry points compose it;
+//   * fragment_parallax / fragment_parallax_dithered — relief casters
+//     (parallax occlusion, R28; opaque or MASK materials with a height map):
+//     the march of the GBuffer's *_parallax entry points along the light
+//     instead of the view, writing the displaced depth (conservative), so the
+//     relief casts its shape and receivers compare at its apparent depth;
 //   * fragment_translucent — transmissive (glass) and alpha-blended casters
 //     into the translucency map instead of the depth cascades: each surface
 //     the light crosses multiplies its transmittance into rgb, alpha keeps the
@@ -41,6 +46,7 @@ import csm;
 import demote;
 import foliage_wind;
 import instancing;
+import parallax;
 import material;
 import seasonal;
 
@@ -75,6 +81,7 @@ float4 caster_world(uint instance, InstanceData inst, float3 position) {
 ConstantBuffer<PbrMaterialParams> g_params;
 Texture2D                         g_base_color;
 SamplerState                      g_samp;
+Texture2D                         g_height; // parallax height map (relief casters, R28)
 
 struct VsIn {
     float3 position : POSITION;
@@ -244,6 +251,90 @@ SeasonalDitherVsOut vertex_seasonal_dithered(MaskedVsIn input) {
 void fragment_seasonal_dithered(SeasonalDitherVsOut input) {
     seasonal_caster_test(input.seasonal);
     caster_fade_test(input.seasonal.clip, input.fade); // after the sampling: the dither last
+}
+
+// ---- Relief casters (parallax occlusion, R28) ------------------------------------
+
+struct ReliefVsOut {
+    float4 clip       : SV_Position;
+    float3 world_pos  : POSITION0;
+    float3 world_n    : NORMAL;
+    float2 uv         : TEXCOORD0;
+    float3 object_pos : TEXCOORD1; // hashed alpha test domain
+    nointerpolation float fade : TEXCOORD2;
+}
+
+[shader("vertex")]
+ReliefVsOut vertex_parallax(VsIn input) {
+    VisibleInstance visible = pc.visible[instance_index()];
+    InstanceData inst = pc.instances[visible.index];
+    ReliefVsOut o;
+    const float4 world = inst.world_position(input.position);
+    o.clip = csm_mul(pc.cascades[0], pc.cascade, world);
+    o.world_pos = world.xyz;
+    o.world_n = inst.world_normal(input.normal);
+    o.uv = input.uv;
+    o.object_pos = input.position;
+    o.fade = visible.fade;
+    return o;
+}
+
+// The march along the light from the polygon point, the material's alpha
+// test at the displaced uv (MASK materials, with the undisplaced gradients),
+// and the displaced cascade depth. No LOD fade: the cascades keep the relief
+// wherever the view might show it (a flat caster under a recessed receiver
+// would shadow it), and the step count still follows the shadow texel.
+float relief_caster_depth(ReliefVsOut input) {
+    const float2 ddx_uv = ddx(input.uv);
+    const float2 ddy_uv = ddy(input.uv);
+    const float3 dpdx = ddx(input.world_pos);
+    const float3 dpdy = ddy(input.world_pos);
+    const float3 to_light = pc.to_light.xyz;
+    float3 n = normalize(input.world_n);
+    if (dot(n, to_light) < 0.0 && (g_params.flags & MATERIAL_DOUBLE_SIDED) != 0) n = -n;
+    const ParallaxFrame frame = parallax_frame(dpdx, dpdy, ddx_uv, ddy_uv, n);
+    ParallaxParams p;
+    p.uv = input.uv;
+    p.scale = g_params.parallax.x;
+    p.reference = g_params.parallax.y;
+    p.fade_with_lod = false;
+    const float4 packed = g_params.uv_offset[MATERIAL_SLOT_NORMAL >> 1];
+    const float2 offset = (MATERIAL_SLOT_NORMAL & 1u) == 0u ? packed.xy : packed.zw;
+    const TextureHeightField field =
+        texture_height_field(g_height, g_samp, g_params.uv_mat[MATERIAL_SLOT_NORMAL], offset,
+                             ddx_uv, ddy_uv, p.texels_per_uv, p.lod);
+    const ParallaxHit hit = parallax_march(field, frame, to_light, p);
+    if ((g_params.flags & MATERIAL_ALPHA_MASK) != 0) {
+        GradientLookup lookup;
+        lookup.ddx_uv = ddx_uv;
+        lookup.ddy_uv = ddy_uv;
+        float alpha = g_params.base_color_factor.a;
+        if ((g_params.flags & MATERIAL_HAS_BASE_COLOR) != 0) {
+            alpha *= lookup.sample(g_base_color, g_samp, g_params, MATERIAL_SLOT_BASE_COLOR,
+                                   hit.uv).a;
+        }
+        AlphaTestInput alpha_input;
+        alpha_input.object_pos = input.object_pos;
+        alpha_input.seed = pc.alpha_hash != 0 ? 0.0 : -1.0; // as fragment_masked
+        AlphaMasked::test(alpha, g_params.alpha_cutoff, alpha_input);
+    }
+    // Orthographic cascade: the displaced point's depth, never nearer the
+    // light than the polygon (SV_Position.z).
+    const float4 c = csm_mul(pc.cascades[0], pc.cascade,
+                             float4(input.world_pos - to_light * hit.travel, 1.0));
+    return max(c.z / c.w, input.clip.z);
+}
+
+[shader("fragment")]
+float fragment_parallax(ReliefVsOut input) : SV_DepthGreaterEqual {
+    return relief_caster_depth(input);
+}
+
+[shader("fragment")]
+float fragment_parallax_dithered(ReliefVsOut input) : SV_DepthGreaterEqual {
+    const float depth = relief_caster_depth(input);
+    caster_fade_test(input.clip, input.fade); // after the sampling: the dither last
+    return depth;
 }
 
 // Cosine-weighted hemispherical average of the dielectric Fresnel

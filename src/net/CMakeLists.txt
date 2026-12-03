@@ -3,6 +3,7 @@
 # implementation detail (PRIVATE); the public header is GNS-free (PIMPL).
 # ---------------------------------------------------------------------------
 add_library(engine_net STATIC
+    admission.cpp
     character_step.cpp
     net_ids.cpp
     transport.cpp
@@ -20,5 +21,5 @@ if(TARGET GameNetworkingSockets::static)
 else()
     target_link_libraries(engine_net PRIVATE GameNetworkingSockets::shared)
 endif()
-target_link_libraries(engine_net PRIVATE engine_scene)
+target_link_libraries(engine_net PRIVATE engine_scene engine_core) # core: parse_env_flag
 target_include_directories(engine_net PUBLIC ${ENGINE_PUBLIC_INCLUDE})

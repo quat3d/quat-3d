@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <fstream>
 #include <utility>
 #include <vector>
 
@@ -11,7 +10,7 @@
 
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
-#include "engine/core/path_confine.hpp"
+#include "engine/core/confined_file.hpp"
 #include "engine/core/profile.hpp"
 #include "engine/core/utf8_path.hpp"
 
@@ -40,18 +39,22 @@ constexpr std::chrono::seconds  k_poll_interval{1}; // failed files: change chec
 
 // Worker thread: read + decode (no GPU access).
 [[nodiscard]] std::expected<engine::scene::TextureData, Error>
-decode_flipbook(const std::filesystem::path& file, const std::string& path) {
-    std::error_code ec;
-    const std::uintmax_t size = std::filesystem::file_size(file, ec);
-    if (ec || size == 0 || size > k_max_flipbook_bytes) {
+decode_flipbook(const std::filesystem::path& root, const std::string& path) {
+    // Confined and read in one walk from the project root (#363, #385): a
+    // symlink in the project may point out of it, and may change between
+    // loads or between a check and the open.
+    auto bytes = engine::core::read_confined(root, path, k_max_flipbook_bytes);
+    if (!bytes) {
+        using Kind = engine::core::ConfinedError::Kind;
+        if (bytes.error().kind == Kind::not_found || bytes.error().kind == Kind::too_large) {
+            return std::unexpected(Error{"flipbook '" + path + "' is missing or larger than 64 MiB"});
+        }
+        return std::unexpected(Error{"flipbook '" + path + "': " + bytes.error().message});
+    }
+    if (bytes->empty()) {
         return std::unexpected(Error{"flipbook '" + path + "' is missing or larger than 64 MiB"});
     }
-    std::vector<std::byte> bytes(static_cast<std::size_t>(size));
-    std::ifstream in(file, std::ios::binary);
-    if (!in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size))) {
-        return std::unexpected(Error{"flipbook '" + path + "' could not be read"});
-    }
-    auto pixels = engine::scene::decode_image(bytes, engine::asset::TextureColorSpace::srgb);
+    auto pixels = engine::scene::decode_image(*bytes, engine::asset::TextureColorSpace::srgb);
     if (!pixels) return std::unexpected(Error{"flipbook '" + path + "': " + pixels.error().message});
     if (pixels->width > k_max_flipbook_extent || pixels->height > k_max_flipbook_extent) {
         return std::unexpected(Error{"flipbook '" + path + "' is larger than 8192 x 8192"});
@@ -103,11 +106,7 @@ void ParticleRuntime::start_load(const std::string& path, Flipbook& book) {
     book.pending = std::async(std::launch::async, [root = project_root_, path]() -> Decoded {
         QUAT_THREAD_NAME("asset load");
         QUAT_ZONE_N("decode_flipbook");
-        // Confined on every load: a symlink in the project may point out of
-        // it, and may change between loads (#363).
-        auto file = engine::core::confine_to_root(root, path);
-        if (!file) return std::unexpected(Error{"flipbook '" + path + "': " + file.error().message});
-        return decode_flipbook(*file, path);
+        return decode_flipbook(root, path);
     });
 }
 
