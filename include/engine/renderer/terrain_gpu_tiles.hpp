@@ -109,9 +109,23 @@ public:
     // False once a GPU-edited tile differed from the CPU reference.
     [[nodiscard]] bool gpu_edits_enabled() const { return gpu_edits_enabled_; }
 
+    // Vista exactness guard (#425): the first vista request also synthesises
+    // one un-eroded base tile on the GPU and on a CPU worker, and vista
+    // results are held until the two have been compared bit for bit. The
+    // vista kernels reproduce the CPU reference exactly only where the driver
+    // honours strict float (no contraction, no fast math: MoltenVK without
+    // shaderSignedZeroInfNanPreserveFloat32 or with MVK_CONFIG_FAST_MATH_ENABLED
+    // does not); a device that differs gets its held and in-flight vista
+    // tiles regenerated on the CPU, and vista generates on the CPU for the
+    // rest of the session (logged once), so GPU and CPU tiles never meet
+    // with a seam.
+    // False once the check found this device inexact.
+    [[nodiscard]] bool gpu_vista_enabled() const { return vista_check_ != VistaCheck::inexact; }
+
     // Tiles queued or in flight (frames must keep calling add_to_graph).
     [[nodiscard]] bool busy() const {
-        return !pending_.empty() || !synth_.idle() || (vista_.valid() && !vista_.idle());
+        return !pending_.empty() || !synth_.idle() || (vista_.valid() && !vista_.idle()) ||
+               vista_check_ == VistaCheck::probing;
     }
 
     // Delivered images awaiting adoption, and jobs whose resources await
@@ -167,6 +181,19 @@ private:
 
     // The exactness guard above; true when `result` may be used as is.
     bool verify_edits(TerrainSynthPass::Result& result, const Pending& pending);
+
+    // The vista exactness guard (gpu_vista_enabled).
+    enum class VistaCheck : std::uint8_t { unchecked, probing, exact, inexact };
+    VistaCheck                             vista_check_ = VistaCheck::unchecked;
+    std::uint64_t                          vista_probe_id_ = 0; // vista_ request id
+    std::optional<terrain::Heightmap>      vista_probe_gpu_;    // once collected
+    std::future<terrain::Heightmap>        vista_probe_cpu_;    // on a cpu_fallbacks_ worker
+    std::vector<TerrainVistaSynth::Result> held_vista_;         // while probing
+    void start_vista_check(const terrain::TerrainParams& params);
+    // Concludes the check once both probe tiles are in.
+    void advance_vista_check();
+    void conclude_vista_check(const terrain::Heightmap& gpu, const terrain::Heightmap& cpu);
+    void reset_vista_check();
 };
 
 } // namespace engine::renderer

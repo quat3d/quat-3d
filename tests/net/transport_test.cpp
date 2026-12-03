@@ -1,10 +1,13 @@
 // GameNetworkingSockets transport over loopback: the encrypted handshake,
 // reliable client -> server and unreliable server -> client delivery, and
-// up-front refusal of oversized messages.
+// up-front refusal of oversized messages, the connection cap and admission
+// (#75: eviction, per-address cap, backoff after failed authentication).
 
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <optional>
+#include <utility>
 #include <thread>
 #include <vector>
 
@@ -122,8 +125,8 @@ TEST(NetTransportConfig, AllInterfacesOptIn) {
     EXPECT_TRUE(client->connected());
 }
 
-// The (max_clients + 1)th connection is refused with server_full; the first
-// one is unaffected, and its slot is free again once it leaves.
+// The (max_clients + 1)th connection is refused with server_full when every
+// slot holds an authenticated peer; the first one is unaffected, and its slot is free again once it leaves.
 TEST(NetTransportConfig, ConnectionsBeyondTheCapAreRefused) {
     engine::net::ServerConfig config;
     config.port = quat::test::next_loopback_port();
@@ -133,12 +136,17 @@ TEST(NetTransportConfig, ConnectionsBeyondTheCapAreRefused) {
 
     auto first = engine::net::NetClient::connect("127.0.0.1", config.port);
     ASSERT_OK(first);
-    for (int i = 0; i < 500 && !first->connected(); ++i) {
-        (void)server->poll();
+    engine::net::ClientId first_id = engine::net::invalid_client;
+    for (int i = 0; i < 500 && !(first->connected() && first_id != 0); ++i) {
+        for (const NetEvent& ev : server->poll()) {
+            if (ev.type == NetEvent::Type::connected) first_id = ev.client;
+        }
         (void)first->poll();
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     ASSERT_TRUE(first->connected());
+    // Authenticated: never evicted to make room (#75), so the cap refuses.
+    server->mark_authenticated(first_id);
 
     auto second = engine::net::NetClient::connect("127.0.0.1", config.port);
     ASSERT_OK(second);
@@ -171,6 +179,110 @@ TEST(NetTransportConfig, ConnectionsBeyondTheCapAreRefused) {
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     EXPECT_TRUE(third->connected());
+}
+
+// ---- Admission (#75) ---------------------------------------------------------
+
+struct Joined {
+    std::optional<engine::net::NetClient> client;
+    engine::net::ClientId                 id = engine::net::invalid_client; // server side
+};
+
+// Connects a client and pumps both ends until the handshake completes (or the
+// client is closed). Server events for other clients go to `seen`.
+[[nodiscard]] Joined join(engine::net::NetServer& server, std::uint16_t port,
+                          std::vector<NetEvent>* seen = nullptr) {
+    Joined j;
+    auto c = engine::net::NetClient::connect("127.0.0.1", port);
+    EXPECT_OK(c);
+    if (!c) return j;
+    j.client.emplace(std::move(*c));
+    for (int i = 0; i < 500 && !(j.client->connected() && j.id != 0); ++i) {
+        for (NetEvent& ev : server.poll()) {
+            if (ev.type == NetEvent::Type::connected && j.id == 0) {
+                j.id = ev.client;
+            } else if (seen != nullptr) {
+                seen->push_back(std::move(ev));
+            }
+        }
+        for (const NetEvent& ev : j.client->poll()) {
+            if (ev.type == NetEvent::Type::disconnected) return j;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return j;
+}
+
+// The end reason `client` is disconnected with (-1: never).
+[[nodiscard]] std::int32_t end_reason(engine::net::NetServer& server,
+                                      engine::net::NetClient& client) {
+    for (int i = 0; i < 1000; ++i) {
+        (void)server.poll();
+        for (const NetEvent& ev : client.poll()) {
+            if (ev.type == NetEvent::Type::disconnected) return ev.end_reason;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return -1;
+}
+
+constexpr std::int32_t code(engine::net::CloseReason r) { return static_cast<std::int32_t>(r); }
+
+// A full server closes an unauthenticated squatter to let a newcomer in, and
+// reports the squatter's departure to the session.
+TEST(NetTransportAdmission, UnauthenticatedPeerIsEvictedForANewcomer) {
+    engine::net::ServerConfig config;
+    config.port = quat::test::next_loopback_port();
+    config.max_clients = 1;
+    config.eviction_grace = 0.0F;
+    auto server = engine::net::NetServer::listen(config);
+    ASSERT_OK(server);
+
+    Joined squatter = join(*server, config.port);
+    ASSERT_TRUE(squatter.client && squatter.client->connected());
+    std::vector<NetEvent> seen;
+    Joined player = join(*server, config.port, &seen);
+    ASSERT_TRUE(player.client && player.client->connected()) << "newcomer refused";
+    EXPECT_EQ(end_reason(*server, *squatter.client), code(engine::net::CloseReason::evicted));
+    bool reported = false;
+    for (const NetEvent& ev : seen) {
+        reported = reported ||
+                   (ev.type == NetEvent::Type::disconnected && ev.client == squatter.id);
+    }
+    EXPECT_TRUE(reported) << "the session never heard the squatter left";
+    EXPECT_EQ(server->connection_count(), 1U);
+}
+
+TEST(NetTransportAdmission, PerAddressCapAppliesWhenAsked) {
+    engine::net::ServerConfig config;
+    config.port = quat::test::next_loopback_port();
+    config.max_per_address = 1;
+    config.limit_loopback = true;
+    auto server = engine::net::NetServer::listen(config);
+    ASSERT_OK(server);
+
+    Joined first = join(*server, config.port);
+    ASSERT_TRUE(first.client && first.client->connected());
+    auto second = engine::net::NetClient::connect("127.0.0.1", config.port);
+    ASSERT_OK(second);
+    EXPECT_EQ(end_reason(*server, *second), code(engine::net::CloseReason::address_limit));
+    EXPECT_TRUE(first.client->connected());
+}
+
+TEST(NetTransportAdmission, FailedAuthenticationBacksTheAddressOff) {
+    engine::net::ServerConfig config;
+    config.port = quat::test::next_loopback_port();
+    config.failure_backoff = 60.0F;
+    config.limit_loopback = true;
+    auto server = engine::net::NetServer::listen(config);
+    ASSERT_OK(server);
+
+    Joined guesser = join(*server, config.port);
+    ASSERT_TRUE(guesser.client && guesser.client->connected());
+    server->disconnect(guesser.id, engine::net::CloseReason::auth_failed);
+    auto again = engine::net::NetClient::connect("127.0.0.1", config.port);
+    ASSERT_OK(again);
+    EXPECT_EQ(end_reason(*server, *again), code(engine::net::CloseReason::retry_later));
 }
 
 } // namespace

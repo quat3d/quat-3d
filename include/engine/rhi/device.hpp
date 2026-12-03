@@ -118,6 +118,18 @@ public:
     // and MoltenVK offer it; enabled whenever offered). Weighted blended OIT
     // needs it.
     [[nodiscard]] bool independent_blend() const { return independent_blend_; }
+    // Core 1.2 float controls a shader may declare for 32-bit floats.
+    // Strict-float shaders (ShaderLoadOptions) declare each one offered:
+    // SignedZeroInfNanPreserve (MoltenVK then compiles them without Metal
+    // fast math), RoundingModeRTE and DenormPreserve. The last two count only
+    // where the device sets them for 32-bit floats independently of the other
+    // widths (independence not NONE).
+    struct FloatControls32 {
+        bool signed_zero_inf_nan_preserve = false;
+        bool rounding_rte = false;
+        bool denorm_preserve = false;
+    };
+    [[nodiscard]] FloatControls32 float_controls_f32() const { return float_controls_f32_; }
     // Indirect-draw features (each enabled whenever offered) for GPU-driven
     // draws: a non-zero firstInstance in indirect commands, several commands
     // per call, and vkCmdDrawIndexedIndirectCount (Vulkan 1.2 drawIndirectCount).
@@ -234,6 +246,7 @@ private:
     VkPhysicalDeviceDescriptorBufferPropertiesEXT descriptor_buffer_props_{};
     float                    max_sampler_anisotropy_ = 0.0F;
     bool                     independent_blend_ = false;
+    FloatControls32          float_controls_f32_{};
     IndirectCaps             indirect_caps_{};
     bool                     non_uniform_image_indexing_ = false;
     IndirectCaps             simulated_indirect_{};
