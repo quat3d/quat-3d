@@ -66,6 +66,17 @@ namespace engine::renderer {
 // GBuffer attachment formats. Albedo/material are 8-bit UNORM; the world normal
 // is octahedral-encoded into an RG16F target; emitted radiance is linear HDR
 // (RGBA16F, a core colour-attachment format); depth is 32-bit float.
+//
+// Channels with an engine meaning beyond their name (assets/shaders/lib/
+// relief_shadow.slang has the codecs; keep them UNORM, never sRGB):
+//   - albedo.a: the parallax relief's world depth (#459), read by lighting to
+//     fade the relief self-shadow where the cascades resolve the relief.
+//     Code 255 = no relief (every non-relief writer stores 1.0); codes
+//     128..254 = 1 mm .. 1 m on a log scale. Passes that modify the albedo
+//     after the GBuffer (grass ground, weather, decals) change rgb only and
+//     write alpha back unchanged.
+//   - material.a: coverage (0 = background, >= 0.5 = geometry) carrying the
+//     relief self-shadow on codes 128..255 (R28).
 inline constexpr VkFormat gbuffer_albedo_format    = VK_FORMAT_R8G8B8A8_UNORM;
 inline constexpr VkFormat gbuffer_normal_format    = VK_FORMAT_R16G16_SFLOAT;
 inline constexpr VkFormat gbuffer_material_format  = VK_FORMAT_R8G8B8A8_UNORM;
@@ -104,9 +115,10 @@ struct GBufferTargets {
 // modes draw after the opaque one. `dithered` picks its LOD-crossfade twin
 // (R9.4.2), which draws the instances blending between two levels.
 // `parallax` picks the relief twin (parallax occlusion, R28) of the built-in
-// opaque and alpha-tested entry points: materials with a height map and a
-// height scale > 0 (asset::material_has_relief). Its pipelines are created
-// on first use, so scenes without relief never build them.
+// opaque and alpha-tested entry points: materials with a loaded height map
+// and a height scale > 0 (asset::material_draws_relief). Its pipelines are
+// built when the first such material is seen (MeshPass::prewarm_relief), so
+// scenes without relief never build them.
 enum class GBufferAlphaMode : std::uint8_t { opaque, masked, seasonal };
 struct GBufferVariant {
     std::string      module;
@@ -240,6 +252,13 @@ public:
     // Whether relief materials draw their relief (render setting
     // parallax.enabled, R28); off: they draw flat, on the plain pipelines.
     void set_relief(bool enabled) { relief_ = enabled; }
+    // Builds the relief twins of the built-in opaque and alpha-tested
+    // pipelines (plain and LOD-crossfade: four). add_to_graph calls it on the
+    // first material asking for relief (asset::material_asks_for_relief), so
+    // they exist before its height map arrives; callers that know a scene
+    // holds relief may call it at load. Idempotent.
+    [[nodiscard]] std::expected<void, core::Error> prewarm_relief();
+    [[nodiscard]] bool relief_pipelines_ready() const { return relief_ready_; }
     [[nodiscard]] float material_time() const;
 
     // The pick pass (render.pick, pick_pass.hpp): redraws this frame's opaque
@@ -288,7 +307,7 @@ private:
                     const rhi::LoadedShader& shader);
 
     // The built-in program's pipeline for `variant` (relief variants are
-    // created on first use).
+    // created by prewarm_relief, or here on first use).
     [[nodiscard]] std::expected<const rhi::ManagedPipeline*, core::Error>
     builtin_pipeline(const GBufferVariant& variant);
 
@@ -319,6 +338,7 @@ private:
     std::optional<float>                  season_phase_;
     std::optional<glm::vec3>              sun_;
     bool                                  relief_ = true;
+    bool                                  relief_ready_ = false; // prewarm_relief ran
 
     rhi::Sampler         sampler_;            // shared sampler (binding 6)
     float                lod_bias_ = 0.0F;    // the sampler's mipLodBias
