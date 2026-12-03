@@ -49,6 +49,10 @@ struct CubeLut {
 
 // Reads and parses a file (at most CubeLut::k_max_file_bytes).
 [[nodiscard]] std::expected<CubeLut, core::Error> load_cube_lut(const std::filesystem::path& path);
+// The same for an untrusted project-relative path, read through
+// core::read_confined (no check-then-open race, #385). Errors name `relative`.
+[[nodiscard]] std::expected<CubeLut, core::Error> load_cube_lut(const std::filesystem::path& root,
+                                                                std::string_view relative);
 
 // The identity table of `size` (output = input over the [0, 1] domain).
 [[nodiscard]] CubeLut identity_cube_lut(std::uint32_t size);

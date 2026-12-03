@@ -553,7 +553,13 @@ What the host enforces:
 - **Bind address:** loopback unless `QUAT_NET_BIND` names another IPv4
   interface. A host bound beyond loopback without a token logs a warning.
 - **Connection cap:** at most `QUAT_NET_MAX_CLIENTS` connections (default 8),
-  counting ones still handshaking; extra ones are refused as "server full".
+  counting ones still handshaking. When it is full, a newcomer takes the slot
+  of the oldest client that has not sent its hello for 1 s; with no such
+  client it is refused as "server full". Authenticated clients are never
+  pushed out.
+- **Per-address limits** (non-loopback addresses only): at most 4 connections
+  from one IPv4 address, and an address whose client failed the hello or
+  timed out is refused for 2 s.
 - **Join handshake:** a client's first message is a hello carrying the
   protocol version and `QUAT_NET_TOKEN`. Until it arrives the client gets no
   snapshots and cannot control anything. A wrong token, a version mismatch or

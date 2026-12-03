@@ -53,7 +53,7 @@ TEST(NetReplicationLoopback, ClientTransformConvergesOnTheServers) {
         replication.tick(server_reg, *pair.server, recipients, dt);
 
         for (const NetEvent& ev : pair.client->poll()) {
-            if (ev.type == NetEvent::Type::message) receiver.receive(ev.payload);
+            if (ev.type == NetEvent::Type::message) receiver.receive(client_reg, ev.payload);
         }
         receiver.apply(client_reg, dt);
 

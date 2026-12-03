@@ -184,6 +184,22 @@ const ProbeCascade& ProbeVolume::place(const GiSettings& settings, const glm::ve
 
 const ProbeCascade& ProbeVolume::cascade() const { return impl_->cascade; }
 
+namespace {
+const rhi::GpuImage* image_of(const detail::TrackedImage& t) {
+    return t.valid() ? &t.image : nullptr;
+}
+} // namespace
+
+const rhi::GpuImage* ProbeVolume::irradiance_atlas() const {
+    return impl_ ? image_of(impl_->irradiance) : nullptr;
+}
+const rhi::GpuImage* ProbeVolume::visibility_atlas() const {
+    return impl_ ? image_of(impl_->visibility) : nullptr;
+}
+const rhi::GpuImage* ProbeVolume::probe_data_atlas() const {
+    return impl_ ? image_of(impl_->probe_data) : nullptr;
+}
+
 std::expected<RadianceCacheView, core::Error>
 ProbeVolume::update(rhi::RenderGraph& graph, std::uint32_t slot_index, const GiSettings& settings,
                     RadianceTracer& tracer, const GiLighting& lighting, std::uint32_t frame,

@@ -109,7 +109,8 @@ RpcResult project_info(Context& ctx, const Json& params) {
         return bad_params("project: a game project is open ('" + core::path_to_utf8(open->root) +
                           "'); project.build packages that one (omit `project`)");
     }
-    auto loaded = project::load_game_project(*root);
+    // Read by walking from the project root (#385), not by the checked path.
+    auto loaded = project::load_game_project(ctx.services.project_root(), project_dir);
     if (!loaded) return bad_params("project: " + loaded.error().message);
     return GameProjectInfo{*root, std::move(*loaded)};
 }

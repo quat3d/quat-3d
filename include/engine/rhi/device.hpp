@@ -31,8 +31,10 @@ using CreateSurfaceFn = std::function<std::expected<VkSurfaceKHR, core::Error>(V
 // Severity of a debug-messenger (validation layer) message.
 enum class DebugMessageSeverity : std::uint8_t { warning, error };
 // Receives every message the debug messenger reports, after it went to the
-// engine log. Called on the thread that made the Vulkan call. See
-// Device::CreateInfo::on_debug_message.
+// engine log. Called on the thread that made the Vulkan call. The message
+// names its message ID (VUID, SYNC-HAZARD-...) as "[ <id> ] <text>" unless the
+// layer's text already contains it, so filters work across layer versions.
+// See Device::CreateInfo::on_debug_message.
 using DebugMessageFn = std::function<void(DebugMessageSeverity, std::string_view message)>;
 
 // Owns the core Vulkan objects: instance, (debug build) debug messenger, the
@@ -49,6 +51,11 @@ public:
         // Enable VK_LAYER_KHRONOS_validation + debug messenger. Caller usually
         // passes true in debug builds, false in release.
         bool enable_validation = false;
+        // With enable_validation: also run the layer's synchronization
+        // validation (VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT),
+        // which reports missing or wrong barriers as hazards even on drivers
+        // that execute serially (lavapipe). Slow; tests and debugging only.
+        bool synchronization_validation = false;
         const char* application_name = "quat-3d";
         // Optional. Called once the instance exists and before a physical
         // device is chosen: only devices with a queue family that can present
@@ -111,6 +118,18 @@ public:
     // and MoltenVK offer it; enabled whenever offered). Weighted blended OIT
     // needs it.
     [[nodiscard]] bool independent_blend() const { return independent_blend_; }
+    // Core 1.2 float controls a shader may declare for 32-bit floats.
+    // Strict-float shaders (ShaderLoadOptions) declare each one offered:
+    // SignedZeroInfNanPreserve (MoltenVK then compiles them without Metal
+    // fast math), RoundingModeRTE and DenormPreserve. The last two count only
+    // where the device sets them for 32-bit floats independently of the other
+    // widths (independence not NONE).
+    struct FloatControls32 {
+        bool signed_zero_inf_nan_preserve = false;
+        bool rounding_rte = false;
+        bool denorm_preserve = false;
+    };
+    [[nodiscard]] FloatControls32 float_controls_f32() const { return float_controls_f32_; }
     // Indirect-draw features (each enabled whenever offered) for GPU-driven
     // draws: a non-zero firstInstance in indirect commands, several commands
     // per call, and vkCmdDrawIndexedIndirectCount (Vulkan 1.2 drawIndirectCount).
@@ -231,6 +250,7 @@ private:
     VkPhysicalDeviceDescriptorBufferPropertiesEXT descriptor_buffer_props_{};
     float                    max_sampler_anisotropy_ = 0.0F;
     bool                     independent_blend_ = false;
+    FloatControls32          float_controls_f32_{};
     IndirectCaps             indirect_caps_{};
     bool                     non_uniform_image_indexing_ = false;
     bool                     dynamic_image_indexing_ = false;

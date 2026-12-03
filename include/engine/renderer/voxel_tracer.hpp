@@ -40,6 +40,7 @@
 namespace engine::rhi {
 class Device;
 class GpuAllocator;
+class GpuImage;
 class PipelineCache;
 } // namespace engine::rhi
 
@@ -93,6 +94,10 @@ public:
     [[nodiscard]] std::uint64_t voxelisations() const;
     [[nodiscard]] VoxelRegion last_region(int level = 0) const;
     [[nodiscard]] const VoxelVolume& volume(int level = 0) const;
+    // The resolved albedo volume (gi_voxel_albedo_format, the levels stacked
+    // along z), idle in SHADER_READ_ONLY_OPTIMAL between frames; for tests
+    // and debug views. Null before the first prepare().
+    [[nodiscard]] const rhi::GpuImage* albedo_volume() const;
 
     struct Impl;
 

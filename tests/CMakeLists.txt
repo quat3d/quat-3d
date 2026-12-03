@@ -219,6 +219,20 @@ if(Python3_Interpreter_FOUND)
     # (tools/modal/gpu_guard.py); no network, no Modal client.
     add_test(NAME modal_gpu_guard
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_gpu_guard_test.py)
+    # ci.yml's Windows jobs: the GPU suite's shards, the required check
+    # names and the aggregate job that needs every shard.
+    add_test(NAME ci_windows_shards
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci_windows_shards_test.py)
+    set_tests_properties(ci_windows_shards PROPERTIES SKIP_RETURN_CODE 77) # no PyYAML off CI
+    # Expensive cache restores go through the retrying wrapper (#465): a
+    # rate-limited restore reads as a miss.
+    add_test(NAME ci_cache_restore_retry
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci_cache_restore_retry_test.py)
+    set_tests_properties(ci_cache_restore_retry PROPERTIES SKIP_RETURN_CODE 77) # no PyYAML off CI
+    # No apt-get in CI without a time limit; a hanging mirror falls back (#470).
+    add_test(NAME ci_apt_timeouts
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci_apt_timeouts_test.py)
+    set_tests_properties(ci_apt_timeouts PROPERTIES SKIP_RETURN_CODE 77) # no PyYAML off CI
     # The CI screenshot rows (scripts/screenshots/*.json, #369): every row
     # file is valid and scripts/screenshot_rows.py selects as documented.
     # Discovers every tests/scripts/screenshot_rows*_test.py, so a test

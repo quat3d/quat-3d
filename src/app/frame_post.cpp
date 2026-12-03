@@ -112,13 +112,8 @@ void FrameRenderer::update_color_lut() {
     lut_path_ = wanted;
     lut_.reset(); // frames in flight keep theirs (DeferredFrame::lut_in_use)
     if (wanted.empty()) return;
-    auto file = engine::core::confine_to_root(project_root(), wanted);
-    if (!file) {
-        std::fprintf(stderr, "[warn] grading.lut '%s': %s\n", wanted.c_str(),
-                     file.error().message.c_str());
-        return;
-    }
-    auto table = engine::asset::load_cube_lut(*file);
+    // Confined and read in one walk from the project root (#385).
+    auto table = engine::asset::load_cube_lut(project_root(), wanted);
     if (!table) {
         std::fprintf(stderr, "[warn] grading.lut: %s\n", table.error().message.c_str());
         return;

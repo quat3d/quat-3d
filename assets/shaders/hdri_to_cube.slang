@@ -13,6 +13,7 @@
 import ibl_common; // cube_dir
 import equirect;
 import hdr;        // hdr_store
+import int_mod;    // euclid_mod
 
 struct HdriToCubeParams {
     float4 rotation;  // x cos, y sin of the rotation about +Y; z intensity; w face size
@@ -30,7 +31,7 @@ Texture2D<float4>                           g_src; // equirect RGBA32F
 float3 load_texel(int x, int y) {
     int w = int(pc.src_width);
     int h = int(pc.src_height);
-    x = ((x % w) + w) % w;
+    x = euclid_mod(x, w); // wraps across the seam (x may be -1)
     y = clamp(y, 0, h - 1);
     float3 c = g_src.Load(int3(x, y, 0)).rgb;
     return max(c, float3(0.0, 0.0, 0.0));

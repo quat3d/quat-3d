@@ -65,7 +65,10 @@ requests.
 The first call on every connection must be `session.hello` with the session
 token; any other first call, a missing token or a wrong one gets an
 `unauthorized` error (`-32001`) and the connection is closed. The comparison
-is constant-time.
+is constant-time. A connection that has not authenticated within 5 s of
+connecting gets the same error and is closed, and before `session.hello` a
+client may send at most 4 KiB (a longer first line is refused with
+`-32600`), so idle local processes cannot hold the four client slots.
 
 ### Session token
 
@@ -822,6 +825,54 @@ sim_time_s}`. `engine.info` also reports `paused`.
   `max` keeps the oldest entries, with each cursor stopping at its last
   kept entry. `dropped` counts entries a ring overwrote before the read.
   An id traces a destroyed entity too (`destroyed: true`).
+
+### Snapshots and diffs (A14.2)
+
+`scene.snapshot` records the world, and `scene.diff` reports what changed
+between two snapshots, or between one and the live scene (issue #328).
+quat-mcp exposes them as `scene_snapshot`, `scene_snapshots` and
+`scene_diff`.
+
+| Method | Params | Result |
+|---|---|---|
+| `scene.snapshot` | `{label?}` (≤ 64 chars, not `"now"`) | `{id, label, entities, bytes, frame?, sim_time_s?, expires_in_s, evicted:[ids]}` |
+| `scene.snapshots` | `{delete?: id \| "all"}` | `{snapshots:[{id, label, entities, bytes, frame?, sim_time_s?, expires_in_s}], bytes, limits:{count, bytes, ttl_s}}` |
+| `scene.diff` | `{a, b?="now", entities?:[ids or names] (≤ 256), components?:[names] (≤ 64), epsilon?=0, max_changes?=500}` (max_changes 1..5000) | `{a, b, added:[{entity, name}], removed:[{entity, name}], changed:[{entity, name, name_change?:{old,new}, parent_change?:{old,new}, components:[{component, op, path, old?, new?, length?}]}], counts:{added, removed, changed, field_changes}, truncated}` |
+
+- **What a snapshot holds:** every entity's id, name, parent and components,
+  encoded as `scene.get` shows them. The components are stored as compact
+  JSON text, so a diff compares entities with a string compare and only
+  walks the ones that differ.
+- **Limits:** at most 16 snapshots and 256 MiB of records, each kept for 30
+  minutes. A new snapshot evicts the oldest when it needs room (`evicted`).
+  A scene whose record alone is over the byte budget is `failed`.
+  Snapshots belong to the endpoint and are shared by every client on it.
+- **Sides:** `a` and `b` are a snapshot id, a label (the newest snapshot
+  with it), or `"now"`. An unknown or expired snapshot is `invalid_params`,
+  and the message lists the live snapshots.
+- **Identity:** entities are matched by their full id, version included. A
+  destroyed entity whose slot was reused shows as removed plus added, never
+  as changed.
+- **Field changes:** objects are walked key by key, and other lists index
+  by index (`lights[2].color`). Short numeric lists (up to four numbers:
+  vectors, colours, quaternions) are compared as a whole. `op` is
+  `changed`, `added` or `removed`; an empty `path` means the whole
+  component was added or removed. Numbers within `epsilon` of each other
+  are equal.
+- **Lists that grew or shrank:** one `{op: "resized", path, length: {old,
+  new}}` entry, then per-index changes over the common prefix and one
+  `added` or `removed` entry per extra index (`points[4000]`), never both
+  lists whole.
+- **Large values:** an `old` or `new` value over ~4 KiB serialized is
+  elided as `{elided: "array" | "object" | "string", length}`; read it
+  whole with `scene.get`.
+- **Filters:** `entities` takes ids as given (including entities that exist
+  on one side only) and resolves names against the live scene. With a
+  `components` filter, name and parent changes are not reported.
+- **Truncation:** detail entries (added, removed and field changes) stop at
+  `max_changes` or at ~256 KiB of reply, whichever comes first, and either
+  sets `truncated`; the detail is then a prefix of the full diff. `counts`
+  always covers everything.
 
 ## Look tuning (ROADMAP A8)
 
@@ -1619,7 +1670,7 @@ target, then renamed over it).
     game's root.
   - **Canonical rewrite:** `game.json` is rewritten from the parsed
     project (`game_project_json`), with two-space indents and keys in alphabetical
-    order. The file's own formatting, key order and any unknown keys
+    order. The file's own formatting and key order
     are not kept, which is why the quat-mcp tool asks first.
   - **On success:** the file is written and the application adopts the
     project (`services.game_project_updated`).

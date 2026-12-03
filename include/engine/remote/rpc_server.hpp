@@ -23,12 +23,19 @@
 // the port can never reach its body. session_token.hpp generates tokens and
 // publishes them for local tools.
 //
+// Slot squatting (issue #71): a connection that has not authenticated within
+// RpcServerConfig::auth_timeout of being accepted is closed, and until it
+// authenticates its unread input may not exceed max_unauthenticated_bytes
+// (session.hello is a few hundred bytes), so idle or slow local processes
+// cannot hold the client slots or buffer megabytes per slot.
+//
 // Methods are either synchronous (return a result or an RpcError) or deferred:
 // a deferred handler receives a one-shot Responder it may complete on a later
 // frame (e.g. a screenshot that resolves when the GPU readback lands). A
 // Responder destroyed without replying answers "request dropped", so clients
 // never hang; replies to clients that disconnected are discarded.
 
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -104,6 +111,12 @@ struct RpcServerConfig {
     std::size_t   max_message_bytes = 16U << 20; // inbound line limit
     std::size_t   max_pending_output = 256U << 20; // per-client backlog before drop
     int           max_requests_per_poll = 512;    // bounds per-frame work
+    // A connection must authenticate (session.hello) this soon after it is
+    // accepted, or it is closed with an "unauthorized" error (issue #71).
+    std::chrono::milliseconds auth_timeout{5000};
+    // Inbound bytes an unauthenticated connection may have buffered; a longer
+    // first line is refused and the connection closed.
+    std::size_t   max_unauthenticated_bytes = 4096;
 };
 
 struct MethodInfo {

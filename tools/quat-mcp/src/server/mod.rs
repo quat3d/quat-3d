@@ -114,6 +114,7 @@ tool_groups! {
     season_tools,
     shader_tools,
     sim_tools,
+    snapshot_tools,
     spline_tools,
     terrain_shape_tools,
     terrain_tools,
