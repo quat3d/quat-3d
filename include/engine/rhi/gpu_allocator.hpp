@@ -292,14 +292,18 @@ upload_device_image_array_levels(GpuAllocator& allocator, const TransferContext&
 // 2D colour view of mip 0; the extra parameters cover cube views
 // (VK_IMAGE_VIEW_TYPE_CUBE, layer_count = 6), single-mip array views for storage
 // writes (VK_IMAGE_VIEW_TYPE_2D_ARRAY, base_mip = mip, layer_count = 6),
-// channel swizzles (`components`, identity by default), etc.
+// channel swizzles (`components`, identity by default), etc. A non-zero
+// `usage` restricts the view to those usages (VkImageViewUsageCreateInfo): an
+// image created with VK_IMAGE_CREATE_EXTENDED_USAGE_BIT may carry usages its
+// format lacks as long as each view's format supports its own.
 [[nodiscard]] std::expected<ImageView, core::Error>
 create_image_view(VkDevice device, VkImage image, VkFormat format,
                   VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT,
                   std::uint32_t mip_levels = 1,
                   VkImageViewType view_type = VK_IMAGE_VIEW_TYPE_2D,
                   std::uint32_t base_mip = 0, std::uint32_t base_layer = 0,
-                  std::uint32_t layer_count = 1, VkComponentMapping components = {});
+                  std::uint32_t layer_count = 1, VkComponentMapping components = {},
+                  VkImageUsageFlags usage = 0);
 
 // Sampler addressing modes for create_sampler. Filtering is always linear with a
 // linear mip mode.

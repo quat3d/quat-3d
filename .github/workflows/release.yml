@@ -114,6 +114,9 @@ jobs:
       - name: Restore terrain set sources
         id: terrain-sources
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Bounded; a stall or failure reads as a miss (#494).
+        timeout-minutes: 2
+        continue-on-error: true
         with:
           path: assets/textures/polyhaven
           key: terrain-sources-${{ hashFiles('assets/terrain/layers.json', 'scripts/fetch-polyhaven.py') }}

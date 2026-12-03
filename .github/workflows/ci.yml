@@ -365,6 +365,9 @@ jobs:
         id: showcase-downloads
         if: ${{ !cancelled() && steps.build.outcome == 'success' && env.CI_SHOTS == 'true' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Bounded; a stall or failure reads as a miss (#494).
+        timeout-minutes: 2
+        continue-on-error: true
         with:
           path: |
             assets/meshes/polyhaven
@@ -394,9 +397,16 @@ jobs:
         # Retried on a miss (#465): a rate-limited restore would re-cook
         # every model.
         uses: ./.github/actions/cache-restore-retry
+        # 3 attempts, 3 x 2 + 2 x 71 s = 8.4 min worst case (wrapper description).
+        timeout-minutes: 10
+        continue-on-error: true
         with:
           label: showcase cooked models
           miss-cost: every showcase model and terrain set is cooked again
+          # Keyed on the quat-cook binary with no restore-keys: any cooker
+          # change is a genuine miss, which pays every retry's wait.
+          miss-level: notice
+          max-attempts: 3
           path: |
             assets/meshes/polyhaven/*/*.glb
             assets/meshes/polyhaven/*/*.cook-stamp
@@ -576,6 +586,9 @@ jobs:
       - name: Restore showcase downloads
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Bounded; a stall or failure reads as a miss (#494).
+        timeout-minutes: 2
+        continue-on-error: true
         with:
           path: |
             assets/meshes/polyhaven
@@ -604,9 +617,16 @@ jobs:
         # Retried on a miss (#465): a rate-limited restore would re-cook
         # every model.
         uses: ./.github/actions/cache-restore-retry
+        # 3 attempts, 3 x 2 + 2 x 71 s = 8.4 min worst case (wrapper description).
+        timeout-minutes: 10
+        continue-on-error: true
         with:
           label: showcase cooked models
           miss-cost: every showcase model and terrain set is cooked again
+          # Keyed on the quat-cook binary with no restore-keys: any cooker
+          # change is a genuine miss, which pays every retry's wait.
+          miss-level: notice
+          max-attempts: 3
           path: |
             assets/meshes/polyhaven/*/*.glb
             assets/meshes/polyhaven/*/*.cook-stamp
@@ -794,6 +814,9 @@ jobs:
       # downloads and cooks its own copy; linux-build saves it.
       - name: Restore showcase downloads
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Bounded; a stall or failure reads as a miss (#494).
+        timeout-minutes: 2
+        continue-on-error: true
         with:
           path: |
             assets/meshes/polyhaven
@@ -820,9 +843,16 @@ jobs:
         # Retried on a miss (#465): a rate-limited restore would re-cook
         # every model.
         uses: ./.github/actions/cache-restore-retry
+        # 3 attempts, 3 x 2 + 2 x 71 s = 8.4 min worst case (wrapper description).
+        timeout-minutes: 10
+        continue-on-error: true
         with:
           label: showcase cooked models
           miss-cost: every showcase model and terrain set is cooked again
+          # Keyed on the quat-cook binary with no restore-keys: any cooker
+          # change is a genuine miss, which pays every retry's wait.
+          miss-level: notice
+          max-attempts: 3
           path: |
             assets/meshes/polyhaven/*/*.glb
             assets/meshes/polyhaven/*/*.cook-stamp
@@ -1018,6 +1048,9 @@ jobs:
       # downloads and cooks its own copy; linux-build saves it.
       - name: Restore showcase downloads
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Bounded; a stall or failure reads as a miss (#494).
+        timeout-minutes: 2
+        continue-on-error: true
         with:
           path: |
             assets/meshes/polyhaven
@@ -1044,9 +1077,16 @@ jobs:
         # Retried on a miss (#465): a rate-limited restore would re-cook
         # every model.
         uses: ./.github/actions/cache-restore-retry
+        # 3 attempts, 3 x 2 + 2 x 71 s = 8.4 min worst case (wrapper description).
+        timeout-minutes: 10
+        continue-on-error: true
         with:
           label: showcase cooked models
           miss-cost: every showcase model and terrain set is cooked again
+          # Keyed on the quat-cook binary with no restore-keys: any cooker
+          # change is a genuine miss, which pays every retry's wait.
+          miss-level: notice
+          max-attempts: 3
           path: |
             assets/meshes/polyhaven/*/*.glb
             assets/meshes/polyhaven/*/*.cook-stamp
@@ -1566,6 +1606,9 @@ jobs:
       # linux-shots' caches; the image bakes them into cached layers.
       - name: Restore showcase downloads
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Bounded; a stall or failure reads as a miss (#494).
+        timeout-minutes: 2
+        continue-on-error: true
         with:
           path: |
             assets/meshes/polyhaven
@@ -1592,9 +1635,16 @@ jobs:
         # every model.
         if: ${{ steps.cooker.outcome == 'success' }}
         uses: ./.github/actions/cache-restore-retry
+        # 3 attempts, 3 x 2 + 2 x 71 s = 8.4 min worst case (wrapper description).
+        timeout-minutes: 10
+        continue-on-error: true
         with:
           label: showcase cooked models
           miss-cost: every showcase model and terrain set is cooked again
+          # Keyed on the quat-cook binary with no restore-keys: any cooker
+          # change is a genuine miss, which pays every retry's wait.
+          miss-level: notice
+          max-attempts: 3
           path: |
             assets/meshes/polyhaven/*/*.glb
             assets/meshes/polyhaven/*/*.cook-stamp
@@ -2050,6 +2100,9 @@ jobs:
         id: spvc-cache
         if: always() && steps.mvk.outcome == 'success'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Bounded; a stall or failure reads as a miss (#494).
+        timeout-minutes: 2
+        continue-on-error: true
         with:
           path: ${{ runner.temp }}/mvk-spirv-cross
           key: mvk-spirv-cross-${{ runner.os }}-${{ steps.mvk.outputs.tags }}
@@ -2132,9 +2185,11 @@ jobs:
       # A gate inside the informational suite: the vista exactness contract
       # (#425). Every vista tile a GpuTileSource delivers equals the CPU
       # reference: the GPU's where the device is exact, otherwise the CPU's
-      # through the runtime guard (GpuTerrainVistaGuard). This device's base
-      # is still 170 m off (#448), so the tests that drive TerrainVistaSynth
-      # past the guard measure and skip here (MoltenVK only).
+      # through the runtime guard (GpuTerrainVistaGuard). Metal is exact
+      # since the gully filter runs in scalar lanes (#448), so every test here
+      # requires the GPU tiles, the GpuVistaProbe stage probes and det_float
+      # (#474) to match the CPU bit for bit. Only the probe that reproduces
+      # Metal's float2 fault (FormerVectorGullyPoint) reports and skips.
       # --require-gpu: a missing device fails instead of skipping.
       - name: Tests (GPU on MoltenVK, strict-float kernels, gate)
         if: always() && steps.build.outcome == 'success' && needs.changes.outputs.full != 'false'
@@ -2148,7 +2203,7 @@ jobs:
           done
           export VK_ICD_FILENAMES="$icd"
           tests="$(find build/macos-release -name engine_tests -type f -perm -u+x | head -n1)"
-          "$tests" --require-gpu --gtest_filter='GpuTerrainVista.TilesTrackTheCpuReferenceOnTheSameWorld:GpuTerrainVista.GpuTileMeetsACpuNeighbourAtTheSeam:GpuTerrainVista.CpuTwinKernelsLoadWithoutContraction:GpuTerrainVistaGuard.*'
+          "$tests" --require-gpu --gtest_filter='GpuTerrainVista.TilesTrackTheCpuReferenceOnTheSameWorld:GpuTerrainVista.GpuTileMeetsACpuNeighbourAtTheSeam:GpuTerrainVista.CpuTwinKernelsLoadWithoutContraction:GpuTerrainVistaGuard.*:GpuDetFloat.*:GpuVistaProbe.*'
 
       # The GPU suites again on MoltenVK release builds other than
       # Homebrew's: every tag scripts/fetch-moltenvk-release.sh pins (by
@@ -2164,6 +2219,9 @@ jobs:
         id: mvk-downloads
         if: always() && steps.mvk.outcome == 'success' && needs.changes.outputs.full != 'false'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Bounded; a stall or failure reads as a miss (#494).
+        timeout-minutes: 2
+        continue-on-error: true
         with:
           path: ${{ runner.temp }}/moltenvk/downloads
           key: moltenvk-releases-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/fetch-moltenvk-release.sh') }}
@@ -2325,3 +2383,70 @@ jobs:
         run: |
           cargo fetch --locked --quiet
           python3 -I ../../scripts/rust-notices.py check Cargo.toml
+
+  # quat-mcp off Linux (#520): the owner runs it on macOS, and release.yml
+  # builds it on Windows and macOS but never tests it. Same checks as `rust`
+  # (cfg(unix)/cfg(windows) code is linted and tested only where it compiles).
+  # Runs only when `rust` says quat-mcp is affected: that is true on the full
+  # tier too, so the merge queue and master cover it, and a PR that touches
+  # nothing quat-mcp reads pays no runner minutes (macOS runners are scarce,
+  # see the `macos` job). Not a required check: the names below differ from
+  # `rust`'s on purpose, so branch protection is untouched.
+  rust-platforms:
+    name: quat-mcp (Rust, ${{ matrix.name }})
+    needs: changes
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
+      needs.changes.outputs.rust != 'false' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, os: macos-15 }
+          - { name: Windows, os: windows-2022 }
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: tools/quat-mcp
+    env:
+      RUSTC_WRAPPER: sccache
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up sccache
+        uses: ./.github/actions/setup-sccache
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@fa51344246423bb1896f389ae2a83b9784ddb363 # 1.97.0
+        with:
+          toolchain: 1.97.0
+          components: rustfmt, clippy
+
+      - name: Cargo cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: tools/quat-mcp
+          save-if: ${{ github.event_name == 'push' }}
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        env:
+          RUSTC_WRAPPER: ""
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Tests (MCP 2026-07-28)
+        env:
+          QUAT_MCP_TEST_PROTOCOL: "2026-07-28"
+        run: cargo test --locked --tests

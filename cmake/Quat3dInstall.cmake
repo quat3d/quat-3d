@@ -197,6 +197,7 @@ install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/sdk/quat3d-toolchain.cmake
     ${CMAKE_CURRENT_LIST_DIR}/Quat3dGame.cmake
     ${CMAKE_CURRENT_LIST_DIR}/Quat3dRuntimeData.cmake
+    ${CMAKE_CURRENT_LIST_DIR}/QuatToolStamp.cmake
     ${CMAKE_CURRENT_LIST_DIR}/quat_game_main.cpp.in
     ${CMAKE_CURRENT_LIST_DIR}/QuatRegistration.cmake
     ${CMAKE_CURRENT_LIST_DIR}/Quat3dToolchainCheck.cmake

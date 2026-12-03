@@ -192,12 +192,45 @@ async fn in_flight_call_fails_when_the_connection_drops() {
     assert_eq!(c.call("echo", Some(json!(1))).await.unwrap(), json!(1));
 }
 
+/// `common::closed_port` refuses connections at once (macOS must not hang
+/// for its 75 s connect timeout) and keeps its port for as long as it is
+/// held: no bind to port 0 and no second `closed_port` can be given it. Tests
+/// that need an unreachable engine rely on this; a bound-then-dropped probe
+/// port was handed to a concurrent test's mock engine (#517's run).
+#[tokio::test]
+async fn a_closed_port_refuses_and_stays_reserved() {
+    let (held, addr) = common::closed_port();
+    let started = std::time::Instant::now();
+    let err = tokio::net::TcpStream::connect(addr).await.unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::ConnectionRefused, "{err:?}");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the refusal took {:?}",
+        started.elapsed()
+    );
+    assert!(addr.port() < 32_768, "inside every OS's ephemeral range");
+    let mut others = Vec::new();
+    for _ in 0..512 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        assert_ne!(listener.local_addr().unwrap(), addr);
+        others.push(listener);
+    }
+    let mut more = Vec::new();
+    for _ in 0..16 {
+        let (guard, other) = common::closed_port();
+        assert_ne!(other, addr, "handed out twice");
+        more.push((guard, other));
+    }
+    // Released, the port is free for an engine to come up on.
+    drop(held);
+    tokio::net::TcpListener::bind(addr).await.unwrap();
+}
+
 #[tokio::test]
 async fn engine_down_then_up() {
-    // Reserve a port, then free it so nothing listens there.
-    let probe = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = probe.local_addr().unwrap().to_string();
-    drop(probe);
+    // A port nothing listens on, held until the engine comes up there.
+    let (held, addr) = common::closed_port();
+    let addr = addr.to_string();
 
     let c = client(&addr, None);
     let err = c.call("echo", None).await.unwrap_err();
@@ -209,6 +242,7 @@ async fn engine_down_then_up() {
     );
     assert!(text.contains("QUAT_REMOTE="), "{text}");
 
+    drop(held);
     let engine = MockEngine::start_on(&addr, None, echo).await;
     assert_eq!(c.call("echo", Some(json!(2))).await.unwrap(), json!(2));
 

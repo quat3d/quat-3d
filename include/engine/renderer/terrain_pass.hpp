@@ -32,6 +32,7 @@
 // (R12): the patches selected for the shadow-caster volume at the camera's
 // LOD, drawn by terrain_shadow.slang inside every cascade.
 
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -47,6 +48,7 @@
 #include <vulkan/vulkan.h>
 
 #include "engine/core/error.hpp"
+#include "engine/core/generation.hpp"
 #include "engine/renderer/mesh_pass.hpp"
 #include "engine/renderer/pick_pass.hpp"
 #include "engine/renderer/shadow_pass.hpp"
@@ -244,7 +246,9 @@ private:
 
     rhi::DescriptorBufferFunctions db_fns_{};
     rhi::DescriptorSetLayout       layout_;
+    std::array<std::uint32_t, 9>   tile_slots_{}; // reflected bindings (terrain_detail::TileSlot)
     rhi::ManagedPipeline           pipeline_;
+    std::uint32_t                  draw_set_ = 1; // the CDLOD block's set in terrain.slang
     rhi::Sampler                   sampler_;
     // 1x1 RGBA8 "no paint, full grass" for tiles without edits.
     rhi::GpuImage                  default_paint_;
@@ -269,6 +273,9 @@ private:
         rhi::ImageView        paint_view;
         rhi::DescriptorBuffer descriptor;
         std::uint32_t         resolution = 0;
+        // A new one for every tile built (a replaced tile is a new tile):
+        // TerrainHeightTile::revision.
+        std::uint64_t         revision = core::next_generation();
         float                 tile_size_m = 0.0F;
         float                 min_height = 0.0F;
         float                 max_height = 0.0F;
@@ -322,6 +329,7 @@ private:
                                      const glm::vec3& anchor, const glm::mat4* shadow_cull);
 
     rhi::ManagedPipeline   shadow_pipeline_;     // terrain_shadow.slang, depth only
+    std::uint32_t          shadow_draw_set_ = 0; // the CDLOD block's set in terrain_shadow.slang
     rhi::ManagedPipeline   pick_pipeline_;       // terrain.slang pick_main, created on the first pick
     rhi::PipelineCache*      cache_ = nullptr;          // non-owning (ensure_pick_pipeline)
     const rhi::LoadedShader* terrain_shader_ = nullptr; // cache-owned

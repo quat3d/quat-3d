@@ -16,14 +16,19 @@
 // openat2(2)'s RESOLVE_BENEATH, as Go's os.Root does it
 // (go.dev/blog/osroot, Go 1.24).
 //
-// Windows: reads open the file and check the opened handle's final path
-// (GetFinalPathNameByHandleW) against the root's before reading. Writes and
-// removals open every component relative to its parent's handle
-// (NtCreateFile with a RootDirectory, FILE_OPEN_REPARSE_POINT: no link is
-// followed, and a directory that is one is refused), keep each directory
-// open with a data access right and without FILE_SHARE_DELETE (so it cannot
-// be renamed or replaced meanwhile), and create the temporary file, rename
-// it and delete relative to the leaf's parent handle, as Go's os.Root does.
+// Windows: every operation opens each component relative to its parent's
+// handle (NtCreateFile with a RootDirectory and FILE_OPEN_REPARSE_POINT), keeps
+// each directory open with a data access right and without FILE_SHARE_DELETE
+// (so it cannot be renamed or replaced meanwhile), and creates the temporary
+// file, renames and deletes relative to the leaf's parent handle, as Go's
+// os.Root does. Writes and removals follow no link. Reads read a link's
+// target from its reparse data and follow it inside the same walk, as the
+// POSIX walk does: a target that stays in the root works; one that leaves it,
+// or names a share, a device or a pipe (\\host\share, \\.\pipe\x), is
+// refused without being opened, so nothing outside the root is ever
+// contacted. Only name surrogates (symbolic links, junctions) are links: a
+// file or directory with another reparse tag (OneDrive placeholders, dedup,
+// WOF compression) is opened normally.
 // Component names Win32 would reinterpret (`:` streams, DOS device names,
 // a trailing dot or space) are refused.
 //
@@ -61,6 +66,10 @@ struct ConfinedError {
     };
     Kind        kind = Kind::io;
     std::string message; // what is wrong, without the path (callers add it)
+    // The failure is in reaching ConfinedRoot::base (it, or a folder above it,
+    // is missing or a link), not in the path below it. Callers that name the
+    // file in their message use this to name the folder instead.
+    bool base = false;
 
     [[nodiscard]] Error error() const { return Error{message}; }
 };
@@ -154,6 +163,10 @@ using ConfineStepHook = void (*)(void* user, std::size_t step);
 // The step writes and removals report after the walk, right before the
 // file is created, renamed or deleted in the walked directory.
 inline constexpr std::size_t k_step_after_walk = ~std::size_t{0};
+// The step POSIX walks report right before a directory on the path (the
+// base included) is opened, after it was inspected: the window in which a
+// folder can turn into a symlink between fstatat and openat (#434).
+inline constexpr std::size_t k_step_before_dir_open = ~std::size_t{0} - 1;
 void set_confine_step_hook(ConfineStepHook hook, void* user);
 } // namespace detail
 

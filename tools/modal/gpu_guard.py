@@ -126,6 +126,8 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
                    "QUAT_SCENE=assets/scenes/gi_room.json")
     p.add_argument("--capture-out", default="modal-capture.ppm",
                    help="where the captured frame is written (default modal-capture.ppm)")
+    p.add_argument("--also-run-disabled", action="store_true",
+                   help="also run DISABLED_ tests the filter names (GPU timings)")
     p.add_argument("--screenshots", metavar="DIR",
                    help="instead of the tests, render CI's screenshot suite headless "
                    "(scripts/ci-screenshots.sh, HEADLESS=1) and write it to DIR/screenshots")
@@ -193,6 +195,17 @@ def parse_capture_env(items: Sequence[str]) -> dict[str, str]:
             raise GuardError(f"--capture-env {name}: the value has control characters")
         env[name] = value
     return env
+
+
+def gtest_args(args: argparse.Namespace) -> list[str]:
+    """engine_tests' arguments after the binary, as the container runs it."""
+    out = [f"--gtest_filter={args.filter}", "--require-gpu"]
+    if not args.no_validation:
+        out.append("--validation")
+    # gtest skips DISABLED_ tests even when the filter names them.
+    if args.also_run_disabled:
+        out.append("--gtest_also_run_disabled_tests")
+    return out
 
 
 @dataclasses.dataclass(frozen=True)
@@ -495,9 +508,10 @@ def summarize_gtest(output: str) -> Summary:
     return s
 
 
-def count_listed_tests(listing: str) -> int | None:
+def count_listed_tests(listing: str, include_disabled: bool = False) -> int | None:
     """The number of tests `--gtest_list_tests` printed that gtest will run
-    (DISABLED_ suites and tests are listed but never run), or None when the
+    (DISABLED_ suites and tests are listed but run only with
+    `include_disabled`, i.e. --also-run-disabled), or None when the
     listing is not gtest's (the command failed). The listing is suite lines
     ("Suite.") followed by indented test lines; parameterised ones carry a
     "  # GetParam() = ..." comment."""
@@ -515,6 +529,6 @@ def count_listed_tests(listing: str) -> int | None:
         if not saw_suite:
             return None
         test = raw.split("#", 1)[0].strip()
-        if not suite_disabled and not test.startswith("DISABLED_"):
+        if include_disabled or (not suite_disabled and not test.startswith("DISABLED_")):
             count += 1
     return count if saw_suite else None

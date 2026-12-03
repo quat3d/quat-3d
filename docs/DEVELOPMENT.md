@@ -253,6 +253,33 @@ destroyed once the frames in flight are done.
   `layout()` when recording.
 - `QUAT_SLANGC=<path>` overrides which slangc is used.
 
+Offline cooking re-runs when the compiler changes, not only when a `.slang`
+file does (#213): every cook command (engine shaders, materials, and a game's
+materials through the SDK) depends on a fingerprint of slangc
+(`cmake/QuatToolStamp.cmake`: SHA-256 of `slangc` and of libslang next to
+it, plus `slangc -v`), and on spirv-val's when `ENGINE_VALIDATE_SHADERS` is
+on. The fingerprint is taken on every build (about 0.4 s) and only a change
+re-cooks, whatever the files' timestamps say.
+
+## Descriptor bindings
+
+Shaders declare resources by name only; no `[[vk::binding]]` (the
+`ShaderSources.DeclareNoFixedBindings` test fails on one). A pass lists the
+resources it binds as `rhi::BindingRequest`s, builds its set layout with
+`rhi::reflected_bindings` and writes each descriptor at the slot reflection
+returned. A resource group that needs a descriptor set of its own is a
+`ParameterBlock<T>`: its members reflect as `g_block.member`, and Slang puts
+the block after the shader's own globals (set 1 under them, set 0 in a
+shader without any), so take the set from reflection too
+(`TerrainCdlod::pipeline_set_layouts`).
+
+`GraphicsPipeline::create` and `ComputePipeline::create` check every set
+layout against what each entry point uses, read from its SPIR-V
+(`rhi::spirv_entry_point_resources`): a missing binding, another descriptor
+type, a smaller array or a stage the binding is not visible to fails
+creation with the shader parameter's name. A hot reload runs the same check
+before it swaps a shader in.
+
 ## Material shaders
 
 Authored materials (ROADMAP A6) are Slang modules in
@@ -512,8 +539,9 @@ demand (`workflow_dispatch`):
 |---|---|---|---|
 | `linux` (+ `linux-build`, `linux-tests`, `linux-noeditor`, `linux-shots`, `linux-screenshots`) | ubuntu-24.04 | `release` | CPU + GPU on Mesa lavapipe under the validation layer; `game` once more with `ENGINE_EDITOR=OFF` (sharing the dependency tree), whose build runs the GPU suite on classic descriptor sets; screenshots, capture checks, determinism render. Parallel jobs on the full tier; `linux` sums them up (below) |
 | `windows` (+ `windows-build`, `windows-gpu`) | windows-2022 | `windows-release` | CPU + GPU on Mesa lavapipe (a pinned `jakoch/rasterizers` build) under the SDK's validation layer; one build, the GPU suite in three GoogleTest shards on the full tier; `windows` sums them up |
-| `macos` | macos-15 (Apple Silicon) | `macos-release` | CPU; MSL check of every cooked shader with SPIRV-Cross at each supported MoltenVK / Vulkan SDK revision + `xcrun metal` (blocking); GPU on MoltenVK (Homebrew's, the latest release and 1.4.1) over the runner's paravirtual Metal device — informational (`continue-on-error`) until P1 makes it a gate, except the strict-float vista tests, which gate (#425): GPU vista tiles are exact, or the runtime guard sends vista to the CPU (MoltenVK today, #448) |
+| `macos` | macos-15 (Apple Silicon) | `macos-release` | CPU; MSL check of every cooked shader with SPIRV-Cross at each supported MoltenVK / Vulkan SDK revision + `xcrun metal` (blocking); GPU on MoltenVK (Homebrew's, the latest release and 1.4.1) over the runner's paravirtual Metal device — informational (`continue-on-error`) until P1 makes it a gate, except the strict-float vista tests, which gate (#425): GPU vista tiles are exact (MoltenVK included since #448), or the runtime guard sends vista to the CPU |
 | `rust` | ubuntu-24.04 | — | `tools/quat-mcp` fmt, clippy, tests |
+| `rust-platforms` | macos-15, windows-2022 | — | the same fmt, clippy and tests on macOS and Windows (#520); runs only when `rust` is true (quat-mcp affected, and on the full tier). Not a required check |
 
 ### What runs when
 
@@ -690,8 +718,10 @@ once and saves.
 - **`ci:full`:** a PR labelled `ci:full` runs the full tier. Adding the
   label is enough: `.github/workflows/ci-full-label.yml` re-runs this PR's
   CI run for the PR's current head, read from the API
-  (`scripts/ci-full-rerun.sh`). If that run's `changes` job is still
-  deciding, the script waits for it. If it already chose the full tier
+  (`scripts/ci-full-rerun.sh`). If that run has no `changes` job yet, or
+  the job is still queued for a runner, nothing happens: it reads the label
+  when it starts. If the job is running, the script waits for it (at most
+  2 minutes; it takes seconds). If it already chose the full tier
   (its `CI tier` check-run annotation, read through the API), or
   a newer push has moved the head (that push's run reads the label), nothing
   happens. If the run is still building, it is cancelled first. The
@@ -786,23 +816,50 @@ a run fails. The Windows and macOS test steps print GoogleTest's brief summary
 
 GitHub's cache service rate-limits restores under load. `actions/cache/restore`
 reports a refused restore (`(429) Too Many Requests`) only as a warning and
-a miss, and a vcpkg "miss" cold-builds every dependency (about 47 min on
-Windows). The caches whose miss is that expensive, vcpkg's binary cache
-(`setup-build`) and the showcase's cooked models, restore through
-`.github/actions/cache-restore-retry`. It retries a miss 20 s and then
-60 s later, and warns with the cache's name in the run's annotations when
-all three attempts missed (#465). A genuine miss, from a new key, costs
-those 80 s. Caches whose miss only re-downloads a verified file (apt,
-Vulkan SDK, Slang, vcpkg's tools, showcase downloads) restore once: waiting
-would cost as much as the download. `tests/scripts/ci_cache_restore_retry_test.py`
+a miss, and a vcpkg "miss" cold-builds every dependency (about 46 min on
+Linux, 47 min on Windows). The caches whose miss is that expensive, vcpkg's
+binary cache (`setup-build`) and the showcase's cooked models, restore
+through `.github/actions/cache-restore-retry` (#465). The limit is per
+wall-clock minute: a refusal says "will reset in N seconds", and in every
+refusal logged so far, now + N is the next minute boundary. This
+repository's concurrent jobs can spend a minute's budget within seconds, so
+the wrapper retries a miss 1-10 s after the next minute boundary, jittered,
+up to `max-attempts` times (default 5), and annotates the run with the
+cache's name when every attempt missed.
+A fixed back-off does not work: on run 47043213268, retries 20 s and 60 s
+apart all landed at :54 of an exhausted window, and Linux built every
+dependency from source (#473). A genuine miss, from a new key, costs about a
+minute per retry. vcpkg's prefix `restore-keys` make that rare. The cooked
+models have no fallback key and are keyed on the quat-cook binary, so a
+cooker change is a genuine miss: that cache tries 3 times and reports a final
+miss as a notice, not a warning (`max-attempts: 3`, `miss-level: notice`).
+apt's downloads retry once (`max-attempts: 2`, a notice on a miss): a
+refused restore once cost a screenshot shard 472 s of downloading from a slow
+mirror, against at most 70 s of waiting. Caches whose miss only re-downloads a
+verified file (Vulkan SDK, Slang, vcpkg's tools, showcase downloads) restore
+once: waiting would cost as much as the download.
+
+A restore can also stall instead of failing. Every `actions/cache/restore`
+step in CI has `continue-on-error: true` and a 2-min bound: `timeout-minutes`
+in workflows, `SEGMENT_DOWNLOAD_TIMEOUT_MINS` in composite actions (their
+steps reject `timeout-minutes`; the showcase's wrapper calls in ci.yml also
+have a 10-min step limit), so a stalled or failing cache service reads as a
+miss and cannot fail a job whose tests passed. The worst-case arithmetic is
+in the wrapper's description. (Run 47122244052 was cancelled at the job
+timeout in the showcase restore's wait after a 48-min build while sccache's
+cache reads were rate-limited; the restore itself was not hung.)
+`tests/scripts/ci_cache_restore_retry_test.py`
 checks the wrapper and where it must be used.
 
 apt can hang as well as fail: a mirror that keeps a connection open
 without progress held `apt-get update` until a 75-min job timeout twice
 (#470). Every apt-get in CI therefore has a 30 s per-connection timeout
-(`Acquire::http(s)::Timeout`), retries, and a `timeout` around the whole run
-(5 min for update, 20 min for install), so a hang becomes a failure and
-setup-build falls back to archive.ubuntu.com. `tests/scripts/ci_apt_timeouts_test.py`
+(`Acquire::http(s)::Timeout`), retries, and a `timeout --kill-after=30`
+around the whole run (5 min for update, 10 min for install), so a hang
+becomes a failure and setup-build falls back to archive.ubuntu.com. The
+`dpkg --configure -a` repair before the fallback is bounded the same way
+(5 min). With both mirrors stalling, the step fails after about 40 min (the dpkg repair and the 2.5-min autoclean included),
+inside every job's timeout (#473). `tests/scripts/ci_apt_timeouts_test.py`
 checks every apt-get under `.github/`. It also runs the install step against
 a stub mirror that hangs.
 
@@ -1318,6 +1375,13 @@ Check a new row with `python3 scripts/screenshot_rows.py table` and
 
 ### Look targets
 
+**Editor rows are pinned (`QUAT_EDITOR_CAPTURE=1`).** The editor-* rows set
+it: fps and frame-time text shows a fixed 60 fps / 16.67 ms, and the Assets
+panel lists the fixture project `tests/fixtures/editor-capture` instead of the
+repository's `assets/` tree, so a PR that adds an asset folder or a run on a
+slower runner does not move them. Changing the fixture changes those
+captures; bless them like any look change.
+
 Every CI scene has a **look target**, `tests/looks/<scene>.json` (ROADMAP
 S10, #321): what the capture must look like, not just that it rendered.
 `linux-screenshots` checks each merged capture against it with
@@ -1453,8 +1517,17 @@ compression, `cmake/FetchAcl.cmake`) with git from GitHub. Offline, pass
 ### Compile-checking without vcpkg
 
 When vcpkg can't download (blocked network), clone the dependency headers at
-the versions vcpkg pins (`grep '"version' ~/vcpkg/ports/<port>/vcpkg.json`) and
-syntax-check translation units with the engine's warning flags:
+the versions vcpkg pins (`grep '"version' ~/vcpkg/ports/<port>/vcpkg.json`)
+into `~/deps` and run `scripts/check-compile.sh <files...>`. It configures the
+real project once in `build/check-compile` with header-only stand-ins for the
+vcpkg packages (`scripts/check-compile/stub-packages.cmake`, which maps each
+package to its clone), then compiles each file with `-fsyntax-only` exactly as
+`compile_commands.json` says its CMake target does: that target's include
+directories, definitions and flags (#241). A file compiled by several targets
+is checked once per target (the application layer for `game`, `quat-player`
+and `quat-player-shipping`), and an include the target can't resolve fails as
+it does in CI. The configure takes about a second and re-runs only when a
+CMake file changed; compiles run in parallel (`CHECK_JOBS`).
 
 ```sh
 mkdir -p ~/deps && cd ~/deps
@@ -1467,58 +1540,61 @@ git clone --depth 1 https://github.com/nothings/stb.git
 git clone --depth 1 --branch release-3.4.10 https://github.com/libsdl-org/SDL.git sdl
 git clone --depth 1 --branch 0.11.25 https://github.com/mackron/miniaudio.git
 git clone --depth 1 --branch v1.92.8-docking https://github.com/ocornut/imgui.git
+git clone --depth 1 https://github.com/CedricGuillemet/ImGuizmo.git imguizmo
 # imgui-node-editor (Behaviour panel): the vcpkg port's tag plus its patches,
-# which make 0.9.3 build against imgui 1.92
+# which make 0.9.3 build against imgui 1.92; vcpkg also installs its headers
+# under imgui-node-editor/, which ine-inc/ stands in for
 git clone --depth 1 --branch v0.9.3 https://github.com/thedmd/imgui-node-editor.git
+for p in fix-vec2-math-operators remove-getkeyindex fix-imgui-v1.92.5; do
+  patch -d imgui-node-editor -p1 < ~/vcpkg/ports/imgui-node-editor/$p.patch; done
+mkdir -p ine-inc && ln -sfn ~/deps/imgui-node-editor ine-inc/imgui-node-editor
 GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --branch v4.4.2 https://github.com/KhronosGroup/KTX-Software.git ktx
 git clone --depth 1 --branch v1.1.1 https://github.com/zeux/meshoptimizer.git
 # simdjson: fastgltf's parser, read directly for glTF extras (R25.2)
 git clone --depth 1 https://github.com/simdjson/simdjson.git
 # engine_geometry (R23.1): triangulation (Clipper2 is vendored in src/geometry/vendor)
 git clone --depth 1 --branch v2.2.4 https://github.com/mapbox/earcut.hpp.git earcut
-for p in fix-vec2-math-operators remove-getkeyindex fix-imgui-v1.92.5; do
-  patch -d imgui-node-editor -p1 < ~/vcpkg/ports/imgui-node-editor/$p.patch; done
 # ACL + RTM (animation compression; not in vcpkg — cmake/FetchAcl.cmake pins them)
 git clone --depth 1 --branch v2.1.0 https://github.com/nfrechette/acl.git
 git clone --depth 1 --branch v2.2.0 https://github.com/nfrechette/rtm.git
-apt-get install -y nlohmann-json3-dev libglm-dev libvulkan-dev
+# Lua + sol2 (engine_script, G7); glm as vcpkg pins it (Ubuntu's 0.9.9.8 is
+# laxer, see LEARNINGS); GoogleTest for tests/
+git clone --depth 1 --branch v3.5.0 https://github.com/ThePhD/sol2.git
+git clone --depth 1 --branch v5.4.8 https://github.com/lua/lua.git
+git clone --depth 1 --branch 1.0.3 https://github.com/g-truc/glm.git
+git clone --depth 1 --branch v1.17.0 https://github.com/google/googletest.git
+# Recast/Detour as vcpkg installs them (<recastnavigation/Recast.h>), and
+# GameNetworkingSockets' headers
+git clone --depth 1 --branch v1.6.0 https://github.com/recastnavigation/recastnavigation.git
+mkdir -p recast-inc/recastnavigation && cp recastnavigation/{Recast,Detour,DetourCrowd,DetourTileCache,DebugUtils}/Include/*.h recast-inc/recastnavigation/
+git clone --depth 1 --branch v1.4.1 https://github.com/ValveSoftware/GameNetworkingSockets.git gns
+apt-get install -y nlohmann-json3-dev libvulkan-dev libc++-dev libc++abi-dev ninja-build
 
-D=~/deps; cd ~/quat-3d
-clang++ -std=c++23 -stdlib=libc++ -Wall -Wextra -Wshadow -fno-exceptions -fno-rtti -fsyntax-only \
-  -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_FORCE_RADIANS -DENGINE_EDITOR \
-  -DQUAT_COOKED_SHADER_DIR='"x"' -DQUAT_PROJECT_ROOT='"x"' -Iinclude -Isrc -Isrc/remote \
-  -isystem $D/entt/src -isystem $D/vma/include -isystem $D/jolt -isystem $D/fastgltf/include \
-  -isystem $D/stb -isystem $D/sdl/include  src/scene/scene.cpp
+cd <repo>
+scripts/check-compile.sh src/scene/scene.cpp tests/scene/*_test.cpp
 ```
 
-Lua and sol2 (engine_script, G7) are not in that list: clone sol2 v3.5.0
-(header-only) and Lua v5.4.8 into a scratch directory and pass both through
-`EXTRA_FLAGS`. Lua builds into a static library with one compiler call per
-file, so the script tests can be linked and run locally:
-
-```sh
-git clone --depth 1 --branch v3.5.0 https://github.com/ThePhD/sol2.git $S/sol2
-git clone --depth 1 --branch v5.4.8 https://github.com/lua/lua.git $S/lua
-(cd $S/lua && for f in l*.c; do case $f in lua.c|ltests.c) continue;; esac
-   cc -O2 -DLUA_USE_POSIX -c $f; done && ar rcs liblua.a l*.o)
-EXTRA_FLAGS="-isystem $S/sol2/include -isystem $S/lua" scripts/check-compile.sh src/script/*.cpp
-```
-
-Both profiling configurations must compile: the default above is
-`ENGINE_PROFILE=OFF`. For `ON`, clone Tracy at the vcpkg version
+Environment (see `scripts/check_compile.py`): `DEPS` (default `~/deps`),
+`EXTRA_FLAGS` appended to every command (e.g.
+`-Wshorten-64-to-32 -Wconversion` for MSVC's narrowing errors),
+`COMPILE_COMMANDS` to use a real build's database instead of configuring,
+`CHECK_CMAKE_ARGS` / `CHECK_BUILD_DIR` for another configuration. The default
+is the editor build with `ENGINE_PROFILE=OFF`; both profiling configurations
+must compile, so for `ON` clone Tracy at the vcpkg version
 (`git clone --depth 1 --branch v0.13.1 https://github.com/wolfpld/tracy.git`)
-and add `EXTRA_FLAGS="-DQUAT_TRACY -DTRACY_ENABLE -DTRACY_ON_DEMAND -isystem
-<tracy>/public"`.
+and run with `CHECK_CMAKE_ARGS=-DENGINE_PROFILE=ON
+CHECK_BUILD_DIR=build/check-compile-profile`. A package the project newly
+finds needs a stand-in line in `stub-packages.cmake` (the check's configure
+fails with CMake's "could not find package" until it has one).
 
 This catches compile errors and warnings, not link errors or test failures.
-`scripts/check-compile.sh <files...>` wraps exactly this (set `DEPS` if the
-clones live elsewhere than `~/deps`). Files under `src/app/` and
-`src/player/` are checked three times — the editor build, `quat-player`
-(no `ENGINE_EDITOR`) and `quat-player-shipping` (`QUAT_SHIPPING`) — the
-last two without the source-tree path macros. Also needed for the whole tree:
-ImGuizmo (`-isystem <clone>/src`), nlohmann-json, glm and the Vulkan headers
-(through `EXTRA_FLAGS` when not installed), and libc++ (`apt-get install
-libc++-dev libc++abi-dev`).
+Lua builds into a static library with one compiler call per file, so the
+script tests can be linked and run locally:
+
+```sh
+(cd ~/deps/lua && for f in l*.c; do case $f in lua.c|ltests.c) continue;; esac
+   cc -O2 -DLUA_USE_POSIX -c $f; done && ar rcs liblua.a l*.o)
+```
 
 The `quat_player_shipping_has_no_remote` check (`cmake/CheckNoRemoteControl.cmake`)
 can be approximated without a link: compile the shipping player's app-layer
@@ -1578,7 +1654,13 @@ python3 tools/modal/gpu_tests.py --spend                     # this billing mont
 python3 tools/modal/gpu_tests.py --branch feat/x --dry-run   # pick the bundle, check the budget
 python3 tools/modal/gpu_tests.py --branch feat/x             # run Gpu* on an L4
 python3 tools/modal/gpu_tests.py --run-id <id> --filter 'GpuGi*' --timeout 300
+python3 tools/modal/gpu_tests.py --run-id <id> --gpu A10G --no-validation \
+    --also-run-disabled --filter 'GpuGiTiming.*'                 # GI timings (disabled in CI)
 ```
+
+Timing tests are `DISABLED_` so lavapipe CI skips them, and gtest skips a
+disabled test even when the filter names it: `--also-run-disabled` passes
+`--gtest_also_run_disabled_tests`. Time without the validation layer.
 
 **Which GPU.** Tests run on the default L4, the cheapest GPU that runs
 the suite. Profiling and timing runs (`profile_capture`, GI timings) use
@@ -1846,6 +1928,19 @@ tarball you built yourself. `tests/scripts/modal_gpu_guard_test.py` (ctest
   the `x64-linux-libcxx` triplet (see `triplets/`), or linking fails. macOS
   uses `arm64-osx-14` only to pin the minimum OS (Apple clang defaults to
   libc++); Windows uses MSVC's STL throughout.
+- **No floating-point contraction (#101).** `engine_flags` compiles every
+  first-party target (libraries, tools, tests, and games through the SDK)
+  with `-ffp-contract=off` (`/fp:precise` on MSVC), so `a*b+c` never becomes
+  a fused multiply-add: clang fuses by default wherever the target has FMA
+  (arm64, x86-64 with `-mfma`), GCC even across statements, and the result
+  differs in the last bit. Nav and networked prediction, scatter, splines,
+  geometry hashes and the terrain / water / cloud CPU references promise
+  the same bits on Linux, Windows and macOS. Their determinism tests (and
+  `FpContraction.*`) must pass on all three OSes; a red one on one OS is a
+  real divergence, not flakiness. Configure refuses global flags that undo
+  it (`-ffast-math`, `-Ofast`, `-ffp-contract=fast|on`, `/fp:fast`,
+  `/fp:contract`). Code that wants an FMA writes `std::fma`. Loop and SLP
+  vectorisation still apply (checked with `-Rpass=slp-vectorizer`).
 - **MSVC builds at `/W4` with no warnings.** Third-party headers must come in
   through SYSTEM include directories (`/external:I`, warning level 0) — use
   `target_include_directories(<t> SYSTEM ...)` for any non-imported

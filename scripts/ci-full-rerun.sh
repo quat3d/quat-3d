@@ -15,8 +15,12 @@
 # the API, not the event: a push after the label makes the event's head
 # stale, and that push's own run reads the label anyway), and on that head's
 # ci.yml run for this PR:
-#   - no run yet: nothing to do, the run will read the label;
-#   - its Changes job still running: wait for it, then decide;
+#   - no run yet, or its Changes job has not started (no job yet, or queued
+#     or waiting for a runner): nothing to do, `changes` reads the label
+#     when it starts. Runners are often busy, so waiting here for a queued
+#     job only held this job's runner and timed out (#421, #425);
+#   - its Changes job running: wait (briefly: it takes seconds) for it, then
+#     decide, since it may have read the labels before this one was added;
 #   - Changes chose the full tier already: nothing to do (when its tier
 #     cannot be read, the script says so and treats the run as not full);
 #   - the run has finished: re-run all of it (a re-run replays the original
@@ -43,12 +47,15 @@ tier_full() { # <fetch ok: 0|1> <messages>
 # What to do: none | wait | already-full | rerun | cancel-then-rerun.
 #   <run status>      the run's status; empty when there is no run
 #   <changes status>  its Changes job's status; empty when it has none yet
+#                     (queued, waiting, pending, requested: not started)
 #   <changes full>    tier_full's answer for that Changes job
 decide() { # <run status> <changes status> <changes full>
     local run=$1 changes=$2 full=$3
     if [ -z "$run" ]; then echo none; return; fi
     if [ "$changes" = completed ] && [ "$full" = yes ]; then echo already-full; return; fi
     if [ "$run" = completed ]; then echo rerun; return; fi
+    # Not started yet: it will read the label itself.
+    case "$changes" in ""|queued|waiting|pending|requested) echo none; return ;; esac
     if [ "$changes" != completed ]; then echo wait; return; fi
     echo cancel-then-rerun
 }
@@ -61,9 +68,17 @@ if [ "${1:-}" = --self-test ]; then
         [ "$got" = "$1" ] || { echo "self-test: decide '$2' '$3' '$4': got $got, want $1" >&2; fail=1; }
     }
     expect none "" "" ""
-    expect wait queued "" ""
-    expect wait in_progress queued ""
+    # The run or its Changes job has not started: it reads the label itself.
+    expect none queued "" ""
+    expect none in_progress "" ""
+    expect none in_progress queued ""
+    expect none queued queued ""
+    expect none waiting waiting ""
+    expect none in_progress pending ""
+    expect none in_progress requested ""
+    # Changes is running: it may have read the labels before this one.
     expect wait in_progress in_progress ""
+    expect wait queued in_progress ""
     expect cancel-then-rerun in_progress completed no
     expect cancel-then-rerun waiting completed no
     expect already-full in_progress completed yes
@@ -126,8 +141,9 @@ lookup() {
     fi
 }
 
-# Wait (up to 5 minutes) while the run's Changes job has not decided yet.
-for _ in $(seq 60); do
+# Wait (up to 2 minutes; the job takes seconds) while the run's Changes job
+# is running. This job holds a runner meanwhile, so the wait stays short.
+for _ in $(seq 24); do
     lookup
     action=$(decide "$run_status" "$changes_status" "$changes_full")
     [ "$action" = wait ] || break
@@ -136,7 +152,7 @@ done
 echo "CI run for $head (PR #$PR_NUMBER): ${run_id:-none} (${run_status:-}, Changes ${changes_status:-not started}, full tier: $changes_full): $action"
 case "$action" in
     none)
-        echo "No run yet: it reads the ci:full label itself."
+        echo "No run yet, or its Changes job has not started: it reads the ci:full label itself."
         exit 0
         ;;
     already-full)
@@ -144,7 +160,7 @@ case "$action" in
         exit 0
         ;;
     wait)
-        echo "::error::run $run_id did not finish classifying within 5 minutes; re-run it by hand"
+        echo "::error::run $run_id's Changes job was still running after 2 minutes; re-run it by hand"
         exit 1
         ;;
     cancel-then-rerun)

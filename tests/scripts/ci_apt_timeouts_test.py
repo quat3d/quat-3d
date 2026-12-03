@@ -70,10 +70,39 @@ class Static(unittest.TestCase):
                     continue
                 found += 1
                 where = f"{path}: {step}: {line.strip()}"
-                self.assertRegex(line, r"\btimeout\b[^|;&]*\bapt-get\b", where)
+                # --kill-after: apt blocks some signals while dpkg runs, so
+                # SIGTERM alone may not end it (#473).
+                self.assertRegex(line, r"\btimeout --kill-after=[1-9]\d* (\"\$limit\"|[1-9]\d*) [^|;&]*\bapt-get\b", where)
+                # GNU timeout treats a duration of 0 as no limit.
+                self.assertNotRegex(line, r"\btimeout\b[^|;&]*\s0[smhd]?\s", where)
                 for option in ("Acquire::Retries=", "Acquire::http::Timeout=", "Acquire::https::Timeout="):
                     self.assertIn(option, line, where)
         self.assertGreater(found, 0, "no apt-get found: the check would pass vacuously")
+
+    def test_every_apt_get_wrapper_call_has_a_nonzero_limit(self):
+        # setup-build's apt_get <seconds> <args...> passes its first argument
+        # to `timeout`: 0 there would mean no limit at all.
+        found = 0
+        for path, step, script in run_scripts():
+            for line in logical_lines(script):
+                for call in re.finditer(r"\bapt_get\s+(\S+)", line):
+                    found += 1
+                    self.assertRegex(call.group(1), r"^[1-9]\d*$", f"{path}: {step}: {line.strip()}")
+        self.assertGreater(found, 0, "no apt_get call found: the check would pass vacuously")
+
+    def test_every_dpkg_that_changes_packages_has_a_time_limit(self):
+        # dpkg --configure / --install run maintainer scripts, which can
+        # hang (the repair after a killed install, #473). Queries such as
+        # --print-architecture return at once and are not limited.
+        found = 0
+        for path, step, script in run_scripts():
+            for line in logical_lines(script):
+                if not re.search(r"\bdpkg\s+(--configure|-i\b|--install|-r\b|--remove|--purge)", line):
+                    continue
+                found += 1
+                self.assertRegex(line, r"\btimeout --kill-after=[1-9]\d* [1-9]\d* dpkg\b",
+                                 f"{path}: {step}: {line.strip()}")
+        self.assertGreater(found, 0, "no dpkg repair found: the check would pass vacuously")
 
     def test_no_apt_front_end(self):
         for path, step, script in run_scripts():

@@ -4,6 +4,7 @@
   "env": {
     "QUAT_WINDOW_SIZE": "1600x900",
     "QUAT_EDITOR_LAYOUT": "default",
+    "QUAT_EDITOR_CAPTURE": "1",
     "QUAT_EDITOR_SELECT": "world_clock",
     "QUAT_TIME": "2026-06-21T21:35:00+02:00",
     "QUAT_TIME_SCALE": "0"

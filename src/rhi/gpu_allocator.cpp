@@ -448,7 +448,7 @@ create_image_view(VkDevice device, VkImage image, VkFormat format,
                   VkImageAspectFlags aspect, std::uint32_t mip_levels,
                   VkImageViewType view_type, std::uint32_t base_mip,
                   std::uint32_t base_layer, std::uint32_t layer_count,
-                  VkComponentMapping components) {
+                  VkComponentMapping components, VkImageUsageFlags usage) {
     VkImageViewCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     info.image = image;
@@ -460,6 +460,12 @@ create_image_view(VkDevice device, VkImage image, VkFormat format,
     info.subresourceRange.levelCount = mip_levels;
     info.subresourceRange.baseArrayLayer = base_layer;
     info.subresourceRange.layerCount = layer_count;
+    VkImageViewUsageCreateInfo view_usage{};
+    if (usage != 0) {
+        view_usage.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO;
+        view_usage.usage = usage;
+        info.pNext = &view_usage;
+    }
 
     VkImageView view = VK_NULL_HANDLE;
     if (vkCreateImageView(device, &info, nullptr, &view) != VK_SUCCESS) {

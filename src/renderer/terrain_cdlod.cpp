@@ -3,9 +3,12 @@
 #include "engine/renderer/terrain_cdlod.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -36,8 +39,8 @@ struct BoundsPush {
 };
 
 constexpr std::uint32_t k_bounds_per_frame = 4; // page bounds builds per frame (hitch bound)
-// Set 1 is read by the draw stages and by compute consumers of the selection
-// (terrain_cdlod_probe.slang).
+// The CDLOD block is read by the draw stages and by compute consumers of the
+// selection (terrain_cdlod_probe.slang).
 constexpr VkShaderStageFlags k_draw_stages =
     VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
 
@@ -51,6 +54,25 @@ constexpr std::array<rhi::BindingRequest, 7> k_select_resources{{
     {"g_offsets", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
 }};
 enum SelectSlot : std::size_t { s_frame, s_bounds, s_nodes, s_scratch, s_patches, s_draws, s_offsets };
+
+// lib/terrain_cdlod_draw.slang's `g_cdlod` ParameterBlock, bound by name.
+enum DrawSlot : std::size_t { d_frame, d_pages, d_patches, d_offsets, d_count };
+constexpr std::array<rhi::BindingRequest, d_count> k_draw_resources{{
+    {"g_cdlod.frame", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_cdlod.pages", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_cdlod.patches", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_cdlod.offsets", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+}};
+
+// The set Slang gave the CDLOD block in `shader` (any member names it).
+[[nodiscard]] std::expected<std::uint32_t, core::Error>
+draw_block_set(const rhi::LoadedShader& shader) {
+    const rhi::DescriptorBinding* b = shader.reflection.find_binding(k_draw_resources[0].name);
+    if (b == nullptr) {
+        return fail(shader.path + " declares no g_cdlod block (import terrain_cdlod_draw)");
+    }
+    return b->set;
+}
 
 constexpr std::array<rhi::BindingRequest, 2> k_bounds_resources{{
     {"g_pages", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
@@ -130,14 +152,23 @@ TerrainCdlod::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!reduce) return std::unexpected(reduce.error());
     out.bounds_reduce_ = std::make_unique<detail::ComputeKernel>(std::move(*reduce));
 
-    // Set 1 of the draw pipelines (lib/terrain_cdlod_draw.slang).
-    const std::array<rhi::DescriptorBinding, 4> draw_bindings{{
-        {1, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, k_draw_stages},
-        {1, 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, gpu::max_pages, k_draw_stages},
-        {1, 2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, k_draw_stages},
-        {1, 3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, k_draw_stages},
-    }};
-    auto layout = rhi::DescriptorSetLayout::create(device, *out.db_fns_, draw_bindings);
+    // The CDLOD block's layout, as terrain.slang (its main reader) reflects
+    // it; every pipeline that binds it is checked against its own shader at
+    // creation.
+    auto terrain = cache.load(cooked_shader_dir + "/terrain.spv");
+    if (!terrain) return std::unexpected(terrain.error());
+    auto block_set = draw_block_set(**terrain);
+    if (!block_set) return std::unexpected(block_set.error());
+    auto draw_bindings = rhi::reflected_bindings((*terrain)->reflection, k_draw_resources,
+                                                 k_draw_stages, *block_set);
+    if (!draw_bindings) return fail("draw block: " + draw_bindings.error().message);
+    if ((*draw_bindings)[d_pages].count != gpu::max_pages) {
+        return fail("g_cdlod.pages holds " + std::to_string((*draw_bindings)[d_pages].count) +
+                    " pages, the page table " + std::to_string(gpu::max_pages));
+    }
+    static_assert(std::tuple_size_v<decltype(out.draw_slots_)> == d_count);
+    for (std::size_t i = 0; i < d_count; ++i) out.draw_slots_[i] = (*draw_bindings)[i].binding;
+    auto layout = rhi::DescriptorSetLayout::create(device, *out.db_fns_, *draw_bindings);
     if (!layout) return std::unexpected(layout.error());
     out.draw_layout_ = std::make_unique<rhi::DescriptorSetLayout>(std::move(*layout));
 
@@ -393,13 +424,14 @@ void TerrainCdlod::write_sets(Slot& s) {
         const VkImageView v = pages_[i].used ? pages_[i].view : dummy_view_.handle();
         s.bounds_set.write_sampled_image(bounds_->slots[0], v,
                                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, i);
-        s.draw_set.write_sampled_image(1, v, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, i);
+        s.draw_set.write_sampled_image(draw_slots_[d_pages], v,
+                                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, i);
     }
     s.bounds_set.write_storage_buffer(bounds_->slots[1], addr(bounds_buffer_),
                                       bounds_buffer_.size());
-    s.draw_set.write_storage_buffer(0, addr(s.frame), s.frame.size());
-    s.draw_set.write_storage_buffer(2, addr(s.patches), s.patches.size());
-    s.draw_set.write_storage_buffer(3, addr(s.offsets), s.offsets.size());
+    s.draw_set.write_storage_buffer(draw_slots_[d_frame], addr(s.frame), s.frame.size());
+    s.draw_set.write_storage_buffer(draw_slots_[d_patches], addr(s.patches), s.patches.size());
+    s.draw_set.write_storage_buffer(draw_slots_[d_offsets], addr(s.offsets), s.offsets.size());
 }
 
 void TerrainCdlod::add_select(rhi::RenderGraph& graph) {
@@ -455,10 +487,32 @@ void TerrainCdlod::add_select(rhi::RenderGraph& graph) {
         });
 }
 
-void TerrainCdlod::bind(VkCommandBuffer cmd, VkPipelineLayout layout,
-                        const rhi::DescriptorBuffer& set0, VkPipelineBindPoint bind_point) const {
-    const std::array<const rhi::DescriptorBuffer*, 2> sets{&set0, &ring_[ring_index_].draw_set};
-    rhi::DescriptorBuffer::bind_sets(cmd, bind_point, layout, 0, sets);
+std::expected<std::vector<VkDescriptorSetLayout>, core::Error>
+TerrainCdlod::pipeline_set_layouts(const rhi::LoadedShader& shader,
+                                   const rhi::DescriptorSetLayout& own,
+                                   std::uint32_t& draw_set) const {
+    auto set = draw_block_set(shader);
+    if (!set) return std::unexpected(set.error());
+    if (*set > 1) {
+        return fail(shader.path + ": the g_cdlod block is in set " + std::to_string(*set) +
+                    " (expected 0, or 1 after the shader's own set)");
+    }
+    draw_set = *set;
+    std::vector<VkDescriptorSetLayout> out;
+    if (*set == 1) out.push_back(own.handle());
+    out.push_back(draw_layout_->handle());
+    return out;
+}
+
+void TerrainCdlod::bind(VkCommandBuffer cmd, VkPipelineLayout layout, std::uint32_t draw_set,
+                        const rhi::DescriptorBuffer* set0, VkPipelineBindPoint bind_point) const {
+    const rhi::DescriptorBuffer* draw = &ring_[ring_index_].draw_set;
+    if (draw_set == 0 || set0 == nullptr) {
+        rhi::DescriptorBuffer::bind_sets(cmd, bind_point, layout, draw_set, {&draw, 1});
+    } else {
+        const std::array<const rhi::DescriptorBuffer*, 2> sets{set0, draw};
+        rhi::DescriptorBuffer::bind_sets(cmd, bind_point, layout, 0, sets);
+    }
     vkCmdBindIndexBuffer(cmd, indices_.handle(), 0, VK_INDEX_TYPE_UINT16);
 }
 

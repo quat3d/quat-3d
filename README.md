@@ -53,6 +53,14 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - Alpha-cut materials (glTF `MASK`: leaves, grass cards, fences) cut holes in
   the surface and in its shadow, and keep their shape at a distance
   (coverage-preserving mipmaps); double-sided leaves are lit on both sides
+- Parallax occlusion mapping: a material with a height map (brick walls,
+  cobblestones) draws real-looking relief: recessed parts are hidden behind
+  the raised ones, shade themselves toward the sun, and meet other objects,
+  shadows and motion blur at their apparent depth. Authored in the glTF
+  material's `extras` (`quat_parallax`) and tuned per object
+  (`height_scale`, `height_reference`) in the scene file, the editor or MCP;
+  the `parallax.enabled` render setting turns it off everywhere (low-end GPUs,
+  A/B comparisons)
 - Physically based sky with a moving sun and volumetric clouds (Horizon Zero
   Dawn-style: cumulus, stratocumulus, stratus and cirrus driven by the
   weather, lit by the sun and the moon, rendered at quarter resolution and
@@ -96,6 +104,8 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - Global illumination (tier 0, runs on every GPU including Macs): a probe
   volume that follows the camera, traced through a voxel copy of the scene in
   compute, bounces sunlight and sky light — colour bleeding, darker interiors.
+  Glass, water, rain, fog and lit particles take the same indirect light, so
+  fog in a closed room is lit by the room and not by the sky outside.
   Off by default; turn it on with the `gi` render settings group
 - Temporal anti-aliasing and upscaling (TAAU) with per-object motion vectors for
   moving, skinned, instanced and wind-animated geometry; render scale modes
@@ -206,8 +216,11 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   the water column over what lies beneath, and light through thin crests;
   boats and crates float on it (`buoyancy` component): their hulls are
   clipped at the waves of a deterministic CPU model of the same sea and
-  feel hydrostatic pressure, drag and added mass per triangle (`ocean.set`,
-  `ocean.buoyancy`, Lua `ocean`, MCP `ocean_set` / `ocean_buoyancy`)
+  feel hydrostatic pressure, drag through the waves' moving water, slamming
+  on water entry and added mass per triangle, and churn up foam that trails
+  behind them on the GPU (`ocean.set`, `ocean.velocity`,
+  `ocean.buoyancy`, Lua `ocean`, MCP `ocean_set` / `ocean_velocity` /
+  `ocean_buoyancy`)
 - Jolt physics: rigid bodies, character controllers that collide with each
   other, triggers, terrain collision, joints (fixed, point, hinge, slider,
   distance) with limits and motors, contact and trigger events, and gravity
@@ -234,6 +247,15 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - Input actions: JSON action maps over keyboard, mouse and gamepad (chords,
   composites, triggers such as tap / hold / drag, dead zones, contexts),
   rebinding saved per player — see [`docs/input.md`](docs/input.md)
+- Deterministic simulation core for RTS-style games (G21.0): a fixed-point
+  (Q16.16) world ticking at a fixed rate (20 Hz by default) with render
+  interpolation, units created and changed only through commands, a
+  per-tick state hash that matches on Linux, Windows and macOS, and
+  record / verified replay that reports the first diverging tick. Add a
+  `sim_world` component and Play; drive it with `units.spawn` /
+  `units.query` / `sim.*` from Lua, the remote API or MCP — see
+  [`docs/design/rts.md`](docs/design/rts.md) and
+  [`docs/remote-control.md`](docs/remote-control.md#simulation-roadmap-g210)
 - Orbit / strategy camera rig: springs, pitch eased with zoom, grab-the-world
   drag, zoom to the cursor, ground following, bounds — see
   [`docs/camera-rig.md`](docs/camera-rig.md)
@@ -504,6 +526,7 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_NO_UI=1` | Run without the editor UI |
 | `QUAT_EDITOR_THEME=light` | Start the editor in the light theme |
 | `QUAT_EDITOR_LAYOUT=default` | Start from the default layout and do not save it (captures, tests) |
+| `QUAT_EDITOR_CAPTURE=1` | Deterministic editor captures: fixed fps / frame-time text, and the Assets panel lists `tests/fixtures/editor-capture` instead of the live tree (CI editor rows) |
 | `QUAT_EDITOR_SELECT=<name>` / `QUAT_EDITOR_FOCUS=<panel>` | Select an entity / bring a panel forward at startup (`scripts/editor-screenshots.sh`) |
 | `QUAT_WINDOW_SIZE=<w>x<h>` | Initial window size (default 1280x720); in headless mode, the render resolution |
 | `QUAT_HEADLESS=1` | Headless present mode: render with no window surface and no display server, into offscreen images on any Vulkan GPU (for GPUs that cannot present, such as NVIDIA on Modal, and CI without Xvfb). Screenshots (`QUAT_SCREENSHOT`), `QUAT_MAX_FRAMES` and remote control work as usual, and frames are byte-identical to windowed ones — see [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#headless-present-mode) |
@@ -565,8 +588,13 @@ What the host enforces:
   connections from one IPv4 address (default 4), and an address whose client
   failed the hello, timed out or hung up before sending it is refused for
   `QUAT_NET_RETRY_BACKOFF` seconds (default 2). That backoff is also what
-  stops a squatter from reconnecting to stay younger than a newcomer, so
-  `QUAT_NET_RETRY_BACKOFF=0` turns that defence off. A host bound beyond loopback
+  stops a squatter from reconnecting to stay younger than a newcomer: the
+  host remembers how long the address has been connecting (8 backoffs, 16 s
+  by default), and a connection it opens after the backoff is evicted as old
+  as that, not as new. A squatter that rotates between groups of addresses
+  wins one round (a client slower than 2 s to authenticate can be evicted)
+  but then needs fresh addresses every round. `QUAT_NET_RETRY_BACKOFF=0`
+  turns that defence off. A host bound beyond loopback
   notes at startup that 127.0.0.1 is exempt.
 - **IPv4 only:** a peer with any other address is refused ("only IPv4 peers
   are accepted").

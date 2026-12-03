@@ -24,11 +24,11 @@ using namespace engine::scene;
 const fs::path k_root = QUAT_PROJECT_ROOT;
 
 TEST(ScriptDemo, EveryShippedScriptCompiles) {
-    const fs::path scripts = k_root / "assets" / "scripts";
-    const auto files = engine::script::list_scripts(scripts);
+    const auto scripts = engine::script::project_scripts(k_root);
+    const auto files = engine::script::list_scripts(engine::script::scripts_dir(scripts));
     ASSERT_FALSE(files.empty());
     for (const std::string& rel : files) {
-        auto source = engine::script::read_script(scripts / rel);
+        auto source = engine::script::read_script(scripts, rel);
         ASSERT_OK(source) << rel;
         EXPECT_OK(engine::script::check_syntax(*source, rel)) << rel;
     }
@@ -59,7 +59,7 @@ TEST(ScriptDemo, CoinCollectorPlays) {
     auto world = engine::physics::PhysicsWorld::create();
     ASSERT_OK(world);
     engine::script::ScriptRuntime runtime(
-        engine::script::ScriptRuntime::Options{k_root / "assets" / "scripts", {}, false});
+        engine::script::ScriptRuntime::Options{.scripts = engine::script::project_scripts(k_root)});
     engine::script::ScriptInput input;
     engine::script::ScriptServices services;
     services.physics = &*world;

@@ -220,15 +220,21 @@ VoxelRegion region_union(const VoxelRegion& a, const VoxelRegion& b) {
 }
 
 GpuVoxelScene make_gpu_voxel_scene(const VoxelVolume& volume, const glm::vec3& terrain_albedo,
-                                   const VoxelRegion& clip, int z_offset) {
+                                   std::span<const VoxelRegion> clips, int z_offset) {
     GpuVoxelScene c;
     c.base = {volume.base, volume.voxel_count()};
     c.dims = {volume.dims, z_offset};
     c.voxel = {volume.voxel_size, volume.voxel_size > 0.0F ? 1.0F / volume.voxel_size : 0.0F, 0.0F,
                0.0F};
     c.terrain_albedo = {glm::clamp(terrain_albedo, glm::vec3(0.0F), glm::vec3(1.0F)), 0.0F};
-    c.clip_lo = {clip.lo, 0};
-    c.clip_hi = {clip.hi, 0};
+    int n = 0;
+    for (const VoxelRegion& clip : clips) {
+        if (clip.empty() || n == k_voxel_clip_slots) continue;
+        c.clip_lo[static_cast<std::size_t>(n)] = {clip.lo, 0};
+        c.clip_hi[static_cast<std::size_t>(n)] = {clip.hi, 0};
+        ++n;
+    }
+    c.clips = {n, 0, 0, 0};
     return c;
 }
 

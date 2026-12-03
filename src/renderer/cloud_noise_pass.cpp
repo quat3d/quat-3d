@@ -51,9 +51,16 @@ constexpr VkImageUsageFlags k_usage =
 // be to nearest), so the CPU mirror could not predict it (#391). The detail
 // mip chain reads and writes the integer views too (cloud_noise_mip.slang,
 // #450); every reader samples the UNORM views.
+//
+// Nothing stores through a UNORM view, and RGBA16 UNORM storage is optional in
+// Vulkan (shaderStorageImageExtendedFormats) where RGBA16 UINT storage is
+// mandatory. So the images take EXTENDED_USAGE (STORAGE need only be
+// supported by some view format) and the UNORM views are SAMPLED only (#471).
 constexpr VkFormat k_store_format = VK_FORMAT_R16G16B16A16_UINT;
 constexpr std::array<VkFormat, 2> k_view_formats{cloud_noise_format, k_store_format};
-constexpr VkImageCreateFlags k_flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+constexpr VkImageCreateFlags k_flags =
+    VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
+constexpr VkImageUsageFlags k_sampled_only = VK_IMAGE_USAGE_SAMPLED_BIT;
 
 } // namespace
 
@@ -110,11 +117,12 @@ CloudNoisePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
 
     const VkDevice dev = device.handle();
     auto bv = rhi::create_image_view(dev, out.base_.handle(), cloud_noise_format,
-                                     VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_VIEW_TYPE_3D);
+                                     VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_VIEW_TYPE_3D, 0, 0, 1,
+                                     {}, k_sampled_only);
     if (!bv) return std::unexpected(bv.error());
     auto dv = rhi::create_image_view(dev, out.detail_.handle(), cloud_noise_format,
                                      VK_IMAGE_ASPECT_COLOR_BIT, k_detail_mips,
-                                     VK_IMAGE_VIEW_TYPE_3D);
+                                     VK_IMAGE_VIEW_TYPE_3D, 0, 0, 1, {}, k_sampled_only);
     if (!dv) return std::unexpected(dv.error());
     // One single-level integer view per detail mip: the bake writes level 0,
     // each downsample reads level i and writes level i + 1.
@@ -125,9 +133,13 @@ CloudNoisePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
         if (!v) return std::unexpected(v.error());
         level_views[i] = std::move(*v);
     }
-    auto cv = rhi::create_image_view(dev, out.curl_.handle(), cloud_noise_format);
+    auto cv = rhi::create_image_view(dev, out.curl_.handle(), cloud_noise_format,
+                                     VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_VIEW_TYPE_2D, 0, 0, 1,
+                                     {}, k_sampled_only);
     if (!cv) return std::unexpected(cv.error());
-    auto wv = rhi::create_image_view(dev, out.weather_.handle(), cloud_noise_format);
+    auto wv = rhi::create_image_view(dev, out.weather_.handle(), cloud_noise_format,
+                                     VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_VIEW_TYPE_2D, 0, 0, 1,
+                                     {}, k_sampled_only);
     if (!wv) return std::unexpected(wv.error());
     // The bakes' integer views (k_store_format; the detail's is level_views[0]),
     // alive until the blocking bake below has run.

@@ -32,6 +32,24 @@ protected:
     void step() { actions.update(engine::input::DeviceState{}, 1.0F / 60.0F); }
 };
 
+// input.mouse (#305): reads the window's mouse capture and hands it back.
+TEST_F(WorldInput, MouseCaptureIsReadableAndReleasable) {
+    EXPECT_NE(err("input.mouse", Json::object(), rc::unavailable).find("no window"), std::string::npos);
+    bool captured = true;
+    int releases = 0;
+    services.mouse_captured = [&] { return captured; };
+    services.release_mouse = [&] {
+        ++releases;
+        captured = false;
+    };
+    register_commands();
+    EXPECT_EQ(ok("input.mouse"), (Json{{"captured", true}, {"released", false}})) << "reading changes nothing";
+    EXPECT_EQ(ok("input.mouse", {{"release", true}}), (Json{{"captured", false}, {"released", true}}));
+    EXPECT_EQ(ok("input.mouse", {{"release", true}}), (Json{{"captured", false}, {"released", false}}));
+    EXPECT_EQ(releases, 1);
+    (void)err("input.mouse", {{"release", "yes"}}, rc::invalid_params);
+}
+
 TEST_F(WorldInput, ListsActionsAndContexts) {
     const Json out = ok("input.actions");
     ASSERT_TRUE(out["actions"].is_array());

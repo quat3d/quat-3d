@@ -33,8 +33,10 @@ import instancing; // instance_index(), vertex_index(): Vulkan builtins without 
 import media;
 import pbr;
 import ocean_common;
+import probe_volume;
+import gi_lookup;
 
-// Mirrors engine::renderer::OceanSurfaceFrameGpu (std140, 400 bytes).
+// Mirrors engine::renderer::OceanSurfaceFrameGpu (std140, 416 bytes).
 struct OceanSurfaceFrame {
     float4x4 view_proj;      // jittered, eye-relative
     float4x4 inv_view_proj;  // its inverse: depth -> eye-relative position
@@ -48,27 +50,46 @@ struct OceanSurfaceFrame {
     float4   absorption;    // rgb /m, w subsurface strength
     float4   scattering;    // rgb /m, w foam coverage
     float4   screen;        // xy 1 / extent, zw extent
-    float4   flags;         // x screen-space reflections, y IBL valid, zw unused
+    float4   flags;         // x screen-space reflections, y IBL valid, z interaction foam, w unused
     float4   jitter;        // xy this frame's jitter (NDC)
+    float4   wake;          // xy interaction foam map corner (eye-relative m), z 1 / its size m, w gain
 }
 
-[[vk::binding(0)]]  ConstantBuffer<OceanSurfaceFrame> g_frame;
-[[vk::binding(1)]]  StructuredBuffer<float4>         g_patches; // xy corner (eye-relative), z cell, w level
-[[vk::binding(2)]]  Texture2DArray                   g_displacement;
-[[vk::binding(3)]]  Texture2DArray                   g_derivatives;
-[[vk::binding(4)]]  Texture2DArray                   g_turbulence;
-[[vk::binding(5)]]  SamplerState                     g_ocean_sampler; // repeat, anisotropic
-[[vk::binding(6)]]  Texture2D                        g_scene_color;   // opaque HDR (pre-exposed)
-[[vk::binding(7)]]  Texture2D                        g_scene_depth;   // opaque depth
-[[vk::binding(8)]]  SamplerState                     g_screen_sampler; // clamp, linear
-[[vk::binding(9)]]  TextureCube                      g_irradiance;
-[[vk::binding(10)]] TextureCube                      g_prefiltered;
-[[vk::binding(11)]] SamplerState                     g_ibl_sampler;
-[[vk::binding(12)]] ConstantBuffer<MediaFrame>       g_media;
-[[vk::binding(13)]] Texture3D                        g_media_ap;
-[[vk::binding(14)]] Texture3D                        g_media_fog;
-[[vk::binding(15)]] Texture2D                        g_media_transmittance;
-[[vk::binding(16)]] TextureCube                      g_media_irradiance;
+ConstantBuffer<OceanSurfaceFrame> g_frame;
+StructuredBuffer<float4>         g_patches; // xy corner (eye-relative), z cell, w level
+Texture2DArray                   g_displacement;
+Texture2DArray                   g_derivatives;
+Texture2DArray                   g_turbulence;
+SamplerState                     g_ocean_sampler; // repeat, anisotropic
+Texture2D                        g_scene_color;   // opaque HDR (pre-exposed)
+Texture2D                        g_scene_depth;   // opaque depth
+SamplerState                     g_screen_sampler; // clamp, linear
+TextureCube                      g_irradiance;
+TextureCube                      g_prefiltered;
+SamplerState                     g_ibl_sampler;
+ConstantBuffer<MediaFrame>       g_media;
+Texture3D                        g_media_ap;
+Texture3D                        g_media_fog;
+Texture2D                        g_media_transmittance;
+TextureCube                      g_media_irradiance;
+// R15.2: the radiance cache (zeroed constants without one: covers nothing).
+ConstantBuffer<ProbeVolumeConstants> g_gi_volume;
+Texture2D                        g_gi_irradiance;
+Texture2D                        g_gi_visibility;
+Texture2D                        g_gi_probe_data;
+Texture2D<float>                 g_wake_foam;     // interaction foam (R16.3)
+
+// The cache's indirect light around `n` at `p` over `fallback` (E / pi).
+GiSample gi_at(float3 p, float3 n, float3 view_dir, float3 fallback) {
+    ProbeVolumeCache cache;
+    cache.c = g_gi_volume;
+    cache.irradiance_atlas = g_gi_irradiance;
+    cache.visibility_atlas = g_gi_visibility;
+    cache.probe_data = g_gi_probe_data;
+    cache.linear_clamp = g_screen_sampler;
+    cache.history_only = false; // drawn after this frame's blend
+    return gi_surface(cache, p, n, view_dir, fallback);
+}
 
 static const uint PATCH_VERTS = 17u; // k_ocean_patch_quads + 1
 static const float WATER_IOR = 1.333;
@@ -217,12 +238,22 @@ FsOut fragment_main(VsOut input) {
     roughness = clamp(roughness, 0.0, 1.0);
     float fresnel = WATER_F0 + (1.0 - WATER_F0) * pow(1.0 - ndotv, 5.0);
 
+    // R15.2: the radiance cache where it covers the water (near shores,
+    // piers, hulls): its indirect light replaces the sky's diffuse light on
+    // the foam and in the water column, and it normalises the sky's
+    // reflection as on every other surface (lib/gi_lookup.slang).
+    float3 world = input.p_rel + eye_world;
+    float3 up = float3(0.0, 1.0, 0.0);
+    GiSample gi_n = gi_at(world, N, -V, f.flags.y > 0.5
+        ? decode_ibl(g_irradiance.SampleLevel(g_ibl_sampler, N, 0.0)) * f.sun_color.w
+        : f.ambient.rgb);
+
     // ---- reflection ----
     float3 R = reflect(-V, N);
     R.y = abs(R.y); // never below the horizon: the sea reflects the sky there
-    float3 sky = f.flags.y > 0.5
+    float3 sky = (f.flags.y > 0.5
         ? decode_ibl(g_prefiltered.SampleLevel(g_ibl_sampler, R, roughness * f.lod.w)) * f.sun_color.w
-        : f.ambient.rgb;
+        : f.ambient.rgb) * gi_n.specular;
     float3 reflection = sky * pre;
     if (f.flags.x > 0.5) {
         float4 ssr = trace_reflection(input.p_rel + N * 0.05, R);
@@ -267,9 +298,14 @@ FsOut fragment_main(VsOut input) {
     float path = 1.0 + mu_v / mu_s;
     float3 column = sigma_s / (sigma_t * path) * (1.0 - exp(-sigma_t * thickness * path));
     float3 in_sun = column * sun * sun_in * (1.0 / (4.0 * OCEAN_PI));
-    float3 down_sky = f.flags.y > 0.5
-        ? decode_ibl(g_irradiance.SampleLevel(g_ibl_sampler, float3(0.0, 1.0, 0.0), 0.0)) * f.sun_color.w
-        : f.ambient.rgb;
+    // Open water: `up` is the sample's normal at the wave's surface point, so
+    // the cache's normal bias lifts the lookup by its spacing.y above the
+    // water. Under a pier deck that lift may land inside the deck, and the
+    // lookup then reads the deck's probes (#495 item 6; to check once a real
+    // harbour scene exists, with the deck's underside shading as the symptom).
+    float3 down_sky = gi_at(world, up, -V, f.flags.y > 0.5
+        ? decode_ibl(g_irradiance.SampleLevel(g_ibl_sampler, up, 0.0)) * f.sun_color.w
+        : f.ambient.rgb).irradiance;
     // The cube holds E / pi; isotropic scattering returns E / (4 pi).
     float3 in_sky = albedo * (1.0 - T) * down_sky * pre * 0.25;
     // Subsurface glow of thin crests facing away from the sun (Atlas).
@@ -288,9 +324,16 @@ FsOut fragment_main(VsOut input) {
     // depth right behind the surface), broken up the same way.
     float shore = saturate(1.0 - thickness / 1.2) * saturate(f.scattering.w);
     coverage = max(coverage, shore * shore * (0.3 + 0.7 * breakup));
-    float3 foam_light = (sun * ndotl + (f.flags.y > 0.5
-        ? decode_ibl(g_irradiance.SampleLevel(g_ibl_sampler, N, 0.0)) * f.sun_color.w * pre * OCEAN_PI
-        : f.ambient.rgb * pre * OCEAN_PI)) * (0.9 / OCEAN_PI);
+    // White water floating hulls leave (R16.3): the world-space interaction
+    // foam map at the displaced surface point, broken up the same way.
+    if (f.flags.z > 0.5) {
+        float2 wake_uv = (input.p_rel.xz - f.wake.xy) * f.wake.z;
+        if (all(wake_uv >= 0.0) && all(wake_uv <= 1.0)) {
+            float wake = g_wake_foam.SampleLevel(g_screen_sampler, wake_uv, 0.0);
+            coverage = max(coverage, saturate(wake * f.wake.w * (0.55 + 0.9 * breakup)));
+        }
+    }
+    float3 foam_light = (sun * ndotl + gi_n.irradiance * pre * OCEAN_PI) * (0.9 / OCEAN_PI);
     color = lerp(color, foam_light, coverage);
 
     // ---- media in front (aerial perspective, fog), as every surface ----

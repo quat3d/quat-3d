@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -16,6 +17,12 @@
 #include "det_float.hpp"
 #include "noise.hpp"
 #include "vista_eval.hpp"
+
+// Every float operation rounds to float, as the GPU's: no excess precision
+// (32-bit x87). The CPU tiles also assume flush-to-zero / denormals-are-zero
+// are off on the thread that generates them (the default; the engine never
+// sets them).
+static_assert(FLT_EVAL_METHOD == 0, "vista_synth needs float arithmetic evaluated in float");
 
 namespace engine::terrain {
 
@@ -196,8 +203,13 @@ VistaTexel vista_height(const GradientNoise& noise, const VistaShape& k, const W
 
 VistaTexel vista_height_at(const GradientNoise& noise, const VistaShape& k, const WorldMap& world,
                            glm::vec2 gf, glm::vec2 local) {
-    const WorldSample w = world_at(k, world, local);
+    VistaTexel t = vista_detail(noise, k, world_at(k, world, local), gf);
+    vista_gullies(k, local, t.height, t.grad);
+    return t;
+}
 
+VistaTexel vista_detail(const GradientNoise& noise, const VistaShape& k, const WorldSample& w,
+                        glm::vec2 gf) {
     // Detail envelope: valley floors stay smooth, ranges carry the full
     // detail, ridge lines a little more (world masks).
     const float altitude = glm::clamp(w.height * k.inv_relief, 0.0F, 1.0F);
@@ -257,9 +269,24 @@ VistaTexel vista_height_at(const GradientNoise& noise, const VistaShape& k, cons
     }
     // 0 when the band limit left no octave (a coarse far-field lattice).
     const float inv_total = total > 0.0F ? detf::rcp(total) : 0.0F;
-    float height = w.height + amp_m * (sum * inv_total - k_ridged_mean);
-    glm::vec2 grad = w.grad + dgrad * inv_total;
+    VistaTexel t;
+    t.height = w.height + amp_m * (sum * inv_total - k_ridged_mean);
+    t.grad = w.grad + dgrad * inv_total;
+    t.drainage = w.drainage;
+    return t;
+}
 
+glm::vec2 gully_point(glm::vec2 c, std::uint32_t octave, float wavelength) {
+    const auto ci = static_cast<std::uint32_t>(static_cast<std::int32_t>(c.x));
+    const auto cj = static_cast<std::uint32_t>(static_cast<std::int32_t>(c.y));
+    const std::uint32_t h0 = hash_u32(ci * 73856093U ^ cj * 19349663U ^ octave * 83492791U);
+    // Scalar lanes, as the GPU twin (terrain_vista_common.slang, #448).
+    const float jx = hash_unit(h0);
+    const float jz = hash_unit(hash_u32(h0));
+    return {(c.x + 0.1F + 0.8F * jx) * wavelength, (c.y + 0.1F + 0.8F * jz) * wavelength};
+}
+
+void vista_gullies(const VistaShape& k, glm::vec2 local, float& height, glm::vec2& grad) {
     // Gully filter (Clay John, "Eroded Terrain Noise", Shadertoy 2020;
     // refined by Rune Skovbo Johansen, "Fast and Gorgeous Erosion Filter",
     // 2025): per octave, jittered cell points each carry a cosine whose
@@ -268,28 +295,32 @@ VistaTexel vista_height_at(const GradientNoise& noise, const VistaShape& k, cons
     // the next, so finer gullies branch off coarser ones. The amplitude
     // follows the steepness, so flats stay flat.
     for (std::size_t o = 0; o < vista_gully_octaves && k.gullies > 0.0F; ++o) {
-        const float len2 = glm::dot(grad, grad);
+        // Scalar lanes throughout, as the GPU twin (terrain_vista_common.slang:
+        // Metal has dropped a lane of this filter's float2 arithmetic, #448);
+        // per lane the operations are those of the vector form.
+        const float gx = grad.x;
+        const float gz = grad.y;
+        const float len2 = gx * gx + gz * gz;
         if (len2 < 1e-8F) break;
         const float inv_len = detf::rsqrt(len2);
-        const glm::vec2 dir = grad * inv_len;
-        const glm::vec2 across(-dir.y, dir.x);
+        const float across_x = -(gz * inv_len);
+        const float across_z = gx * inv_len;
         if (k.gully_wavelength_m[o] < k.min_wavelength_m) break; // band limit (far field)
         const float inv_l = k.gully_inv_wavelength[o];
-        const glm::vec2 cell(std::floor(local.x * inv_l), std::floor(local.y * inv_l));
+        const float cell_x = std::floor(local.x * inv_l);
+        const float cell_z = std::floor(local.y * inv_l);
         float v = 0.0F;
-        glm::vec2 dv(0.0F);
+        float dv_x = 0.0F;
+        float dv_z = 0.0F;
         float wsum = 0.0F;
         for (std::int32_t j = -1; j <= 1; ++j) {
             for (std::int32_t i = -1; i <= 1; ++i) {
-                const glm::vec2 c = cell + glm::vec2(static_cast<float>(i), static_cast<float>(j));
-                const auto ci = static_cast<std::uint32_t>(static_cast<std::int32_t>(c.x));
-                const auto cj = static_cast<std::uint32_t>(static_cast<std::int32_t>(c.y));
-                const std::uint32_t h0 = hash_u32(ci * 73856093U ^ cj * 19349663U ^
-                                                  static_cast<std::uint32_t>(o) * 83492791U);
-                const glm::vec2 jitter(hash_unit(h0), hash_unit(hash_u32(h0)));
-                const glm::vec2 point = (c + 0.1F + 0.8F * jitter) * k.gully_wavelength_m[o];
-                const glm::vec2 off = (local - point) * inv_l; // in wavelengths
-                const float d2 = glm::dot(off, off);
+                const glm::vec2 c(cell_x + static_cast<float>(i), cell_z + static_cast<float>(j));
+                const glm::vec2 point =
+                    gully_point(c, static_cast<std::uint32_t>(o), k.gully_wavelength_m[o]);
+                const float off_x = (local.x - point.x) * inv_l; // in wavelengths
+                const float off_z = (local.y - point.y) * inv_l;
+                const float d2 = off_x * off_x + off_z * off_z;
                 // Radius one wavelength: a point outside the 3x3 cells is
                 // at least 1.1 wavelengths away (jitter keeps points 0.1
                 // from their cell's sides), so none is ever cut off. A point
@@ -298,12 +329,14 @@ VistaTexel vista_height_at(const GradientNoise& noise, const VistaShape& k, cons
                 if (d2 >= 1.0F) continue;
                 const float fall = glm::max(0.0F, 1.0F - d2);
                 const float wgt = fall * fall;
-                const float phase = glm::dot(off, across) * k_two_pi;
+                const float phase = (off_x * across_x + off_z * across_z) * k_two_pi;
                 float sin_phase = 0.0F;
                 float cos_phase = 0.0F;
                 detf::sincos(phase, sin_phase, cos_phase);
                 v += wgt * cos_phase;
-                dv += (wgt * -sin_phase * k_two_pi * inv_l) * across;
+                const float s = wgt * -sin_phase * k_two_pi * inv_l;
+                dv_x += s * across_x;
+                dv_z += s * across_z;
                 wsum += wgt;
             }
         }
@@ -312,14 +345,9 @@ VistaTexel vista_height_at(const GradientNoise& noise, const VistaShape& k, cons
         const float steep = detf::smoothstep(0.08F, 0.6F, len2 * inv_len);
         const float a = k.gullies * 0.12F * k.gully_wavelength_m[o] * steep;
         height += a * v * inv_w;
-        grad += a * inv_w * dv;
+        const float g = a * inv_w;
+        grad = glm::vec2(gx + g * dv_x, gz + g * dv_z);
     }
-
-    VistaTexel t;
-    t.height = height;
-    t.grad = grad;
-    t.drainage = w.drainage;
-    return t;
 }
 
 } // namespace detail

@@ -1247,3 +1247,51 @@ the queue is empty, or land them first and only then start the others' CI.
   - #438: clang -O2 constant-folds `a*b+c` as fused even without FMA hardware.
   - #455: set-less compute pipelines still need DESCRIPTOR_BUFFER_BIT (VUID-08117), and only `--validation` caught it.
 
+- **A queue merge logs a removal too** (#452). GitHub records `removed_from_merge_queue` when the queue merges a PR, so the watchdog called #452 ejected. → The watchdog ignores queue events on merged or closed PRs.
+- **Never run a second watchdog with its output discarded.** A stray one-minute copy (08:00) advanced the state file and could have swallowed events. → One watchdog, always via `run_in_background`, and a hand check of open PRs if a copy ever runs silently.
+- **A test added on master can break another PR at queue time** (#476, 08:15). #379 added a test that built `ScriptRuntime::Options{path, {}, false}`; #476 changed `Options`, and the merged tree failed `-Wmissing-braces` under `-Werror`. Neither PR's own CI could see it. → Build option structs with designated initialisers, and when a PR changes a struct, grep master's tests for brace-initialised uses before queueing.
+- **gtest's filter does not run `DISABLED_` tests** (#491, #493). A remote runner that takes only a filter can't reach an opt-in timing test. → Give remote runners an explicit pass-through (`gpu_tests.py --also-run-disabled`).
+- **Expected values that depend on filtering are not portable** (#496/#497). The particle tests drew the default soft sprite, whose mip-filtered centre alpha (~0.98) lands one fp16 step either side of the bound on NVIDIA and lavapipe. → Draw exact inputs (a 1×1 opaque sprite) so the expected value is exact, then use one fp16 step as the tolerance.
+- **Worker lessons:**
+  - #491: a "stale equals fresh" property test needs a scene that fills the volume and isn't periodic in it; compare after every step, and mutate the code to confirm the test fails.
+  - #491: compare an incremental cache with a fresh one built for the same placement, not the same camera (scroll hysteresis).
+  - #486 review: a second lookup path into the same cache (media vs opaque GI) must apply the same visibility test, or it leaks light the first path fixed.
+
+- **The `auto_merge` field doesn't show queue membership** (2026-12-03). Queued PRs read `auto_merge: null`, which looked like ejections. → Check the issue timeline's last `merge_queue` event (`added_to_merge_queue` / `removed_from_merge_queue`).
+- **A PR far behind master can pass its own CI and still fail in the queue on a look target** (editor-inspector moved with #453 + #400). → Before queueing an editor or renderer PR, check how far behind its base is; if master changed the same area since, merge master first and let PR CI run. Groups stacked above a failing entry fail too: re-check and re-queue them.
+- **`git ls-tree runs/master/ | tail` sorts by name, not time.** An old master run made #486's gi-room look 89 % changed. → Diff against `runs/master/<current master short sha>` (or the newest one in master's first-parent log that exists), never the alphabetically last run.
+- **Cancel a run only after its replacement is on the remote** (#516). A worker cancelled its mutation run because its revert push "had run", but the push had failed on a bad flag. → Verify the new head with `git ls-remote` before cancelling, and cancel only runs that a newer head supersedes.
+- **A preservation test's sentinel must be a value the bug can't produce by chance** (#453). The decal "albedo alpha unchanged" test started at 128, which a half-opacity decal also writes, so it couldn't fail; 200 does. → Run every new test against the bug it guards and see it fail.
+- **Two PRs can claim the same G-buffer bits without a textual conflict** (#455 vs R28). Parallax put its self-shadow in the material alpha where foliage kept its shading-model ID; foliage read 0.8 % darker after the merge. → When a PR changes a render-target channel's meaning, grep every writer and reader of that target on master and in the open PRs (decals #453 too), and pin the encoding with a GPU test.
+- **Test a nondeterminism hypothesis on a fixed variable before fixing it** (#518). vista, vista-valley and scatter-curves came in two variants and the runners span three CPU models, so llvmpipe's CPU-dependent JIT looked like the cause; pinning `LP_NATIVE_VECTOR_WIDTH` didn't settle it, and vista still differed (0.083 mean, max 10) between two runs on the same EPYC 7763. → Record the host CPU with every capture, compare same-host pairs first, and only then change the renderer or widen a band.
+- **Worker lessons:**
+  - #486: never compare a GPU lookup with its CPU mirror next to a step function of filtered inputs. Exclude a derived margin around the step, assert the excluded share stays small, and keep the mutations failing.
+  - #486: put per-element diagnostics into a GPU test kernel before paying for a remote GPU run; one diagnostic run found what a rerun would only have repeated.
+  - #516: the first two-process net e2e found a bug loopback unit tests missed: the host aged unauthenticated peers before polling the frame's messages, so a host frame over 5 s (a lavapipe pipeline compile) dropped a client whose hello was already queued. → Run e2e tests on slow devices, and check timeouts after the frame's events are processed. Measured connect times: Windows CI 10–12 s, Linux 0.5–0.7 s (#523).
+  - #522: a test must not assert an ordering that rests on wall-clock durations on shared runners; test the sort with constructed inputs.
+- **PR CI renders the PR merged with master at the time it ran** (#533, 2026-12-03). An ocean-buoyancy "regression" on #518 was #482's intended change, already on master. → Before calling a render diff nondeterminism or a regression, find the run's actual merge parent (the `+<sha>:refs/remotes/pull/N/merge` line in a screenshot job's checkout log; its first parent is master) and diff against a run on that same master. The newest master run can predate a render-changing merge (#536 against #513's parallax change).
+- **parallax-closeup and parallax-courtyard have master variants too** (ba182009 vs 10ca54a1/4680e311/bc6d8cfa, mean 0.08). → Add them to the known-noise rows with vista, vista-valley, scatter-curves and the editor fps text; compare against several master runs before calling a parallax change real.
+- **Read step timestamps before naming the step that ate a job timeout** (#516/#531). "The cache restore hung" was really a 48-min sccache-rate-limited build. → Diagnose from the log's step start/end times, not from the last step printed.
+- **Check open and queued PRs for overlap before assigning** (#517 vs #531: both added an apt retry). → grep open PR diffs for the files and functions an assignment will touch, and sequence or merge the work.
+- **Check an issue's attribution before fixing it** (#504, from #536). "The tracer leaks under thin roofs" came from one probe read-back; driving the same shaders with known geometry showed no leak. → Reproduce with the real shaders and controlled inputs first (slangpy + lavapipe runs the engine's Slang without an engine build).
+- **A worker whose brief says "stop after X" refuses new work sent later by message** (#523, 2026-12-03), and one told "don't push" can have later pushes refused by its own session's permission check even after the orchestrator lifts it (#516). → Put every item a worker should do in its initial prompt; hand follow-ups to a fresh worker instead of relaying permission.
+- **A new CI job can pass on its own PR and then fail on every PR after it** (#527's macOS quat-mcp job: `closed_port` connects time out on macOS instead of being refused; fixed in #547). → Run a new OS job several times and on a second PR before queueing; keep new jobs out of the required set until they have a clean day.
+- **Wall-clock assertions flake on shared runners in every form** (#522 reopened: a 0.5 ms spin measured 6.8 ms on macOS). → Test timing arithmetic through an injected clock; keep at most one coarse wall-clock smoke check.
+- **Descriptor slots and sets come from reflection** (#439):
+  - Search for literal slots with `(\.|->)write_\w+\([0-9]`; `\.write_` alone missed 9 writes through `DescriptorBuffer*`.
+  - Slang's JSON reflection lists every global for every entry point. For what an entry point uses, read the SPIR-V 1.4+ `OpEntryPoint` interface.
+  - A shared `ParameterBlock` lands after the importing shader's own globals, so its set differs per shader (#524's forward decals: set 1). Take the set from reflection.
+  - Slang emits aliased SPIR-V variables (same name and slot) for a `ByteAddressBuffer` read at several widths; tools that walk descriptors must merge them.
+- **KTX-Software in a cloud vcpkg build** (#439, #367): reproducing GitHub's tarball with `git archive` fails the SHA (LFS content). A local `vcpkg_from_git` overlay portfile (FETCH_REF v4.4.2) builds it; afterwards turn `VCPKG_MANIFEST_INSTALL` off in the build cache and restore the portfile.
+- **Warn about a setting where the engine already has the measurement, once per value** (#542). A per-frame or camera-keyed log flaps between rooms.
+- **An override for comparisons must leave the default path byte-identical, and CI proves it** (#544). Make comparison renders with a dispatch input; the PR's own look checks show nothing moved.
+- **Net e2e lessons** (#516, #507):
+  - Advance clocks before a frame's events and judge deadlines after them.
+  - Open a connection only once the loop that answers it is running.
+  - A deadline must cover a slow client's first frames, not just the network.
+  - Log the quantity in question early: two speculative fixes cost two CI cycles where one log line settled it. Print an e2e's key timings on a pass too.
+- **Worker hygiene** (#516):
+  - Verify each step of a multi-step git command before the next: `git revert -q` printed usage, and the following `--amend` rewrote a commit.
+  - Send a status message after the action's result, never in parallel with it.
+  - After a class layout change, rebuild every includer; stale objects gave garbage values.
+  - With no `.clang-format` in the repo, never run clang-format.

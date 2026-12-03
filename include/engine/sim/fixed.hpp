@@ -165,11 +165,11 @@ private:
 // sqrt rounded to nearest; negative input gives 0 (asserting in debug).
 [[nodiscard]] Fix32 sqrt(Fix32 v);
 
-// A 2D vector of Fix32 (the simulation is 2D on the ground plane: x east,
-// y north). Dot, cross and squared length return exact Q32.32 int64 values;
-// they assume components below 16 384 in magnitude (2^30 raw; four times a
-// 4 km map's extent), so a sum of two products fits int64. Debug builds
-// check it.
+// A 2D vector of Fix32 (the simulation is 2D on the ground plane: x and y
+// are world X and Z, see engine/scene/sim_session.hpp). Dot, cross and
+// squared length return exact Q32.32 int64 values; they assume components
+// below 16 384 in magnitude (2^30 raw; four times a 4 km map's extent), so
+// a sum of two products fits int64. Debug builds check it.
 struct FixVec2 {
     Fix32 x;
     Fix32 y;

@@ -10,11 +10,12 @@
 // voxel, voxelised from the frame's meshes (triangles balanced across each
 // workgroup, Schwarz & Seidel 2010's conservative triangle / box test, attributes
 // averaged with integer atomics as Crassin & Green 2012) and from the
-// terrain's height tiles. The whole volume is rebuilt only when it scrolls
-// or the terrain changes; when draws move, appear, disappear or deform
-// (skinned meshes, from the skinning pass's output), only the voxels around
-// their old and new footprints are re-voxelised and resolved, so a static
-// scene voxelises once and one moving object costs its own region. Rays
+// terrain's height tiles. The volume is stored toroidally (voxel_regions.hpp,
+// R15.2): a scroll rebuilds only the slabs that entered; when draws move,
+// appear, disappear or deform (skinned meshes, from the skinning pass's
+// output) or terrain tiles stream in or out, only the voxels around their
+// old and new footprints are re-voxelised and resolved, so a static scene
+// voxelises once and one moving object costs its own region. Rays
 // march it with Amanatides & Woo's 3D-DDA (lib/gi_voxels.slang,
 // gi_probe_trace.slang).
 //
@@ -93,9 +94,12 @@ public:
     // that far from the surface itself.
     [[nodiscard]] float hit_distance_error() const override;
 
-    // Voxelisations recorded so far (tests: a static scene voxelises once),
-    // and the voxels the last prepare() rebuilt (empty: none).
+    // Voxelisations recorded so far (tests: a static scene voxelises once);
+    // the boxes of voxels the last prepare() rebuilt (none: nothing), which
+    // are the slabs a scroll brought in and the box around what changed
+    // (R15.2), and their bounding region (empty: none).
     [[nodiscard]] std::uint64_t voxelisations() const;
+    [[nodiscard]] std::span<const VoxelRegion> last_regions(int level = 0) const;
     [[nodiscard]] VoxelRegion last_region(int level = 0) const;
     [[nodiscard]] const VoxelVolume& volume(int level = 0) const;
     // The resolved albedo volume (gi_voxel_albedo_format, the levels stacked
@@ -105,6 +109,10 @@ public:
     // The resolved surface-position volume (gi_voxel_position_format), like
     // albedo_volume().
     [[nodiscard]] const rhi::GpuImage* position_volume() const;
+    // The resolved normal (gi_voxel_normal_format) and emission
+    // (gi_voxel_emission_format) volumes, like albedo_volume().
+    [[nodiscard]] const rhi::GpuImage* normal_volume() const;
+    [[nodiscard]] const rhi::GpuImage* emission_volume() const;
 
     struct Impl;
 

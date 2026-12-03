@@ -174,9 +174,29 @@ RpcResult input_context(Context& ctx, const Json& params) {
     return contexts_json(a);
 }
 
+// input.mouse (#305): the capture is the editor's fly look; a playtesting
+// agent that finds the user stuck can read it and hand the mouse back.
+RpcResult input_mouse(Context& ctx, const Json& params) {
+    core::JsonFields f(params, "");
+    bool release = false;
+    f.boolean("release", release);
+    if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
+    if (!ctx.services.mouse_captured) return unavailable("the window's mouse (no window)");
+    bool released = false;
+    if (release && ctx.services.mouse_captured() && ctx.services.release_mouse) {
+        ctx.services.release_mouse();
+        released = true;
+    }
+    return Json{{"captured", ctx.services.mouse_captured()}, {"released", released}};
+}
+
 } // namespace
 
 void register_input_commands(RpcServer& server, const ContextPtr& ctx) {
+    server.add_method("input.mouse",
+                      "Whether the window holds the mouse (the editor's right-drag fly look), and "
+                      "hand it back: {release?: bool} -> {captured, released}.",
+                      [ctx](const Json& p) { return input_mouse(*ctx, p); });
     server.add_method("input.actions",
                       "Input actions and contexts: {action?} -> {contexts, stack, actions: [{name, type, "
                       "context, trigger, bindings, value, active, actuated, held_s}]}.",

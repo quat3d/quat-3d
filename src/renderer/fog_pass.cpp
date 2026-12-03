@@ -12,6 +12,7 @@
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
 #include "fog_volume_bins.hpp"
+#include "gi_binding.hpp"
 #include "tracked_image.hpp"
 
 namespace engine::renderer {
@@ -31,7 +32,7 @@ namespace {
 enum ScatterSlot : std::uint8_t {
     s_fog, s_volumes, s_volume_grid, s_volume_indices, s_shadow_map, s_shadow_cmp, s_cascades, s_cloud_shadow, s_linear,
     s_cluster_params, s_lights, s_cluster_grid, s_cluster_indices, s_irradiance, s_history,
-    s_out, s_transmittance, s_count
+    s_out, s_transmittance, s_gi_volume, s_gi_ambient, s_gi_visibility, s_gi_probe_data, s_count
 };
 constexpr std::array<rhi::BindingRequest, s_count> k_scatter_bindings{{
     {"g_fog", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
@@ -51,6 +52,10 @@ constexpr std::array<rhi::BindingRequest, s_count> k_scatter_bindings{{
     {"g_history", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_out", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
     {"g_transmittance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_gi_volume", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+    {"g_gi_ambient", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_gi_visibility", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_gi_probe_data", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
 }};
 
 enum IntegrateSlot : std::uint8_t { i_scatter, i_integrated, i_count };
@@ -255,6 +260,9 @@ FogPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     auto bins = detail::FogVolumeBins::create(device, allocator, cache, cooked_shader_dir);
     if (!bins) return std::unexpected(bins.error());
     out.bins_ = std::make_unique<detail::FogVolumeBins>(std::move(*bins));
+    auto gi = detail::GiBinding::create(device, allocator);
+    if (!gi) return std::unexpected(gi.error());
+    out.gi_ = std::move(*gi);
 
     auto constants = mapped(allocator, sizeof(FogFrameGpu), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     if (!constants) return std::unexpected(constants.error());
@@ -437,9 +445,15 @@ std::expected<rhi::ResourceHandle, core::Error> FogPass::add_to_graph(rhi::Rende
         .writes(out_h, rhi::ResourceUsage::storage_write);
     if (has_shadow) pass.reads(in.shadows->cascades, rhi::ResourceUsage::buffer_read_compute);
     if (has_lights) read_clustered_lights(pass, *in.lights, rhi::ResourceUsage::buffer_read_compute);
-    pass.execute([this, shadow_map, cloud_map, prev_h, out_h](rhi::PassContext& ctx) {
+    const detail::GiSlots gi_slots{scatter_slots_[s_gi_volume], detail::k_gi_unbound,
+                                   scatter_slots_[s_gi_visibility],
+                                   scatter_slots_[s_gi_probe_data], scatter_slots_[s_gi_ambient]};
+    detail::GiBinding::declare(pass, in.gi, gi_slots, rhi::ResourceUsage::sampled_compute);
+    pass.execute([this, shadow_map, cloud_map, prev_h, out_h, gi = in.gi,
+                  gi_slots](rhi::PassContext& ctx) {
         rhi::DescriptorBuffer& d = scatter_descriptor_;
         const auto& s = scatter_slots_;
+        gi_->write(d, gi_slots, gi, ctx);
         constexpr VkImageLayout ro_l = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         d.write_sampled_image(s[s_shadow_map], ctx.resolve(shadow_map).view, ro_l);
         d.write_sampled_image(s[s_cloud_shadow], ctx.resolve(cloud_map).view, ro_l);

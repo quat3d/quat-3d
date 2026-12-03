@@ -178,6 +178,13 @@ RpcResult scene_update(Context& ctx, const Json& params) {
         if (auto ok = apply_components_atomic(r, *e, *components); !ok) {
             return std::unexpected(ok.error());
         }
+        // A moved entity takes its physics presence with it, as Lua's
+        // set_position does: otherwise the next step writes the bodies' and
+        // characters' old poses back over the edit (#305).
+        if (components->is_object() && components->contains("transform")) {
+            refresh_world(r, *e);
+            teleport_subtree(ctx, r, *e);
+        }
     }
     if (rename) r.emplace_or_replace<scene::Name>(*e, name);
     return Json{{"id", entity_json(*e)}};
@@ -245,6 +252,8 @@ RpcResult scene_set_parent(Context& ctx, const Json& params) {
         }
     }
     refresh_world(r, *e);
+    // Keeping its local transform under a new parent moves it in the world.
+    if (!keep_world) teleport_subtree(ctx, r, *e);
     return Json{{"id", entity_json(*e)}};
 }
 

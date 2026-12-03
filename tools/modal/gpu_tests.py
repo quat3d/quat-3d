@@ -32,6 +32,7 @@ import subprocess
 import sys
 import time
 import zipfile
+import zlib
 from decimal import Decimal
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -293,7 +294,7 @@ def _run_remote(args, bundle: pathlib.Path, checked: "Preflight", func, *call_ar
 
 def launch(args, bundle: pathlib.Path, checked: "Preflight") -> dict:
     """The GPU test suite (and #405's optional headless capture)."""
-    return _run_remote(args, bundle, checked, suite_remote.run_suite, args.filter,
+    return _run_remote(args, bundle, checked, suite_remote.run_suite, guard.gtest_args(args),
                        not args.no_validation, args.timeout, args.capture_frames,
                        args.capture_env)
 
@@ -327,18 +328,19 @@ def report_capture(capture: dict, out: str) -> int:
     if not capture:
         return 0
     print("=== headless capture (QUAT_HEADLESS=1) ===")
-    if "error" in capture:
-        print(f"capture error: {capture['error']}")
+    if "log_tail" not in capture:
+        print(f"capture error: {capture.get('error')}")
         return 1
     print(capture["log_tail"])
     status = "timed out" if capture["timed_out"] else f"exit {capture['returncode']}"
     print(f"capture: {capture['frames']} frames, {capture['command'] or '(defaults)'}: "
           f"{status} in {capture['seconds']} s")
-    if not capture["ppm"]:
-        print("capture: no frame written")
+    if not capture["ppm_zlib"]:
+        print(f"capture: no frame returned{': ' + capture['error'] if 'error' in capture else ''}")
         return 1
-    pathlib.Path(out).write_bytes(capture["ppm"])
-    print(f"capture: {len(capture['ppm'])} bytes -> {out}")
+    ppm = zlib.decompress(capture["ppm_zlib"])
+    pathlib.Path(out).write_bytes(ppm)
+    print(f"capture: {len(ppm)} bytes ({len(capture['ppm_zlib'])} compressed) -> {out}")
     return 0 if capture["returncode"] == 0 and not capture["timed_out"] else 1
 
 

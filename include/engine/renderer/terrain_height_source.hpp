@@ -35,6 +35,11 @@ struct TerrainHeightTile {
     float         min_height = 0.0F;     // height range within the tile (before base_y)
     float         max_height = 0.0F;
     std::uint32_t resolution = 0;        // texels per side
+    // Identifies the heights' content (engine::core::next_generation): a tile
+    // whose heights were re-baked or edited carries a new one, even when its
+    // new image view reuses the old one's handle value. 0: not tracked (a
+    // consumer that caches by it then falls back to the other fields).
+    std::uint64_t revision = 0;
 };
 
 } // namespace engine::renderer

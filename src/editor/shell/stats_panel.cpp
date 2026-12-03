@@ -91,12 +91,12 @@ void draw_stats_panel(EditorShell& shell) {
     }
     const EditorContext& ctx = *shell.ctx;
     if (ui::begin_property_grid("frame")) {
-        const float fps = ImGui::GetIO().Framerate;
+        const float fps = displayed_fps(shell.capture, ImGui::GetIO().Framerate);
         char buf[64];
         std::snprintf(buf, sizeof(buf), "%.1f fps (%.2f ms)", static_cast<double>(fps),
                       fps > 0.0F ? 1000.0 / static_cast<double>(fps) : 0.0);
         ui::prop_value("Frame rate", buf, "ImGui's moving average", true);
-        std::snprintf(buf, sizeof(buf), "%.2f ms", static_cast<double>(ctx.frame_ms));
+        std::snprintf(buf, sizeof(buf), "%.2f ms", static_cast<double>(displayed_frame_ms(shell.capture, ctx.frame_ms)));
         ui::prop_value("Frame time", buf, "This frame's real time", true);
         std::snprintf(buf, sizeof(buf), "%d", ctx.draw_count);
         ui::prop_value("Draws", buf, "Opaque + transparent draw items", true);

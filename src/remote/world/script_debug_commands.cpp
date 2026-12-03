@@ -23,6 +23,7 @@ namespace {
 
 constexpr std::size_t   k_max_code = 16U << 10;
 constexpr std::uint64_t k_default_eval_instructions = 1'000'000;
+constexpr std::size_t   k_max_args = 16; // ScriptRuntime::call's limit
 
 [[nodiscard]] std::expected<script::ScriptRuntime*, RpcError> running_scripts(const Context& ctx) {
     script::ScriptRuntime* rt = ctx.services.scripts ? ctx.services.scripts() : nullptr;
@@ -80,6 +81,12 @@ RpcResult script_inspect(Context& ctx, const Json& params) {
     return *out;
 }
 
+[[nodiscard]] bool is_identifier(std::string_view s) {
+    const auto alpha = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; };
+    if (s.empty() || !alpha(s[0])) return false;
+    return std::ranges::all_of(s, [&](char c) { return alpha(c) || (c >= '0' && c <= '9'); });
+}
+
 RpcResult script_call(Context& ctx, const Json& params) {
     const entt::registry& r = ctx.scene->registry();
     core::JsonFields f(params, "");
@@ -87,7 +94,14 @@ RpcResult script_call(Context& ctx, const Json& params) {
     std::string fn;
     if (!f.has("fn")) f.fail("fn", "required (a function the script defines on self or its module)");
     f.string("fn", fn, 64);
+    if (!fn.empty() && !is_identifier(fn)) {
+        f.fail("fn", "expected the name of a function the script defines (an identifier, e.g. "
+                     "take_damage)");
+    }
     const Json* args = f.raw("args");
+    if (args != nullptr && !args->is_null() && (!args->is_array() || args->size() > k_max_args)) {
+        f.fail("args", "expected an array of at most " + std::to_string(k_max_args) + " values");
+    }
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
     if (!e) return std::unexpected(e.error());
     auto rt = running_scripts(ctx);

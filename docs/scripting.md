@@ -125,7 +125,40 @@ over the remote endpoint (ROADMAP A10.3, issue #327; quat-mcp
   `self` is bound when an entity is given, and `print` is captured into the
   reply.
 
-### Threat model
+### Breakpoints and watches
+
+Issue #331; quat-mcp `script_break`, `script_watch`, `script_debug`
+([remote-control.md](remote-control.md#breakpoints-and-watches-331)).
+
+- **Breakpoints** name a file and line (and optionally a condition). While
+  any exist, the VM's line hook is installed (it costs every script line,
+  so it is removed with the last breakpoint). When a breakpoint's line runs,
+  the hook records the call stack with each frame's locals, read raw (no
+  metamethod runs, nothing is allocated in Lua). At most 64 hits per frame
+  are kept, and an unconditional breakpoint keeps only its first.
+- **The stop:** a callback cannot be suspended mid-frame (it runs inside a
+  protected call in the frame loop), so it runs to its end. At the end of
+  the update the first recorded hit whose condition holds becomes the stop:
+  the simulation clock pauses, so the frame finishes and the game holds
+  before the next one. A frame the loop splits into simulation slices
+  (a long or time-scaled frame) holds after the stop too: no script runs
+  in its later slices. Continuing (`debug.resume`) or stepping
+  (`debug.step`) resumes exactly where the game was.
+- **Paths:** a breakpoint's file is read through the confined walk
+  (`core::read_confined` below `assets/scripts/`), so `..`, absolute paths
+  and symlinks leading out of the folder are refused.
+- **Watches** are expressions over a running script's `self`, evaluated
+  once per simulated frame after the callbacks. `change` stops when the
+  value differs from the previous frame's, `true` while it holds, `never`
+  only records it.
+- **Conditions and watches cannot change the game.** They compile as text
+  (`return (<expr>)`), run in an environment over the pure libraries only
+  (`string`, `table`, `math`, `utf8` and the side-effect-free base
+  functions: no engine API, `require` or `print`), on copies of the values
+  (locals two levels deep, `self` three), and under a 100,000-instruction
+  budget. An error is recorded on the breakpoint or watch and never stops
+  the game.
+
 
 Who can reach these calls:
 
@@ -516,6 +549,36 @@ The scene's weather (R13.1, R13.2): the same surface as the remote
 weather.set({ precipitation = 0.95, cloud_cover = 1, wind_speed = 16, lightning = 0.7 }, 60)
 ```
 
+## `sim`, `units`
+
+The deterministic simulation (G21.0), in scenes with a `sim_world`
+component during play: the same surface as the remote `sim.*` and `units.*`
+methods ([`remote-control.md`](remote-control.md#simulation-roadmap-g210)).
+Scripts read the simulation and change it only through commands
+(`units.spawn` submits one, applied at the next tick), so a script's floats,
+timing and randomness never reach the simulation's state. Positions are
+`{x, z}` pairs on the ground plane.
+
+| Call | Returns |
+|---|---|
+| `sim.status()` | `{running, tick, tick_hz, speed, paused, units, pending, hash, seed, recording, replay}`; `{running = false}` without a simulation. |
+| `sim.tick()` | The current tick. |
+| `sim.step([ticks])` | Runs the ticks now (1..1000); `{tick, hash}`. |
+| `sim.pause(paused)` / `sim.speed(factor)` | Pause or resume the ticks; set the game speed (1/16..16). |
+| `sim.hash([{tick = n} or {range = {a, b}}])` | `{hashes = {{tick, hash}, ...}, oldest_tick, tick}`. |
+| `sim.record{op = "start"}` / `sim.record{op = "stop", path = "..."}` | Record a replay; stop writes it under the project. |
+| `sim.replay{path = "...", until_tick?, verify?, mode?}` | Replay a file (`mode = "run"` reports `ok` and `first_mismatch_tick`). |
+| `units.spawn{def, team?, player?, positions or grid, facing_deg?, radius?}` | `{tick, sequence, count}`. |
+| `units.query([filters])` | `{tick, total, units = {{sim_id, id, def, team, player, pos, vel, facing_deg, radius}, ...}, next_after}`. |
+
+```lua
+-- An AI opponent's thinking step: count the enemy near the base.
+local q = units.query({ team = 0, region = { circle = { center = { 0, 0 }, radius = 50 } } })
+if q.total > 10 then
+    units.spawn({ def = "defender", team = 1, player = 1, positions = { { 5, 5 }, { 7, 5 } } })
+end
+```
+
 ## `ocean`
 
 The scene's FFT ocean (R16.1): the same surface as the remote `ocean.*`
@@ -528,7 +591,8 @@ clipped at the waves every physics tick (R16.2).
 | `ocean.get()` | The ocean's fields plus `in_scene`, `sea_level`, `time_s`, `effective_wind_speed`, `significant_height_m`, `peak_period_s`. |
 | `ocean.set{...}` | Merge ocean fields (creating the ocean if needed), e.g. `{wind_from_weather = false, wind_speed = 15, sea_level = -1}`. Bad fields raise an error and change nothing. Returns `ocean.get()`. |
 | `ocean.height(x, z)` | The water surface's world y there, from the CPU wave model buoyancy uses. |
-| `ocean.buoyancy(entity)` | What the water did to the entity's `buoyancy` body at the last physics tick (R16.2): `simulated`, `submerged_fraction`, `submerged_volume_m3`, `wetted_area_m2`, `centre_of_buoyancy`, `force`, `torque`, `hydrostatic_force`, `drag_force`, `hull`. Raises an error without a `buoyancy` component. |
+| `ocean.velocity(x, z)` | The water's orbital velocity there, a vec3 in m/s (R16.3): what wave-relative buoyancy drags through. |
+| `ocean.buoyancy(entity)` | What the water did to the entity's `buoyancy` body at the last physics tick (R16.2): `simulated`, `submerged_fraction`, `submerged_volume_m3`, `wetted_area_m2`, `centre_of_buoyancy`, `force`, `torque`, `hydrostatic_force`, `drag_force`, `slamming_force`, `water_velocity`, `added_mass_kg`, `hull`. Raises an error without a `buoyancy` component. |
 
 ```lua
 -- Keep a buoy on the water.
