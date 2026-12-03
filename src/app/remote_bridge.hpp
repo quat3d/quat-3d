@@ -150,6 +150,8 @@ struct RemoteBridgeTargets {
     const engine::terrain::Heightmap* terrain_heightmap = nullptr;
     const glm::vec3*                  terrain_anchor = nullptr;
     engine::nav::NavMesh*             navmesh = nullptr;
+    // The debug overlay toggles (#277): debug.overlays reads and writes them.
+    engine::scene::DebugOverlays* debug_overlays = nullptr;
 
     // Physics worlds the debug and physics.* methods use: the demo modes' world
     // and the editor's play-mode world (whichever is engaged).
@@ -257,6 +259,9 @@ public:
     // screenshot needs this frame rendered from (issue #41), or nullopt for
     // the viewport camera. The viewport camera is not modified.
     [[nodiscard]] std::optional<engine::remote::CameraPose> screenshot_view();
+    // After screenshot_view(): the debug overlays the frame's screenshot
+    // asked for (#277), or nullopt for the current toggles.
+    [[nodiscard]] std::optional<engine::scene::DebugOverlays> screenshot_overlays() const;
 
     // Instantiates a glTF/GLB file into the scene (blocking upload), as
     // asset.spawn_model does; gameplay scripts reuse it.

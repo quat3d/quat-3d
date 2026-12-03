@@ -5,8 +5,8 @@
 
 #include <imgui.h>
 
-#include "engine/animation/skeleton.hpp"
 #include "engine/scene/components.hpp"
+#include "engine/scene/debug_lines.hpp"
 #include "engine/scene/scene.hpp"
 #include "shell/panels.hpp"
 #include "ui/icons.hpp"
@@ -14,64 +14,8 @@
 
 namespace engine::editor {
 
-namespace {
-
-// Projects a world-space point into viewport-panel pixels. Returns false when
-// the point is behind the camera.
-[[nodiscard]] bool project(const glm::mat4& view_proj, const glm::vec3& world,
-                           const float rect[4], ImVec2& out) {
-    const glm::vec4 clip = view_proj * glm::vec4(world, 1.0F);
-    if (clip.w <= 1e-4F) return false;
-    const glm::vec2 ndc = glm::vec2(clip) / clip.w;
-    // The projection already carries the Vulkan Y flip, so NDC y grows
-    // downward — matching screen coordinates directly.
-    out.x = rect[0] + (ndc.x * 0.5F + 0.5F) * (rect[2] - rect[0]);
-    out.y = rect[1] + (ndc.y * 0.5F + 0.5F) * (rect[3] - rect[1]);
-    return true;
-}
-
-void draw_joint_overlay(const scene::SkinnedMesh& skinned, const glm::mat4& view_proj,
-                        const float rect[4]) {
-    if (!skinned.skeleton.valid() || !skinned.skeleton.is_loaded()) return;
-    const animation::SkeletonAsset& skeleton = *skinned.skeleton;
-    if (skeleton.joints.empty() ||
-        skinned.joint_matrices.size() != skeleton.joints.size()) {
-        return;
-    }
-
-    // joint_matrices are skinning matrices (joint world * inverse_bind), so
-    // undoing the inverse bind leaves the joint's current world transform.
-    std::vector<glm::vec3> positions(skeleton.joints.size());
-    for (std::size_t i = 0; i < skeleton.joints.size(); ++i) {
-        const glm::mat4 world =
-            skinned.joint_matrices[i] * glm::inverse(skeleton.joints[i].inverse_bind);
-        positions[i] = glm::vec3(world[3]);
-    }
-
-    ImDrawList* draw = ImGui::GetForegroundDrawList();
-    draw->PushClipRect(ImVec2(rect[0], rect[1]), ImVec2(rect[2], rect[3]), true);
-    const ImU32 bone_color = IM_COL32(255, 196, 32, 220);
-    const ImU32 joint_color = IM_COL32(255, 255, 255, 220);
-    for (std::size_t i = 0; i < skeleton.joints.size(); ++i) {
-        ImVec2 p;
-        if (!project(view_proj, positions[i], rect, p)) continue;
-        draw->AddCircleFilled(p, 2.5F, joint_color);
-        const int parent = skeleton.joints[i].parent;
-        if (parent >= 0) {
-            ImVec2 pp;
-            if (project(view_proj, positions[static_cast<std::size_t>(parent)], rect, pp)) {
-                draw->AddLine(pp, p, bone_color, 1.5F);
-            }
-        }
-    }
-    draw->PopClipRect();
-}
-
-} // namespace
-
 void draw_animation_preview(scene::Scene& scene, entt::entity selected,
-                            const glm::mat4& view_proj, const float viewport_rect[4],
-                            AnimationPreviewState& state) {
+                            AnimationPreviewState& state, scene::DebugOverlays* overlays) {
     if (!ImGui::Begin(shell::panel_window_name(shell::Panel::animation).c_str())) {
         ImGui::End();
         return;
@@ -112,8 +56,10 @@ void draw_animation_preview(scene::Scene& scene, entt::entity selected,
     }
     ImGui::SameLine();
     ImGui::Checkbox("loop", &animator->looping);
-    ImGui::SameLine();
-    ImGui::Checkbox("joints", &state.show_joints);
+    if (overlays != nullptr) { // the renderer's skeleton overlay (#277), every skin
+        ImGui::SameLine();
+        ImGui::Checkbox("joints", &overlays->joints);
+    }
 
     float time = animator->time;
     if (ImGui::SliderFloat("time", &time, 0.0F, std::max(duration, 0.001F), "%.2fs")) {
@@ -125,21 +71,6 @@ void draw_animation_preview(scene::Scene& scene, entt::entity selected,
     }
     ImGui::Text("clip duration: %.2fs", duration);
 
-    if (state.show_joints) { // every skin the Animator drives
-        std::vector<entt::entity> stack{owner};
-        for (std::size_t guard = 0; !stack.empty() && guard < 100'000; ++guard) {
-            const entt::entity e = stack.back();
-            stack.pop_back();
-            if (const auto* skinned = r.try_get<scene::SkinnedMesh>(e)) {
-                draw_joint_overlay(*skinned, view_proj, viewport_rect);
-            }
-            if (const auto* kids = r.try_get<scene::Children>(e)) {
-                for (const entt::entity k : kids->entities) {
-                    if (r.valid(k) && !r.all_of<scene::Animator>(k)) stack.push_back(k);
-                }
-            }
-        }
-    }
     ImGui::End();
 }
 

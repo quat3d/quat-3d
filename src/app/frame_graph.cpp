@@ -666,6 +666,21 @@ bool FrameRenderer::record(const FrameInputs& in) {
         std::fprintf(stderr, "[fatal] tonemap pass: %s\n", r.error().message.c_str());
         return false;
     }
+    // Debug overlays (#277) over the final image: in the viewport, in
+    // non-editor builds and in what screenshots capture.
+    if (!in.debug_lines.empty() && in.cam != nullptr) {
+        engine::renderer::DebugLineFrame lines_frame;
+        lines_frame.view_proj = in.cam->view_proj;
+        lines_frame.projection = in.cam->projection;
+        lines_frame.output_extent = draw_extent;
+        lines_frame.depth_extent = render_extent;
+        if (auto r = fr.debug_lines.add_to_graph(graph, ldr_current, gbuffer->depth,
+                                                 in.debug_lines, lines_frame);
+            !r) {
+            std::fprintf(stderr, "[fatal] debug lines: %s\n", r.error().message.c_str());
+            return false;
+        }
+    }
     if (auto r = engine::rhi::add_byte_copy(graph, "present_copy", ldr_current, scene_target,
                                             draw_extent);
         !r) {

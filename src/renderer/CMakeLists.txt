@@ -60,6 +60,7 @@ add_library(engine_renderer STATIC
     ambient_illuminance.cpp
     photometry.cpp
     star_field_pass.cpp
+    debug_line_pass.cpp
     taa_pass.cpp
     jitter.cpp
     velocity.cpp

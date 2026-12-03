@@ -102,6 +102,7 @@ tool_groups! {
     import_tools,
     input_tools,
     ocean_tools,
+    overlay_tools,
     physics_tools,
     pick_tools,
     profile_tools,
