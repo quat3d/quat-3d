@@ -42,6 +42,7 @@ param_groups! {
     script,
     season,
     shader,
+    snapshot,
     spline,
     terrain,
     terrain_shape,

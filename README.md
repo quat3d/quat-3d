@@ -509,6 +509,7 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_NON_FINITE_CHECK=1` | Count NaN/Inf values the bloom / TAA guards replace and log them per frame (always on in debug builds) |
 | `QUAT_MAX_FRAMES=<n>` + `QUAT_SCREENSHOT=<file.ppm>` | Render n frames, save the last one, exit (headless checks). Frames then advance by a fixed 1/60 s, so the capture is the same on every machine |
 | `QUAT_FIXED_DT=<seconds>` | Advance every frame by this fixed time instead of the measured one (`0`: measured, also in `QUAT_MAX_FRAMES` runs). CI's captures use 1/15 s |
+| `QUAT_SETTLE_TIMEOUT_S=<s>` | Longest wall-clock wait, in a `QUAT_MAX_FRAMES` + `QUAT_SCREENSHOT` run, for asynchronous work (terrain tiles, vista, texture sets, flipbooks) before the captured frame; the world is frozen while it waits (default 120, 0: no wait; writes `<screenshot>.settle.tsv`) |
 | `QUAT_SETTLE_EXPOSURE=0\|1` | Auto exposure takes each frame's metered value at once instead of adapting over time (default: on in `QUAT_MAX_FRAMES` runs, so a short capture shows the settled exposure) |
 | `QUAT_GPU_TIMEOUT_MS=<ms>` | How long a frame may run on the GPU before it counts as a GPU hang (default 10000, range 100 to 3600000) |
 | `QUAT_PIPELINE_CACHE=0` | Don't keep compiled pipelines between runs. By default the driver's pipeline cache is saved per GPU and driver (`$XDG_CACHE_HOME/quat-3d/pipeline-cache/`, by default `~/.cache/quat-3d/pipeline-cache/`, on Linux, `~/Library/Caches/quat-3d/pipeline-cache/` on macOS, `%LOCALAPPDATA%\quat-3d\pipeline-cache\` on Windows) at exit and every minute while new pipelines appear, so later launches start faster. A file from another GPU, driver or build, or a damaged one (its contents are checksummed), is ignored rather than handed to the driver |
@@ -547,7 +548,13 @@ What the host enforces:
 - **Bind address:** loopback unless `QUAT_NET_BIND` names another IPv4
   interface. A host bound beyond loopback without a token logs a warning.
 - **Connection cap:** at most `QUAT_NET_MAX_CLIENTS` connections (default 8),
-  counting ones still handshaking; extra ones are refused as "server full".
+  counting ones still handshaking. When it is full, a newcomer takes the slot
+  of the oldest client that has not sent its hello for 1 s; with no such
+  client it is refused as "server full". Authenticated clients are never
+  pushed out.
+- **Per-address limits** (non-loopback addresses only): at most 4 connections
+  from one IPv4 address, and an address whose client failed the hello or
+  timed out is refused for 2 s.
 - **Join handshake:** a client's first message is a hello carrying the
   protocol version and `QUAT_NET_TOKEN`. Until it arrives the client gets no
   snapshots and cannot control anything. A wrong token, a version mismatch or

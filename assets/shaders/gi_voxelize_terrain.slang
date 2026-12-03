@@ -64,7 +64,11 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         // The surface point: the height at the column's centre.
         float3 corner = lo + float3(col.x, y, col.y) * vs;
         float3 surface = float3(centre.x, hc, centre.y);
+        // The surface box: the column's heights within this voxel.
+        float box_lo = saturate((hmin - corner.y) * v.voxel.y);
+        float box_hi = saturate((hmax - corner.y) * v.voxel.y);
         voxel_accumulate(g_accum, v, int3(col.x, y, col.y), v.terrain_albedo.rgb, n,
-                         float3(0.0, 0.0, 0.0), (surface - corner) * v.voxel.y);
+                         float3(0.0, 0.0, 0.0), (surface - corner) * v.voxel.y,
+                         float3(0.0, box_lo, 0.0), float3(1.0, max(box_lo, box_hi), 1.0));
     }
 }

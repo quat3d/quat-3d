@@ -32,7 +32,7 @@ using detail::groups_of;
 
 constexpr VkImageLayout k_ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 constexpr VkImageLayout k_general = VK_IMAGE_LAYOUT_GENERAL;
-constexpr std::uint32_t k_accum_stride_bytes = 13 * 4; // VOXEL_ACCUM_STRIDE uints
+constexpr std::uint32_t k_accum_stride_bytes = 15 * 4; // VOXEL_ACCUM_STRIDE uints
 constexpr std::uint32_t k_terrain_slots = gi_terrain_tiles;
 constexpr std::uint32_t k_no_texture = 0xffffffffU;
 
@@ -245,6 +245,10 @@ float VoxelTracer::hit_distance_error() const {
 
 const rhi::GpuImage* VoxelTracer::albedo_volume() const {
     return impl_ && impl_->albedo.valid() ? &impl_->albedo.image : nullptr;
+}
+
+const rhi::GpuImage* VoxelTracer::position_volume() const {
+    return impl_ && impl_->positions.valid() ? &impl_->positions.image : nullptr;
 }
 
 const VoxelVolume& VoxelTracer::volume(int level) const {

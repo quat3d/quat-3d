@@ -4,8 +4,9 @@
 // "Determinism"):
 //   * World: there is one solve per world, on the CPU (world_map_for); GPU
 //     and CPU tiles share the same map object, so the world is identical.
-//   * Tiles: the pre-erosion field within k_base_max_m (pow / sin / cos are
-//     not correctly rounded on GPUs); eroded tiles within k_eroded_mean_m on
+//   * Tiles: the pre-erosion field bit for bit (every operation that is not
+//     + - * comes from det_float, mirrored by det_float.slang, and the kernels
+//     load without contraction, #392); eroded tiles within k_eroded_mean_m on
 //     average and k_eroded_max_m everywhere (erode-vs-deposit branches can
 //     flip on last bits) — also across a seam between a GPU and a CPU tile.
 //   * Edges between GPU tiles, heights and fields, are bit-identical, and so
@@ -27,6 +28,8 @@
 
 #include "engine/renderer/terrain_gpu_tiles.hpp"
 #include "engine/renderer/terrain_vista_synth.hpp"
+#include "engine/rhi/driver_info.hpp"
+#include "engine/rhi/pipeline_cache.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "engine/terrain/edit_sync.hpp"
 #include "engine/terrain/edits.hpp"
@@ -43,9 +46,7 @@ namespace r = engine::renderer;
 namespace rhi = engine::rhi;
 namespace t = engine::terrain;
 
-// Metres, on 2600 m of relief (lavapipe measures 0.5 mm base and 1 mm
-// eroded maximum).
-constexpr float k_base_max_m = 0.01F;
+// Metres, on 2600 m of relief (lavapipe measures 1 mm eroded maximum).
 constexpr float k_eroded_mean_m = 1e-3F;
 constexpr float k_eroded_max_m = 0.05F;
 
@@ -64,6 +65,16 @@ constexpr float k_eroded_max_m = 0.05F;
     p.vista.world_size_m = 32768.0F;
     p.vista.stream_power_steps = 150;
     return p;
+}
+
+// Metal (MoltenVK) does not reproduce the CPU vista yet (#448): GpuTileSource's
+// runtime guard then generates vista tiles on the CPU (GpuTerrainVistaGuard
+// asserts that contract). The tests below drive TerrainVistaSynth directly,
+// past the guard, so they measure and skip there; on every other device the
+// GPU must be exact.
+[[nodiscard]] bool known_inexact(const quat::test::GpuContext& g) {
+    return engine::rhi::query_driver_info(g.device.physical_device()).driver_id ==
+           VK_DRIVER_ID_MOLTENVK;
 }
 
 [[nodiscard]] r::TerrainVistaSynth make(quat::test::GpuContext& g, std::uint64_t budget = 0) {
@@ -161,7 +172,18 @@ TEST(GpuTerrainVista, TilesTrackTheCpuReferenceOnTheSameWorld) {
     ASSERT_TRUE(cpu_base.valid());
     const Stats sb = compare(gpu_base.heights, cpu_base.heights);
     std::printf("[vista] base GPU vs CPU: mean %.2e m, max %.2e m\n", sb.mean, sb.max);
-    EXPECT_LT(sb.max, k_base_max_m);
+    // Bit for bit (#392): an NVIDIA L4 was 2.2 cm off with the built-in
+    // sin / cos / pow and contraction, lavapipe 0.5 mm.
+    std::size_t differing = 0;
+    for (std::size_t i = 0; i < gpu_base.heights.size(); ++i) {
+        if (gpu_base.heights[i] != cpu_base.heights[i]) ++differing;
+    }
+    if (differing != 0 && known_inexact(*g)) {
+        GTEST_SKIP() << differing << " of " << gpu_base.heights.size()
+                     << " base texels differ on MoltenVK (#448); GpuTileSource generates vista "
+                        "on the CPU there";
+    }
+    EXPECT_EQ(differing, 0U) << "of " << gpu_base.heights.size() << " texels";
 
     // Eroded.
     const t::TerrainParams eroded = params({0, 0}, 30);
@@ -183,6 +205,24 @@ TEST(GpuTerrainVista, TilesTrackTheCpuReferenceOnTheSameWorld) {
         }
     }
     EXPECT_LT(flow / (129.0 * 129.0), 0.05);
+}
+
+// #392: the block and compose kernels port vista_synth.cpp (built with
+// -ffp-contract=off) operation for operation, so they load without
+// contraction: the NVIDIA L4 fused their multiplies into adds and put the base
+// field 2.2 cm off the CPU. terrain_synth.spv stays as TerrainSynthPass loads
+// it. The cache refuses a second load with other options.
+TEST(GpuTerrainVista, CpuTwinKernelsLoadWithoutContraction) {
+    QUAT_REQUIRE_GPU(g);
+    r::TerrainVistaSynth synth = make(*g);
+    for (const char* spv : {"/terrain_vista_block.spv", "/terrain_vista_compose.spv"}) {
+        auto module = g->cache.load(g->shader_dir + spv, {.strict_float = true});
+        ASSERT_OK(module) << spv;
+        EXPECT_TRUE((*module)->strict_float) << spv;
+    }
+    auto synth_module = g->cache.load(g->shader_dir + "/terrain_synth.spv");
+    ASSERT_OK(synth_module);
+    EXPECT_FALSE((*synth_module)->strict_float);
 }
 
 TEST(GpuTerrainVista, NeighbouringGpuTilesShareBitIdenticalEdges) {
@@ -214,6 +254,17 @@ TEST(GpuTerrainVista, NeighbouringGpuTilesShareBitIdenticalEdges) {
 // the two asked for the world first.
 TEST(GpuTerrainVista, GpuTileMeetsACpuNeighbourAtTheSeam) {
     QUAT_REQUIRE_GPU(g);
+    if (known_inexact(*g)) {
+        // The guard never lets a GPU tile meet a CPU one on a device whose
+        // base differs; measure only where the base is exact.
+        t::clear_world_map_cache();
+        r::TerrainVistaSynth probe = make(*g);
+        const t::Heightmap gpu_base = synthesize(*g, probe, params({0, 0}, 0));
+        const t::Heightmap cpu_base = t::generate(params({0, 0}, 0));
+        if (!gpu_base.valid() || gpu_base.heights != cpu_base.heights) {
+            GTEST_SKIP() << "the GPU base differs from the CPU on MoltenVK (#448)";
+        }
+    }
     for (const bool cpu_first : {false, true}) {
         SCOPED_TRACE(cpu_first ? "CPU tile first" : "GPU tile first");
         t::clear_world_map_cache();
@@ -336,13 +387,16 @@ TEST(GpuTerrainVista, EditsApplyOnGpuVistaTilesAcrossAShapeChange) {
     t::Heightmap first = synthesize_tile(p);
     ASSERT_TRUE(first.valid());
     EXPECT_EQ(first.edit_revision, 0U) << "vista jobs apply no stamps on the GPU";
-    EXPECT_NE(first.gpu_tile, 0U);
+    // A device the exactness guard sent to the CPU (#448) delivers CPU tiles.
+    const bool gpu = src.gpu_vista_enabled();
+    EXPECT_TRUE(gpu || known_inexact(*g)) << "vista fell back to the CPU on this device";
+    EXPECT_EQ(first.gpu_tile != 0U, gpu);
     EXPECT_TRUE(first.fields.valid());
     EXPECT_FALSE(sync.prepare_tile({{0, 0}, &first}).empty());
     EXPECT_NEAR(pad_height(first), 500.0F, 0.01F);
     // The images left parked once the CPU took over: the field map is still
     // there for TerrainPass to adopt or replace.
-    EXPECT_TRUE(src.take_fields(first.gpu_tile).has_value());
+    if (gpu) EXPECT_TRUE(src.take_fields(first.gpu_tile).has_value());
 
     p.vista.relief_m = 1800.0F; // a shape change: synthesised again
     t::Heightmap second = synthesize_tile(p);

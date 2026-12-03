@@ -5,6 +5,7 @@
 // message (file:// URIs are never opened); files inside load as before, and
 // data: URIs are untouched.
 
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -15,6 +16,7 @@
 #include <fastgltf/types.hpp>
 #include <gtest/gtest.h>
 
+#include "engine/core/confined_file.hpp"
 #include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "scene/gltf/gltf_io.hpp"
@@ -168,6 +170,59 @@ TEST_F(GltfExternalUri, SymlinksPointingOutAreRefused) {
     auto out = parse(gltf_with("link/secret.bin"), project.path());
     ASSERT_ERR(out);
     EXPECT_TRUE(contains(out.error().message, "escapes the project root")) << out.error().message;
+}
+
+// #385: `shared` is a real directory when the URI is confined and a symlink
+// out of the project when the file is opened. The read walks from the root,
+// so it is refused instead of loading the outside file.
+struct SwapToOutside {
+    fs::path dir;
+    fs::path target;
+    bool     done = false;
+};
+
+void swap_dir(void* user, std::size_t step) {
+    auto& s = *static_cast<SwapToOutside*>(user);
+    if (s.done || step != 0) return;
+    s.done = true;
+    std::error_code ec;
+    fs::rename(s.dir, fs::path(s.dir) += "_old", ec);
+    if (!ec) fs::create_directory_symlink(s.target, s.dir, ec);
+}
+
+TEST_F(GltfExternalUri, DirectorySwappedForALinkMidReadIsRefused) {
+    std::error_code ec;
+    fs::create_directory_symlink(outside.path(), project.path() / "probe", ec);
+    if (ec) GTEST_SKIP() << "no directory symlinks here: " << ec.message();
+    fs::remove(project.path() / "probe");
+    std::ofstream(outside.path() / "shared.bin", std::ios::binary) << "SECR";
+
+    SwapToOutside swap{project.path() / "shared", outside.path()};
+    engine::core::detail::set_confine_step_hook(&swap_dir, &swap);
+    auto out = parse(gltf_with("../../shared/shared.bin"), project.path());
+    engine::core::detail::set_confine_step_hook(nullptr, nullptr);
+    ASSERT_TRUE(swap.done);
+    ASSERT_ERR(out);
+}
+
+TEST_F(GltfExternalUri, GltfFileItselfIsReadThroughTheRoot) {
+    const fs::path dir = project.path() / "models" / "crate";
+    std::ofstream(dir / "crate.gltf") << gltf_with("crate.bin");
+    auto inside = gd::read_gltf_file(dir / "crate.gltf", project.path());
+    ASSERT_OK(inside);
+    EXPECT_OK(gd::parse_gltf(*inside, dir, nullptr, project.path()));
+
+    std::error_code ec;
+    fs::create_directory_symlink(outside.path(), project.path() / "probe", ec);
+    if (ec) GTEST_SKIP() << "no directory symlinks here: " << ec.message();
+    fs::remove(project.path() / "probe");
+    std::ofstream(outside.path() / "crate.gltf") << gltf_with("secret.bin");
+    SwapToOutside swap{project.path() / "models", outside.path()};
+    engine::core::detail::set_confine_step_hook(&swap_dir, &swap);
+    auto swapped = gd::read_gltf_file(dir / "crate.gltf", project.path());
+    engine::core::detail::set_confine_step_hook(nullptr, nullptr);
+    ASSERT_TRUE(swap.done);
+    EXPECT_ERR(swapped);
 }
 
 } // namespace
