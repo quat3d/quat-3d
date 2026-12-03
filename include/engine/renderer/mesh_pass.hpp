@@ -47,6 +47,7 @@
 #include "engine/renderer/instance_lod_history.hpp"
 #include "engine/renderer/lod_settings.hpp"
 #include "engine/renderer/material_pipelines.hpp"
+#include "engine/renderer/pick_pass.hpp"
 #include "engine/renderer/velocity.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/managed_pipeline.hpp"
@@ -226,6 +227,22 @@ public:
     void set_season_phase(std::optional<float> phase) { season_phase_ = phase; }
     [[nodiscard]] float material_time() const;
 
+    // The pick pass (render.pick, pick_pass.hpp): redraws this frame's opaque
+    // draws (the last add_to_graph's: its culled instances, levels of detail
+    // and alpha tests) into `targets`, loading what they hold, through
+    // `pick_vp` (pick_view_proj of the unjittered camera). Ids are the
+    // instances' indices in that call's list + 1. Call after add_to_graph,
+    // in the same graph. The pick pipelines are created on the first call
+    // (frames and players that never pick do not pay for them); fails when
+    // they cannot be.
+    // Creates the pick pipelines if they are not yet (add_pick_to_graph does
+    // too): call before declaring a pick's targets, so a failure leaves the
+    // graph untouched.
+    [[nodiscard]] std::expected<void, core::Error> prepare_pick();
+    [[nodiscard]] std::expected<void, core::Error> add_pick_to_graph(rhi::RenderGraph& graph,
+                                                                     const PickTargets& targets,
+                                                                     const glm::mat4& pick_vp);
+
     // This frame's camera cull (tests and tools read its outputs back).
     [[nodiscard]] const InstanceCuller& culler() const { return culler_; }
 
@@ -246,6 +263,7 @@ private:
         // The LOD-crossfade (dithered) pipeline; null when the draw cannot fade.
         const rhi::ManagedPipeline* fade_pipeline = nullptr;
         GBufferAlphaMode         alpha = GBufferAlphaMode::opaque;
+        std::string_view         module{}; // the material's program (empty: built-in)
     };
 
     // Creates the pipelines of every alpha mode of material module `module`
@@ -268,6 +286,12 @@ private:
     rhi::DescriptorSetLayout       material_layout_;
     std::map<GBufferVariant, rhi::ManagedPipeline> pipelines_;
     MaterialPipelines              materials_; // authored material shaders, by name
+    // The pick pass's twins of both (add_pick_to_graph); the built-in ones
+    // are created on the first pick (ensure_pick_pipelines).
+    std::map<GBufferVariant, rhi::ManagedPipeline> pick_pipelines_;
+    rhi::PipelineCache*       cache_ = nullptr;          // non-owning
+    const rhi::LoadedShader*  gbuffer_shader_ = nullptr; // the built-in program (cache-owned)
+    MaterialPipelines              pick_materials_;
 
     std::chrono::steady_clock::time_point epoch_{};
     std::optional<float>                  fixed_time_;

@@ -1,10 +1,12 @@
-// FrameRenderer's QUAT_SCREENSHOT capture: the copy recorded into the final
-// frame and the PPM written once it finished (split from frame_renderer.cpp).
+// FrameRenderer's captures: the QUAT_SCREENSHOT copy recorded into the final
+// frame and the PPM written once it finished (split from frame_renderer.cpp),
+// and render.pick's answers (pick_readback.hpp).
 
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "app/frame_renderer.hpp"
@@ -13,6 +15,17 @@
 #include "engine/rhi/present_target.hpp"
 
 namespace quat::app {
+
+std::optional<PickAnswer> FrameRenderer::take_pick(std::uint32_t slot) {
+    if (slot >= picks_.size()) return std::nullopt;
+    if (const std::optional<std::uint64_t> failed = std::exchange(failed_picks_[slot], std::nullopt)) {
+        PickAnswer answer;
+        answer.ticket = *failed;
+        answer.failed = true;
+        return answer;
+    }
+    return picks_[slot].take();
+}
 
 bool FrameRenderer::record_screenshot_copy(VkCommandBuffer cmd) {
     // Screenshot capture on the final frame: the graph leaves the present

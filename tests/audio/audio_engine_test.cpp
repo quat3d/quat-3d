@@ -2,6 +2,7 @@
 // read_frames(), so playback, bus gains and 3D attenuation are measurable.
 
 #include <cmath>
+#include <cstddef>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -13,6 +14,7 @@
 
 #include "audio/wav_file.hpp"
 #include "engine/audio/audio_engine.hpp"
+#include "engine/core/confined_file.hpp"
 #include "support/expect_ok.hpp"
 
 #if !defined(_WIN32)
@@ -317,6 +319,51 @@ TEST_F(AudioEngineTest, RefusesAnUnknownDecodedLengthUnlessStreamed) {
     ASSERT_FALSE(quat::test::write_test_wav("audio_engine_test_empty.wav", 0.0F).empty());
     const std::string err = load_error(*engine, "audio_engine_test_empty.wav");
     EXPECT_NE(err.find("decoded length is unknown"), std::string::npos) << err;
+}
+
+// #385: `sfx` is a directory when the clip is named and a symlink out of the
+// asset root when it is opened. Clips are opened through the confined walk
+// (miniaudio reads through the engine's VFS), so the swap is refused.
+struct SwapDir {
+    std::filesystem::path dir;
+    std::filesystem::path target;
+    bool                  done = false;
+};
+
+void swap_dir(void* user, std::size_t step) {
+    auto& s = *static_cast<SwapDir*>(user);
+    if (s.done || step != 0) return;
+    s.done = true;
+    std::error_code ec;
+    std::filesystem::rename(s.dir, std::filesystem::path(s.dir) += "_old", ec);
+    if (!ec) std::filesystem::create_directory_symlink(s.target, s.dir, ec);
+}
+
+TEST_F(AudioEngineTest, DirectorySwappedForALinkWhileLoadingIsRefused) {
+    namespace fs = std::filesystem;
+    const fs::path base = fs::path(::testing::TempDir()) / "audio_engine_swap";
+    std::error_code ec;
+    fs::remove_all(base, ec);
+    fs::create_directories(base / "root" / "sfx", ec);
+    fs::create_directories(base / "outside", ec);
+    fs::copy_file(fs::path(::testing::TempDir()) / clip, base / "root" / "sfx" / "hit.wav", ec);
+    fs::copy_file(fs::path(::testing::TempDir()) / clip, base / "outside" / "hit.wav", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    fs::create_directory_symlink(base / "outside", base / "probe", ec);
+    if (ec) GTEST_SKIP() << "cannot create symlinks here: " << ec.message();
+    fs::remove(base / "probe", ec);
+
+    auto rooted = a::AudioEngine::create({.no_device = true, .asset_root = base / "root"});
+    ASSERT_OK(rooted);
+    EXPECT_EQ(load_error(*rooted, "sfx/hit.wav"), "") << "the unswapped clip loads";
+
+    SwapDir swap{base / "root" / "sfx", base / "outside"};
+    engine::core::detail::set_confine_step_hook(&swap_dir, &swap);
+    const std::string err = load_error(*rooted, "sfx/hit.wav");
+    engine::core::detail::set_confine_step_hook(nullptr, nullptr);
+    ASSERT_TRUE(swap.done);
+    EXPECT_NE(err.find("escapes"), std::string::npos) << err;
+    fs::remove_all(base, ec);
 }
 
 } // namespace

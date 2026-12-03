@@ -5,8 +5,7 @@ flight, what is verified, what is blocked, and what to do next. Whoever ends a
 work session updates it (keep it short — history belongs in git and
 `ROADMAP.md`).
 
-_Last updated: 2026-11-30 14:00 UTC by the orchestrator session `session_012i2vySKTmnuwx1Gi4o8Q15`. **Usage paused until Saturday evening**: every session stops; resume from this file, the PR bodies' Handoff sections and FACTORY.md "Scheduled tasks"._012i2vySKTmnuwx1Gi4o8Q15`. This file and the PR bodies are the
-whole state; cloud sessions do not carry over between accounts._
+_Last updated: 2026-12-02 14:05 UTC by the orchestrator session `session_01EzvFJjKtQS4jA7RFjNzhXR` (new account, after the 2026-12-02 account move). This file and the PR bodies are the whole state; cloud sessions do not carry over between accounts._
 
 ## How work runs
 
@@ -27,9 +26,9 @@ The owner's release plan, re-ordered on 2026-11-29. Do not re-litigate it withou
 | **v0.3.0** | vistas and weather | clouds v2 + AP + froxel fog, vista terrain, aerial perspective at range, weather, packaging fixes, world-clock SDK views |
 | v0.4.0 | lighting and world | R15 GI, R16 water, R14 foliage, R24 decals, #212 / #246, #192, asset and texture import via MCP, look-target CI |
 | v0.5.0 | editor | E1, E2, E3, E8 |
-| v0.6.0 | shipping a game | G6.1 in-game UI, G20 window and display modes (incl. starting a scene fullscreen), G11, P7, P8.1 |
+| v0.6.0 | shipping a game: **an RTS skirmish** | G21 RTS building blocks + the G21.5 sample skirmish, G6.1 in-game UI, G20 window and display modes (incl. starting a scene fullscreen), G11, P7, P8.1 |
 
-Standing direction: **MCP and Claude Code should reach almost everything.** Anything a Lua script or the editor can do needs an MCP path too (the "MCP parity" rule below). A coverage audit is still to do.
+**The engine's edge (owner, 2026-12-01): RTS building blocks (G21) plus a comprehensive MCP for debugging and editing (A14).** v0.6.0 ships an RTS skirmish as its sample game. A14 has one continuous worker (started 2026-12-02 00:35). Standing direction: **MCP and Claude Code should reach almost everything.** Anything a Lua script or the editor can do needs an MCP path too (the "MCP parity" rule below). The coverage audit is done (`docs/mcp-coverage.md`).
 
 Decisions already made:
 
@@ -40,13 +39,41 @@ Decisions already made:
 
 ## Releases
 
-- **v0.1.0** on `b6741a5`; **v0.2.0** on `8cbfa4d7`, published 2026-11-29 17:49 UTC (9 archives). cozy-builder pins v0.2.0.
-- A stray `V0.2.0` tag (capital V) points at the same commit; the owner deletes it.
-- **v0.3.0 tagged by the owner on `8b4a1510`** (2026-11-30 ~13:48 UTC). The dry run was green with all 9 archives. The tag's release run (`release.yml` run 46432237224) was in progress at 14:00. **First thing on resume:** check that it published the GitHub Release with 9 archives and the notes from `docs/releases/v0.3.0.md`. If it failed, diagnose it (a re-tag needs the owner). Delete the leftover branch `claude/release-v0.3.0-dryrun` (the proxy refused the delete; the owner can do it).
-  - The release dry run on master `1be5dab8` was green on all three OSes, with all 9 archives uploaded by upload-artifact v7.
-  - The Windows smoke test passes again (#269).
-  - #266's star-field check passed on every OS in a verify run.
-  - Steps: release notes `docs/releases/v0.3.0.md` plus version bumps (`scripts/check-versions.py` lists every place), then the dry run, then **the owner pushes the tag**. Cloud sessions get HTTP 403 on tag pushes.
+- **v0.1.0** on `b6741a5`; **v0.2.0** on `8cbfa4d7` (2026-11-29). cozy-builder pins v0.2.0.
+- **v0.3.0** on `8b4a1510`, published 2026-11-30 13:48 UTC with 9 archives; the `release.yml` run was green.
+- Stale branches (`claude/release-v0.3.0-dryrun`, `feat/asset-import-293-wip`, `feat/mcp-parity-275-276-278-wip`) and the stray `V0.2.0` tag were deleted by the owner on 2026-12-01; the real `v0.2.0` stays. Sessions get HTTP 403 on branch deletes, so list future deletions here for the owner.
+- Release steps: `docs/RELEASING.md`. Notes plus version bumps (`scripts/check-versions.py` lists every place), the dry run, then **the owner pushes the tag** (cloud sessions get HTTP 403 on tag pushes).
+
+## Merged since v0.3.0 (2026-11-30)
+
+- 2026-12-01 18:50: #340, the pinned, checksummed vcpkg-tool fetch (closes #308). It was the first merge after a 5-hour runner stall.
+- 2026-12-02 09:18: #382, A14.2 crash and assert reports readable after the engine dies (closes #329; follow-ups #386).
+- 2026-12-02 09:01: #371, one file per CI screenshot row (closes #369; ends the ci-screenshots.sh conflicts).
+- 2026-12-02 08:35: #384, the basisu job-pool deadlock fix and thread-count-independent KTX2 cooks (closes **#361**, the Windows test hang).
+- 2026-12-02 08:31: #372, A14.2 scene.query (closes #326; follow-ups #381).
+- 2026-12-02 07:58: #366, scene and glTF asset paths confined to the project root (closes #363; TOCTOU follow-up #385). 06:5x: #364, G21 RTS design doc (owner's decisions recorded).
+- 2026-12-02 06:19: **#285, R15.1 dynamic GI tier 0** (DDGI-style probe cache over a voxel scene, off by default; the original GI goal). gi-room shows wall colour bleed. Follow-ups: #344 toroidal voxel scrolling and R15.2 in ROADMAP. **Owner:** RTX 3070 timings per #285's "For the owner" section (target ≈1.5 ms for all GI passes).
+- 2026-12-02 06:02: #377, cook stamps and the cooked-model cache key on the quat-cook binary hash (closes #376).
+- 2026-12-02 05:50: #375, A14.3 project authoring over remote and MCP: input map, game.json, data files, build folder (#335).
+- 2026-12-02 05:32: #357, CI per-job timeout-minutes (≈2× p95, cold-build headroom; closes #360) and the ocean-coast timeout + "Not rendered" reporting (closes #355).
+- 2026-12-02 ~05:00: #373 animation.pose (part of #333) and #374 atomic scene.batch with rollback (#334), the first A14 merges.
+- 2026-12-02 03:09: #316, clouds look pass: Eddington two-stream multiple scattering, closed overcast decks, mostly-cloudy seasons, grey night clouds, #310 speck fix (closes #157/#223/#246/#310/#341/#343). Look targets re-blessed (39 rows). Debt: sunset hue window pending the owner's #367 (ACES vs AgX); #368 IBL cloud fill; #351 cost (+40 % cloud pass).
+- 2026-12-02 ~02:15: #362, per-test watchdog + test names on stderr (refs #361; the hang's root cause stays open, #370 follow-up).
+- 2026-12-02 ~01:30: #352, glTF morph targets (load, animate, GPU compute pass before skinning; closes #302; overlay port for #353; follow-ups #350, #359).
+- 2026-12-02 ~00:37: #342, FBX import (ufbx) and declared commercial licences in asset_import / quat-cook (closes #338). Packaging option A; KTX2 loose images are #354.
+- 2026-12-02 00:36: #322, S10 look-target CI: 40 scenes checked against blessed references with FLIP and Lab bands (closes #321). Follow-up S10.4: move CAPTURE_CHECKS flags into targets. #316 re-blesses 39 rows (cloud look).
+- 2026-12-02 ~00:09: #314, G15.2 follow camera with Lua hooks (closes #309; covers #305's first point via `camera.active.set`). #358, ocean.heights batch bounds + float wrap (closes #356; follow-up #365).
+- 2026-12-01 23:48: #349, CI caches pinned tool downloads (verified digests) and apt `.deb`s (#348); macOS runs on PRs only for macOS-relevant paths (owner-approved), always in the queue and on master. Verify the skip on the first renderer-only PR run.
+- 2026-12-01 22:08: #323, the macOS editor crash when moving between displays (closes #320). Owner: the 2-minute manual Mac check is in the PR body. Follow-up #339.
+- 2026-12-01 ~20:45: #318, fog cluster binning + IBL reflected bindings (#212 parts 2–3, ticks R13.3).
+- 2026-12-01 ~20:30: #315, glTF animation fixes (#301 skin hierarchy, #302 morph part, #300); #313, terrain texture sets (#187 + #295). #352 (morph targets) retargets to master.
+- 2026-12-01 19:52: #292, R14.1 wet ground (puddles, wet albedo/roughness, the wet normal in its own target). Follow-up #347.
+- 2026-12-01: #282 R16.1 FFT ocean (renders checked: only the 3 ocean rows are new).
+- 2026-12-01:
+  - #291: MCP parity for editor selection, audio state and `profile_reset` (#279, #280).
+  - #294: `asset_import` (#293). Every review finding is fixed, plus a DNS filter for private addresses. **The owner smoke-tests the live sources on master.**
+- #284 and #297 (STATUS handoffs), #286 (MCP parity: `scene.duplicate`, `input.inject_device`, `asset.list`), #296 (CI network retries).
+- `c36c8251`: the CI screenshot merge for single-shard PR runs (#299; it closes once a PR's screenshots publish again).
 
 ## Merged on 2026-11-29 / 30
 
@@ -72,43 +99,47 @@ Decisions already made:
   - #272 Linux job timeout of 180 min.
 - **Other:** #245 persisted pipeline cache, #250 S9.7.2 snapshot hooks, #239 editor input and app icon.
 
-## Open PRs (2026-11-30 14:00)
+## Handoff to a new account (owner, 2026-12-02 ~12:00 UTC)
 
-Merge rule: CI green on every OS, no open blocking review, renders checked numerically against master. Every PR body has What / Verified / Open / **Handoff**; resume from the branch + body (+ the `feat/<id>-wip` branch named there).
+**The factory is stopped.** At the owner's request every worker and reviewer session was told to commit and push its work, update its PR body's Handoff and stop. All scheduled tasks on the old account are disabled (the orchestrator check-in, Scanner, Visual QA and every worker reminder). Nothing below depends on old session IDs: **resume each PR from its branch and its PR body.**
 
-| PR | Branch | What | State / next |
+Merge rule (unchanged): CI green on every OS, no open blocking review, and renders diffed against the latest master run. **New: PRs touching rhi, renderer, shaders or GPU tests carry `ci:full` and pass `--validation` locally before they are queued** (the GPU tier runs only in the merge queue otherwise; see LEARNINGS). Known render noise: editor fps text; #319's bistable pair (cinematic 0.045/51, terrain-forest 0.027/68); scatter-curves ≤ 8; vista-valley ≤ 14.
+
+### Open PRs, in priority order
+
+| PR | What | State at the stop | Next |
 |---|---|---|---|
-| #284 | `claude/status-handoff` | This file, FACTORY docs-only wording, lessons | Docs-only; queued twice and dropped twice by transient CI network errors. Re-queue (auto-merge MERGE). |
-| #286 | `feat/mcp-parity-275-276-278` | MCP parity: `scene.duplicate`, `input.inject_device`, `asset.list` (#275, #276, #278) | Review clean (both blockers fixed at 7acebe7b); auto-merge on; check it landed. Leftovers: unnamed descendants get an empty name; large embedded-buffer glTFs land in `unchecked`. |
-| #282 | `feat/r16-1-fft-ocean` | R16.1 FFT ocean, shading, buoyancy | Head eba9dd23 (all pushed). Review clean at eba9dd23 (clock fix, det::sincos heading, render-lead clamp). Remaining: confirm eba9dd23's renders (ocean rows vs e7df8c1e, the rest vs master c44834b7), then queue. Follow-ups #289, #290. |
-| #285 | `feat/r15-1-gi-probes` | R15.1 GI tier 0 (voxel + DDA tracer, DDGI probes, cascades) | Draft, head f51eb91f (normal bias 0.25). At cedabfde the corner seam and blotches are fixed and the bleed passes the `--red-excess` check. **Still blocking:** with GI on, `gi-room` is washed out (desaturated walls, pale box, hazy ceiling; see the orchestrator's PR comment). Suspect GI double-counting the sky/IBL diffuse, or exposure. Check with the indirect-only view; re-check the wall-base marks at f51eb91f. R15.2 list is in the PR. Then performance (owner, RTX 3070): per-pass GPU timing via `profile_capture`, amortised probe updates, target ~1.5 ms at 1080p; see the PR comment. Tier 2 (ray query) follows R15.1. |
-| #291 | `feat/mcp-parity-279-280` | MCP parity: editor selection (#279), audio state / profile_reset / module-method docs (#280) | Draft, head 5dcb5e5d; take out of draft and review once CI is green. |
-| #292 | `feat/r14-1-wet-ground` | #255 + #202: one `standing_water` module drives puddles (concavity + flow) and grass thinning | Draft, head 034642a1; CI green apart from the screenshots; render table pending (expected: season-spring/autumn change in the foreground hollow). Land after #282 (shared weather/frame-graph code). |
-| #294 | `feat/asset-import-293` (head 773efbe3) | #293 `asset_import`: Poly Haven, ambientCG, Kenney, Quaternius, Poly Pizza (key), Sketchfab (token), OpenGameArt, URL, local file; licences, provenance, CREDITS | Ready (out of draft); CI green on 773efbe3. **Next: start its Reviewer session** (close look at confirm.rs `extra`, policy.rs `confirm_when`; held for the usage pause). The ROADMAP A13 edit is reverted at 773efbe3. Owner smoke-tests the sources on their machine (list in the PR). Follow-ups at merge: quat-pack ships assets/CREDITS.md; plugin userConfig for the keys. |
-| #296 | `feat/ci-network-retries` | CI: curl/apt/Invoke-WebRequest/brew retries + 3-attempt vcpkg clone in setup (two queue drops on #284: Slang download 500, apt 503) | Orchestrator-reviewed, no blockers; auto-merge on. If Windows setup fails with "parameter cannot be found", the steps need `shell: pwsh` (`-MaximumRetryCount` is PowerShell 7+). |
+| #404 | CI: three screenshot shards on PRs | Reviewer OK @05149df7, in the merge queue | Check that it landed |
+| #397 | A14.2 per-entity trace/events/contacts (#330) | Reviewer OK @b7d809e1, in the merge queue | Check that it landed |
+| #378 | A14.1 render.pick (#333) | Dropped from the queue by a GpuPick validation error. Fix e2901eb4 reviewed clean; `ci:full` set | Confirm the GPU tier is green with validation and renders = noise, then queue |
+| #395 | GI fix for NVIDIA (#389: the driver's negative `OpSRem` → `euclid_mod`; on-surface epsilon) | Reviewer OK on the code @7c77bda7; master merged after #387 | Confirm CI and renders, then queue |
+| #403 | Release packaging (MPL-2.0 text, Windows .exe path, UTF-8 cargo metadata, packaging check in CI) | Draft. Release run 46869400077: Linux and macOS green (**the owner verified #323 on this Mac build**). Re-dispatch 46874821299 @e78f7508 proves Windows | Once green: ready → reviewer → queue |
+| #405 | S11.3 headless present mode (offscreen virtual swapchain) | Draft; lavapipe byte-identical to Xvfb; proven on the Modal L4 | Ready → reviewer → queue. Unblocks #407 |
+| #406 | S11.5 A: GPU test suite on a Modal L4 in CI, with lavapipe fallback | Draft; trust/secret guard (`check-modal-ci.py`), daily pacing and monthly caps, known-failure list | Ready → one reviewer for #406 and #407 |
+| #407 | S11.5 B: CI screenshots on a Modal L4 (headless; = #406 + #405) | Draft; the repo variable `MODAL_SCREENSHOTS` stays **unset**. The first L4 run (runs/modal-l4/d56d28d4) exposed the async-capture race and the NVIDIA bugs | After #412, #410 and #411: a fresh L4 run → comparison sheets → **owner approves** → bless (branch `feat/modal-screenshots-bless`, not to merge without the owner) → set `replace`. The owner wants the CPU screenshot stage gone after that |
+| #412 | Capture settle: hold the captured frame until async loads finish (#409, #408's frame side, part of #215) | Draft @e62e51c1. **CI red, known:** PathEncodingRule flags `path.string()` at src/app/capture_settle.cpp:69/73 (use `engine::core::path_to_utf8`) | Fix that, merge feat/ci-modal-screenshots (d0bff69e), L4 screenshot check, then review |
+| #410 | Vista jobs: host-visible results before signalling (#408) | Draft | L4 verification, then review |
+| #411 | Night IBL: barrier after env-bake step 0 (#388, high: night blown out on NVIDIA) | Draft; lavapipe green | L4 verification, then review |
+| #414 | GI dark leak in gi-room (#413, owner-reported; probes buried at y=0 now relocate) | Draft, WIP; the main darkening is still open (the visibility/weight suspects are in the PR) | Continue |
+| #400 | R28 parallax occlusion mapping (owner request) | Draft; see its Handoff | Finish CI/renders → before/after images for the owner → reviewer |
+| #379, #380 | A14.2 Lua debug (#327), scene snapshot/diff (#328) | Drafts, CI green. **#379 now conflicts with master** in tools/quat-mcp/src/server/policy.rs; #380 merges cleanly | Continue after #378; merge master into #379 |
+| #415 | A14.3 docs half of #383 (project.set wording) | New draft (feat/a14-383-project-docs-fix) | Ready → review |
+| #306 | This file, LEARNINGS, ROADMAP (S11, R28, G21), FACTORY rules | Docs PR | Queue when the queue is quiet |
 
-## Next steps
+### Next steps (the owner's order)
 
-1. **Release:** confirm v0.3.0 published (above).
-2. **Queue / merge:** #284, #286, the CI-retry PR, then #282 once its renders are confirmed.
-3. **Reviews:** #285 (after gi-room is clean), #291, #292, #294; one Reviewer session each.
-4. **Next work, bugs and packaging first:** #187 + #295 (ship the terrain sets in packages; custom terrain texture sets), then the clouds bundle #157/#223/#212/#246, then medium bugs #184, #186, #191, #213.
-5. **Owner-held:** cozy-builder G16.2 (unblocked by v0.3.0; waits on the owner's go), #257 bone attachments. The owner asked not to add roadmap items now (ships/floaters can wait).
+1. **Fast PR feedback (owner's top priority):** land #404, then #405 → #406 → #407. Fix the NVIDIA rendering bugs (#412, #410, #411, then #390–#393). Show the owner GPU-vs-CPU sheets and get the re-bless. Switch `MODAL_SCREENSHOTS=replace` and drop the CPU screenshot stage, keeping lavapipe only as the fallback when the budget is exhausted or Modal fails.
+2. Land #395, #378, #397 and #403.
+3. GI quality #413/#414 (owner-reported), then the GI timings on an A10G (#285's "For the owner" captures, via headless profiling).
+4. R28 POM (#400), A14 (#379/#380, then docs/mcp-coverage.md), G21.0 sim core (RTS, decisions in docs/design/rts.md).
+5. Backlog burn-down in batches (see 10:25 below). The owner's decision on #367 (tonemapper) is still open.
 
-## Live sessions (2026-11-30; they do not carry over to a new account)
+### Modal (real GPU), for the new account
 
-| Role | Session | Notes |
-|---|---|---|
-| Orchestrator | `session_012i2vySKTmnuwx1Gi4o8Q15` | hourly check-in task at minute 33 |
-| Worker #270 | `session_012i2vyTp8DcuDAMeku5ZKef` | #281 |
-| Worker R15.1 | `session_012i2vyT87vFWfEkAYpmonMd` | `feat/r15-1-gi-probes` |
-| Worker R16.1 | `session_012i2vyRVSmWRLpmokDKj37X` | #282 |
-| Worker MCP parity | `session_012i2vyT2ZYh8geyyFYrbyY9` | `feat/mcp-parity-275-276-278` |
-| Reviewer #274 | `session_012i2vyVaZhckZoLKQTzBxeT` | |
-| Reviewer #281 | `session_012i2vyVcDQpmRDAh9rkCxvY` | |
-| Scanner / Visual QA | `session_012i2vyTyubF5jNPBRKmpzez` / `session_012i2vyTWnw2oHFrqz3i4TDu` | created before the repo move: cannot write to quat3d/quat-3d, so they send findings to the orchestrator, which files them |
-
-**Durability rule (owner, 2026-11-30):** usage can hit 100 % at any time and the owner must be able to continue from a new account with only GitHub. Workers commit and push WIP (compiling) at every step and at least every ~30 min, and keep their PR body's Handoff section current after every push. While a PR's CI run must finish (a PR push cancels it), WIP goes to `feat/<id>-wip` (no PR, so no CI), and the PR body's Handoff names its head; the orchestrator deletes `-wip` branches after merge. The orchestrator keeps this file current in a docs PR.
+- The owner's Modal allowance is **$30/month** (plan credit, resets on the 1st); never exceed it. Spend so far in December: about $0.35.
+- Add `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` (a) as the cloud **environment** variables and (b) as GitHub **Actions secrets**, **without trailing newlines** (a pasted newline broke CI on 2026-12-02; the code strips them now).
+- Client: `pip install 'modal[api-proxy-support]'`. Runner: `tools/modal/gpu_tests.py` (on master since #387). The cost guard uses a monthly cap of $25 and a daily pacing cap. A session can only override the daily cap with the owner's approval typed **in that session** (a relayed approval is refused).
+- Local GPU tests in a cloud container: `apt-get install vulkan-validationlayers`, then `engine_tests --require-gpu --validation`.
 
 ## cozy-builder (`quat3d/cozy-builder`, tools still reach it as `tomerab1/cozy-builder`)
 
@@ -136,9 +167,16 @@ Merge rule: CI green on every OS, no open blocking review, renders checked numer
 - #251: editor screenshots depend on the CI cache state.
 - #237: macOS paravirtual GPU tests (KTX2 BC vs ASTC).
 - #109: the macOS GPU test step is informational.
-- #254: CLAUDE.md describes a core thread pool that does not exist.
+- #254: CLAUDE.md is out of date: it describes a core thread pool that does not exist (`OceanPrefetcher` and others use their own `std::thread`), and its repository layout shows the original design.
 
 ## Standing instructions from the owner
+
+- 2026-12-02 20:50: **All new workers run on Opus 5.5** (effort high), not Fable; Fable stays only on the existing #414 GI session. **v0.4.0 prioritised:** workers on R24 decals (`feat/r24-decals`), R14.2 foliage (`feat/r14-foliage`), R16.2 buoyancy (`feat/r16-buoyancy`); R15.2 GI follow-ups start after #414 merges; #192 in a later batch.
+- 2026-12-02 16:25: **GPU (Modal L4) allocation: merge-queue builds and master pushes only** (owner decision after the #407 review showed ~$0.056/run × 111–281 CI runs/day can't fit $30/month). PR runs keep lavapipe screenshots and GPU tests; in the queue and on master, replace mode runs the L4 with lavapipe only as the fallback.
+- 2026-12-02 15:50: **#414's GI session runs on Fable 5.2** (owner, 15:50); superseded at 20:50 for new workers (Opus 5.5). **Every new Opus session (workers, reviewers) is created with effort `high`.** Running sessions keep their effort until they're replaced at a natural break.
+- 2026-12-02 14:10: **Goal: remove the CPU (lavapipe) screenshot stage from CI.** Screenshots run on the Modal L4; lavapipe screenshots only as the fallback when Modal usage/budget is exhausted or Modal fails. **Push-notify the owner whenever there are new images to show** (comparison sheets, before/after).
+- 2026-12-02: **Modal GPU credits: $30 per month (the plan allowance, resets on the 1st; owner confirmed 07:35); never spend more** (owner). The #387 guard: $25 default, $29 hard cap per month. MODAL_TOKEN_ID/SECRET are in the Default environment, so every session can read them. Only the orchestrator, or a session it starts for GPU work with a stated cap, uses Modal. Use `modal run` only, with function timeouts and no deploy/keep-warm, and log the cost of every run here. Ledger: two probes (`session_015P3uaJyDVQvTwYDyBz5Qum`, 3 L4 runs; `session_015P3uaJisnY6XAyN2VKqZPQ`, 1 L4 run), **< $0.06 total, about $29.94 left**. **Result: Modal's L4 runs NVIDIA Vulkan 1.4** (driver 620.70.06), with dynamic_rendering, sync2, descriptor_buffer, mesh_shader and ray tracing, once the image has the glvnd/EGL libraries (`libglvnd0 libgl1 libglx0 libegl1 libgles2 libx11-6 libxext6`). Instance and device creation are verified; a real draw under gVisor is not yet. Owner OK'd the runner (07:00): **PR #387** (`session_015P3uaLq1BeNzk2eygge4hL`; reviewer `session_015P3uaJfZ7QfgM9vSpBcmCN`). First real-GPU run, at 07:20 on an L4: 452 pass and **16 fail only on NVIDIA**; validation is clean, and lavapipe passes all 471. Filed: **#389 (high) GI ignores occlusion** (8 GpuGi tests; it blocks the GI timings; worker `session_015P3uaJLabBZFaGz8KBPzW8`, Modal cap $1), #388 night IBL, #390 instance LOD, #391 cloud-noise bake, #392 terrain height, #393 PBR blue +3 %, plus the #237 half-float ULPs. NVIDIA on Modal has no VK_EXT_headless_surface, so profiling needs an offscreen present mode (issue to follow). Modal spend this month: **$0.037**.
+- **2026-12-01: the orchestrator may cancel superseded CI runs** (owner's permission, given in chat). Allowed: merge-queue builds for an entry that was removed or rebuilt, and PR runs for a head that is no longer the PR's head. Never cancel the newest run of a PR, a live queue entry's current build, or a master push run, which publishes the screenshot baselines. Workers don't cancel runs.
 
 - Keep `src/main.cpp` thin — new features get their own modules (S7).
 - No very long files: aim under ~600 lines per `.cpp`, split past ~1000 (S8).
@@ -150,9 +188,20 @@ Merge rule: CI green on every OS, no open blocking review, renders checked numer
 
 ## Blockers
 
+- **CI runner capacity (2026-12-01, owner action).** Nothing merged from about 14:00 to 16:25. Every merge-queue entry runs a full macOS job, and with about 6 queue builds plus PR runs, GitHub cancels macOS jobs ("not acquired by Runner of type hosted"). A cancellation drops the PR from the queue (#323 twice, #340 once). The orchestrator re-queues infra drops. **Owner levers:**
+  - set the `master` ruleset's merge-queue "Maximum pull requests to build" to 2;
+  - add macOS capacity: a larger plan, or a self-hosted runner such as the owner's M2.
+
+  Owner (2026-12-01) approved lighter macOS work on PRs: the macOS job runs on a PR only for macOS-relevant paths, and always in the merge queue and on master (added to PR #349 with the #348 tool cache; verify on the first renderer-only PR run after it lands). The queue-concurrency setting and a self-hosted M2 runner are still the owner's to do.
+  Workers were told to push only when they need a CI result. #348 (cache pinned tools) cuts per-run downloads and the HTTP 618 failures.
+- **2026-12-01 19:52:** #292 (R14.1 wet ground) merged; #314, #322 and #285 were told to merge master. **At 05:35:** queue #375, #377, #285 (GI; renders = master + new gi-room rows). Auto-merge on #371. #372 re-merging master (list conflicts with #373/#374). Reviews: #378 clean (render confirm pending), #366 started, #382/#384 not ready yet. **#361 root cause found by #362's watchdog:** a basisu job-pool deadlock inside libktx's KTX2 encode (terrain-layer cook test); worker `session_015P3uaKAwwGKCs5kVBmnPbi` on `fix/ktx-basisu-deadlock-361`. Auto-merge set (join on green CI): #357, #373, #374. #285 needs a master merge (conflict with #352 in mesh files). #323 merged 22:08 after 4 macOS-capacity drops. **Windows test hang #361 (high):** engine_tests_cpu hangs right after the ACL clip-compression tests, intermittently (#313 at 13:33, #285 at 20:42); worker `session_015P3uaMfPWoNkUcgpktf2ZQ`. Re-run Windows on a PR when it shows that signature. #323 has been dropped 3× on macOS capacity, re-queued each time. At 19:30 the 18:50 queue builds were past macOS and Linux tests and waiting on Windows (~35 min) and the screenshot shards. Those obsolete queue builds finished on their own by 21:35 (the orchestrator may now cancel superseded runs; see Standing instructions). **Ready behind them:**
+  - #314 (merges master after #292; it conflicts in `scripts/ci-screenshots.sh`);
+  - #313 and #322 (CI);
+  - #315 (CI on c0daff56).
+
 - **Release tags:** only the owner can push them (v0.3.0 next).
 - **Merge-queue latency:** the full tier takes ~2 h per PR on Linux (#270).
-- **Usage:** the 7-day limit is at the warning level, so new workers need the owner's go.
+- **Usage:** the new account's 7-day limit read "allowed" on 2026-12-01. Four workers run; drop to the ~4-worker cap at the warning level.
 - **Local builds in cloud sessions:** vcpkg needs `codeload.github.com`, which the proxy may refuse. A no-vcpkg build works for most targets (`~/deps/build-local.sh`; see the #181 notes). CI is the source of truth.
 
 ## Starting fresh on a new account
@@ -163,4 +212,27 @@ Cloud sessions, their IDs, containers and scheduled tasks do not carry over; onl
 2. List the open PRs and issues, with the GitHub MCP tools or REST (`repos/quat3d/quat-3d/pulls?state=open`). Do the same for cozy-builder.
 3. Resume each PR from **its branch and its PR body**. Every body has "Verified", "Open" and usually "Handoff" sections. Renders are on the `ci-screenshots` branch under `runs/pr-<n>/<sha>/`.
 4. Run one worker session per PR you resume, and one Reviewer session per PR that needs a review.
-5. Recreate the scheduled tasks from [`FACTORY.md` "Scheduled tasks"](FACTORY.md#scheduled-tasks).
+5. Recreate the scheduled tasks from [`FACTORY.md` "Scheduled tasks"](FACTORY.md#scheduled-tasks): the orchestrator check-in hourly; Scanner and Visual QA **every 4 hours**, at most 2 issues of medium+ severity per run, low ones into `[papercuts]` issues.
+6. Set up Modal as in "Modal (real GPU), for the new account" above before any GPU work. Keep worker concurrency at about 4 when usage is at the warning level.
+7. Old-account session IDs in this file and in PR bodies are history only; they can't be messaged from a new account.
+8. Render checks before queueing: `scripts/orchestrator/render_diff.py` and `compare_sheet.py` (see their README).
+
+
+## Log (2026-12-02)
+
+- 2026-12-02 09:35: **Release packaging has been broken on master since 2026-11-30, unnoticed** (the owner's Mac test build, run 46843004056, failed). Mac and Linux are missing packaging/licenses/spdx/MPL-2.0.txt; on Windows, fetch-polyhaven `--cook-with` lacks `.exe`. Worker `session_015P3uaLAXQxC5gXkcurjAEj` on `fix/release-packaging` also adds a packaging check to CI. Once its CI is green, the orchestrator dispatches release.yml on that branch for the owner's #323 Mac test.
+- 2026-12-02 09:36: **Owner: top priority is fast PR feedback ("don't want to wait 60 mins for a PR").** S11.3 headless present (#394): worker `session_015P3uaJ2jY85ZRGLkDS6sfv`, `feat/s11-headless-present`, Modal cap $0.50. S11.5 step 1 (three PR shards plus a tighter render classifier): the Modal runner worker `session_015P3uaLq1BeNzk2eygge4hL`, `feat/ci-faster-pr-screenshots`. Then step 2: screenshots and GPU tests on Modal in the merge queue.
+- 2026-12-02 09:45: **Owner chose: CI screenshots on a Modal GPU** (S11.5 step 2), top priority with S11.3. The Modal runner worker does Phase A (GPU tests in CI now) on `feat/ci-modal-gpu`, then Phase B (screenshots) once #394 lands. **Owner action pending:** add Actions secrets MODAL_TOKEN_ID / MODAL_TOKEN_SECRET.
+- 2026-12-02 10:00: S11.5 Phase A is draft **#406** (feat/ci-modal-gpu, stacked on #387): GPU tests on a Modal L4 in CI, with every failure mode falling back to lavapipe and the daily pacing cap. The owner has added the Actions secrets. Incident: a crash loop of about 10 min (≤ $0.29) on the first run, now fixed with a client deadline. Policy: block only on failures beyond `tests/gpu_known_failures.txt`, and not required until a clean day. #404 (three PR shards plus classifier) is back with its worker for 3 classifier holes.
+- 2026-12-02 10:25: **Backlog control (owner OK).** Scanner and Visual QA now run every 4 h (cron changed; the new rules are in FACTORY.md and were sent to their sessions, because a routine's prompt can only be edited from its own session): ≤ 2 issues of medium+ severity per run, and low-severity findings go into rolling `[papercuts] <area>` issues. Reviews file one follow-up issue per PR. Label `backlog` is on the 80 open non-bug issues, so the open *bug* count is the health number. Cleanup closed #156, #159, #166, #226, #325 and #402 (dupe). **Next once worker slots free:** batch-fix workers, e.g. remote/net hardening (#71, #75, #249, #385) and build papercuts (#101, #213, #241, #194).
+- 2026-12-02 10:35: Queue: #378 building, #387 queued. Auto-merge set: #404 (Windows re-run pending). #395 and #397 waiting for CI and render checks (reviewer-OK). S11.3 headless is draft **#405** (byte-identical headless vs Xvfb on lavapipe; remote and profile headless OK). S11.5 Phase B is draft **#407** (= #406 + #405): GPU screenshots on a Modal L4 run **alongside** lavapipe until the owner approves GPU references, then a repo variable switches them to replace the shards. Assets go into a hashed Modal image layer rather than a 0.6 GB upload per run. Packaging fix #403 and R28 POM #400: CI running.
+- 2026-12-02 11:40: The queue dropped **#378** (GpuPick validation error, an unaligned copy offset; GPU tier is queue-only), taking #387's first attempt with it; #387 was re-queued at 10:59. The A14 worker is fixing #378 with ci:full. **#397** queued (renders = known noise; no GPU code). #404 in the queue. The GPU batch worker (`session_015P3uaJLabBZFaGz8KBPzW8`) has drafts #410 (vista host-read barrier), #411 (#388 env-bake barrier), #412 (capture-settle: the async-load race behind most L4 screenshot "bugs") and is working on #413 (owner-reported GI dark leak). Its L4 verifications wait for the owner's direct approval in that session, or the UTC reset.
+- 2026-12-02 11:55: **Owner verified #323 on macOS** (Retina + 2 Dells): the DPI/font crash is fixed. The owner's "2-minute Mac check" item is done.
+- 2026-12-02 12:00: **Factory stopped for the account move.** Confirmed stopped, all pushed, no reminders left: #405 (196b5d6a), #403 (e78f7508), #400 (c530a215), #406 (74e93c66), #407 (cf47c24d), the bless draft (06ee3920, no PR), the A14 branches (#378 e2901eb4, #397 b7d809e1, #379 aedf9908, #380 2b57e124, #415 c6d51b77), and the reviewers for #378, #387 and #395. The verdicts on #378 and #395 are posted as PR comments. #397 and #404 are in the merge queue.
+- 2026-12-02 12:05: The GPU-fix worker stopped last, with everything pushed and Handoffs written: #395 7c77bda7, #410 d920086b, #411 c65e5cc8, #412 e62e51c1 (CI red: path_to_utf8, see the table), #414 4380bf7b (#413 diagnosis: pillar 0.081 vs 0.136 against the dense reference, Chebyshev ruled out, next suspect the 0.5 m voxels vs 0.3 m walls). **All sessions are now stopped; nothing is running on the old account.** Modal spend for December: about $0.35 of $30.
+- 2026-12-02 14:05: **Factory resumed on the new account** (orchestrator `session_01EzvFJjKtQS4jA7RFjNzhXR`, docs on this branch, #306). Since the stop, **#404** (three PR screenshot shards), **#397** (A14.2 trace/events/contacts) and **#387** (Modal runner) merged; the queue is empty. #378 is green at e2901eb4 with the validation GPU tier and renders = known noise (ready to queue). #395: renders = noise; `ci:full` added for the validation tier. Dirty (need master merges): #405, #410, #411, #412, #414, #403, #379. Workers: S11 pipeline #405→#406→#407 (`session_01EzvFJiwps1gvwjQTm58sqP`, Modal cap $1.50); NVIDIA fixes #412/#410/#411 then #390–#393 (`session_01EzvFJhxbUHphiFxpAwN1vo`, $2.00); #403 packaging (`session_01EzvFJgaVtuWV1S4wKsqTtY`, $0); GI leak #414 (`session_01EzvFJiERi5ictRN4AMjU4p`, $1.00). Scanner `session_01EzvFJj5DN6YgUN6srKqudx` (every 4 h at :32) and Visual QA `session_01EzvFJgpUXesMTL8xnHHABz` (every 4 h at :05) recreated; orchestrator check-in hourly at :33. Owner added MODAL_TOKEN_ID/SECRET to the Default environment at ~14:04. **Blocked on the owner:** this session's permission classifier refused enabling auto-merge (queueing), and the proxy refuses the Actions secrets/variables API, so `MODAL_SCREENSHOTS=replace` must be set by the owner.
+- 2026-12-02 14:30: Merge queueing approved by the owner in chat; **#378 queued**. #410 closed (master's ComposeJob already has the host barrier); #411/#412 superseded by **#420** (#388) / **#419** (#409). New: **#417** (#390, test bug: draw-count path leaves stale tails), **#418** (#391/#392, FMA contraction vs CPU references → strict_float), **#421** (#393 per-channel diagnostic). #406 found CI's Modal job always fell back (`modal` not on PATH). Modal: `api.modal.com` added to the Default environment's allowed hosts (the proxy refused it); the orchestrator session sees both tokens; month spend $0.23 (report lags). Sessions started before ~14:25 have an empty MODAL_TOKEN_SECRET. Scanner run 1 (rhi): no issues, papercuts #416. Visual QA run 1: no new issues.
+- 2026-12-02 15:35: **Queue:** #378, #415 (docs, review 0 blocking), #405 (S11.3 headless, review 0 blocking, follow-ups #423). **L4 (orchestrator, ~$0.05):** #420 6/6 pass, #417 8/8 pass, #418 2 fail → re-cut to fix #391 only (UNORM16 store rounding + FMix; derived 2^-19 contract), #392 gets deterministic sin/cos/pow shared CPU/GPU on `fix/392-vista-det-trig` (orchestrator decision: the derived bound would be several cm). #395: Windows failure was the 1.4.321 layer putting the VUID only in pMessageIdName; fixed in device.cpp's debug callback (bc37f66b). Workers 7: S11 (#406/#407), NVIDIA (#417–#421, #392), #403, #414, #395-Windows, A14 (#379/#380), R28 (#400). **Environment (owner-approved):** allowed hosts api.modal.com, input-plane.us-east.modal.com, codeload.github.com, productionresultssa0–19.blob.core.windows.net (Actions artifacts). Running containers may not pick up new hosts; new sessions do. **Watchdog:** `scripts/orchestrator/watchdog.py` runs in the background in the orchestrator session. **Runners are now a bottleneck as large as rendering:** #405's PR run 1 h 18 min, 34 min of it waiting for a runner; macOS jobs cancelled for capacity on #395, #406, #414, #418. Owner levers listed in Blockers (queue build cap 2, self-hosted M2).
+- 2026-12-02 15:50: Queue: #378, #415, #405, #403. #419 ready (review running). #425 opened for #392 (deterministic sin/cos/pow, bit-identical CPU/GPU). Render-diff pitfall: `runs/master/61f907a3` is the newest row in index.tsv but 20+ commits old; diff against the run matching the PR's merge base.
+- 2026-12-02 18:35: **GitHub Actions outage since 16:26 UTC** ("Incident with Webhooks and Actions", mitigation applied 18:23, recovering): jobs were cancelled externally 16:36–16:52, many pull_request events never created runs, ~18 runs stuck queued. **After recovery:** dispatch ci.yml for heads with no run (#379 0add0d59, #406 c3425d9b, #407 8a2c78a9, #414 94e84073, #427 540246f1, #438, #439), full re-run (not re-run-failed: attempt-named artifacts, fixed in #440's branch) for #425 run 46918064792 and #419 run 46919651127, re-run master's push run (c6c561bb published 0 images, #440), re-queue anything the queue dropped. **Merged today:** #378 (render.pick). **In queue:** #403, #405, #415, #420, #395. **Clean reviews, queue when green:** #379, #380, #417, #427, #432. **In review:** #414 (GI, Fable 5.2 worker; owner sheet docs/images/gi-room-413/owner-sheet.png sent to the owner), #406/#407 (round 2 pushed; owner: Modal only for merge_group + master, queue+master as is). **New PRs:** #417–#421 (NVIDIA fixes; #393 solved as UNORM8 ties, test-only), #425 (#392 deterministic vista trig; CPU/GPU bit-identical locally), #429 (remote/net batch), #432 (#385 confined open), #438 (build batch), #439 (#435 reflected bindings), #427 (ci:full helper), #440 fix pending (empty runs + re-run artifacts). Closed: #410 (redundant), #411/#412 (superseded). Owner decisions pending: GI probe spacing in small rooms (adaptive vs default vs per scene); #367 tonemapper. Workers (11): S11 CI, NVIDIA, Fable GI, A14, R28 #400, remote/net, #435, build batch, (#395 Windows done, #403 done). Modal December spend ≈ $0.30.
+

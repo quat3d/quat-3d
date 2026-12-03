@@ -38,6 +38,12 @@ script_file(const std::filesystem::path& scripts_root, std::string_view relative
 
 // Reads a script (at most k_max_script_bytes).
 [[nodiscard]] std::expected<std::string, core::Error> read_script(const std::filesystem::path& file);
+// Reads script `relative` (validated as script_file does) through
+// core::read_confined: walked from `scripts_root`, so nothing swapped on the
+// path after a check can redirect the read (#385). Use this for any script
+// path that came from data (scenes, require, remote requests).
+[[nodiscard]] std::expected<std::string, core::Error> read_script(const std::filesystem::path& scripts_root,
+                                                                  std::string_view relative);
 
 // Every *.lua under `scripts_root` (recursive), as sorted relative paths,
 // at most k_max_listed_scripts; files whose path is not a valid script path

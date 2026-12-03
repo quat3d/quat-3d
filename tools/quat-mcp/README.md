@@ -196,6 +196,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `engine_call` | any | Calls game-module methods (listed by `engine_methods`) and newer engine methods |
 | `scene_components` | `scene.components` | Component types and whether they can be added |
 | `scene_list` / `scene_get` | `scene.list` / `scene.get` | Find entities; read one in full |
+| `render_pick` | `render.pick` | What the view shows at a viewport point: entity (or instance / terrain), world point, normal, distance (GPU, pixel-exact) |
 | `scene_query` | `scene.query` | Find entities by component set, field predicates (`and`/`or`/`not`) and position (`near`, `box`), sorted and paged |
 | `animation_pose` | `animation.pose` | A skinned model's current joint transforms (world or parent-relative) |
 | `scene_create` / `scene_update` | `scene.create` / `scene.update` | Create; rename / merge-update components |
@@ -204,6 +205,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `scene_set_parent` | `scene.set_parent` | Re-parent (keeping the world transform by default) |
 | `scene_duplicate` | `scene.duplicate` | Clone an entity and its children (fresh physics bodies, sounds and network ids) |
 | `scene_batch` | `scene.batch` | Many commands in one frame, with `"@N"` back-references |
+| `scene_snapshot` / `scene_snapshots` / `scene_diff` | `scene.snapshot` / `scene.snapshots` / `scene.diff` | Record the world, then see what changed: entities added, removed, and changed fields with old and new values |
 | `environment_get` / `environment_set` | `environment.*` | Sun angles and colour, volumetric clouds |
 | `time_get` / `time_set` / `time_skip` | `time.*` | World clock: date, time, place and speed; the real Sun and Moon, sunrise / sunset, Moon phase |
 | `geometry_generate` / `geometry_polygon` | `geometry.*` | Runtime geometry: straight-skeleton roofs, wall sweeps, extrusions, stones; 2D polygon offset / booleans / repair |

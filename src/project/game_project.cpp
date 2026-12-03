@@ -4,14 +4,13 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
-#include <fstream>
-#include <iterator>
 #include <string>
 #include <system_error>
 #include <utility>
 
 #include <nlohmann/json.hpp>
 
+#include "engine/core/confined_file.hpp"
 #include "engine/core/json_fields.hpp"
 #include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
@@ -360,21 +359,29 @@ std::expected<GameProject, core::Error> parse_game_project(const json& doc) {
     return p;
 }
 
-std::expected<GameProject, core::Error> load_game_project(const fs::path& project_root) {
-    const fs::path file = project_root / fs::path(k_game_project_file);
-    std::error_code ec;
-    if (!fs::is_regular_file(file, ec)) {
-        return fail("no game.json in '" + core::path_to_utf8(project_root) + "'");
+namespace {
+
+// game.json at `relative` under `root`, parsed, validated and checked on
+// disk against `project_root` (the folder holding it).
+[[nodiscard]] std::expected<GameProject, core::Error> load_confined(const fs::path& root,
+                                                                   std::string_view relative,
+                                                                   const fs::path& project_root) {
+    auto bytes = core::read_confined(root, relative, k_max_game_project_bytes);
+    if (!bytes) {
+        switch (bytes.error().kind) {
+        case core::ConfinedError::Kind::not_found:
+        case core::ConfinedError::Kind::not_regular:
+            return fail("no game.json in '" + core::path_to_utf8(project_root) + "'");
+        case core::ConfinedError::Kind::too_large:
+            return fail("game.json: larger than " + std::to_string(k_max_game_project_bytes) +
+                        " bytes");
+        default:
+            return fail("game.json: " + bytes.error().message);
+        }
     }
-    const std::uintmax_t size = fs::file_size(file, ec);
-    if (ec || size > k_max_game_project_bytes) {
-        return fail("game.json: larger than " + std::to_string(k_max_game_project_bytes) +
-                    " bytes");
-    }
-    std::ifstream in(file, std::ios::binary);
-    if (!in) return fail("game.json: cannot open '" + core::path_to_utf8(file) + "'");
-    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    const json doc = json::parse(text, nullptr, /*allow_exceptions=*/false);
+    const json doc = json::parse(reinterpret_cast<const char*>(bytes->data()),
+                                 reinterpret_cast<const char*>(bytes->data()) + bytes->size(),
+                                 nullptr, /*allow_exceptions=*/false);
     if (doc.is_discarded()) return fail("game.json: not valid JSON");
 
     auto project = parse_game_project(doc);
@@ -383,6 +390,20 @@ std::expected<GameProject, core::Error> load_game_project(const fs::path& projec
         return std::unexpected(ok.error());
     }
     return project;
+}
+
+} // namespace
+
+std::expected<GameProject, core::Error> load_game_project(const fs::path& project_root) {
+    return load_confined(project_root, k_game_project_file, project_root);
+}
+
+std::expected<GameProject, core::Error> load_game_project(const fs::path& root,
+                                                          std::string_view relative_dir) {
+    const std::string relative =
+        core::path_to_generic_utf8(core::path_from_utf8(relative_dir).lexically_normal()) + "/" +
+        std::string(k_game_project_file);
+    return load_confined(root, relative, root / core::path_from_utf8(relative_dir));
 }
 
 std::expected<void, core::Error> check_game_project(const GameProject& project,

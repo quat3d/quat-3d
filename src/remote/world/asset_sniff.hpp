@@ -16,11 +16,14 @@ namespace engine::remote::world {
 // Bytes of a file a content check reads at most.
 inline constexpr std::size_t k_sniff_prefix_bytes = std::size_t{1} << 20;
 
-// Whether the JSON document at `path` is a scene file (a top-level object
+// Files are opened through core::open_confined (#385): `relative` (generic,
+// project-relative) is walked from `root`, never re-opened by a checked path.
+//
+// Whether the JSON document at `relative` is a scene file (a top-level object
 // with an `entities` array), from at most `max_bytes` of it. nullopt when the
 // prefix does not settle it (or the file cannot be read). `bytes_read` gets
 // the bytes read from the file.
-[[nodiscard]] std::optional<bool> sniff_scene_json(const std::filesystem::path& path,
+[[nodiscard]] std::optional<bool> sniff_scene_json(const std::filesystem::path& root, std::string_view relative,
                                                    std::size_t max_bytes, std::size_t& bytes_read);
 
 // Top-level `meshes` / `animations` array sizes of a glTF (.gltf JSON, or a
@@ -30,7 +33,7 @@ struct GltfCounts {
     std::size_t meshes = 0;
     std::size_t animations = 0;
 };
-[[nodiscard]] std::optional<GltfCounts> sniff_gltf(const std::filesystem::path& path,
+[[nodiscard]] std::optional<GltfCounts> sniff_gltf(const std::filesystem::path& root, std::string_view relative,
                                                    std::size_t max_bytes, std::size_t& bytes_read);
 
 // `*` and `?` match within one path segment, `**` across segments, and

@@ -12,6 +12,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "engine/core/confined_file.hpp"
 #include "engine/core/json_fields.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/input/actions.hpp"
@@ -164,6 +165,25 @@ std::expected<ActionMap, core::Error> load_action_map_file(const std::filesystem
     if (!json) return std::unexpected(json.error());
     auto map = parse_action_map(*json);
     if (!map) return std::unexpected(core::Error{core::path_to_utf8(path) + ": " + map.error().message});
+    return map;
+}
+
+std::expected<ActionMap, core::Error> load_action_map_file(const std::filesystem::path& root,
+                                                          std::string_view relative) {
+    const std::string name(relative);
+    auto bytes = core::read_confined(root, relative, k_max_file_bytes);
+    if (!bytes) {
+        if (bytes.error().kind == core::ConfinedError::Kind::too_large) {
+            return std::unexpected(core::Error{name + ": unreadable or larger than 1 MiB"});
+        }
+        return std::unexpected(core::Error{name + ": " + bytes.error().message});
+    }
+    const Json json = Json::parse(reinterpret_cast<const char*>(bytes->data()),
+                                  reinterpret_cast<const char*>(bytes->data()) + bytes->size(),
+                                  nullptr, /*allow_exceptions=*/false);
+    if (json.is_discarded()) return std::unexpected(core::Error{name + ": not valid JSON"});
+    auto map = parse_action_map(json);
+    if (!map) return std::unexpected(core::Error{name + ": " + map.error().message});
     return map;
 }
 

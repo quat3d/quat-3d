@@ -40,6 +40,7 @@
 #include <vulkan/vulkan.h>
 
 #include "app/frame_sync.hpp"
+#include "app/pick_readback.hpp"
 #include "app/surface_health.hpp"
 #include "app/swapchain_rebuild.hpp"
 #include "app/screenshot_capture.hpp" // CaptureSource
@@ -290,6 +291,9 @@ struct FrameInputs {
     ParticleRuntime* particles = nullptr;
     // Rain / snow / lightning and the rain-occlusion map (R13.2; null: none).
     PrecipitationRuntime* precipitation = nullptr;
+    // render.pick (#333): a point to pick on this frame (its answer comes
+    // from take_pick() once the frame's slot completes).
+    std::optional<PickQuery> pick;
 #ifdef ENGINE_EDITOR
     // Builds the editor UI (after the scene passes are declared) and returns
     // its draw data, drawn over the swapchain as the last pass.
@@ -454,6 +458,8 @@ public:
     [[nodiscard]] std::uint32_t frame_slot() const { return frame_; }
     // The final scene image (no editor UI), for remote screenshots.
     [[nodiscard]] CaptureSource capture_source() const;
+    // After `slot`'s fence wait: the answer of the pick its frame recorded.
+    [[nodiscard]] std::optional<PickAnswer> take_pick(std::uint32_t slot);
     // `screenshot_frame`: copy this frame to the QUAT_SCREENSHOT file. False
     // on a fatal submit / present error (logged; gpu_fault() says which).
     [[nodiscard]] bool submit_and_present(bool screenshot_frame);
@@ -626,6 +632,8 @@ private:
     engine::renderer::LodSlots                          lod_slots_;
     std::shared_ptr<engine::renderer::InstanceLodHistory> mesh_lod_history_;
     std::array<DeferredFrame, k_frames_in_flight>    frames_;
+    std::array<PickReadback, k_frames_in_flight>     picks_; // render.pick per slot
+    std::array<std::optional<std::uint64_t>, k_frames_in_flight> failed_picks_{};
 
     std::optional<engine::renderer::AtmospherePass> atmosphere_;
     // R13.3 / R13.4: volumetric clouds, aerial perspective and froxel fog

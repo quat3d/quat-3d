@@ -66,7 +66,10 @@ inline constexpr float k_shape_hi = 0.93F;
 using Texel = glm::u16vec4;
 inline constexpr float k_texel_max = 65535.0F;
 
-// UNORM16 quantisation as the GPU stores a float write (round to nearest).
+// UNORM16 quantisation, round half up: the bits the bakes store
+// (lib/cloud_noise.slang unorm16_bits, through an integer view). The mip
+// chain stores floats, which the device rounds (to nearest, or either
+// neighbour at a tie; tests allow for that).
 [[nodiscard]] std::uint16_t to_unorm16(float v);
 
 // Baked textures, texel-for-texel what CloudNoisePass writes (RGBA16 UNORM;

@@ -147,7 +147,27 @@ PipelineCache::read_shader(const std::string& key, ShaderLoadOptions options) co
     auto words = read_spirv(key);
     if (!words) return std::unexpected(words.error());
     if (options.strict_float) {
-        auto strict = spirv_forbid_contraction(*words);
+        // With every 32-bit float control the device offers: MoltenVK
+        // compiles the shader without Metal fast math only with
+        // SignedZeroInfNanPreserve (#425); RTE rounding and kept subnormals
+        // pin what Vulkan otherwise leaves to the implementation.
+        const Device::FloatControls32 fc =
+            device_ptr_ != nullptr ? device_ptr_->float_controls_f32() : Device::FloatControls32{};
+        const StrictFloatOptions strict_options{
+            .preserve_signed_zero_inf_nan = fc.signed_zero_inf_nan_preserve,
+            .rounding_rte = fc.rounding_rte,
+            .denorm_preserve = fc.denorm_preserve};
+        if (!float_controls_logged_ &&
+            !(fc.signed_zero_inf_nan_preserve && fc.rounding_rte && fc.denorm_preserve)) {
+            float_controls_logged_ = true;
+            core::log(core::LogLevel::info, "rhi",
+                      "strict float: the device leaves out {}{}{}(32-bit float controls); "
+                      "strict shaders rely on its defaults there",
+                      fc.signed_zero_inf_nan_preserve ? "" : "SignedZeroInfNanPreserve ",
+                      fc.rounding_rte ? "" : "RoundingModeRTE ",
+                      fc.denorm_preserve ? "" : "DenormPreserve ");
+        }
+        auto strict = spirv_forbid_contraction(*words, strict_options);
         if (!strict) return fail(strict.error().message + " (" + key + ")");
         *words = std::move(*strict);
     }

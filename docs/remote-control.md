@@ -65,7 +65,10 @@ requests.
 The first call on every connection must be `session.hello` with the session
 token; any other first call, a missing token or a wrong one gets an
 `unauthorized` error (`-32001`) and the connection is closed. The comparison
-is constant-time.
+is constant-time. A connection that has not authenticated within 5 s of
+connecting gets the same error and is closed, and before `session.hello` a
+client may send at most 4 KiB (a longer first line is refused with
+`-32600`), so idle local processes cannot hold the four client slots.
 
 ### Session token
 
@@ -568,6 +571,61 @@ screenshot, clouds, glTF spawn, play/stop, save/load, nav bake, and the
 debugging services: log, clock, physics world, navmesh) return
 `unavailable` when the engine runs without it (e.g. in tests).
 
+## Viewport picking (A14.1)
+
+`render.pick {x, y}` says what the view shows at a viewport point (issue
+#333). `x` and `y` are fractions of the view, origin top-left: the view
+`render.screenshot` captures without a camera. The method is deferred: the
+reply comes when the next rendered frame's readback lands, a few frames
+later.
+
+| Method | Params | Result |
+|---|---|---|
+| `render.pick` | `{x, y}` in [0, 1] | `{hit: false}` or `{hit: true, kind: "mesh" \| "instance" \| "terrain", entity, name, instance?, point, normal, distance}` |
+
+How it works (`engine/renderer/pick.hpp`, `pick_pass.hpp`):
+
+- **Scope:** on a frame with a pending pick, the opaque geometry is redrawn
+  into a pick target covering only the picked pixel. The projection is the
+  camera's, unjittered and cropped to that pixel (`pick_view_proj`). Each
+  program's pick entry point writes an R32 id, the surface normal and the
+  eye-space depth (the clip position's `w`).
+- **Precision:** the point is placed on the pixel's ray at that eye-space
+  depth, in double precision on the CPU. Unprojecting a D32 depth through a
+  float inverse is off by decimetres far from the origin (0.4 m at 50 m with
+  the camera at (4000, 250, -3000)); this stays within a centimetre there.
+  An orthographic view, whose `w` is constant, unprojects the depth, which
+  is linear and exact there.
+- **Coverage matches the frame:** the pass reuses the GBuffer's programs,
+  instances, GPU cull, levels of detail, alpha tests (hashed alpha included)
+  and LOD crossfade.
+  - A cut-out leaf is not hit.
+  - A skinned mesh is hit where its skinned vertices are.
+  - The terrain is drawn from the frame's own CDLOD selection.
+- **Ids:** an id is an instance of the frame's instanced draw list. The list
+  carries an owner per instance (`InstancedDrawList::owners`: the entity,
+  and the placement of an `instanced_mesh`). The terrain has a reserved id.
+- **Cost:** frames without a pending pick add nothing: no pass, and no owner
+  list (`batch_draws(…, with_owners)` records owners only on pick frames).
+  The pick pipelines are created on the first pick, so players that never
+  pick never build them. A pick frame adds one 1x1 draw of the visible
+  instances, and nothing waits on the GPU.
+- **Not pickable:** grass blades and the ocean surface (the pick goes
+  through them), and translucent (blended) materials.
+- **Screenshot frames:** a frame rendered from a screenshot's own camera
+  never answers a pick; the next frame does.
+- **Rectangles:** the pass already takes a rectangular region of up to
+  `pick_max_extent` pixels per side. `distinct_pick_ids` reduces such a
+  readback to the visible instances, which is G21.1's occlusion-aware box
+  selection. Only the point form is exposed over remote for now.
+- **Errors:** without a renderer, `render.pick` returns `unavailable`. At
+  most 16 picks can wait at once; beyond that the call fails with `failed`.
+  A pick no frame answers within 5 s fails with `failed`, saying why: the
+  view draws no frames (window minimised or hidden), or the renderer is
+  stalled. A pick pipeline that cannot be created fails that pick.
+- **Not yet:** the `camera` parameter (picking through another camera) is
+  refused for now; picks use the view.
+
 ## Entity queries (A14.2)
 
 `scene.query` finds entities by component set, field values and position
@@ -766,6 +824,54 @@ sim_time_s}`. `engine.info` also reports `paused`.
   `max` keeps the oldest entries, with each cursor stopping at its last
   kept entry. `dropped` counts entries a ring overwrote before the read.
   An id traces a destroyed entity too (`destroyed: true`).
+
+### Snapshots and diffs (A14.2)
+
+`scene.snapshot` records the world, and `scene.diff` reports what changed
+between two snapshots, or between one and the live scene (issue #328).
+quat-mcp exposes them as `scene_snapshot`, `scene_snapshots` and
+`scene_diff`.
+
+| Method | Params | Result |
+|---|---|---|
+| `scene.snapshot` | `{label?}` (≤ 64 chars, not `"now"`) | `{id, label, entities, bytes, frame?, sim_time_s?, expires_in_s, evicted:[ids]}` |
+| `scene.snapshots` | `{delete?: id \| "all"}` | `{snapshots:[{id, label, entities, bytes, frame?, sim_time_s?, expires_in_s}], bytes, limits:{count, bytes, ttl_s}}` |
+| `scene.diff` | `{a, b?="now", entities?:[ids or names] (≤ 256), components?:[names] (≤ 64), epsilon?=0, max_changes?=500}` (max_changes 1..5000) | `{a, b, added:[{entity, name}], removed:[{entity, name}], changed:[{entity, name, name_change?:{old,new}, parent_change?:{old,new}, components:[{component, op, path, old?, new?, length?}]}], counts:{added, removed, changed, field_changes}, truncated}` |
+
+- **What a snapshot holds:** every entity's id, name, parent and components,
+  encoded as `scene.get` shows them. The components are stored as compact
+  JSON text, so a diff compares entities with a string compare and only
+  walks the ones that differ.
+- **Limits:** at most 16 snapshots and 256 MiB of records, each kept for 30
+  minutes. A new snapshot evicts the oldest when it needs room (`evicted`).
+  A scene whose record alone is over the byte budget is `failed`.
+  Snapshots belong to the endpoint and are shared by every client on it.
+- **Sides:** `a` and `b` are a snapshot id, a label (the newest snapshot
+  with it), or `"now"`. An unknown or expired snapshot is `invalid_params`,
+  and the message lists the live snapshots.
+- **Identity:** entities are matched by their full id, version included. A
+  destroyed entity whose slot was reused shows as removed plus added, never
+  as changed.
+- **Field changes:** objects are walked key by key, and other lists index
+  by index (`lights[2].color`). Short numeric lists (up to four numbers:
+  vectors, colours, quaternions) are compared as a whole. `op` is
+  `changed`, `added` or `removed`; an empty `path` means the whole
+  component was added or removed. Numbers within `epsilon` of each other
+  are equal.
+- **Lists that grew or shrank:** one `{op: "resized", path, length: {old,
+  new}}` entry, then per-index changes over the common prefix and one
+  `added` or `removed` entry per extra index (`points[4000]`), never both
+  lists whole.
+- **Large values:** an `old` or `new` value over ~4 KiB serialized is
+  elided as `{elided: "array" | "object" | "string", length}`; read it
+  whole with `scene.get`.
+- **Filters:** `entities` takes ids as given (including entities that exist
+  on one side only) and resolves names against the live scene. With a
+  `components` filter, name and parent changes are not reported.
+- **Truncation:** detail entries (added, removed and field changes) stop at
+  `max_changes` or at ~256 KiB of reply, whichever comes first, and either
+  sets `truncated`; the detail is then a prefix of the full diff. `counts`
+  always covers everything.
 
 ## Look tuning (ROADMAP A8)
 
@@ -1563,7 +1669,7 @@ target, then renamed over it).
     game's root.
   - **Canonical rewrite:** `game.json` is rewritten from the parsed
     project (`game_project_json`), with two-space indents and keys in alphabetical
-    order. The file's own formatting, key order and any unknown keys
+    order. The file's own formatting and key order
     are not kept, which is why the quat-mcp tool asks first.
   - **On success:** the file is written and the application adopts the
     project (`services.game_project_updated`).

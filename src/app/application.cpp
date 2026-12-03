@@ -183,7 +183,7 @@ bool Application::init_platform() {
         return false;
     }
     if (config_.window_icon) {
-        if (auto icon = set_window_icon(platform_.window, *config_.window_icon); !icon) {
+        if (auto icon = set_window_icon(platform_.window, *config_.window_icon, config_.window_icon_root); !icon) {
             std::fprintf(stderr, "[warn] %s\n", icon.error().message.c_str());
         }
     } else if (std::error_code ec;
@@ -653,6 +653,7 @@ bool Application::run_frame() {
         // frame after restore would advance everything by the whole gap.
         frame_timer_.skip(SDL_GetTicksNS());
         run_unrendered_step();
+        remote_->expire_picks(/*drawing=*/false); // no frame will answer them
         return true;
     };
     if (pixel_extent.width == 0 || pixel_extent.height == 0) return skip_unrendered();
@@ -669,6 +670,10 @@ bool Application::run_frame() {
     remote_->release_retired(); // the slot's frame is done: free what it read
     if (shader_reload_) shader_reload_->update(presented_); // R2: swap rebuilt pipelines
     remote_->on_frame_complete(slot); // the slot's screenshot readback landed
+    if (const std::optional<PickAnswer> pick = renderer_.take_pick(slot)) {
+        remote_->answer_pick(*pick); // and its render.pick readback
+    }
+    remote_->expire_picks(/*drawing=*/true);
     switch (renderer_.acquire_and_begin()) {
     case FrameRenderer::Acquire::retry:
 #ifdef ENGINE_EDITOR
@@ -733,6 +738,11 @@ bool Application::run_frame() {
     if (!editor_.through_scene_camera()) frame_inputs.view_lens = &camera_.lens;
 #else
     if (camera_.renders_own_view()) frame_inputs.view_lens = &camera_.lens;
+#endif
+#if !defined(QUAT_SHIPPING)
+    // render.pick (#333) picks what the user's view shows: never on a frame
+    // rendered from a screenshot's own camera.
+    if (!shot) frame_inputs.pick = remote_->pick_query();
 #endif
     frame_inputs.grass = world_.grass();
     frame_inputs.particles = world_.particles();

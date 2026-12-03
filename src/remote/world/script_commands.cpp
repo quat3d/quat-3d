@@ -4,19 +4,15 @@
 // sources are size-limited and compiled before they are written, so a
 // syntax error is reported with its line and never reaches the disk.
 
-#include <fstream>
-#include <random>
+#include <cstddef>
+#include <span>
 #include <string>
 #include <system_error>
-
-#ifndef _WIN32
-#include <fcntl.h>
-#include <unistd.h>
-#endif
 
 #include <entt/entity/registry.hpp>
 #include <nlohmann/json.hpp>
 
+#include "engine/core/confined_file.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
@@ -35,6 +31,14 @@ namespace fs = std::filesystem;
 [[nodiscard]] std::expected<fs::path, RpcError> scripts_root(const Context& ctx) {
     if (!ctx.services.project_root) return unavailable("project file access");
     return ctx.services.project_root() / std::string(scene::k_scripts_dir);
+}
+
+// assets/scripts as a confinement base below the project root (#385): it is
+// reached without following links and created by a write when missing, so a
+// first script.create works and the scripts folder itself cannot be swapped.
+[[nodiscard]] std::expected<core::ConfinedRoot, RpcError> scripts_base(const Context& ctx) {
+    if (!ctx.services.project_root) return unavailable("project file access");
+    return core::ConfinedRoot{ctx.services.project_root(), std::string(scene::k_scripts_dir)};
 }
 
 [[nodiscard]] script::ScriptRuntime* runtime(const Context& ctx) {
@@ -97,54 +101,20 @@ namespace fs = std::filesystem;
     return std::unexpected(std::move(e));
 }
 
-// Creates `tmp` exclusively (never through an existing file or symlink) and
-// writes `source` to it.
-[[nodiscard]] bool write_new_file(const fs::path& tmp, const std::string& source) {
-#ifndef _WIN32
-    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
-    if (fd < 0) return false;
-    std::size_t done = 0;
-    while (done < source.size()) {
-        const ::ssize_t n = ::write(fd, source.data() + done, source.size() - done);
-        if (n <= 0) break;
-        done += static_cast<std::size_t>(n);
-    }
-    return ::close(fd) == 0 && done == source.size();
-#else
-    std::error_code ec;
-    if (fs::symlink_status(tmp, ec).type() != fs::file_type::not_found) return false;
-    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    out.write(source.data(), static_cast<std::streamsize>(source.size()));
-    return static_cast<bool>(out);
-#endif
-}
-
-// Writes through a uniquely named temporary file next to the script and a
-// rename, so readers (the hot-reload watcher) never see a half-written
-// script. The temporary is created exclusively without following links, and
-// the destination is confined again right before the rename (a directory
-// swapped for a symlink meanwhile is refused).
-[[nodiscard]] std::expected<void, RpcError> write_file(const fs::path& root, const std::string& relative,
-                                                       const fs::path& file, const std::string& source) {
-    std::error_code ec;
-    fs::create_directories(file.parent_path(), ec);
-    if (ec) return rpc_fail(rpc_code::failed, "cannot create " + core::path_to_utf8(file.parent_path().filename()) + ": " + ec.message());
-    if (!script::script_file(root, relative)) return bad_params("path: resolves outside assets/scripts/");
-    std::random_device rd;
-    const fs::path tmp = file.parent_path() /
-                         ("." + core::path_to_utf8(file.filename()) + "." + std::to_string(rd()) + ".tmp");
-    if (!write_new_file(tmp, source)) {
-        fs::remove(tmp, ec);
-        return rpc_fail(rpc_code::failed, "cannot write the script file");
-    }
-    if (!script::script_file(root, relative)) {
-        fs::remove(tmp, ec);
-        return bad_params("path: resolves outside assets/scripts/");
-    }
-    fs::rename(tmp, file, ec);
-    if (ec) {
-        fs::remove(tmp, ec);
-        return rpc_fail(rpc_code::failed, "cannot replace the script file");
+// Replaces the script through core::write_confined (#385): walked from the
+// scripts directory with no symlink followed out of it, written to a fresh
+// temporary in the walked directory and renamed over the script, so readers
+// (the hot-reload watcher) never see a half-written script and a directory
+// swapped for a symlink meanwhile cannot redirect the write.
+[[nodiscard]] std::expected<void, RpcError> write_file(const core::ConfinedRoot& root, const std::string& relative,
+                                                       const std::string& source) {
+    const auto* bytes = reinterpret_cast<const std::byte*>(source.data());
+    auto ok = core::write_confined(root, relative, std::span<const std::byte>(bytes, source.size()));
+    if (!ok) {
+        if (ok.error().kind == core::ConfinedError::Kind::escapes) {
+            return bad_params("path: resolves outside assets/scripts/");
+        }
+        return rpc_fail(rpc_code::failed, "cannot write the script file: " + ok.error().message);
     }
     return {};
 }
@@ -177,9 +147,11 @@ RpcResult script_get(Context& ctx, const Json& params) {
     std::string path;
     auto file = script_path(ctx, f, path);
     if (!file) return std::unexpected(file.error());
+    auto root = scripts_root(ctx);
+    if (!root) return std::unexpected(root.error());
     std::error_code ec;
     if (!fs::is_regular_file(*file, ec)) return rpc_fail(rpc_code::not_found, "no script assets/scripts/" + path);
-    auto source = script::read_script(*file);
+    auto source = script::read_script(*root, path); // confined read (#385)
     if (!source) return rpc_fail(rpc_code::failed, source.error().message);
     Json out = {{"path", path}, {"source", std::move(*source)}, {"entities", users(ctx, path)}};
     out["status"] = status_json(find_status(ctx, path));
@@ -203,9 +175,9 @@ RpcResult script_write(Context& ctx, const Json& params, bool create) {
         return rpc_fail(rpc_code::not_found, "no script assets/scripts/" + path + " (use script.create)");
     }
     if (auto ok = compile(path, source); !ok) return std::unexpected(ok.error());
-    auto root = scripts_root(ctx);
-    if (!root) return std::unexpected(root.error());
-    if (auto ok = write_file(*root, path, *file, source); !ok) return std::unexpected(ok.error());
+    auto base = scripts_base(ctx);
+    if (!base) return std::unexpected(base.error());
+    if (auto ok = write_file(*base, path, source); !ok) return std::unexpected(ok.error());
     script::ScriptRuntime* rt = runtime(ctx);
     if (rt != nullptr) rt->reload(path); // restarts running instances (hot reload)
     Json out = {{"path", path}, {"bytes", source.size()}, {"entities", users(ctx, path)}};
@@ -221,9 +193,16 @@ RpcResult script_delete(Context& ctx, const Json& params) {
     std::string path;
     auto file = script_path(ctx, f, path);
     if (!file) return std::unexpected(file.error());
-    std::error_code ec;
-    if (!fs::is_regular_file(*file, ec)) return rpc_fail(rpc_code::not_found, "no script assets/scripts/" + path);
-    if (!fs::remove(*file, ec) || ec) return rpc_fail(rpc_code::failed, "cannot delete the script file");
+    // Deleted relative to the walked directory (#385), never through a link.
+    auto base = scripts_base(ctx);
+    if (!base) return std::unexpected(base.error());
+    if (auto ok = core::remove_confined(*base, path); !ok) {
+        if (ok.error().kind == core::ConfinedError::Kind::not_found ||
+            ok.error().kind == core::ConfinedError::Kind::not_regular) {
+            return rpc_fail(rpc_code::not_found, "no script assets/scripts/" + path);
+        }
+        return rpc_fail(rpc_code::failed, "cannot delete the script file: " + ok.error().message);
+    }
     return Json{{"path", path}, {"deleted", true}, {"entities_still_using", users(ctx, path)}};
 }
 

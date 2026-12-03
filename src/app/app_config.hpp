@@ -73,6 +73,9 @@ struct AppConfig {
     int                                  window_height = 720;
     bool                                 fullscreen = false;
     std::optional<std::filesystem::path> window_icon; // PNG
+    // The game project holding window_icon: a game.json icon is read through
+    // core::read_confined from here (#385). Empty: read by path.
+    std::filesystem::path                window_icon_root;
 
     // Load this scene file at startup instead of a demo scene (the player:
     // game.json's start scene).
