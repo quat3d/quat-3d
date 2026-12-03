@@ -164,7 +164,8 @@ std::expected<void, core::Error> save_scene(const Scene& scene, const std::files
         block["version"] = k_physics_settings_version;
         root["physics_settings"] = std::move(block);
     }
-    if (const auto* mix = r.ctx().find<AudioMix>(); mix != nullptr) { // A14.3: only once set
+    // A14.3: only a mix that differs from the default (unity, unmuted).
+    if (const auto* mix = r.ctx().find<AudioMix>(); mix != nullptr && *mix != AudioMix{}) {
         json block = encode_audio_mix(*mix);
         block["version"] = k_audio_mix_version;
         root["audio_mix"] = std::move(block);
@@ -285,11 +286,11 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
     // Audio mix (A14.3): optional, versioned, decoded leniently.
     std::optional<AudioMix> mix;
     if (const auto it = root.find("audio_mix"); it != root.end() && !it->is_null()) {
+        core::JsonFields block(*it, "audio_mix", /*strict=*/false);
         int version = 1;
-        if (it->is_object()) {
-            if (const auto v = it->find("version"); v != it->end() && v->is_number_integer()) {
-                version = v->get<int>();
-            }
+        block.integer("version", version, 1, 1000);
+        if (auto ok = block.finish(); !ok) {
+            return fail("load_scene: '" + core::path_to_utf8(path) + "': " + ok.error().message);
         }
         if (version > k_audio_mix_version) {
             return fail("load_scene: '" + core::path_to_utf8(path) + "': audio_mix version " +

@@ -137,6 +137,32 @@ TEST_F(AnimStateMachine, SettingCurrentJumpsThere) {
     EXPECT_FLOAT_EQ(sm().state_time, 0.0F);
 }
 
+// A saved (or snapshotted) playing machine resumes where it was on load:
+// the decoded `current` is not a jump, so state_time keeps counting.
+TEST_F(AnimStateMachine, ARestoredMachineResumesMidState) {
+    tick();
+    ASSERT_TRUE(s::set_parameter(sm(), "jump", 1.0F));
+    tick();
+    ASSERT_TRUE(s::set_parameter(sm(), "jump", 0.0F));
+    tick(8); // 0.8 s into the 1 s jump
+    const json saved = s::encode_components(reg, e)["anim_state_machine"];
+    ASSERT_EQ(saved["current"], "jump");
+
+    const entt::entity loaded = reg.create();
+    s::Animator& a = reg.emplace<s::Animator>(loaded, animator());
+    a.clip = a.clips[0]; // a freshly loaded model plays its first clip
+    ASSERT_OK(s::apply_component(reg, loaded, "anim_state_machine", saved, true));
+    s::anim_state_machine_system(reg, k_dt);
+    const auto& restored = reg.get<s::AnimStateMachineComponent>(loaded);
+    EXPECT_EQ(restored.current, "jump");
+    EXPECT_NEAR(restored.state_time, 0.9F, 1e-4F) << "kept counting, not restarted";
+    EXPECT_EQ(s::animator_clip_name(a, 2), "jump");
+    EXPECT_EQ(a.clip.id(), a.clips[2].id()) << "the animator is back on the state's clip";
+    s::anim_state_machine_system(reg, k_dt);
+    s::anim_state_machine_system(reg, k_dt);
+    EXPECT_EQ(restored.current, "idle") << "the exit_time transition fires on time";
+}
+
 TEST_F(AnimStateMachine, TheCodecRoundTripsTheMachine) {
     tick();
     const json encoded = s::encode_components(reg, e)["anim_state_machine"];
@@ -170,6 +196,8 @@ TEST_F(AnimStateMachine, InconsistentMachinesAreRefusedAndChangeNothing) {
     refused({{"states", {{{"name", "a"}, {"clip", "swim"}}}}, {"transitions", json::array()}, {"initial", ""}},
             "no clip 'swim' (available: idle, walk, jump)");
     refused({{"parameters", {{"speed", "fast"}}}}, "parameters.speed");
+    refused({{"states", {{{"name", "*"}, {"clip", "idle"}}}}, {"transitions", json::array()}, {"initial", ""}},
+            "means any state");
     EXPECT_EQ(sm().states.size(), 3U) << "a refused edit leaves the machine as it was";
 
     // Files load leniently: a clip still loading is not an error there.

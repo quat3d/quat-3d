@@ -79,6 +79,20 @@ void enter(AnimStateMachineComponent& sm, Animator& animator, const AnimSmState&
     }
 }
 
+// A machine decoded with a `current` (a saved or snapshotted playing scene)
+// carries on where it was: the Animator gets the state's clip, speed and
+// looping, but state_time (and the clip's time, when it is already on it)
+// is kept — unlike enter(), which starts the state anew.
+void resume(AnimStateMachineComponent& sm, Animator& animator, const AnimSmState& state) {
+    sm.applied = state.name;
+    animator.speed = state.speed;
+    animator.looping = state.looping;
+    if (const auto* clip = state_clip(animator, state); clip != nullptr && clip->id() != animator.clip.id()) {
+        animator.clip = *clip;
+        animator.time = sm.state_time * std::abs(state.speed);
+    }
+}
+
 } // namespace
 
 std::string_view anim_compare_symbol(AnimCompare op) {
@@ -172,6 +186,10 @@ void anim_state_machine_system(entt::registry& registry, float dt) {
     for (auto [entity, sm, animator] : registry.view<AnimStateMachineComponent, Animator>().each()) {
         (void)entity;
         if (sm.states.empty()) continue;
+        // Restored mid-state (nothing applied yet in this run): carry on.
+        if (sm.applied.empty() && !sm.current.empty()) {
+            if (const AnimSmState* restored = find_state(sm, sm.current)) resume(sm, animator, *restored);
+        }
         // Enter the initial state, or one `current` was set to.
         if (sm.current.empty() || sm.current != sm.applied) {
             const AnimSmState* target = !sm.current.empty() ? find_state(sm, sm.current) : nullptr;

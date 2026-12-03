@@ -22,10 +22,14 @@ namespace engine::scene {
 struct AudioBusMix {
     float volume = 1.0F; // linear gain, 1 = unity
     bool  muted = false;
+
+    [[nodiscard]] bool operator==(const AudioBusMix&) const = default;
 };
 
 struct AudioMix {
     std::array<AudioBusMix, audio::bus_count> buses{};
+
+    [[nodiscard]] bool operator==(const AudioMix&) const = default;
 
     [[nodiscard]] AudioBusMix& operator[](audio::AudioBus bus) { return buses[static_cast<std::size_t>(bus)]; }
     [[nodiscard]] const AudioBusMix& operator[](audio::AudioBus bus) const {

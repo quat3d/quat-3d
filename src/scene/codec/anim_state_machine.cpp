@@ -96,6 +96,7 @@ void read_array(JsonFields& f, std::string_view key, std::vector<T>& out, std::s
 
 void decode_state(JsonFields& f, AnimSmState& s) {
     read_name(f, "name", s.name, true);
+    if (s.name == "*") f.fail("name", "'*' means any state in transitions; pick another name");
     if (!f.has("clip")) f.fail("clip", "required (one of the animator's clips)");
     f.string("clip", s.clip, k_max_asset_path);
     f.number("speed", s.speed, -100.0F, 100.0F).boolean("looping", s.looping);

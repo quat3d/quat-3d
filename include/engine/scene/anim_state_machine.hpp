@@ -75,7 +75,10 @@ struct AnimStateMachineComponent {
     std::string current;
     float       state_time = 0.0F; // seconds in `current`
     // Runtime: the state whose clip was last applied to the Animator (not
-    // serialized; a differing `current` means "enter it").
+    // serialized). A `current` that differs from a non-empty `applied` means
+    // "enter it" (a jump: state_time restarts); with `applied` empty — a
+    // scene just loaded or restored — the machine resumes `current` where
+    // state_time says it was.
     std::string applied;
 };
 

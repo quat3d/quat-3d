@@ -77,7 +77,7 @@ RpcResult animation_set_params(Context& ctx, const Json& params) {
         for (const auto& [name, value] : values->items()) {
             float v = 0.0F;
             if (value.is_boolean()) {
-                v = value.get<bool>() ? 1.0F : 0.0F;
+                v = value == Json(true) ? 1.0F : 0.0F; // compared, not read: no get<> on request JSON
             } else if (!core::JsonFields::read_float(value, v)) {
                 return bad_params("parameters." + name + ": expected a finite number or a boolean");
             }
