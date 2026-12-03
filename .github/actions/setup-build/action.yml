@@ -56,6 +56,12 @@ inputs:
       binary cache: for ci.yml's jobs that run a downloaded build (the
       screenshot shards) and compile nothing.
     default: "true"
+  slang:
+    description: >
+      'true' installs Slang (slangc on PATH) even with toolchain 'false': for
+      jobs that run a downloaded engine_tests whose shader tests call slangc
+      (the Windows GPU shards). Slang comes with the toolchain anyway.
+    default: "false"
 
 outputs:
   cache-key:
@@ -311,7 +317,7 @@ runs:
     # whose own slangc it shadows), checked against pinned SHA-256s ---------
     - name: Restore Slang download
       id: slang-cache
-      if: inputs.toolchain != 'false'
+      if: inputs.toolchain != 'false' || inputs.slang == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/pinned-tools/slang
@@ -322,7 +328,7 @@ runs:
     # 46671321852 with HTTP 500 / 618).
     - name: Slang download
       id: slang
-      if: inputs.toolchain != 'false'
+      if: inputs.toolchain != 'false' || inputs.slang == 'true'
       shell: bash
       env:
         SLANG_VERSION: ${{ inputs.slang-version }}
@@ -343,14 +349,14 @@ runs:
         echo "file=$file" >> "$GITHUB_OUTPUT"
 
     - name: Save Slang download
-      if: inputs.toolchain != 'false' && steps.tool-cache.outputs.save == 'true' && steps.slang-cache.outputs.cache-hit != 'true'
+      if: (inputs.toolchain != 'false' || inputs.slang == 'true') && steps.tool-cache.outputs.save == 'true' && steps.slang-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/pinned-tools/slang
         key: ${{ steps.slang-cache.outputs.cache-primary-key }}
 
     - name: Slang compiler (Linux / macOS)
-      if: runner.os != 'Windows' && inputs.toolchain != 'false'
+      if: runner.os != 'Windows' && (inputs.toolchain != 'false' || inputs.slang == 'true')
       shell: bash
       env:
         ARCHIVE: ${{ runner.temp }}/pinned-tools/slang/${{ steps.slang.outputs.file }}
@@ -360,7 +366,7 @@ runs:
         echo "$HOME/slang/bin" >> "$GITHUB_PATH"
 
     - name: Slang compiler (Windows)
-      if: runner.os == 'Windows' && inputs.toolchain != 'false'
+      if: runner.os == 'Windows' && (inputs.toolchain != 'false' || inputs.slang == 'true')
       shell: pwsh
       env:
         ARCHIVE: ${{ runner.temp }}/pinned-tools/slang/${{ steps.slang.outputs.file }}
