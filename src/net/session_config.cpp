@@ -1,5 +1,7 @@
 #include "engine/net/session_config.hpp"
 
+#include "engine/core/env.hpp"
+
 #include <charconv>
 #include <string_view>
 #include <utility>
@@ -102,9 +104,11 @@ namespace {
         config.server.failure_backoff = *s;
     }
     if (const char* limit = lookup("QUAT_NET_LIMIT_LOOPBACK"); limit != nullptr) {
-        const std::string_view v(limit);
-        if (v != "0" && v != "1") return bad("QUAT_NET_LIMIT_LOOPBACK", v, "0 or 1");
-        config.server.limit_loopback = v == "1";
+        // The engine's usual switch spellings (1/0, true/false, yes/no,
+        // on/off); anything else is an error, not a guess.
+        const std::optional<bool> on = core::parse_env_flag(limit);
+        if (!on) return bad("QUAT_NET_LIMIT_LOOPBACK", limit, "1/true/yes/on or 0/false/no/off");
+        config.server.limit_loopback = *on;
     }
     auto join_token = read_token(lookup, "QUAT_NET_TOKEN");
     if (!join_token) return std::unexpected(join_token.error());

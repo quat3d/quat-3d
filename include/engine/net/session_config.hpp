@@ -15,7 +15,8 @@
 //                               connection from it failed or quit before
 //                               authenticating (default 2, 0-60, 0 = off)
 //   QUAT_NET_LIMIT_LOOPBACK=1   host: apply those two limits to 127.0.0.0/8
-//                               too (a local relay or tunnel; 0 = exempt)
+//                               too (a local relay or tunnel; 0 = exempt;
+//                               any core::parse_env_flag spelling)
 //   QUAT_NET_TOKEN=<secret>     host: token every joiner must present;
 //                               joiner: the token it presents
 //   QUAT_NET_OWNER_TOKEN=<s>    host: only a joiner presenting this token (as

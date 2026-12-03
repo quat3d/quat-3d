@@ -102,8 +102,13 @@ TEST(NetSessionConfig, AdmissionPolicyKnobs) {
     EXPECT_FLOAT_EQ(config->host->server.failure_backoff, 0.25F);
     EXPECT_TRUE(config->host->server.limit_loopback);
 
+    env.vars["QUAT_NET_LIMIT_LOOPBACK"] = "yes";
+    auto spelled = session_config_from_env(env.lookup());
+    ASSERT_OK(spelled);
+    EXPECT_TRUE(spelled->host->server.limit_loopback) << "the engine's usual switch spellings";
+
     env.vars["QUAT_NET_RETRY_BACKOFF"] = "0";
-    env.vars["QUAT_NET_LIMIT_LOOPBACK"] = "0";
+    env.vars["QUAT_NET_LIMIT_LOOPBACK"] = "off";
     const auto off = session_config_from_env(env.lookup());
     ASSERT_OK(off);
     EXPECT_EQ(off->host->server.failure_backoff, 0.0F);
@@ -131,7 +136,7 @@ TEST(NetSessionConfig, InvalidValuesAreErrors) {
         {{"QUAT_HOST", "27015"}, {"QUAT_NET_RETRY_BACKOFF", "0.1234"}},
         {{"QUAT_HOST", "27015"}, {"QUAT_NET_RETRY_BACKOFF", "1e3"}},
         {{"QUAT_HOST", "27015"}, {"QUAT_NET_RETRY_BACKOFF", "nan"}},
-        {{"QUAT_HOST", "27015"}, {"QUAT_NET_LIMIT_LOOPBACK", "yes"}},
+        {{"QUAT_HOST", "27015"}, {"QUAT_NET_LIMIT_LOOPBACK", "maybe"}},
         {{"QUAT_JOIN", "127.0.0.1"}},
         {{"QUAT_JOIN", "host.example:27015"}},
         {{"QUAT_JOIN", "127.0.0.1:"}},
