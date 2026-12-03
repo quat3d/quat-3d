@@ -233,6 +233,9 @@ Windows the command ends in `quat-mcp.exe`.
 | `asset_search` / `asset_fetch` | — (Poly Haven API) | Search CC0 models on Poly Haven (or, with `source`, ambientCG, Sketchfab or Poly Pizza); download a Poly Haven model (glTF + includes, size-capped, checksummed, with `LICENSE.md` / `polyhaven.json`) into `assets/meshes/polyhaven/<id>/`, cooked with `quat-cook` when it is on PATH |
 | `asset_import` | — (the sources' sites) | Import models, textures, HDRIs or audio from an asset page, a direct https link or a local file, licence-checked, validated and recorded (see "Importing assets") |
 | `sim_play` / `sim_stop` | `sim.*` | Enter / leave play mode |
+| `sim_status` / `sim_step` / `sim_pause` / `sim_speed` | `sim.*` | The deterministic fixed-tick simulation (scenes with a `sim_world` component, in play): status, run ticks now, pause, game speed |
+| `sim_hash` / `sim_record` / `sim_replay` | `sim.*` | Per-tick state hashes; record a replay file; replay one and report the first tick whose hash differs |
+| `units_spawn` / `units_query` | `units.*` | Spawn simulation units (a command applied at the next tick); read them by team, owner, definition, id or region |
 | `scene_save` / `scene_load` | `scene.save` / `scene.load` | Project-relative JSON scene files |
 | `nav_bake` | `nav.bake` | Bake the navmesh for NPC agents |
 | `debug_log` | `debug.log` | Engine log tail (levels, categories, Vulkan validation, per-entity script output), incremental via a cursor |

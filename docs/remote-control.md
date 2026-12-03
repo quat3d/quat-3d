@@ -1843,6 +1843,42 @@ apparent (refracted), topocentric. Event times are local ISO-8601 strings
 atmosphere, at normal incidence (Sun: 133 334 lx / R²; Moon: Krisciunas &
 Schaefer 1991).
 
+## Simulation (ROADMAP G21.0)
+
+The deterministic fixed-tick simulation behind RTS-style games
+(`engine/sim/`, design: [`design/rts.md`](design/rts.md)). It runs in play
+mode in scenes with a `sim_world` component (`{seed, tick_hz}`: the match
+seed and the fixed tick rate, 20 Hz by default; one per scene). All of its
+state is integer (Q16.16 fixed point), every change goes through a command
+applied at a tick, and the whole state hashes to the same value on every
+platform after the same commands. Ticks follow the simulation clock
+(`debug.pause` stops them too) through the simulation's own scheduler.
+
+Units are 2D on the ground plane: `pos` and `vel` are `[x, z]` world metres
+(within ±16000), `facing_deg` is measured from +X toward +Z. Each unit has a
+`sim_id` (creation order, never reused) and a mirror entity named
+`<def>#<sim_id>` whose transform is interpolated between ticks; the
+simulation never reads the mirror. Hashes are `"0x…"` hex strings (64-bit).
+
+| Method | Params | Result |
+|---|---|---|
+| `sim.status` | — | `{running, tick, tick_hz, speed, paused, units, pending, hash, seed, recording: {ticks, commands}?, replay: {tick, end_tick, first_mismatch_tick}?, last_replay: {tick, end_tick, first_mismatch_tick, error}?}` (`replay` while one plays, `last_replay` after it ended); `{running: false}` without a simulation |
+| `sim.step` | `{ticks?}` (1..1000, default 1) | `{tick, hash}`: runs the ticks now |
+| `sim.speed` | `{factor}` (1/16..16) | `{speed}` |
+| `sim.pause` | `{paused}` | `{paused, tick}` |
+| `sim.hash` | `{tick?}` or `{range: [a, b]}` (at most 1000 ticks) | `{hashes: [{tick, hash}], oldest_tick, tick}`; `not_found` outside the last 1000 ticks |
+| `sim.record` | `{op: "start"}` / `{op: "stop", path}` | start: `{recording, tick}`; stop writes the replay under the project root: `{path, ticks, commands, bytes, start_tick, end_tick}` |
+| `sim.replay` | `{path, until_tick?, verify? = true, mode? = "run" \| "play"}` | run: `{ok, tick, start_tick, end_tick, first_mismatch_tick, expected?, actual?}` (stops at the first mismatch when `verify`); play: `{playing, start_tick, end_tick}`, then the frame loop plays it and pauses at its end |
+| `units.spawn` | `{def, team? = 0, player? = 0, positions: [[x, z], ...] \| grid: {origin: [x, z], cols, rows, spacing? = 2}, facing_deg? = 0, radius? = 0.5}` (at most 10000 units) | `{tick, sequence, count}`: a spawn command applied at `tick` |
+| `units.query` | `{team?, player?, def?, ids?: [sim_id], region?: {rect: [x0, z0, x1, z1]} \| {circle: {center, radius}}, after?, limit? = 1000}` | `{tick, total, units: [{sim_id, id, def, team, player, pos, vel, facing_deg, radius}], next_after}`: `next_after` is the `after` of the next page, null on the last |
+
+Without a running simulation every method but `sim.status` answers
+`unavailable`, naming the `sim_world` component. A replay file holds the
+state where recording started, the commands applied after it and the hash
+after every tick; the world that plays it must register the same game rules.
+A replay that cannot start leaves the running simulation exactly as it was,
+and `units.spawn` is refused while a replay plays.
+
 ## Runtime geometry (ROADMAP R23.2)
 
 Meshes generated at runtime live in the renderer's dynamic mesh store under
