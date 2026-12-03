@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 
 #include "engine/script/script_runtime.hpp"
+#include "engine/script/script_source.hpp"
 #include "remote/world_fixture.hpp"
 #include "support/temp_dir.hpp"
 
@@ -34,7 +35,7 @@ protected:
                "function M.hurt(self, n) self.hp = self.hp - n return self.hp end\n"
                "return M\n";
         runtime.emplace(engine::script::ScriptRuntime::Options{
-            root.path() / "assets" / "scripts", {}, false});
+            .scripts = engine::script::project_scripts(root.path())});
         services.scripts = [this] { return &*runtime; };
         register_commands();
         guard = scene.create_entity("guard");
