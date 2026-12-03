@@ -10,6 +10,7 @@ add_library(engine_remote_world STATIC
     common.cpp
     asset_sniff.cpp
     surface_query.cpp
+    scene_diff.cpp
     spline_common.cpp
     terrain_texture_sets.cpp
     image_encode.cpp

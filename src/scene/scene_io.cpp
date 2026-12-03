@@ -1,9 +1,14 @@
 #include "engine/scene/scene_io.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <iterator>
 #include <optional>
+#include <span>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <vector>
 
@@ -12,7 +17,9 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/asset/asset_manager.hpp"
+#include "engine/core/confined_file.hpp"
 #include "engine/core/json_fields.hpp"
+#include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/renderer/render_settings.hpp"
 #include "engine/scene/component_json.hpp"
@@ -27,6 +34,26 @@
 namespace engine::scene {
 
 namespace {
+
+// Scene files read from a project (#385); far above any real scene.
+constexpr std::uint64_t k_max_scene_file_bytes = std::uint64_t{1} << 30;
+
+// `path` relative to `root` when it is spelled inside it (the root as given,
+// or resolved: a root reached through a symlink), deciding lexically: the
+// path itself is never resolved. Resolving it would report "outside" exactly
+// when a directory on it was swapped for a link out, and the caller would
+// then fall back to opening it by path (#432 review). Empty: outside.
+[[nodiscard]] std::string project_relative(const std::filesystem::path& root,
+                                           const std::filesystem::path& path) {
+    if (root.empty()) return {};
+    std::filesystem::path rel = core::relative_inside(root, path);
+    if (rel.empty()) {
+        std::error_code ec;
+        const std::filesystem::path canon_root = std::filesystem::weakly_canonical(root, ec);
+        if (!ec) rel = core::relative_inside(canon_root, path);
+    }
+    return rel.empty() ? std::string() : core::path_to_generic_utf8(rel);
+}
 
 using nlohmann::json;
 
@@ -77,7 +104,8 @@ using scene_io_detail::read_entities;
 
 std::expected<void, core::Error> save_scene(const Scene& scene, const std::filesystem::path& path,
                                             const renderer::RenderSettings* render_settings,
-                                            const SceneEnvironment* environment) {
+                                            const SceneEnvironment* environment,
+                                            const std::filesystem::path& project_root) {
     const entt::registry& r = scene.registry();
 
     // Stable index per live entity (file order). Parent links become indices.
@@ -139,6 +167,19 @@ std::expected<void, core::Error> save_scene(const Scene& scene, const std::files
         root["environment"] = {{"hdri", environment->hdri}};
     }
 
+    // A file spelled inside the project is only ever written by the confined
+    // walk; its error is final (fail closed).
+    if (const std::string rel = project_relative(project_root, path); !rel.empty()) {
+        // Replace (not throw on) invalid UTF-8: names from glTF files are untrusted.
+        const std::string text = root.dump(2, ' ', false, json::error_handler_t::replace);
+        auto ok = core::write_confined(
+            project_root, rel,
+            std::span<const std::byte>(reinterpret_cast<const std::byte*>(text.data()), text.size()));
+        if (!ok) {
+            return fail("save_scene: cannot write '" + core::path_to_utf8(path) + "': " + ok.error().message);
+        }
+        return {};
+    }
     std::error_code ec;
     if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
     std::ofstream out(path);
@@ -161,9 +202,22 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
     SceneEnvironment* const environment = options.environment;
     // Loading replaces the scene: readers re-read it (A11.2).
     if (auto* log = change_log(scene.registry())) log->scene_loaded();
-    std::ifstream in(path);
-    if (!in) return fail("load_scene: cannot open '" + core::path_to_utf8(path) + "'");
-    const json root = json::parse(in, nullptr, /*allow_exceptions=*/false);
+    std::string text;
+    // A file spelled inside the project is only ever read by the confined
+    // walk; its error is final (fail closed). Only a file outside it (an
+    // operator's choice) is read by path.
+    if (const std::string rel = project_relative(options.project_root, path); !rel.empty()) {
+        auto bytes = core::read_confined(options.project_root, rel, k_max_scene_file_bytes);
+        if (!bytes) {
+            return fail("load_scene: cannot read '" + core::path_to_utf8(path) + "': " + bytes.error().message);
+        }
+        text.assign(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+    } else {
+        std::ifstream in(path, std::ios::binary);
+        if (!in) return fail("load_scene: cannot open '" + core::path_to_utf8(path) + "'");
+        text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    const json root = json::parse(text, nullptr, /*allow_exceptions=*/false);
     if (root.is_discarded()) return fail("load_scene: '" + core::path_to_utf8(path) + "' is not valid JSON");
     auto file_entities = read_entities(root);
     if (!file_entities) {

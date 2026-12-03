@@ -103,6 +103,7 @@ ctest --test-dir build/release --output-on-failure
 ./build/release/engine_tests --gtest_filter='-Gpu*'    # device-free tests only
 ./build/release/engine_tests --gtest_filter='Nav.*:Ai.*'
 ./build/release/engine_tests --validation              # GPU tests under the validation layer
+./build/release/engine_tests --sync-validation         # ... plus synchronization validation (hazards)
 ./build/release/engine_tests --require-gpu             # fail (not skip) GPU tests without a device
 ./build/release/engine_tests --test-timeout=30         # per-test watchdog limit (default 300 s, 0: off)
 ./build/release/engine_tests --test-progress           # name each test on stderr as it starts
@@ -162,6 +163,19 @@ with `apt-get install vulkan-validationlayers` (Linux) or the Vulkan SDK
 `HKLM\SOFTWARE\Khronos\Vulkan\ExplicitLayers`, since the loader ignores
 `VK_LAYER_PATH` in an elevated process). A test that creates its
 own validated `Device` passes `quat::test::report_validation_message` too.
+
+**Synchronization validation (`--sync-validation` /
+`QUAT_SYNC_VALIDATION=1`).** Implies `--validation` and also enables the
+layer's synchronization validation (`Device::CreateInfo::synchronization_validation`,
+`VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT`): a missing or
+wrong barrier is reported as a `SYNC-HAZARD-*` error even on lavapipe, which
+runs commands one after another and so never shows the race itself. It is
+slow; use it when a GPU test passes on lavapipe but fails on real hardware.
+Its blind spot: it sees the resources a command names (copies, fills,
+attachments, barriers), not what shaders reach through descriptor buffers or
+buffer device addresses, which is most of this engine's compute work. A
+clean run therefore does not prove a pass's barriers; check those by hand
+against the render graph's declarations too (#389).
 
 Without a GPU, point the Vulkan loader at Mesa's software driver:
 
@@ -497,7 +511,7 @@ demand (`workflow_dispatch`):
 |---|---|---|---|
 | `linux` (+ `linux-build`, `linux-tests`, `linux-noeditor`, `linux-shots`, `linux-screenshots`) | ubuntu-24.04 | `release` | CPU + GPU on Mesa lavapipe under the validation layer; `game` once more with `ENGINE_EDITOR=OFF` (sharing the dependency tree), whose build runs the GPU suite on classic descriptor sets; screenshots, capture checks, determinism render. Parallel jobs on the full tier; `linux` sums them up (below) |
 | `windows` | windows-2022 | `windows-release` | CPU + GPU on Mesa lavapipe (a pinned `jakoch/rasterizers` build) under the SDK's validation layer |
-| `macos` | macos-15 (Apple Silicon) | `macos-release` | CPU; MSL check of every cooked shader with SPIRV-Cross at each supported MoltenVK / Vulkan SDK revision + `xcrun metal` (blocking); GPU on MoltenVK (Homebrew's, the latest release and 1.4.1) over the runner's paravirtual Metal device — informational (`continue-on-error`) until P1 makes it a gate |
+| `macos` | macos-15 (Apple Silicon) | `macos-release` | CPU; MSL check of every cooked shader with SPIRV-Cross at each supported MoltenVK / Vulkan SDK revision + `xcrun metal` (blocking); GPU on MoltenVK (Homebrew's, the latest release and 1.4.1) over the runner's paravirtual Metal device — informational (`continue-on-error`) until P1 makes it a gate, except the strict-float vista tests, which gate (#425): GPU vista tiles are exact, or the runtime guard sends vista to the CPU (MoltenVK today, #448) |
 | `rust` | ubuntu-24.04 | — | `tools/quat-mcp` fmt, clippy, tests |
 
 ### What runs when

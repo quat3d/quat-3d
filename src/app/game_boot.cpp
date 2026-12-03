@@ -160,6 +160,7 @@ void apply_game_boot(const GameBoot& boot, AppConfig& config) {
     config.window_height = p.window.height;
     config.fullscreen = p.window.fullscreen;
     config.window_icon = boot.icon;
+    config.window_icon_root = boot.game.root;
     config.start_scene = boot.start_scene;
     config.shader_hot_reload = false;
     config.remote_allowed = boot.config == PackageConfig::development;

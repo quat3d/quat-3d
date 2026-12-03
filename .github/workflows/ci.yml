@@ -1922,6 +1922,27 @@ jobs:
           fi
           ctest --test-dir build/macos-release -R '^engine_tests_gpu$' -V --timeout 900
 
+      # A gate inside the informational suite: the vista exactness contract
+      # (#425). Every vista tile a GpuTileSource delivers equals the CPU
+      # reference: the GPU's where the device is exact, otherwise the CPU's
+      # through the runtime guard (GpuTerrainVistaGuard). This device's base
+      # is still 170 m off (#448), so the tests that drive TerrainVistaSynth
+      # past the guard measure and skip here (MoltenVK only).
+      # --require-gpu: a missing device fails instead of skipping.
+      - name: Tests (GPU on MoltenVK, strict-float kernels, gate)
+        if: always() && steps.build.outcome == 'success' && needs.changes.outputs.full != 'false'
+        env:
+          QUAT_TEST_TIMEOUT: 300
+        run: |
+          prefix="$(brew --prefix molten-vk)"
+          icd=""
+          for f in "$prefix"/etc/vulkan/icd.d/MoltenVK_icd.json "$prefix"/share/vulkan/icd.d/MoltenVK_icd.json; do
+            if [ -f "$f" ]; then icd=$f; break; fi
+          done
+          export VK_ICD_FILENAMES="$icd"
+          tests="$(find build/macos-release -name engine_tests -type f -perm -u+x | head -n1)"
+          "$tests" --require-gpu --gtest_filter='GpuTerrainVista.TilesTrackTheCpuReferenceOnTheSameWorld:GpuTerrainVista.GpuTileMeetsACpuNeighbourAtTheSeam:GpuTerrainVista.CpuTwinKernelsLoadWithoutContraction:GpuTerrainVistaGuard.*'
+
       # The GPU suites again on MoltenVK release builds other than
       # Homebrew's: every tag scripts/fetch-moltenvk-release.sh pins (by
       # SHA-256: the newest release, which Homebrew can lag, and 1.4.1, the

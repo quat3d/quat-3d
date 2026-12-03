@@ -206,6 +206,7 @@ private:
     // The worker thread's write (autosave); invalid when none is pending.
     std::future<std::expected<void, core::Error>> pending_write_;
     bool save_failure_logged_ = false;
+    mutable bool float_controls_logged_ = false; // read_shader() is const
     std::unordered_map<std::string, LoadedShader> modules_;
     // Shader path -> pipelines built from it (expired entries are pruned lazily).
     std::unordered_map<std::string, std::vector<std::weak_ptr<detail::PipelineSlot>>> slots_;

@@ -233,7 +233,7 @@ std::expected<sol::table, std::string> ScriptRuntime::Impl::module(const std::st
     std::expected<sol::table, std::string> loaded = std::unexpected(std::string());
     if (auto file = script_file(options.scripts_root, path); !file) {
         loaded = std::unexpected(file.error().message);
-    } else if (auto source = read_script(*file); !source) {
+    } else if (auto source = read_script(options.scripts_root, path); !source) {
         loaded = std::unexpected(source.error().message);
     } else {
         s.ctx.current_path = path;
