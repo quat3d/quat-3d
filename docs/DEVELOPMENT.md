@@ -1679,43 +1679,133 @@ takes 18 s of container time (15 s of tests, 14 s for the 30-frame capture).
 Remote control (`profile_capture` over `QUAT_REMOTE`) works headless too; a
 runner mode that drives it on Modal is a follow-up.
 
-**Cost guard** (`tools/modal/gpu_guard.py`). The owner's Modal plan
-includes a **$30 monthly allowance** that resets on the 1st. The guard counts
-spend over the current billing month. Modal doesn't document whether the
-cycle starts at 00:00 UTC, so the window starts a day early (the last day of
-the previous month counts twice rather than not at all). Before launching
-anything, it adds up:
-- the billing report for that window (`workspace.billing.report`, in
-  requests of up to 31 days, ending at tomorrow's midnight so today counts),
-  which is pre-credit and lags a few minutes;
-- every launch from this machine in the last 24 h, at its worst case, from
-  a locked ledger in `~/.cache/quat-gpu-tests/ledger.jsonl`;
-- for each app that stopped in the last hour, its lifetime at the dearest
-  GPU's rate (any GPU another session might have used), and never less than
-  $0.50. This covers runs from sessions on other machines.
+**Cost guard: lease admission** (`tools/modal/admission.py`, pricing in
+`tools/modal/gpu_guard.py`). The owner's Modal plan includes a **$30 monthly
+allowance** that resets on the 1st. Modal's own app list is the shared lease
+table, so the guard works across machines and CI runners without a ledger:
+- **Every run's app is named `quat-gpu-tests-<gpu>-t<timeout>`**, so any
+  client can price a live run: its worst case (below). A live app with any
+  other name refuses every run (it can't be priced).
+- **Check, acquire, verify.** A run checks first, then creates its app
+  (`app.run()`: the app exists, no container yet, $0). It then lists the apps
+  again and orders the live runs by `(created_at, app_id)`. It is admitted
+  only if it and every run ordered before it fit the caps together, and at
+  most 3 are live (`MAX_CONCURRENT`). Otherwise it leaves `app.run()`, which
+  stops the app at about $0, and falls back. An earlier run never yields to a
+  later one: no livelock, and the admitted set never exceeds the caps
+  whatever the timing.
+- **The month.** Spend is counted over the current billing month, started a
+  day early: Modal doesn't document whether the cycle starts at 00:00 UTC, so
+  the last day of the previous month counts twice rather than not at all. The
+  guard adds:
+  - the billing report (`workspace.billing.report`, in requests of up to 31
+    days, ending at tomorrow's midnight so today counts);
+  - what the report lacks of the listed apps (below), and never less than
+    $0.50 for runs the list no longer shows;
+  - the reservations of the runs ahead;
+  - this run's worst case.
 
-A run is charged to the month it starts in. One that straddles midnight on
-the 1st is still counted by the next month's checks, through the margin day,
-the ledger and the lag reserve, which don't reset on the 1st.
+  The total must fit `--budget-usd`: the default and hard cap are both $25
+  (`MAX_BUDGET_USD`), and raising it is a reviewed code change.
+- **Per-app reconciliation.** The report's rows carry `object_id` (the app
+  id). A stopped app the report doesn't have yet counts for its lifetime at
+  its GPU's rate (the dearest GPU for an unrecognised name). An app that
+  stopped within the last hour counts for the larger of its row and that
+  estimate, since the row may be partial.
+- **It also refuses** when `modal app list` fails or has an unreadable row,
+  and when the report is empty although apps have run in the window.
 
-It refuses the run if that total plus this run's worst case would exceed
-`--budget-usd`. The default and hard cap are both $25 (`MAX_BUDGET_USD`);
-raising the cap is a reviewed code change. It also refuses when another
-Modal app is not `stopped`, when `modal app list` fails, and when the report
-is empty although apps have run in the window.
+**Pacing: a token bucket.** The bucket holds at most $0.35 (about two
+screenshot runs' reservations, or one run's reservation if that is larger).
+It refills at the day's pacing cap ÷ 24 per hour. The pacing cap is
+max(`--daily-budget-usd`, default $0.80, the month's remaining budget ÷ the
+days left in it), so budget left unused early in the month can be spent
+later. Every run of the last 24 h draws its cost when it starts, and the
+live runs ahead draw their reservations. Today's report rows for apps the
+list no longer shows draw at 00:00. A run is admitted if the bucket stays
+≥ 0 after its own reservation. So the GPU runs spread over the day (about
+15 screenshot runs a day at $0.83) instead of going to the first runs
+after 00:00 UTC.
 
-**Concurrent sessions.** The ledger only covers one machine, and cloud
-sessions each have their own container. Between sessions, the protection is
-the running-app refusal plus the lag reserve. Two sessions can still both
-pass in the second between the app check and the launch, and the $5 between
-the cap and the allowance leaves room for one such run: a worst-case L40S
-hour with a preemption restart costs about $4.70. Don't raise the cap
-without also serialising launches across sessions.
+**Deadlines on every Modal call.** `modal app list` has 60 s, and the billing
+report and rates have 90 s each, run in a daemon thread. On expiry the run
+falls back (rates fall back to the published floors).
+
+**Client deadline.** The function timeout doesn't bound a container that
+fails to start, because Modal keeps restarting it. On 2026-12-02 a
+serialisation bug crash-looped for ten minutes. The runner therefore spawns
+the call and waits at most `--timeout` + 180 s, then cancels it, terminating
+its containers, and the app stops. The function itself lives in
+`tools/modal/suite_remote.py`, which the image ships with
+`add_local_python_source`.
+
+**In CI** (job `modal-gpu`, `tools/modal/ci_gpu.py`). After `linux-tests`
+(the full tier), the job runs the suite on an L4 from the bundle packed in
+the same run, with a 300 s timeout. **It runs only on the merge queue,
+pushes to master and manual dispatch** (the owner's allocation of the Modal
+budget, 2026-12-02). Pull requests keep the lavapipe GPU suite and start no
+Modal job at all. It uses the `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` Actions
+secrets. There is no job-level concurrency group: concurrent runs (several
+queue entries) are the lease admission's to order. Budget and
+infrastructure never fail it. These all choose the **lavapipe fallback**,
+where the GPU results of the Linux jobs stand, and say so in the job summary
+and a notice:
+- missing secrets, a missing bundle or a failed client install;
+- the monthly cap, the pacing bucket, three runs already live, or a live
+  app the guard can't price (at either admission check);
+- a guard, billing or Modal error, or a missed deadline.
+
+**Who can start a Modal run from CI.** Only accounts with write access,
+through:
+- the merge queue;
+- a push to master;
+- a manual `workflow_dispatch`.
+
+No pull request can, whether from this repository or a fork, and neither
+can someone else's comment, a label or a `workflow_run`. This is enforced
+in layers:
+- the job's `if:` (`merge_group`, master pushes and dispatch only, never
+  `pull_request`), repeated on the step;
+- the `MODAL_*` secrets exist only as `env` on the one step with
+  `id: modal`, never job- or workflow-level, and the job may only read the
+  repository;
+- GitHub withholds secrets from fork PRs anyway;
+- `scripts/check-modal-ci.py`, run in the changes job and as ctest
+  `modal_ci_isolation`, fails CI if any workflow gains
+  `pull_request_target`, `workflow_run`, `issue_comment` or
+  `repository_dispatch`, uses a `MODAL_*` secret anywhere else, passes
+  secrets on wholesale (`secrets: inherit`, `toJSON(secrets)`), or lets the
+  job or the step run on anything but those three events (its `if:` must
+  hold the allowlist and never mention `pull_request`);
+- the runner's limits: one single-use container with `block_network`,
+  `restrict_modal_access`, no `MODAL_*` in the test environment, the cost
+  guard and the client deadline.
+
+The bundle comes from the same run, so it was built from this repository's
+code. `--run-id` and `--branch` also check the run's provenance.
+
+The job is informational, not part of the required `linux` check, while the
+known L4 failures (#388–#393) are open. Tests that fail on the L4 show as a
+warning with the list in the summary. The job fails on an unlisted failure,
+and on any run that did not finish, known failures or not: a signal or abort
+(any exit code but 0 and 1), no closing `[==========] N tests … ran.` line,
+or N different from the count `--gtest_list_tests` gives for the same filter
+in the same container. `tests/scripts/modal_ci_policy_test.py`
+(ctest `modal_ci_policy`) covers the fallback cases and the pacing arithmetic.
+
+**Concurrent runs** (CI's jobs, other sessions) are what the lease admission
+is for: up to 3 at once, each admitted against the runs created before it.
+`tests/scripts/modal_admission_test.py` (ctest `modal_admission`) plays two
+runs through every interleaving of check, create and verify, against a
+shared fake app list. In each one, the admitted runs fit the limits and the
+first app created is admitted.
 
 The worst case is the GPU, 4 cores and 8 GiB, billed for the whole
-`--timeout` (default 600 s, 60–3600) plus 180 s of start-up, twice. Modal
-restarts a preempted function on the same input whatever `retries` says, and
-`nonpreemptible` isn't offered for GPU functions. CPU and memory are passed
+`--timeout` (default 600 s, 60–3600) plus 180 s of start-up, once. Modal
+restarts a preempted function whatever `retries` says (`nonpreemptible` isn't
+offered for GPU functions). But with `max_containers=1` the restart replaces
+the container, and the client deadline cancels the call at timeout + 180 s
+either way. CPU and memory are passed
 as (request, limit) pairs, so the container can't use more. Rates come from
 `workspace.billing.rates()` and never fall below the published ones
 (L4 $0.80/h), so a bad rates table can only make the estimate larger. Any
@@ -1727,7 +1817,7 @@ retries, no network (`block_network`), no access to other Modal resources
 only read, and the summary reports whether the mount is read-only. The test
 process gets no `MODAL_*` variables. There's no deploy, no warm
 containers, no schedule and no volume, and after the run the runner checks
-that `modal app list` shows nothing still running.
+that `modal app list` shows its own app stopped.
 
 **Provenance.** CI doesn't pack bundles for fork PRs. The runner accepts
 an artifact, with `--run-id` too, only when all of these hold:

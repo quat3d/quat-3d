@@ -103,7 +103,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts
+          sparse-checkout: |
+            scripts
+            .github/workflows
       - name: Classify the changed files
         id: classify
         env:
@@ -113,6 +115,9 @@ jobs:
         # replays the original payload, so it would miss a label added since.
         run: |
           scripts/ci-changes.sh --self-test
+          # No workflow may let anyone without write access spend Modal credit.
+          python3 -I scripts/check-modal-ci.py --self-test
+          python3 -I scripts/check-modal-ci.py
           scripts/ci-full-rerun.sh --self-test
           scripts/fetch-pinned.sh --self-test
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
@@ -186,6 +191,8 @@ jobs:
     # existed: #425, #419). Empty when no game was uploaded.
     outputs:
       game: ${{ steps.upload-game.outcome == 'success' && format('linux-game-{0}', github.run_attempt) || '' }}
+      # The same for engine_tests' real-GPU bundle (job modal-gpu; pull-request tier).
+      gpu_tests: ${{ steps.upload-gpu-tests.outcome == 'success' && format('linux-gpu-tests-{0}', github.run_attempt) || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 70   # p95 14 min (full tier), 26 min (PR: build + tests + no-editor); cold vcpkg +24
     # Builds and runs code from the PR: read-only token, not persisted in the
@@ -310,6 +317,7 @@ jobs:
         run: scripts/pack-gpu-tests.sh "$RUNNER_TEMP/gpu-tests.tar"
 
       - name: Upload engine_tests for a real-GPU run
+        id: upload-gpu-tests
         if: steps.pack-gpu-tests.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -495,6 +503,10 @@ jobs:
       contents: read
     env:
       CI_FULL: true
+    # engine_tests' real-GPU bundle as uploaded, for modal-gpu (full tier);
+    # empty when nothing was uploaded (see linux-build's `game`).
+    outputs:
+      gpu_tests: ${{ steps.upload-gpu-tests.outcome == 'success' && format('linux-gpu-tests-{0}', github.run_attempt) || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -555,6 +567,7 @@ jobs:
         run: scripts/pack-gpu-tests.sh "$RUNNER_TEMP/gpu-tests.tar"
 
       - name: Upload engine_tests for a real-GPU run
+        id: upload-gpu-tests
         if: steps.pack-gpu-tests.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -1246,6 +1259,84 @@ jobs:
           HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
           BASE_REPO_ID: ${{ github.event.repository.id }}
         run: scripts/ci-publish-screenshots.sh screenshots
+
+  # engine_tests' GPU suite on a real NVIDIA GPU (Modal L4), next to the
+  # lavapipe runs above (tools/modal/ci_gpu.py; docs/DEVELOPMENT.md, "Real
+  # GPU on Modal"). It uses the bundle linux-build (pull-request tier) or
+  # linux-tests (full tier) packed in this run. Only on the merge queue,
+  # pushes to master and manual runs (the owner's allocation of the Modal
+  # budget, 2026-12-02): never on a pull request, so no PR, fork or not,
+  # reaches the secrets or the budget, and PRs keep the lavapipe GPU suite.
+  # All three are started by someone with write access. The Modal secrets
+  # reach one step only (id: modal), which repeats that condition;
+  # scripts/check-modal-ci.py (changes job, ctest) fails CI if a workflow
+  # widens any of this. Budget or infrastructure never fails it: no
+  # credentials, the cost guard's monthly or daily pacing cap, another Modal
+  # run in progress, or a Modal or billing error all fall back to the
+  # lavapipe results, and the job summary says which path ran and why. On
+  # the GPU it fails only on a test failure not in tests/gpu_known_failures.txt
+  # (or a crash or hang); it is not part of the required `linux` check yet.
+  modal-gpu:
+    name: Real GPU (Modal L4)
+    needs: [changes, linux-build, linux-tests]
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
+      (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && github.ref == 'refs/heads/master')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30   # the run's own client deadline is 8 min (300 s + start-up)
+    # No job-level concurrency group: it would cancel a master push's Modal
+    # run when the next push lands. Concurrent runs are the lease
+    # admission's to order (tools/modal/admission.py).
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/modal
+            .github/actions
+            tests
+
+      # Packed by linux-tests (full tier) or linux-build (pull-request tier),
+      # in whichever attempt it ran (their `gpu_tests` output). Missing (a
+      # failed build) means the fallback; never an empty name, which would
+      # download every artifact of the run.
+      - name: Download engine_tests
+        continue-on-error: true
+        if: ${{ (needs.linux-tests.outputs.gpu_tests || needs.linux-build.outputs.gpu_tests) != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.linux-tests.outputs.gpu_tests || needs.linux-build.outputs.gpu_tests }}
+          path: ${{ runner.temp }}/gpu-tests
+
+      - name: Install the Modal client
+        id: client
+        continue-on-error: true
+        run: |
+          python3 -m venv "$RUNNER_TEMP/modal-venv"
+          "$RUNNER_TEMP/modal-venv/bin/pip" install --quiet modal==1.7.0
+
+      - name: GPU tests on Modal (or the lavapipe fallback)
+        id: modal
+        # The job's events again, next to the secrets: never a pull request.
+        if: >-
+          ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/master') }}
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: |
+          py="$RUNNER_TEMP/modal-venv/bin/python3"
+          if [ "${{ steps.client.outcome }}" != success ] || [ ! -x "$py" ]; then
+            why="the Modal client failed to install (pip)"
+            echo "::notice title=Real-GPU tests::lavapipe fallback: $why"
+            printf '## Real-GPU tests\n\n**Path: lavapipe fallback.** %s.\n' "$why" >> "$GITHUB_STEP_SUMMARY"
+            echo "path=lavapipe" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          "$py" tools/modal/ci_gpu.py --bundle "$RUNNER_TEMP/gpu-tests/gpu-tests.tar"
 
   # Windows: one build, then (full tier) the GPU suite in three shards.
   # Unsharded, the GPU step took 894-1776 s on lavapipe + validation
