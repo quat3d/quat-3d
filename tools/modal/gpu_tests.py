@@ -16,6 +16,9 @@ Usage (docs/DEVELOPMENT.md, "Real GPU on Modal"):
     python3 tools/modal/gpu_tests.py --branch feat/x          # newest CI bundle
     python3 tools/modal/gpu_tests.py --run-id 123 --dry-run   # budget check only
     python3 tools/modal/gpu_tests.py --spend                  # this billing month's spend
+    python3 tools/modal/gpu_tests.py --branch feat/x --filter 'GpuOffscreen*' \
+        --capture-frames 30 --capture-env QUAT_SCENE=assets/scenes/gi_room.json
+                       # then one headless scene capture (S11.3), saved as PPM
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ import subprocess
 import sys
 import time
 import zipfile
+import zlib
 from decimal import Decimal
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -237,7 +241,8 @@ def launch(args, bundle: pathlib.Path, checked: "Preflight") -> dict:
             # stops the app) and fall back.
             await asyncio.to_thread(verify, args, checked, app.app_id)
             items = [item async for item in fn.remote_gen.aio(
-                "run_suite", guard.gtest_args(args), not args.no_validation, args.timeout)]
+                "run_suite", guard.gtest_args(args), not args.no_validation, args.timeout,
+                args.capture_frames, args.capture_env)]
         return suite_remote.decode_result(items)
 
     # The function timeout does not bound a container that fails to start
@@ -250,6 +255,27 @@ def launch(args, bundle: pathlib.Path, checked: "Preflight") -> dict:
             return asyncio.run(asyncio.wait_for(run(), deadline))
         except TimeoutError as e:
             raise guard.GuardError(f"no result within the {deadline} s client deadline") from e
+
+
+def report_capture(capture: dict, out: str) -> int:
+    """Prints the headless capture's outcome and writes its PPM to `out`."""
+    if not capture:
+        return 0
+    print("=== headless capture (QUAT_HEADLESS=1) ===")
+    if "log_tail" not in capture:
+        print(f"capture error: {capture.get('error')}")
+        return 1
+    print(capture["log_tail"])
+    status = "timed out" if capture["timed_out"] else f"exit {capture['returncode']}"
+    print(f"capture: {capture['frames']} frames, {capture['command'] or '(defaults)'}: "
+          f"{status} in {capture['seconds']} s")
+    if not capture["ppm_zlib"]:
+        print(f"capture: no frame returned{': ' + capture['error'] if 'error' in capture else ''}")
+        return 1
+    ppm = zlib.decompress(capture["ppm_zlib"])
+    pathlib.Path(out).write_bytes(ppm)
+    print(f"capture: {len(ppm)} bytes ({len(capture['ppm_zlib'])} compressed) -> {out}")
+    return 0 if capture["returncode"] == 0 and not capture["timed_out"] else 1
 
 
 def report(result: dict) -> int:
@@ -350,6 +376,7 @@ def main(argv: list[str]) -> int:
         print(f"gpu_tests: {e}", file=sys.stderr)
         return 2
     status = report(result)
+    status = report_capture(result.get("capture", {}), args.capture_out) or status
     leftover = app_still_running(checked.app_id)
     if leftover:
         print(f"WARNING: this run's Modal app is not stopped: {leftover}", file=sys.stderr)

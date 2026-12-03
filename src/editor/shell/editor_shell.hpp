@@ -129,7 +129,6 @@ public:
     std::vector<std::string> recent_scenes;          // newest first
     bool                     rename_pending = false; // F2: the hierarchy starts renaming
     AnimationPreviewState    anim_state;
-    PhysicsDebugState        physics_state;
     SplineGizmoState         spline_gizmo;  // G18.3 spline handles + draw mode
     HierarchyState                        hierarchy;
     AssetBrowserState                     assets;

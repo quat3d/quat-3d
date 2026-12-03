@@ -33,7 +33,7 @@
 #include "engine/renderer/ibl_pass.hpp"
 #include "engine/renderer/terrain_pass.hpp"
 #include "engine/rhi/device.hpp"
-#include "engine/rhi/swapchain.hpp"
+#include "engine/rhi/present_target.hpp"
 #include "engine/scene/dynamic_mesh_gpu.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/instanced_mesh.hpp"
@@ -229,7 +229,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
     QUAT_ZONE_N("record_frame");
     const engine::rhi::Device& device = *device_;
     engine::rhi::GpuAllocator& allocator = *allocator_;
-    engine::rhi::Swapchain& swapchain = *swapchain_;
+    engine::rhi::PresentTarget& swapchain = *present_target_; // window or offscreen
     const FrameScene& fs = *in.scene;
     const engine::scene::CameraMatrices& cam = *in.cam;
     const VkExtent2D draw_extent = in.draw_extent;
@@ -612,12 +612,13 @@ bool FrameRenderer::record(const FrameInputs& in) {
     const engine::rhi::ResourceHandle backbuffer = graph.import_image(
         "swapchain", swapchain.images()[image_index], swapchain.image_views()[image_index],
         swapchain.format(), present_extent, VK_IMAGE_LAYOUT_UNDEFINED,
-        VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+        swapchain.present_layout(),
         // The first barrier waits on the acquire semaphore's stage, so
         // every first touch (layout transition, the present copy) is ordered
         // after the presentation engine releases the image (audit A3).
         k_acquire_wait_stage, /*available_access=*/0,
-        // The final PRESENT_SRC transition is ordered before the stage the
+        // The final transition to the present layout (PRESENT_SRC for a
+        // window, TRANSFER_SRC offscreen) is ordered before the stage the
         // render-finished semaphore is signalled at, which present waits
         // on (issue #9).
         k_present_signal_stage);
@@ -665,6 +666,21 @@ bool FrameRenderer::record(const FrameInputs& in) {
         !r) {
         std::fprintf(stderr, "[fatal] tonemap pass: %s\n", r.error().message.c_str());
         return false;
+    }
+    // Debug overlays (#277) over the final image: in the viewport, in
+    // non-editor builds and in what screenshots capture.
+    if (!in.debug_lines.empty() && in.cam != nullptr) {
+        engine::renderer::DebugLineFrame lines_frame;
+        lines_frame.view_proj = in.cam->view_proj;
+        lines_frame.projection = in.cam->projection;
+        lines_frame.output_extent = draw_extent;
+        lines_frame.depth_extent = render_extent;
+        if (auto r = fr.debug_lines.add_to_graph(graph, ldr_current, gbuffer->depth,
+                                                 in.debug_lines, lines_frame);
+            !r) {
+            std::fprintf(stderr, "[fatal] debug lines: %s\n", r.error().message.c_str());
+            return false;
+        }
     }
     if (auto r = engine::rhi::add_byte_copy(graph, "present_copy", ldr_current, scene_target,
                                             draw_extent);

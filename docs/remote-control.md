@@ -533,7 +533,7 @@ values. Unknown fields are errors (they name the known fields).
 | `input.context` | `{push: name}` or `{pop: name}` | `{contexts, stack}` |
 | `editor.selection.get` | — | `{entity: id \| null, name?}`: what the person has selected in the editor (editor builds only; elsewhere `unavailable` "unavailable in this build") |
 | `editor.select` | `{entity: id \| name \| null, frame?=false}` | `{entity, name?, camera?}`: selects it (null deselects); `frame` moves the viewport camera as `camera.frame` does and returns it; a camera that cannot move fails the call and keeps the old selection (editor builds only) |
-| `render.screenshot` *(deferred)* | `{max_size?=1024, camera?:{position?, look_at? \| yaw_deg?/pitch_deg?, frame?, fov_deg?, near?, far?}}` | `{mime:"image/png", width, height, data:<base64>}` |
+| `render.screenshot` *(deferred)* | `{max_size?=1024, camera?:{position?, look_at? \| yaw_deg?/pitch_deg?, frame?, fov_deg?, near?, far?}, overlays?:[colliders \| navmesh \| joints \| routes]}` | `{mime:"image/png", width, height, data:<base64>}` |
 | `asset.list` | `{kind?: model\|animation\|texture\|hdri\|audio\|scene\|data\|shader\|script\|lut\|font\|text\|other\|any, under?, glob?, limit?=1000}` | `{assets:[{path, kind, bytes, animations?}], searched:[folders], truncated?, unchecked?}` |
 | `asset.list_models` | — | `{models:[project-relative paths of .gltf/.glb]}` (the models-only form of `asset.list`) |
 | `asset.spawn_model` | `{path, name?, parent?, components?}` | `{roots:[ids], animator?: id, clips?: [names]}` |
@@ -875,6 +875,49 @@ quat-mcp exposes them as `scene_snapshot`, `scene_snapshots` and
   `max_changes` or at ~256 KiB of reply, whichever comes first, and either
   sets `truncated`; the detail is then a prefix of the full diff. `counts`
   always covers everything.
+
+### Debug overlays (A14.1, #277)
+
+The renderer draws debug overlays over the frame: collider wireframes, the
+baked navmesh, skeleton bones and patrol routes. They are drawn after
+tonemapping, into the image the editor viewport shows and
+`render.screenshot` captures, so they appear in screenshots and in games
+without the editor alike. quat-mcp exposes them as `debug_overlays`,
+`debug_shapes` and the `overlays` list of `screenshot`.
+
+| Method | Params | Result |
+|---|---|---|
+| `debug.overlays` | `{colliders?, static_bodies?, dynamic_bodies?, sensors?, navmesh?, joints?, routes?}` (booleans; omitted keep their value) | every toggle |
+| `debug.shapes` | `{entity?, kinds?:[colliders \| navmesh \| joints \| routes] (default all), max?=1000}` (max 1..20000) | `{segments:[{a, b, kind, color, entity?}], count, truncated}` |
+
+- **What is drawn:**
+  - colliders as their shapes' wireframes (box: 12 edges, sphere: three
+    24-segment rings, capsule: two spheres joined by four lines), coloured
+    static green `#5ADC5AC8`, dynamic or kinematic blue `#50AAFFC8`, sensors
+    yellow `#FFDC28C8`;
+  - navmesh edges 5 cm above the surface in cyan `#3CDCDCC8`;
+  - skeleton bones (parent to child joint) in amber `#FFC420DC`, with a
+    white cross at each joint;
+  - patrol routes 15 cm above their points in magenta `#E650E6DC`, with a
+    cross at each point.
+- **Occlusion:** each line fragment compares its view depth with the scene
+  depth; hidden parts are drawn at 30 % opacity, so colliders inside meshes
+  stay readable. The comparison is in linear view depth with a small
+  relative bias, so a line lying on a surface does not flicker.
+- **The toggles:** one set, shared by the editor (viewport overlay menu,
+  Physics and Animation panels) and `debug.overlays`. The editor starts
+  with colliders, the navmesh and routes on; a game without the editor UI
+  starts with every overlay off.
+- **Screenshots:** `render.screenshot {overlays}` draws exactly the listed
+  overlays (with every collider kind) on the captured frame instead of the
+  toggles; `[]` captures without any. Like a screenshot camera, the
+  viewport shows that one frame too.
+- **`debug.shapes`** returns the geometry whatever the toggles say. `color`
+  is the overlay colour as `#RRGGBBAA`; `entity` is the owner (absent for
+  navmesh edges). `entity` limits the result to one entity (the navmesh is
+  then left out); `max` caps the segments and sets `truncated`.
+- **Cost:** with every overlay off, nothing is collected or drawn. Otherwise
+  the segments are collected on the CPU each frame (at most 262144 drawn).
 
 ## Look tuning (ROADMAP A8)
 

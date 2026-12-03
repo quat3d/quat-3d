@@ -42,14 +42,16 @@ void ScreenshotCapture::request(const remote::ScreenshotRequest& req,
                                          "too many screenshots in flight; retry shortly"));
         return;
     }
-    pending.push_back({req.max_size, std::move(responder), req.camera, next_id++});
+    pending.push_back({req.max_size, std::move(responder), req.camera, next_id++, req.overlays});
 }
 
 std::optional<remote::CameraPose> ScreenshotCapture::begin_frame() {
     frame_view = 0;
+    frame_overlays_.reset();
     for (const PendingShot& p : pending) {
-        if (p.view) {
+        if (p.own_frame()) {
             frame_view = p.id;
+            frame_overlays_ = p.overlays;
             return p.view;
         }
     }
@@ -86,7 +88,7 @@ void ScreenshotCapture::record(VkCommandBuffer cmd, std::uint32_t slot_index,
     // or every viewport request when it used the viewport camera.
     std::vector<PendingShot> taken;
     for (auto it = pending.begin(); it != pending.end();) {
-        const bool match = frame_view == 0 ? !it->view.has_value() : it->id == frame_view;
+        const bool match = frame_view == 0 ? !it->own_frame() : it->id == frame_view;
         if (match) {
             taken.push_back(std::move(*it));
             it = pending.erase(it);

@@ -163,4 +163,38 @@ TEST_F(ScreenshotCamera, BadCamerasAreRefused) {
     EXPECT_TRUE(requests.empty());
 }
 
+// render.screenshot {overlays} (#277): the request carries the overlays its
+// frame draws instead of the toggles; [] captures without any.
+TEST_F(ScreenshotCamera, OverlaysTravelWithTheRequest) {
+    Json reply = rpc("render.screenshot", {{"overlays", {"colliders", "joints"}}});
+    ASSERT_TRUE(reply.contains("result")) << reply.dump();
+    ASSERT_EQ(requests.size(), 1U);
+    ASSERT_TRUE(requests[0].overlays.has_value());
+    EXPECT_TRUE(requests[0].overlays->colliders);
+    EXPECT_TRUE(requests[0].overlays->joints);
+    EXPECT_FALSE(requests[0].overlays->navmesh);
+    EXPECT_FALSE(requests[0].overlays->routes);
+    EXPECT_FALSE(requests[0].camera.has_value());
+
+    reply = rpc("render.screenshot", {{"overlays", Json::array()}});
+    ASSERT_TRUE(reply.contains("result")) << reply.dump();
+    ASSERT_TRUE(requests.back().overlays.has_value());
+    EXPECT_FALSE(requests.back().overlays->any());
+
+    reply = rpc("render.screenshot", Json::object());
+    ASSERT_TRUE(reply.contains("result")) << reply.dump();
+    EXPECT_FALSE(requests.back().overlays.has_value()) << "no list: the toggles apply";
+
+    for (const Json& bad : {Json("colliders"), Json{"colliders", "wireframe"}, Json{1}}) {
+        reply = rpc("render.screenshot", {{"overlays", bad}});
+        ASSERT_TRUE(reply.contains("error")) << bad.dump();
+        EXPECT_EQ(reply["error"]["code"], engine::remote::rpc_code::invalid_params);
+        // Both errors (not an array, an unknown name) list the overlays.
+        EXPECT_NE(reply["error"]["message"].get<std::string>().find("colliders, navmesh, joints, routes"),
+                  std::string::npos)
+            << reply.dump();
+    }
+    EXPECT_EQ(requests.size(), 3U);
+}
+
 } // namespace

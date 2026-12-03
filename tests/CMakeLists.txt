@@ -26,6 +26,8 @@ add_executable(engine_tests
     ${PROJECT_SOURCE_DIR}/src/app/game_boot.cpp
     ${PROJECT_SOURCE_DIR}/src/app/fly_camera_events.cpp # mouse-look routing (#235), SDL events only
     ${PROJECT_SOURCE_DIR}/src/app/app_config.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/present_mode.cpp # S11.3 present-mode selection
+    ${PROJECT_SOURCE_DIR}/src/app/debug_overlays.cpp # debug overlay toggles and collection (#277)
     ${PROJECT_SOURCE_DIR}/src/app/module_methods.cpp # G17.1 (app layer, remote-only)
     ${PROJECT_SOURCE_DIR}/src/app/pick_requests.cpp # render.pick's queue and deadline (#333)
     ${ENGINE_TEST_SOURCES})
@@ -248,6 +250,9 @@ if(Python3_Interpreter_FOUND)
                 --root ${PROJECT_SOURCE_DIR})
     add_test(NAME modal_ci_isolation_self_test
         COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-modal-ci.py --self-test)
+    # The PPM comparison of CI's determinism and headless checks (S11.3).
+    add_test(NAME compare_ppm
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_ppm_test.py)
     # scripts/check-compile.sh compiles each file with its own target's
     # include directories, so a path the target can't resolve fails (#241).
     add_test(NAME check_compile_include_paths
