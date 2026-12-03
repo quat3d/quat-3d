@@ -38,6 +38,15 @@ void register_ocean(LuaVm& vm, ApiContext& c) {
               if (!out) return fail("ocean.height: " + out.error().message);
               return (*out)["height"].get<double>();
           }));
+    // ocean.velocity(x, z): the water's orbital velocity there (R16.3), a
+    // vec3 in m/s.
+    t.set("velocity", bind(L, [ctx](double x, double z, sol::this_state s) -> Result<sol::object> {
+              auto r = scene_registry(*ctx);
+              if (!r.value) return std::unexpected(r.value.error());
+              auto out = scene::ocean_velocities(*ctx->scene, nlohmann::json{{"x", x}, {"z", z}});
+              if (!out) return fail("ocean.velocity: " + out.error().message);
+              return json_to_lua(s.lua_state(), (*out)["velocity"]); // [x, y, z] -> vec3
+          }));
     // ocean.buoyancy(entity): what the water did to its buoyancy body at the
     // last physics tick (R16.2; the remote ocean.buoyancy reply).
     t.set("buoyancy", bind(L, [ctx](const ScriptEntity& e, sol::this_state s) -> Result<sol::object> {

@@ -23,9 +23,12 @@ add_library(engine_renderer STATIC
     mesh_pass_pick.cpp
     material_pipelines.cpp
     lighting_pass.cpp
+    probe_ambient.cpp
     probe_grid.cpp
     probe_volume.cpp
+    voxel_regions.cpp
     voxel_scene.cpp
+    voxel_scene_changes.cpp
     voxel_tracer.cpp
     light_clusters.cpp
     light_cull_pass.cpp
@@ -60,9 +63,11 @@ add_library(engine_renderer STATIC
     ambient_illuminance.cpp
     photometry.cpp
     star_field_pass.cpp
+    debug_line_pass.cpp
     taa_pass.cpp
     jitter.cpp
     velocity.cpp
+    parallax.cpp
     velocity_pass.cpp
     motion_history.cpp
     upscaler.cpp
@@ -101,7 +106,8 @@ add_library(engine_renderer STATIC
     fog_pass.cpp
     fog_volume_bins.cpp
     atmospherics_pass.cpp
-    media_binding.cpp)
+    media_binding.cpp
+    gi_binding.cpp)
 target_link_libraries(engine_renderer PUBLIC
     engine_flags engine_rhi engine_asset engine_terrain engine_weather engine_water engine_astro glm::glm)
 target_include_directories(engine_renderer PUBLIC ${ENGINE_PUBLIC_INCLUDE})
@@ -117,9 +123,5 @@ if(ENGINE_EDITOR)
 endif()
 
 # The cloud-noise CPU mirror is the reference the GPU bake (loaded without
-# contraction, CloudNoisePass) is tested against texel for texel (#391): no
-# floating-point contraction here either (clang fuses by default on arm64;
-# MSVC's default /fp:precise does not contract).
-if(NOT MSVC)
-    set_source_files_properties(cloud_noise.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
-endif()
+# contraction, CloudNoisePass) is tested against texel for texel (#391): it
+# relies on engine_flags' project-wide "no floating-point contraction" (#101).

@@ -221,6 +221,35 @@ public float probe_volume_coverage(ProbeVolumeConstants c, float3 position) {
     return covered;
 }
 
+// DDGI's visibility of a probe from a point `dist` m away, given the
+// probe's distance moments (mean, mean^2) toward that point: Chebyshev's
+// bound on the share of the probe's view in that direction that reaches
+// past `dist`, cubed (Majercik et al. 2019, sec. 4.1); 1 when the point is
+// nearer than the mean hit.
+public float probe_chebyshev(ProbeVolumeConstants c, int level, float dist, float2 moments) {
+    if (dist <= moments.x) return 1.0;
+    // The moments carry the tracer's hit-distance error: a variance below it
+    // would make the test reject probes by that error alone. At a wall's
+    // base the biased point sits a few centimetres above the floor, its
+    // distance to the probes equals their (quantised) floor hits within the
+    // error, and with no variance left every near probe failed: a far
+    // probe's tiny trilinear weight then decided the colour in voxel-sized
+    // blocks (gi-room, PR #285). The floor is variance shadow maps' minimum
+    // variance (Donnelly & Lauritzen 2006, sec. 3.1).
+    float error = c.blend.z * c.levels[level].spacing.x;
+    float variance = max(abs(moments.x * moments.x - moments.y), error * error);
+    float d = dist - moments.x;
+    float chebyshev = variance / (variance + d * d);
+    return max(chebyshev * chebyshev * chebyshev, 0.0);
+}
+
+// DDGI's crush of small probe weights: leaks through thin walls, where a
+// probe's visibility is low but not zero, fade out.
+public float probe_crush(float weight) {
+    const float crush = 0.2;
+    return weight < crush ? weight * (weight * weight / (crush * crush)) : weight;
+}
+
 // A radiance cache the lighting pass reads indirect diffuse light from.
 // irradiance(): rgb the cosine-weighted mean radiance (E / pi) around
 // `normal` at `position` (not premultiplied by coverage), a the cache's
@@ -305,29 +334,8 @@ public struct ProbeVolumeCache : IRadianceCache {
             float3 dir = biased_to_probe / max(dist, 1e-4);
             float2 vis_uv = probe_atlas_uv(c, p, -dir, c.atlas.y, vis_size);
             float2 moments = visibility_atlas.SampleLevel(linear_clamp, vis_uv, 0.0).rg;
-            float chebyshev = 1.0;
-            if (dist > moments.x) {
-                // The moments carry the tracer's hit-distance error: a
-                // variance below it would make the test reject probes by
-                // that error alone. At a wall's base the biased point sits
-                // a few centimetres above the floor, its distance to the
-                // probes equals their (quantised) floor hits within the
-                // error, and with no variance left every near probe failed:
-                // a far probe's tiny trilinear weight then decided the
-                // colour in voxel-sized blocks (gi-room, PR #285). The
-                // floor is variance shadow maps' minimum variance
-                // (Donnelly & Lauritzen 2006, sec. 3.1).
-                float error = c.blend.z * lv.spacing.x;
-                float variance = max(abs(moments.x * moments.x - moments.y), error * error);
-                float d = dist - moments.x;
-                chebyshev = variance / (variance + d * d);
-                chebyshev = max(chebyshev * chebyshev * chebyshev, 0.0);
-            }
-            weight *= max(0.05, chebyshev);
-            weight = max(1e-6, weight);
-            // Crush tiny weights (DDGI): leaks through thin walls fade out.
-            const float crush = 0.2;
-            if (weight < crush) weight *= weight * weight / (crush * crush);
+            weight *= max(0.05, probe_chebyshev(c, level, dist, moments));
+            weight = probe_crush(max(1e-6, weight));
             weight *= tri;
 
             float2 irr_uv = probe_atlas_uv(c, p, normal, c.atlas.x, irr_size);

@@ -30,6 +30,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -79,6 +80,7 @@
 #include "engine/renderer/skinning_pass.hpp"
 #include "engine/renderer/ssr_pass.hpp"
 #include "engine/renderer/tonemap_pass.hpp"
+#include "engine/renderer/debug_line_pass.hpp"
 #include "engine/renderer/transparent_pass.hpp"
 #include "engine/renderer/cloud_shadow_pass.hpp"
 #include "engine/renderer/wind_field_pass.hpp"
@@ -193,6 +195,7 @@ struct DeferredFrame {
     engine::renderer::LightCullPass  light_cull;
     engine::renderer::LightingPass   lighting;
     engine::renderer::TonemapPass    tonemap;
+    engine::renderer::DebugLinePass  debug_lines; // overlays over the LDR image (#277)
     engine::renderer::MorphPass      morph;
     engine::renderer::SkinningPass   skinning;
     engine::renderer::ShadowPass     shadow;
@@ -294,6 +297,9 @@ struct FrameInputs {
     // render.pick (#333): a point to pick on this frame (its answer comes
     // from take_pick() once the frame's slot completes).
     std::optional<PickQuery> pick;
+    // Debug overlay lines (#277) drawn over the tonemapped image, under the
+    // editor UI and inside what screenshots capture; empty: none.
+    std::span<const engine::renderer::DebugLine> debug_lines;
 #ifdef ENGINE_EDITOR
     // Builds the editor UI (after the scene passes are declared) and returns
     // its draw data, drawn over the swapchain as the last pass.
@@ -530,6 +536,7 @@ private:
                          const engine::renderer::CloudShadowMap& cloud_shadow,
                          const engine::renderer::ClusteredLights& lights,
                          const engine::renderer::IblViewSet& ibl,
+                         const engine::renderer::RadianceCacheView& gi,
                          const entt::registry* registry);
     // The media add_volumetrics composited this frame (none without
     // volumetrics), for the passes drawn over the composite (R27.4).
@@ -545,7 +552,8 @@ private:
                            const engine::scene::CameraMatrices& cam,
                            const engine::renderer::OceanSimOutput& sim,
                            const engine::renderer::GBufferTargets& gbuffer, engine::rhi::ResourceHandle hdr,
-                           const engine::renderer::IblViewSet& ibl);
+                           const engine::renderer::IblViewSet& ibl,
+                           const engine::renderer::RadianceCacheView& gi);
     // The editor's R12 settings (defaults in headless builds).
     // R22.2.1 night sky (frame_night_sky.cpp): the exposure this frame's
     // HDR is pre-exposed with, the sky-view LUT's extra lights, and the star

@@ -198,6 +198,14 @@ project_path(const Context& ctx, core::JsonFields& fields, std::string_view key,
 [[nodiscard]] std::expected<void, RpcError>
 check_material_texture_sets(const Context& ctx, const terrain::TerrainMaterial& material);
 
+// ---- Debug overlays (#277) ---------------------------------------------------
+
+// A list of overlay names (colliders, navmesh, joints, routes) as the
+// overlays it turns on: render.screenshot's `overlays`, debug.shapes' `kinds`.
+// The error names `field` and lists the known names.
+[[nodiscard]] std::expected<scene::DebugOverlays, RpcError> overlay_list(const Json& names,
+                                                                         std::string_view field);
+
 // ---- Registration ------------------------------------------------------------
 
 // Every command module: one file per domain, src/remote/world/<name>_commands.cpp,

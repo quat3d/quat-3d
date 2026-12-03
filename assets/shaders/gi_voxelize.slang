@@ -17,6 +17,13 @@
 // matches the voxel's footprint), its normal and emission, added with
 // integer atomics so the mean does not depend on the order (Crassin & Green
 // 2012). Alpha-masked surfaces are skipped where cut out.
+//
+// R15.2: only the voxels in the level's clip boxes are built (the slabs a
+// scroll brought in, the region around what changed); a triangle's columns
+// span the part of its bounds those boxes cover, and a voxel in that span
+// but in no box is skipped. Voxel corners and column ranges are computed
+// from absolute lattice voxels, so a voxel built in a scroll slab is bit
+// for bit the voxel a whole-volume voxelisation at the new place builds.
 
 import gi_voxels;
 import instancing;
@@ -46,7 +53,7 @@ struct GiIndex {
     uint value;
 }
 
-// Mirrors VoxelizePush in voxel_scene.cpp (48 bytes).
+// Mirrors VoxelizePush in voxel_scene.cpp (80 bytes).
 struct VoxelizePush {
     GiVertex*          vertices;
     GiIndex*           indices;
@@ -56,6 +63,8 @@ struct VoxelizePush {
     uint               triangle_count;
     uint               texture; // index into g_textures, GI_NO_TEXTURE: none
     uint               level; // the voxel cascade level this dispatch fills
+    float4             bounds_lo; // xyz the mesh's object-space bounds, w 1 = cull instances by them
+    float4             bounds_hi; // xyz
 }
 [[vk::push_constant]] VoxelizePush pc;
 
@@ -118,19 +127,25 @@ void voxelize_column(VoxelSceneConstants v, PbrMaterialParams m, uint t, uint lo
     int cw = vmin[w] + int(local) / width;
 
     float vs = v.voxel.x;
-    float3 lo = voxel_min_corner(v);
+    int3 base = v.base.xyz;
     float plane = dot(n, p0);
     float zlo = 1e30;
     float zhi = -1e30;
     for (int k = 0; k < 4; ++k) {
-        float xu = lo[u] + float(cu + (k & 1)) * vs;
-        float xw = lo[w] + float(cw + (k >> 1)) * vs;
+        float xu = float(base[u] + cu + (k & 1)) * vs;
+        float xw = float(base[w] + cw + (k >> 1)) * vs;
         float z = (plane - n[u] * xu - n[w] * xw) / n[d];
         zlo = min(zlo, z);
         zhi = max(zhi, z);
     }
-    int dlo = max(vmin[d], int(floor((zlo - lo[d]) * v.voxel.y)));
-    int dhi = min(vmax[d], int(floor((zhi - lo[d]) * v.voxel.y)));
+    // Clamped in float (one voxel beyond the range) before the int
+    // conversion, as compute_main's bounds.
+    float fdlo = clamp(floor(zlo * v.voxel.y) - float(base[d]), float(vmin[d]) - 1.0,
+                       float(vmax[d]) + 1.0);
+    float fdhi = clamp(floor(zhi * v.voxel.y) - float(base[d]), float(vmin[d]) - 1.0,
+                       float(vmax[d]) + 1.0);
+    int dlo = max(vmin[d], int(fdlo));
+    int dhi = min(vmax[d], int(fdhi));
     if (dlo > dhi) return;
 
     TriangleBoxTest test;
@@ -153,7 +168,8 @@ void voxelize_column(VoxelSceneConstants v, PbrMaterialParams m, uint t, uint lo
         cell[u] = cu;
         cell[w] = cw;
         cell[d] = cd;
-        float3 corner = lo + float3(cell) * vs;
+        if (voxel_clip_owner(v, cell) < 0) continue; // between the clip boxes
+        float3 corner = voxel_corner(v, cell);
         if (!test.overlaps(corner + eps)) continue;
         // The voxel centre projected onto the triangle (clamped).
         float3 q = corner + 0.5 * vs - p0;
@@ -191,10 +207,41 @@ void voxelize_column(VoxelSceneConstants v, PbrMaterialParams m, uint t, uint lo
     }
 }
 
+// True when instance `inst`'s world bounds (the mesh's object-space bounds,
+// transformed) reach a clip box: one test per workgroup skips every
+// triangle of an instance outside the rebuilt voxels (a scroll slab or a
+// moved object rebuilds a sliver of the volume; the other instances of a
+// batch that reaches into it bring nothing).
+bool instance_in_clips(VoxelSceneConstants v, InstanceData inst) {
+    float3 bmin = float3(1e30, 1e30, 1e30);
+    float3 bmax = float3(-1e30, -1e30, -1e30);
+    for (int k = 0; k < 8; ++k) {
+        float3 c = float3((k & 1) != 0 ? pc.bounds_hi.x : pc.bounds_lo.x,
+                          (k & 2) != 0 ? pc.bounds_hi.y : pc.bounds_lo.y,
+                          (k & 4) != 0 ? pc.bounds_hi.z : pc.bounds_lo.z);
+        float3 p = inst.world_position(c).xyz;
+        bmin = min(bmin, p);
+        bmax = max(bmax, p);
+    }
+    // One voxel of margin, as the CPU's batch regions (conservative
+    // voxelisation reaches into it), clamped in float before the int
+    // conversion.
+    float3 fdims = float3(v.dims.xyz);
+    float3 fbase = float3(v.base.xyz);
+    int3 a = int3(clamp(floor(bmin * v.voxel.y) - fbase - 1.0, -1.0, fdims));
+    int3 b = int3(clamp(floor(bmax * v.voxel.y) - fbase + 1.0, -1.0, fdims));
+    for (int i = 0; i < min(v.clips.x, VOXEL_MAX_CLIPS); ++i) {
+        if (all(max(a, v.clip_lo[i].xyz) <= min(b, v.clip_hi[i].xyz))) return true;
+    }
+    return false;
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void compute_main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     VoxelSceneConstants v = g_voxels.levels[pc.level];
+    // Uniform over the group, so the early return precedes every barrier.
+    if (pc.bounds_lo.w > 0.5 && !instance_in_clips(v, pc.instances[group.y])) return;
     uint lane = thread.x;
     uint tri = group.x * GROUP + lane;
     uint columns = 0;
@@ -218,15 +265,26 @@ void compute_main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
             p1 -= nudge;
             p2 -= nudge;
         }
-        float3 lo = voxel_min_corner(v);
-        // Clipped to the region this voxelisation rebuilds; clamped in
-        // float first (one voxel beyond each side) so a far triangle's
-        // coordinates never overflow the int conversion (undefined).
+        // The triangle's voxels (volume indices, from absolute ones),
+        // clamped in float first (one voxel beyond each side) so a far
+        // triangle's coordinates never overflow the int conversion
+        // (undefined); then the part of them the clip boxes cover.
         float3 fdims = float3(v.dims.xyz);
-        float3 fmin = clamp(floor((min(p0, min(p1, p2)) - lo) * v.voxel.y), -1.0, fdims);
-        float3 fmax = clamp(floor((max(p0, max(p1, p2)) - lo) * v.voxel.y), -1.0, fdims);
-        int3 vmin = max(int3(fmin), v.clip_lo.xyz);
-        int3 vmax = min(int3(fmax), v.clip_hi.xyz);
+        float3 fbase = float3(v.base.xyz);
+        float3 fmin = clamp(floor(min(p0, min(p1, p2)) * v.voxel.y) - fbase, -1.0, fdims);
+        float3 fmax = clamp(floor(max(p0, max(p1, p2)) * v.voxel.y) - fbase, -1.0, fdims);
+        int3 tmin = int3(fmin);
+        int3 tmax = int3(fmax);
+        int3 vmin = int3(0x7fffffff, 0x7fffffff, 0x7fffffff);
+        int3 vmax = int3(-0x7fffffff, -0x7fffffff, -0x7fffffff);
+        for (int i = 0; i < min(v.clips.x, VOXEL_MAX_CLIPS); ++i) {
+            int3 a = max(tmin, v.clip_lo[i].xyz);
+            int3 b = min(tmax, v.clip_hi[i].xyz);
+            if (all(a <= b)) {
+                vmin = min(vmin, a);
+                vmax = max(vmax, b);
+            }
+        }
         // Degenerate (or non-finite) triangles and ones outside the volume
         // bring no columns.
         if (area2 > 1e-12 && all(vmin <= vmax)) {

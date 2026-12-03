@@ -1,5 +1,7 @@
 #include "engine/net/session_config.hpp"
 
+#include "engine/core/env.hpp"
+
 #include <charconv>
 #include <string_view>
 #include <utility>
@@ -24,6 +26,28 @@ namespace {
         return std::nullopt;
     }
     return value;
+}
+
+// Whole-string decimal seconds within [0, hi]: digits with an optional
+// fraction of 1-3 digits ("2", "0.5", "1.25"). Parsed as integers because
+// floating-point std::from_chars is not in every standard library the engine
+// builds with.
+[[nodiscard]] std::optional<float> parse_seconds(std::string_view text, std::uint32_t hi) {
+    const std::size_t dot = text.find('.');
+    const std::string_view whole = text.substr(0, dot);
+    const std::optional<std::uint32_t> w = parse_uint(whole, 0, hi);
+    if (!w) return std::nullopt;
+    std::uint32_t millis = 0;
+    if (dot != std::string_view::npos) {
+        const std::string_view frac = text.substr(dot + 1);
+        if (frac.empty() || frac.size() > 3) return std::nullopt;
+        const std::optional<std::uint32_t> f = parse_uint(frac, 0, 999);
+        if (!f) return std::nullopt;
+        millis = *f;
+        for (std::size_t i = frac.size(); i < 3; ++i) millis *= 10U;
+    }
+    if (*w == hi && millis != 0) return std::nullopt;
+    return static_cast<float>(*w) + static_cast<float>(millis) / 1000.0F;
 }
 
 [[nodiscard]] std::expected<std::uint16_t, core::Error> parse_port(std::string_view var,
@@ -65,6 +89,26 @@ namespace {
                        "a count 1-" + std::to_string(max_max_clients));
         }
         config.server.max_clients = *n;
+    }
+    if (const char* cap = lookup("QUAT_NET_MAX_PER_ADDRESS"); cap != nullptr) {
+        const std::optional<std::uint32_t> n = parse_uint(cap, 1, max_max_clients);
+        if (!n) {
+            return bad("QUAT_NET_MAX_PER_ADDRESS", cap,
+                       "a count 1-" + std::to_string(max_max_clients));
+        }
+        config.server.max_per_address = *n;
+    }
+    if (const char* backoff = lookup("QUAT_NET_RETRY_BACKOFF"); backoff != nullptr) {
+        const std::optional<float> s = parse_seconds(backoff, max_retry_backoff_seconds);
+        if (!s) return bad("QUAT_NET_RETRY_BACKOFF", backoff, "seconds 0-60 (such as 2 or 0.5)");
+        config.server.failure_backoff = *s;
+    }
+    if (const char* limit = lookup("QUAT_NET_LIMIT_LOOPBACK"); limit != nullptr) {
+        // The engine's usual switch spellings (1/0, true/false, yes/no,
+        // on/off); anything else is an error, not a guess.
+        const std::optional<bool> on = core::parse_env_flag(limit);
+        if (!on) return bad("QUAT_NET_LIMIT_LOOPBACK", limit, "1/true/yes/on or 0/false/no/off");
+        config.server.limit_loopback = *on;
     }
     auto join_token = read_token(lookup, "QUAT_NET_TOKEN");
     if (!join_token) return std::unexpected(join_token.error());

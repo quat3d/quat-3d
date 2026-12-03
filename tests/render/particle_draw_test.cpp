@@ -4,6 +4,8 @@
 
 #include <cmath>
 #include <cstdint>
+#include <expected>
+#include <utility>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -102,6 +104,35 @@ render(quat::test::GpuContext& g, r::ParticlePass& pass,
     return quat::test::render_to_host(g, graph, hdr, k_extent, 8);
 }
 
+// A 1x1 opaque white sprite. Every sample is exactly 1 at any LOD, so a
+// particle drawn with it shows its shading alone. The default soft disc's
+// filtered alpha at the centre depends on the device's LOD and filtering
+// precision, about 0.98: NVIDIA and lavapipe stored it one fp16 step apart,
+// either side of a 0.98 bound (#496).
+struct WhiteSprite {
+    rhi::GpuImage  image;
+    rhi::ImageView view;
+};
+[[nodiscard]] std::expected<WhiteSprite, engine::core::Error> white_sprite(quat::test::GpuContext& g) {
+    const std::uint8_t texel[4] = {255, 255, 255, 255};
+    auto image = rhi::upload_device_image(g.allocator, g.transfer, texel, sizeof(texel), {1, 1},
+                                          VK_FORMAT_R8G8B8A8_SRGB);
+    if (!image) return std::unexpected(image.error());
+    auto view = rhi::create_image_view(g.device.handle(), image->handle(), VK_FORMAT_R8G8B8A8_SRGB);
+    if (!view) return std::unexpected(view.error());
+    return WhiteSprite{std::move(*image), std::move(*view)};
+}
+
+// One step of an RGBA16F target at `x`: the spacing of half floats around x
+// (2^-11 relative, the 10-bit mantissa). Storing a value rounds it by at most
+// half of this; a tolerance of one step also covers the float arithmetic
+// before the store, which is far finer.
+[[nodiscard]] float fp16_step(float x) {
+    int e = 0;
+    (void)std::frexp(x, &e); // x = m 2^e, m in [0.5, 1)
+    return std::ldexp(1.0F, e - 11);
+}
+
 [[nodiscard]] std::expected<r::ParticlePass, engine::core::Error> make_pass(quat::test::GpuContext& g) {
     return r::ParticlePass::create(g.device, g.allocator, g.cache, g.transfer, g.shader_dir, 1, 256);
 }
@@ -142,6 +173,8 @@ TEST(GpuParticleDraw, WeightedBlendedOitIsOrderIndependent) {
 
 TEST(GpuParticleDraw, SoftParticlesFadeNearGeometry) {
     QUAT_REQUIRE_GPU(g);
+    auto sprite = white_sprite(*g);
+    ASSERT_OK(sprite);
     float centre[2] = {0.0F, 0.0F};
     const float walls[2] = {5.15F, 50.0F}; // 0.15 m and 45 m behind the particle
     for (int k = 0; k < 2; ++k) {
@@ -149,12 +182,15 @@ TEST(GpuParticleDraw, SoftParticlesFadeNearGeometry) {
         ASSERT_OK(pass);
         TestEmitter e = still_particle(0, 0, 5.0F, glm::vec4(1.0F), r::ParticleBlend::additive);
         e.settings.soft_distance = 0.3F;
-        const std::vector<r::ParticleEmitterInput> in{e.input(k_dt)};
-        auto img = render(*g, *pass, in, k_dt, wall_depth(walls[k]));
+        r::ParticleEmitterInput in = e.input(k_dt);
+        in.texture = sprite->view.handle();
+        auto img = render(*g, *pass, {&in, 1}, k_dt, wall_depth(walls[k]));
         ASSERT_OK(img);
         centre[k] = img->rgba16f(32, 32).r;
     }
-    EXPECT_NEAR(centre[1], 1.0F, 0.02F);            // far from geometry: full
+    // Far from geometry the fade is saturate(45 / 0.3) = 1: white x 1, stored
+    // as an fp16 within one step.
+    EXPECT_NEAR(centre[1], 1.0F, fp16_step(1.0F));
     EXPECT_NEAR(centre[0] / centre[1], 0.5F, 0.05F); // 0.15 / 0.3 of the way in
 }
 
@@ -172,6 +208,8 @@ TEST(GpuParticleDraw, ParticlesBehindGeometryAreHidden) {
 
 TEST(GpuParticleDraw, LitParticlesTakeTheSceneLight) {
     QUAT_REQUIRE_GPU(g);
+    auto sprite = white_sprite(*g);
+    ASSERT_OK(sprite);
     float centre[2] = {0.0F, 0.0F};
     for (int lit = 0; lit < 2; ++lit) {
         auto pass = make_pass(*g);
@@ -181,14 +219,17 @@ TEST(GpuParticleDraw, LitParticlesTakeTheSceneLight) {
         e.settings.lighting = lit != 0 ? r::ParticleLighting::lit : r::ParticleLighting::unlit;
         e.settings.soft_distance = 0.0F;
         r::ParticleEmitterInput in = e.input(k_dt);
+        in.texture = sprite->view.handle();
         // Unlit: colour x emissive (1). Lit: albedo x (ambient + sun / pi).
         auto img = render(*g, *pass, {&in, 1}, k_dt, 1.0F);
         ASSERT_OK(img);
         centre[lit] = img->rgba16f(32, 32).r;
     }
-    EXPECT_NEAR(centre[0], 0.5F, 0.01F);
+    // The white sprite leaves the shading alone, stored as fp16 within a step.
+    EXPECT_NEAR(centre[0], 0.5F, fp16_step(0.5F));
     // Default light: ambient 0.03, white sun of intensity 1 -> 0.5 * (0.03 + 1/pi).
-    EXPECT_NEAR(centre[1], 0.5F * (0.03F + 1.0F / 3.14159265F), 0.01F);
+    const float lit_value = 0.5F * (0.03F + 1.0F / 3.14159265F);
+    EXPECT_NEAR(centre[1], lit_value, fp16_step(lit_value));
 }
 
 // A 2-frame flipbook (red | green) played once over the lifetime: early in

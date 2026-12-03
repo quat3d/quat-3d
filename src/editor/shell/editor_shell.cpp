@@ -440,11 +440,10 @@ void EditorShell::draw_panels() {
     }
     panels::draw_console(*console, panel_window_name(Panel::console).c_str(), open(Panel::console));
     if (c.scene != nullptr) {
-        draw_animation_preview(*c.scene, selected, c.view_proj, viewport_rect, anim_state);
+        draw_animation_preview(*c.scene, selected, anim_state, c.debug_overlays);
         if (behavior_panel == nullptr) behavior_panel = std::make_unique<BehaviorPanel>();
         behavior_panel->draw(*c.scene, selected);
-        draw_physics_debug(*c.scene, c.view_proj, viewport_rect, physics_state,
-                           c.build_navmesh_request, c.nav_edges, c.nav_status);
+        draw_physics_debug(c.debug_overlays, c.build_navmesh_request, c.nav_edges, c.nav_status);
     }
     draw_stats_panel(*this);
     if (!profiler->frozen) profiler->resolution = ui::resolution_text(c.resolution);

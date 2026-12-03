@@ -227,7 +227,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `editor_selection` / `editor_select` | `editor.selection.get` / `editor.select` | Read or set what the person has selected in the editor, optionally framing it in their viewport (editor builds only) |
 | `input_actions` / `input_inject` / `input_bind` / `input_context` | `input.*` | List input actions and contexts; make an action read a value for N frames (playtests); rebind (saved per user); push / pop contexts |
 | `input_inject_device` | `input.inject_device` | Hold keys, mouse / gamepad buttons, or move the mouse and sticks for N frames as raw device input (playtests of scripts that read the devices) |
-| `screenshot` | `render.screenshot` | The viewport (or an explicit camera, leaving the viewport alone) as an MCP **image** (PNG) plus a caption |
+| `screenshot` | `render.screenshot` | The viewport (or an explicit camera, leaving the viewport alone) as an MCP **image** (PNG) plus a caption; `overlays` draws colliders, the navmesh, bones or routes into it |
 | `asset_list` | `asset.list` | List the project's assets by kind (model, animation, texture, hdri, audio, scene, data, script, ...), folder or glob |
 | `asset_list_models` / `asset_spawn_model` | `asset.*` | Find and spawn glTF models (`asset_list_models` is the models-only form of `asset_list`) |
 | `asset_search` / `asset_fetch` | — (Poly Haven API) | Search CC0 models on Poly Haven (or, with `source`, ambientCG, Sketchfab or Poly Pizza); download a Poly Haven model (glTF + includes, size-capped, checksummed, with `LICENSE.md` / `polyhaven.json`) into `assets/meshes/polyhaven/<id>/`, cooked with `quat-cook` when it is on PATH |
@@ -243,6 +243,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `debug_step` | `debug.step` | Advance N simulation frames of a fixed dt, reply when done |
 | `debug_time_scale` | `debug.time_scale` | Slow motion / fast-forward (0.01–10×) |
 | `debug_watch` | `debug.watch` | Live component snapshot of up to 64 entities (+ nav agent state) |
+| `debug_overlays` / `debug_shapes` | `debug.overlays` / `debug.shapes` | Toggle the collider, navmesh, skeleton and patrol-route overlays drawn over the frame (and screenshots); the same geometry as world-space segments |
 | `debug_raycast` | `debug.raycast` | Physics ray: hit entity, point, normal (play mode) |
 | `debug_nav_path` | `debug.nav_path` | Navmesh path between two points, partial or not |
 | `bt_leaves` | `bt.leaves` | Behaviour-tree node kinds and leaves with their parameters, defaults and ranges |

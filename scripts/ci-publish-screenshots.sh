@@ -6,10 +6,17 @@
 #   runs/<key>/<short-sha>/<scene>.png   key = pr-<number> or the branch name
 #   runs/<key>/<short-sha>/entry.md      this run's section of the index
 #   runs/<key>/<short-sha>/looks.md      its look-target report (when checked)
+#   runs/<key>/<short-sha>/incomplete.txt  present when scenes of the table
+#                                        have no result (a stopped shard):
+#                                        diffs should skip the run (#440)
 #   looks/<scene>-<sha16>.png            blessed look-target references
 #                                        (tests/looks/*.json), never pruned
 #   runs/index.tsv                       <epoch> <tab> <run dir>, one per run
 #   index.md                             every run, newest first, images inline
+#
+# A run with no image at all (a cancelled build, every shard stopped) is not
+# published (#440); every scene of the table without an image is named on
+# the entry's "Not rendered" line.
 #
 # Commits are append-only (a new commit on top of the remote branch, never a
 # force-push); a push that loses a race re-applies the run on the new tip, so
@@ -76,6 +83,31 @@ shopt -s nullglob
 pngs=("$OUT"/*.png)
 shopt -u nullglob
 
+# What this run rendered against the whole scene table (#440): a cancelled
+# build or set of shards leaves an empty or partial table, which used to be
+# published as a run without a single image or "Not rendered" line, and
+# became the newest run that diffs and Visual QA compare against.
+scenes="$(env -u SHARD -u SCENES "$ROOT/scripts/ci-screenshots.sh" --list)" ||
+  die "ci-screenshots.sh --list failed"
+# shellcheck disable=SC2086 # one word per scene name
+run_status="$(python3 "$ROOT/scripts/screenshot_run_status.py" "$OUT" $scenes)" ||
+  die "screenshot_run_status.py failed"
+rendered="$(awk -F'\t' '$1 == "rendered" { print $2 }' <<<"$run_status")"
+expected="$(awk -F'\t' '$1 == "expected" { print $2 }' <<<"$run_status")"
+no_row="$(awk -F'\t' '$1 == "missing" && $3 ~ /^no result/ { n++ } END { print n + 0 }' <<<"$run_status")"
+# Nothing reported at all (every scene of the table without a row): the
+# build or every shard stopped before rendering. A run whose scenes all ran
+# and failed (crashed, bad capture) is a result and is published with its
+# Not rendered line (#357), never refused as "stopped early".
+if [ "${expected:-0}" -gt 0 ] && [ "$no_row" -ge "$expected" ]; then
+  msg="no scene reported (0 of ${expected} rows; the build or every shard stopped early): not published, so it never becomes the newest run"
+  echo "::warning title=Screenshots not published::$msg"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    printf '## Screenshots\n\n**Not published:** %s.\n' "$msg" >>"$GITHUB_STEP_SUMMARY"
+  fi
+  exit 0
+fi
+
 # This run's index section; images are relative to the branch root.
 entry="$(mktemp)"
 {
@@ -86,8 +118,13 @@ entry="$(mktemp)"
   # Rows without an image, named up front: a dropped row is easy to miss in
   # the table and reads like "no change" (#355). time-of-day-order is a check
   # over rendered rows, not a scene.
-  missing="$(awk -F'\t' '$1 != "time-of-day-order" && $2 != "ok" && $2 !~ /^skipped/ { printf "%s`%s` (%s)", sep, $1, $2; sep = ", " }' \
-    "$OUT/results.tsv")"
+  # Every scene of the table without an image, rows or not (#440).
+  missing="$(awk -F'\t' '$1 == "missing" { printf "%s`%s` (%s)", sep, $2, $3; sep = ", " }' \
+    <<<"$run_status")"
+  if [ "$no_row" -gt 0 ]; then
+    echo "**Incomplete run:** $rendered of $expected scenes rendered; $no_row have no result at all (a build or shard stopped early). Compare against a complete run."
+    echo
+  fi
   if [ -n "$missing" ]; then
     echo "**Not rendered:** $missing"
     echo
@@ -118,6 +155,27 @@ entry="$(mktemp)"
   echo
 } >"$entry"
 
+# The marker a partial run carries next to its images (see apply_run).
+mark_incomplete() { # <run directory>
+  if [ "$no_row" -gt 0 ]; then
+    printf '%s of %s scenes rendered; %s without a result\n' "$rendered" "$expected" "$no_row" \
+      >"$1/incomplete.txt"
+  else
+    rm -f "$1/incomplete.txt"
+  fi
+}
+
+# PUBLISH_DRY_RUN=DIR: write this run's entry.md (and incomplete.txt) to DIR
+# and stop before any git work (tests/scripts/check_capture_test.py).
+if [ -n "${PUBLISH_DRY_RUN:-}" ]; then
+  mkdir -p "$PUBLISH_DRY_RUN"
+  cp "$entry" "$PUBLISH_DRY_RUN/entry.md"
+  mark_incomplete "$PUBLISH_DRY_RUN"
+  rm -f "$entry"
+  echo "ci-publish-screenshots: dry run: $run_dir written to $PUBLISH_DRY_RUN"
+  exit 0
+fi
+
 work="$(mktemp -d)"
 cleanup() {
   git -C "$ROOT" worktree remove --force "$work" >/dev/null 2>&1 || rm -rf "$work"
@@ -147,6 +205,9 @@ apply_run() {
   for f in looks.md looks.tsv; do
     if [ -f "$OUT/$f" ]; then cp "$OUT/$f" "$work/$run_dir/"; fi
   done
+  # A partial run says so in a file of its own, for tools that pick the
+  # newest complete run (render diffs, Visual QA): skip a run holding it.
+  mark_incomplete "$work/$run_dir"
   # Blessed look-target references (tests/looks/*.json) the branch does not
   # hold yet go to looks/, which retention never prunes (scripts/look_targets.py
   # store). A failure here only leaves them for the next publish.

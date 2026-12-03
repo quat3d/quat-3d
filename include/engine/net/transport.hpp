@@ -54,6 +54,7 @@ enum class CloseReason : std::int32_t {
     address_limit = 1007, // ServerConfig::max_per_address from this address
     retry_later = 1008,   // the address failed authentication moments ago
     evicted = 1009,       // unauthenticated, closed to make room when full
+    unsupported_address = 1010, // not an IPv4 peer (admission.hpp ipv4_of_peer)
 };
 
 // Readable name of a disconnected event's end_reason: engine reasons by name,
@@ -79,6 +80,7 @@ inline constexpr std::string_view loopback_address = "127.0.0.1";
 inline constexpr std::uint32_t    default_max_clients = 8;
 
 struct ServerConfig {
+    // 1-65535 (GameNetworkingSockets cannot listen on an OS-chosen port 0).
     std::uint16_t port = 0;
     // IPv4 address to listen on. Loopback (local play only) by default;
     // "0.0.0.0" listens on every interface and has to be asked for.
@@ -89,10 +91,14 @@ struct ServerConfig {
     // Admission (#75, admission.hpp). Connections from one IPv4 address, in
     // any state; further ones are refused with CloseReason::address_limit.
     std::uint32_t max_per_address = 4;
-    // Seconds an unauthenticated connection is safe from eviction.
-    float eviction_grace = 1.0F;
+    // Seconds an unauthenticated connection is safe from eviction (it must
+    // also have been through admission.hpp's eviction_min_polls host polls).
+    // 2 s leaves a lossy or high-latency link (RTT ~600 ms, one lost
+    // handshake packet) room to finish the handshake and send its hello.
+    float eviction_grace = 2.0F;
     // Seconds an address is refused (CloseReason::retry_later) after one of
-    // its connections was dropped for auth_failed / auth_timeout; 0: off.
+    // its connections was dropped for auth_failed / auth_timeout or closed
+    // by the peer before authenticating; 0: off.
     float failure_backoff = 2.0F;
     // Apply max_per_address and failure_backoff to 127.0.0.0/8 too (tests;
     // local players all share 127.0.0.1).
@@ -102,6 +108,13 @@ struct ServerConfig {
 // Bind address parses, max_clients and max_per_address >= 1, finite
 // non-negative eviction_grace and failure_backoff.
 [[nodiscard]] std::expected<void, core::Error> validate(const ServerConfig& config);
+
+// A host bound beyond loopback still exempts 127.0.0.0/8 from the
+// per-address limits unless limit_loopback is set. Behind a local UDP relay
+// or tunnel every remote peer arrives as 127.0.0.1, which turns those limits
+// off silently (#445). The warning to log at listen time, or nullopt when
+// the bind is loopback or loopback is limited.
+[[nodiscard]] std::optional<std::string> loopback_exemption_warning(const ServerConfig& config);
 
 class NetServer {
 public:
@@ -143,6 +156,10 @@ public:
     // A connection evicted for a newcomer (CloseReason::evicted) that had
     // finished its handshake is reported by poll() as a disconnected event.
     [[nodiscard]] std::size_t connection_count() const;
+
+    // The port the server listens on, read from the listen socket; 0 when
+    // invalid.
+    [[nodiscard]] std::uint16_t port() const;
 
     struct Impl; // PIMPL; public name so the .cpp's callback router can refer to it
 
