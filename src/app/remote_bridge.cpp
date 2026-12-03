@@ -404,6 +404,7 @@ struct RemoteBridge::Impl {
         }
         s.terrain_height = t.terrain_height;
         s.terrain_status = t.terrain_status;
+        s.net_status = t.net_status;
         s.spawn_model = [this](const std::filesystem::path& p) { return spawn_model(p); };
         s.reload_model = [this](const std::filesystem::path& p) {
             // Spawns cache a model under its absolute path, scene files under

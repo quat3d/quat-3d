@@ -515,6 +515,7 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_NET_MAX_CLIENTS=<n>` | Host: connections held at once (default 8, max 1024); more are refused as "server full" |
 | `QUAT_NET_MAX_PER_ADDRESS=<n>` | Host: connections from one IPv4 address (default 4, max 1024); raise it for players sharing one NAT |
 | `QUAT_NET_RETRY_BACKOFF=<seconds>` | Host: how long an address is refused after one of its clients failed or quit before authenticating (default 2, 0-60). `0` turns the backoff off, and with it the defence against reconnect churn |
+| `QUAT_NET_AUTH_TIMEOUT=<seconds>` | Host: how long a new connection has to present its join token before it is dropped (default 5, 0.1-300). Raise it when clients run on very slow machines |
 | `QUAT_NET_LIMIT_LOOPBACK=1` | Host (`1`/`true`/`yes`/`on`): apply the per-address limits to 127.0.0.1 too (needed behind a local relay or tunnel, where every remote player arrives as 127.0.0.1) |
 | `QUAT_NET_TOKEN=<secret>` | Host: join token every client must present; client: the token it presents |
 | `QUAT_NET_OWNER_TOKEN=<secret>` | Host: only a client presenting this token (as its `QUAT_NET_TOKEN`) controls the player character |
@@ -613,7 +614,10 @@ What the host enforces:
   input per frame, so this also caps a joined client's useful frame rate.
 
 A refused or dropped client logs the reason (`server full`, `authentication
-failed`, `authentication timed out`, `rate limited`). The limits are fields of
+failed`, `authentication timed out`, `rate limited`). With `QUAT_REMOTE`, `net.status` (and quat-mcp's `net_status`) reports the
+session: the role, a host's authenticated peers and who controls the player,
+a client's state and why its connection ended. The test
+`net_two_process_e2e` runs a host and a client `game` over loopback this way. The limits are fields of
 `engine::net::HostConfig` (`include/engine/net/session_config.hpp`,
 `host_access.hpp`) for code that hosts through `NetSession::host`.
 

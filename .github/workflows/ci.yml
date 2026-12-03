@@ -228,7 +228,8 @@ jobs:
         id: setup
         uses: ./.github/actions/setup-build
         with:
-          extra-apt-packages: patchelf vulkan-validationlayers
+          # xvfb: net_two_process_e2e runs two `game` windows (#507).
+          extra-apt-packages: patchelf vulkan-validationlayers xvfb
 
       - name: Set up sccache
         uses: ./.github/actions/setup-sccache
@@ -337,6 +338,9 @@ jobs:
         if: steps.build.outcome == 'success' && env.CI_FULL != 'true'
         env:
           QUAT_VALIDATION: 1
+          # A test that would skip for want of a device or display fails
+          # instead (net_two_process_e2e, #507).
+          QUAT_REQUIRE_GPU: 1
         run: scripts/ci-linux-tests.sh
 
       # The game without the editor, Tracy or the samples
@@ -522,7 +526,8 @@ jobs:
         id: setup
         uses: ./.github/actions/setup-build
         with:
-          extra-apt-packages: patchelf vulkan-validationlayers
+          # xvfb: net_two_process_e2e runs two `game` windows (#507).
+          extra-apt-packages: patchelf vulkan-validationlayers xvfb
 
       - name: Set up sccache
         uses: ./.github/actions/setup-sccache
@@ -561,6 +566,9 @@ jobs:
         if: steps.build.outcome == 'success'
         env:
           QUAT_VALIDATION: 1
+          # A test that would skip for want of a device or display fails
+          # instead (net_two_process_e2e, #507).
+          QUAT_REQUIRE_GPU: 1
         run: scripts/ci-linux-tests.sh
 
       # As in linux-build (pull-request tier), forks excluded.
@@ -1446,6 +1454,18 @@ jobs:
           GTEST_BRIEF: 1
           QUAT_TEST_PROGRESS: 1
         run: ctest --test-dir build/windows-release -R '^engine_tests_cpu$' -V --timeout 900
+
+      # Two `game` processes over loopback on lavapipe (#507): a host and a
+      # client driven through their remote endpoints
+      # (tests/scripts/net_two_process_e2e.py). The game finds its DLLs as
+      # the GPU shards' engine_tests does. QUAT_REQUIRE_GPU: no silent skip.
+      - name: Networking end to end (two game processes, lavapipe)
+        if: always() && steps.build.outcome == 'success'
+        env:
+          QUAT_REQUIRE_GPU: 1
+        run: |
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows\bin;$env:PATH"
+          ctest --test-dir build/windows-release -R '^net_two_process_e2e$' -V --timeout 900 --no-tests=error
 
       # Engine SDK (P8): install into a fresh prefix, then build and test
       # examples/sdk-consumer and the public headers against it alone.

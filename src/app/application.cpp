@@ -24,6 +24,7 @@
 #include "app/demo_scenes.hpp"
 #include "app/device_loss.hpp"
 #include "app/follow_rigs.hpp"
+#include "app/net_status.hpp"
 #include "app/present_mode.hpp"
 #include "app/window_display.hpp"
 #include "app/window_icon.hpp"
@@ -441,6 +442,7 @@ bool Application::init_subsystems() {
         overlays.routes = true;
     }
 #endif
+    world_.start_network(scene_); // last: see WorldRuntime::start_network
     return true;
 }
 
@@ -557,6 +559,9 @@ void Application::connect_remote() {
     // terrain.status only (remote control): wired here, not in WorldRuntime,
     // whose library the shipping player shares with quat-player.
     remote_targets.terrain_status = [this] { return world_.terrain_status(); };
+    remote_targets.net_status = [this] {
+        return net_status_of(world_.net(), world_.character_entity());
+    };
     remote_targets.device_input = &device_injection_; // input.inject_device (#276)
 #endif
     remote_targets.play = world_.has_demo_physics() ? nullptr : play_mode_.request();
