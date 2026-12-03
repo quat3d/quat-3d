@@ -26,6 +26,7 @@
 #include "app/app_config.hpp"
 #include "app/asset_root.hpp"
 #include "app/build_service.hpp"
+#include "app/model_reload.hpp"
 #include "app/module_methods.hpp"
 #include "app/pick_requests.hpp"
 #include "app/nav_bake.hpp"
@@ -406,12 +407,7 @@ struct RemoteBridge::Impl {
         s.terrain_status = t.terrain_status;
         s.spawn_model = [this](const std::filesystem::path& p) { return spawn_model(p); };
         s.reload_model = [this](const std::filesystem::path& p) {
-            // Spawns cache a model under its absolute path, scene files under
-            // the project-relative one they name it by.
-            std::size_t n = t.assets->invalidate(engine::core::path_to_generic_utf8(p));
-            const std::filesystem::path rel = p.lexically_relative(t.project_root);
-            if (!rel.empty()) n += t.assets->invalidate(engine::core::path_to_generic_utf8(rel));
-            return n;
+            return reload_model_cache(*t.assets, t.project_root, p);
         };
         s.screenshot = [this](const remote::ScreenshotRequest& req, remote::Responder r) {
             shots.request(req, std::move(r));

@@ -209,6 +209,21 @@ void stats_overlay(EditorShell& shell, const ImVec2& min, const ImVec2& max) {
 
 } // namespace
 
+// Bottom-centre note while the window holds the mouse: the cursor is hidden,
+// so say how it comes back (the look ends when the right button is released).
+void draw_mouse_capture_hint(const ImVec2& min, const ImVec2& max) {
+    if (min.x < 1e30F) return; // TEMP mutation
+    constexpr const char* k_text = "Mouse captured: release the right mouse button to get it back";
+    const ui::Theme& t = ui::tokens();
+    const ImVec2 size = ImGui::CalcTextSize(k_text);
+    const float pad = ui::scaled(ui::Spacing::sm);
+    const ImVec2 box_min((min.x + max.x - size.x) * 0.5F - pad, max.y - size.y - pad * 3.0F);
+    const ImVec2 box_max(box_min.x + size.x + pad * 2.0F, box_min.y + size.y + pad * 2.0F);
+    overlay_backdrop(box_min, box_max);
+    ImGui::GetWindowDrawList()->AddText(ImVec2(box_min.x + pad, box_min.y + pad),
+                                        ui::to_u32(t.text), k_text);
+}
+
 void draw_viewport(EditorShell& shell) {
     const EditorContext& ctx = *shell.ctx;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
@@ -279,6 +294,7 @@ void draw_viewport(EditorShell& shell) {
     overlay_toolbar(shell, min);
     if (ctx.scene != nullptr) spline_gizmo_overlay(*ctx.scene, shell.selected, min, max, shell.spline_gizmo);
     stats_overlay(shell, min, max);
+    if (ctx.mouse_captured) draw_mouse_capture_hint(min, max);
     ImGui::End();
 }
 

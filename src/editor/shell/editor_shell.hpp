@@ -186,6 +186,9 @@ void draw_command_palette(EditorShell& shell);
 // open / save as / shortcuts / about / preferences / build & export
 void draw_dialogs(EditorShell& shell);
 void draw_viewport(EditorShell& shell);
+// The viewport's bottom-centre note while the window holds the mouse (inside
+// the viewport window; `min`/`max` are the image's screen corners).
+void draw_mouse_capture_hint(const ImVec2& min, const ImVec2& max);
 void draw_stats_panel(EditorShell& shell);
 // Docks every panel into the default arrangement under `dockspace_id`.
 void build_default_layout(unsigned int dockspace_id);

@@ -88,6 +88,7 @@ set(QUAT_APP_SOURCES
     game_boot.cpp
     game_startup.cpp
     input_sampler.cpp
+    model_reload.cpp
     module_methods.cpp
     pick_readback.cpp
     pick_requests.cpp
