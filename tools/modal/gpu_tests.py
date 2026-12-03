@@ -237,7 +237,7 @@ def launch(args, bundle: pathlib.Path, checked: "Preflight") -> dict:
             # stops the app) and fall back.
             await asyncio.to_thread(verify, args, checked, app.app_id)
             items = [item async for item in fn.remote_gen.aio(
-                "run_suite", args.filter, not args.no_validation, args.timeout)]
+                "run_suite", guard.gtest_args(args), not args.no_validation, args.timeout)]
         return suite_remote.decode_result(items)
 
     # The function timeout does not bound a container that fails to start

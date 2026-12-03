@@ -13,8 +13,10 @@ from __future__ import annotations
 BUNDLE = "/bundle/gpu-tests.tar"
 
 
-def run_suite(gtest_filter: str, validation: bool, timeout_s: int) -> dict:
-    """Runs inside the Modal container. Self-contained (serialized by value)."""
+def run_suite(gtest_args: list[str], validation: bool, timeout_s: int) -> dict:
+    """Runs inside the Modal container. Self-contained (serialized by value).
+    `gtest_args` follow the binary (gpu_guard.gtest_args); `validation` also
+    sets QUAT_VALIDATION for the tests' child processes."""
     import json as _json
     import os as _os
     import pathlib as _pathlib
@@ -55,22 +57,23 @@ def run_suite(gtest_filter: str, validation: bool, timeout_s: int) -> dict:
         sh(["vulkaninfo", "--summary"], 60),
         sh(["ls", "-l", "/etc/vulkan/icd.d", "/usr/share/vulkan/icd.d"], 10),
     ])
-    # The tests the filter selects, from the same binary: the client checks
+    # The tests the filter selects, from the same binary (the filter alone:
+    # --gtest_list_tests lists DISABLED_ tests either way, and the client
+    # counts them only under --also-run-disabled): the client checks
     # that this many ran (a crash after a failed test would otherwise stop
     # the run early and still look like gtest's ordinary failure exit).
     # Its stdout only: stderr can carry loader noise between the lines.
     try:
         listing = _subprocess.run(
-            [str(tests), f"--gtest_filter={gtest_filter}", "--gtest_list_tests"], cwd=root,
+            [str(tests), *[a for a in gtest_args if a.startswith("--gtest_filter=")],
+             "--gtest_list_tests"], cwd=root,
             env=env, capture_output=True, text=True, errors="replace", timeout=60,
             check=False).stdout
     except (OSError, _subprocess.TimeoutExpired):
         listing = ""
     # Leave time to return the output before Modal's own timeout fires.
     remaining = max(30, timeout_s - int(_time.monotonic() - started) - 45)
-    cmd = [str(tests), f"--gtest_filter={gtest_filter}", "--require-gpu"]
-    if validation:
-        cmd.append("--validation")
+    cmd = [str(tests), *gtest_args]
     run_started = _time.monotonic()
     timed_out = False
     try:

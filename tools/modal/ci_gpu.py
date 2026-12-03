@@ -97,7 +97,8 @@ def main(argv: list[str]) -> int:
         else:
             summary = guard.summarize_gtest(result["stdout"] + "\n" + result["stderr"])
             verdict = policy.judge(summary, known, result["returncode"], result["timed_out"],
-                                   guard.count_listed_tests(result.get("test_listing", "")))
+                                   guard.count_listed_tests(result.get("test_listing", ""),
+                                                            args.also_run_disabled))
             kwargs = {"returncode": result["returncode"], "timed_out": result["timed_out"],
                       "seconds": result["container_seconds"],
                       "estimate": decision.checked.estimate,

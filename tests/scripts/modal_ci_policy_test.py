@@ -226,6 +226,8 @@ class KnownFailures(unittest.TestCase):
                    "DISABLED_GpuB.\n  Three\n"
                    "Param/GpuC.\n  Four/0  # GetParam() = 1\n  Four/1  # GetParam() = 2\n")
         self.assertEqual(guard.count_listed_tests(listing), 3)
+        # --also-run-disabled (#493) runs the DISABLED_ ones too: all five.
+        self.assertEqual(guard.count_listed_tests(listing, include_disabled=True), 5)
         self.assertIsNone(guard.count_listed_tests("engine_tests: error while loading"))
         self.assertIsNone(guard.count_listed_tests(""))
         out = ("[ RUN      ] GpuA.One\n[       OK ] GpuA.One (3 ms)\n"
