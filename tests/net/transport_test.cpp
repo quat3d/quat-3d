@@ -343,14 +343,13 @@ TEST(NetTransportAdmission, FailedAuthenticationBacksTheAddressOff) {
 // too, so reconnecting cannot refresh a squatter's age.
 TEST(NetTransportAdmission, HangingUpBeforeAuthenticatingBacksTheAddressOff) {
     engine::net::ServerConfig config;
-    config.port = quat::test::next_loopback_port();
     config.failure_backoff = 60.0F;
     config.limit_loopback = true;
-    auto server = engine::net::NetServer::listen(config);
+    auto server = quat::test::listen_on_free_port(config);
     ASSERT_OK(server);
 
     {
-        Joined quitter = join(*server, config.port);
+        Joined quitter = join(*server, server->port());
         ASSERT_TRUE(quitter.client && quitter.client->connected());
     } // the client closes its connection here
     for (int i = 0; i < 500 && server->connection_count() != 0; ++i) {
@@ -358,7 +357,7 @@ TEST(NetTransportAdmission, HangingUpBeforeAuthenticatingBacksTheAddressOff) {
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     ASSERT_EQ(server->connection_count(), 0U) << "the hang-up never arrived";
-    auto again = engine::net::NetClient::connect("127.0.0.1", config.port);
+    auto again = engine::net::NetClient::connect("127.0.0.1", server->port());
     ASSERT_OK(again);
     EXPECT_EQ(end_reason(*server, *again), code(engine::net::CloseReason::retry_later));
 }
