@@ -290,6 +290,12 @@ TEST(GpuInstanceLod, MatchesTheCpuReferenceOverFrames) {
                         }
                     }
                     EXPECT_EQ(gd[(v * 2 + d) * 2 + half], written);
+                    // Without a draw count every command of the half is
+                    // drawn, so the unused ones must be empty. With one
+                    // (any driver but lavapipe, rhi::indirect_count_state_is_per_draw)
+                    // they are never read and keep an earlier frame's
+                    // values (#390: the NVIDIA L4 showed counts 1, 3, 6).
+                    if (culler->uses_draw_count()) continue;
                     for (std::uint32_t k = written; k < per_half; ++k) {
                         EXPECT_EQ(gm[(first + k) * 5 + 1], 0U);
                     }
