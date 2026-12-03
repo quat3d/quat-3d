@@ -152,6 +152,16 @@ struct BodyRecord {
     bool          sensor = false;
 };
 
+// A body's own mass properties while set_added_mass() raised them for one
+// step: restored, bit for bit, right after it.
+struct AddedMassRecord {
+    JPH::BodyID body;
+    float       inverse_mass = 0.0F;
+    JPH::Vec3   inverse_inertia = JPH::Vec3::sZero(); // diagonal
+    JPH::Quat   inertia_rotation = JPH::Quat::sIdentity();
+    float       gravity_factor = 1.0F;
+};
+
 // A force / torque that keeps acting for `steps_left` more fixed steps.
 struct ForceRecord {
     JPH::BodyID body;
@@ -225,8 +235,10 @@ struct PhysicsWorld::Impl {
     std::vector<PhysicsWorld::TriggerEvent>   trigger_events;
     std::unordered_set<std::uint32_t>         sensor_bodies;
     std::uint64_t                             steps = 0;
+    std::uint64_t                             instance_id = 0; // PhysicsWorld::instance_id()
     float                                     accumulator = 0.0F;
     std::vector<detail::ForceRecord>          forces; // timed forces / torques
+    std::vector<detail::AddedMassRecord>      added_masses; // set_added_mass(), this step only
     // Declared after `system`: constraints go before the bodies they hold.
     detail::SlotMap<detail::JointRecord>      joints;
 
@@ -260,6 +272,12 @@ struct PhysicsWorld::Impl {
             return --f.steps_left <= 0;
         });
     }
+
+    // Gives the bodies set_added_mass() raised their own mass properties
+    // back (physics_added_mass.cpp); after every step, and before a second
+    // set_added_mass() on the same body.
+    void restore_added_mass();
+    void restore_added_mass(JPH::BodyID body);
 
     // Fills a query hit's body / character / owner / layer (main thread).
     void describe_hit(const PhysicsWorld& world, JPH::BodyID id, QueryHit& hit) const;

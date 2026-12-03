@@ -81,6 +81,7 @@ add_library(engine_scene STATIC
     season.cpp
     ocean.cpp
     ocean_api.cpp
+    ocean_buoyancy.cpp
     season_json.cpp
     season_api.cpp
     season_view.cpp
@@ -109,9 +110,10 @@ target_link_libraries(engine_scene PRIVATE fastgltf::fastgltf engine_gltf_io)
 target_include_directories(engine_scene SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
 target_include_directories(engine_scene PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_include_directories(engine_scene PUBLIC ${ENGINE_PUBLIC_INCLUDE})
-# Scatter placement (R9.2 / R9.5) and ocean buoyancy (R16.1, sampling
-# engine_water's CPU reference) are bit-identical on every platform: they rely
-# on engine_flags' project-wide "no floating-point contraction" (#101).
+# Scatter placement (R9.2 / R9.5) and ocean buoyancy (R16.1 / R16.2, sampling
+# engine_water's CPU reference: ocean.cpp, ocean_buoyancy.cpp) are
+# bit-identical on every platform: they rely on engine_flags' project-wide
+# "no floating-point contraction" (#101).
 # Codec components (ROADMAP S9): one file per component in codec/, each
 # defining engine::scene::codec::register_<file stem>(ComponentRegistry&). The
 # call list is generated from the directory: a new component is a new file.

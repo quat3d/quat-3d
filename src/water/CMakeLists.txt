@@ -1,10 +1,13 @@
 # ---------------------------------------------------------------------------
 # engine_water — the FFT ocean's CPU reference (R16.1): the JONSWAP /
 # Hasselmann directional spectrum, its time evolution and inverse FFTs, and
-# the surface queries buoyancy uses. The renderer evaluates the same spectra
-# on the GPU; tests compare the two. Graphics-free.
+# the surface queries buoyancy uses; and the hull buoyancy forces (R16.2).
+# The renderer evaluates the same spectra on the GPU; tests compare the two.
+# Graphics-free.
 # ---------------------------------------------------------------------------
 add_library(engine_water STATIC
+    hull_buoyancy.cpp
+    hull_mesh.cpp
     ocean_fft.cpp
     ocean_prefetch.cpp
     ocean_reference.cpp
