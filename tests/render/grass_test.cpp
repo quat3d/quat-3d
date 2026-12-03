@@ -516,6 +516,10 @@ TEST(GpuGrass, DrawWritesBladesIntoTheGBuffer) {
     std::size_t sky_covered = 0;
     std::uint64_t r_sum = 0;
     std::uint64_t g_sum = 0;
+    // Blades shade as thin foliage: albedo alpha code 253 or 254 (the code a
+    // quarter above 253, as the store rounds), never the standard 255
+    // (lib/shading_model.slang).
+    std::size_t thin_foliage = 0;
     for (std::uint32_t y = 0; y < extent.height; ++y) {
         for (std::uint32_t x = 0; x < extent.width; ++x) {
             const std::uint8_t* p = px + (static_cast<std::size_t>(y) * extent.width + x) * 4;
@@ -524,6 +528,7 @@ TEST(GpuGrass, DrawWritesBladesIntoTheGBuffer) {
                 ++ground;
                 if (covered) {
                     ++ground_covered;
+                    thin_foliage += p[3] == 253 || p[3] == 254 ? 1U : 0U;
                     r_sum += p[0];
                     g_sum += p[1];
                 }
@@ -533,6 +538,7 @@ TEST(GpuGrass, DrawWritesBladesIntoTheGBuffer) {
         }
     }
     EXPECT_GT(ground_covered, ground * 6 / 10);
+    EXPECT_EQ(thin_foliage, ground_covered) << "blades not marked as thin foliage";
     EXPECT_EQ(sky_covered, 0U);
     EXPECT_GT(g_sum, r_sum) << "blades are not green";
 }

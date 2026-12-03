@@ -67,13 +67,15 @@ const std::expected<HostImage, Error>& tile_albedo(quat::test::GpuContext& g) {
 
 } // namespace
 
-// Cleared albedo is (0,0,0,0); a rasterised terrain texel has alpha 1.
+// Cleared albedo is (0,0,0,0); a rasterised terrain texel has alpha 1 (code
+// 255: the standard shading model, lib/shading_model.slang).
 TEST(GpuTerrainPass, RasterisesTheTileUnderTheCamera) {
     QUAT_REQUIRE_GPU(g);
     const auto& albedo = tile_albedo(*g);
     ASSERT_OK(albedo);
     const glm::uvec2 c = albedo->centre();
-    EXPECT_GE(albedo->rgba8(c.x, c.y).a, 200) << "no terrain rasterised at the centre";
+    EXPECT_EQ(albedo->rgba8(c.x, c.y).a, 255) << "no terrain rasterised at the centre, or not "
+                                                 "shaded with the standard model";
 }
 
 // A green-leaning ground colour (snow is disabled by the high snowline).
