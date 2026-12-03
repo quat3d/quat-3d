@@ -218,6 +218,7 @@ engine::rhi::ResourceHandle PrecipitationRuntime::draw(engine::rhi::RenderGraph&
     t.occlusion = map_.depth;
     t.lights = in.lights;
     t.ibl = in.ibl;
+    t.gi = in.gi;
     active_ = false;
     auto out = pass_->add_to_graph(graph, slot_, frame_, t);
     if (!out) {

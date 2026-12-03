@@ -534,10 +534,10 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // R13.3 / R13.4: aerial perspective, volumetric clouds and fog over the
     // lit image (frame_volumetrics.cpp), before the transparents.
     add_volumetrics(graph, fs, cam, *gbuffer, *hdr, occlusion.shadows, cloud_shadow, clustered,
-                    ibl_views, in.registry);
+                    ibl_views, tuning.gi, in.registry);
     // R16.1: the water over the composited opaque scene (it applies the
     // same media in front), writing depth so what lies behind stays hidden.
-    if (ocean) add_ocean_surface(graph, fr, fs, cam, *ocean, *gbuffer, *hdr, ibl_views);
+    if (ocean) add_ocean_surface(graph, fr, fs, cam, *ocean, *gbuffer, *hdr, ibl_views, tuning.gi);
     // Forward-blend transparent geometry over the lit HDR, depth-tested
     // against the opaque GBuffer depth.
     if (!fs.transparent_draws.empty()) {
@@ -545,7 +545,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
         if (auto r = fr.transparent.add_to_graph(graph, *hdr, gbuffer->depth, render_extent,
                                                  fs.jittered_vp, fs.light, cam.position,
                                                  fs.transparent_draws, ibl_views, clustered,
-                                                 settings.ibl.intensity, frame_media());
+                                                 settings.ibl.intensity, frame_media(), tuning.gi);
             !r) {
             std::fprintf(stderr, "[fatal] transparent pass: %s\n", r.error().message.c_str());
             return false;
@@ -558,13 +558,14 @@ bool FrameRenderer::record(const FrameInputs& in) {
         in.particles->add_to_graph(graph, *in.registry,
                                    {frame_, &*gbuffer, *hdr, &clustered, &cam, fs.jittered_vp,
                                     fs.light, render_extent, in.sim_dt, pre_exposure_,
-                                    frame_media()});
+                                    frame_media(), tuning.gi});
     }
     // R13.2: rain / snow, splashes, far sheets and lightning over the lit
     // HDR, depth-tested against the GBuffer (before the upscaler).
     engine::rhi::ResourceHandle reactive{};
     if (in.precipitation != nullptr) {
-        reactive = in.precipitation->draw(graph, {gbuffer->depth, *hdr, clustered, ibl_views});
+        reactive = in.precipitation->draw(graph, {gbuffer->depth, *hdr, clustered, ibl_views,
+                                                  tuning.gi});
     }
     // R21: this frame's lit HDR is what next frame's reflections show.
     add_reflection_color(graph, *hdr);
@@ -665,6 +666,21 @@ bool FrameRenderer::record(const FrameInputs& in) {
         !r) {
         std::fprintf(stderr, "[fatal] tonemap pass: %s\n", r.error().message.c_str());
         return false;
+    }
+    // Debug overlays (#277) over the final image: in the viewport, in
+    // non-editor builds and in what screenshots capture.
+    if (!in.debug_lines.empty() && in.cam != nullptr) {
+        engine::renderer::DebugLineFrame lines_frame;
+        lines_frame.view_proj = in.cam->view_proj;
+        lines_frame.projection = in.cam->projection;
+        lines_frame.output_extent = draw_extent;
+        lines_frame.depth_extent = render_extent;
+        if (auto r = fr.debug_lines.add_to_graph(graph, ldr_current, gbuffer->depth,
+                                                 in.debug_lines, lines_frame);
+            !r) {
+            std::fprintf(stderr, "[fatal] debug lines: %s\n", r.error().message.c_str());
+            return false;
+        }
     }
     if (auto r = engine::rhi::add_byte_copy(graph, "present_copy", ldr_current, scene_target,
                                             draw_extent);

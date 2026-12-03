@@ -13,6 +13,7 @@
 #include "engine/rhi/graphics_pipeline.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
 #include "engine/terrain/cdlod.hpp"
+#include "gi_binding.hpp"
 #include "media_binding.hpp"
 
 namespace engine::renderer {
@@ -32,7 +33,8 @@ constexpr float k_prefilter_max_lod = 4.0F; // ibl_pass.hpp: prefiltered mip cou
 enum Slot : std::size_t {
     s_frame, s_patches, s_displacement, s_derivatives, s_turbulence, s_ocean_sampler,
     s_scene_color, s_scene_depth, s_screen_sampler, s_irradiance, s_prefiltered, s_ibl_sampler,
-    s_media, s_media_ap, s_media_fog, s_media_transmittance, s_media_irradiance, s_count
+    s_media, s_media_ap, s_media_fog, s_media_transmittance, s_media_irradiance,
+    s_gi_volume, s_gi_irradiance, s_gi_visibility, s_gi_probe_data, s_count
 };
 constexpr std::array<rhi::BindingRequest, s_count> k_resources{{
     {"g_frame", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
@@ -52,6 +54,11 @@ constexpr std::array<rhi::BindingRequest, s_count> k_resources{{
     {"g_media_fog", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_media_transmittance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_media_irradiance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    // The radiance cache (R15.2): constants, irradiance, visibility, probe data.
+    {"g_gi_volume", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+    {"g_gi_irradiance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_gi_visibility", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_gi_probe_data", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
 }};
 
 std::vector<std::uint16_t> patch_indices() {
@@ -114,6 +121,9 @@ OceanSurfacePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator
     auto media = detail::MediaBinding::create(device, allocator);
     if (!media) return std::unexpected(media.error());
     out.media_ = std::move(*media);
+    auto gi = detail::GiBinding::create(device, allocator);
+    if (!gi) return std::unexpected(gi.error());
+    out.gi_ = std::move(*gi);
 
     auto shader = cache.load(cooked_shader_dir + "/ocean_surface.spv");
     if (!shader) return std::unexpected(shader.error());
@@ -306,10 +316,14 @@ std::expected<void, core::Error> OceanSurfacePass::add_to_graph(rhi::RenderGraph
         .reads(sim.derivatives, rhi::ResourceUsage::sampled)
         .reads(sim.turbulence, rhi::ResourceUsage::sampled);
     detail::MediaBinding::declare(pass, media_frame, rhi::ResourceUsage::sampled);
-    pass.execute([this, hdr, velocity, depth, extent, media_frame, media_slots,
-                  count = patch_count_](rhi::PassContext& ctx) {
+    const detail::GiSlots gi_slots{sl[s_gi_volume], sl[s_gi_irradiance], sl[s_gi_visibility],
+                                   sl[s_gi_probe_data], detail::k_gi_unbound};
+    detail::GiBinding::declare(pass, in.gi, gi_slots, rhi::ResourceUsage::sampled);
+    pass.execute([this, hdr, velocity, depth, extent, media_frame, media_slots, gi_slots,
+                  gi = in.gi, count = patch_count_](rhi::PassContext& ctx) {
         const VkCommandBuffer cmd = ctx.cmd();
         detail::MediaBinding::write_volumes(set_, media_slots, media_frame, ctx);
+        gi_->write(set_, gi_slots, gi, ctx);
         std::array<VkRenderingAttachmentInfo, 2> color{};
         for (std::size_t i = 0; i < color.size(); ++i) {
             color[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;

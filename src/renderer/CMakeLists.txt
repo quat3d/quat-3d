@@ -23,6 +23,7 @@ add_library(engine_renderer STATIC
     mesh_pass_pick.cpp
     material_pipelines.cpp
     lighting_pass.cpp
+    probe_ambient.cpp
     probe_grid.cpp
     probe_volume.cpp
     voxel_scene.cpp
@@ -60,6 +61,7 @@ add_library(engine_renderer STATIC
     ambient_illuminance.cpp
     photometry.cpp
     star_field_pass.cpp
+    debug_line_pass.cpp
     taa_pass.cpp
     jitter.cpp
     velocity.cpp
@@ -102,7 +104,8 @@ add_library(engine_renderer STATIC
     fog_pass.cpp
     fog_volume_bins.cpp
     atmospherics_pass.cpp
-    media_binding.cpp)
+    media_binding.cpp
+    gi_binding.cpp)
 target_link_libraries(engine_renderer PUBLIC
     engine_flags engine_rhi engine_asset engine_terrain engine_weather engine_water engine_astro glm::glm)
 target_include_directories(engine_renderer PUBLIC ${ENGINE_PUBLIC_INCLUDE})

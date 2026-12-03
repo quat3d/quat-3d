@@ -18,6 +18,7 @@ void FrameRenderer::add_volumetrics(engine::rhi::RenderGraph& graph, const Frame
                                     const engine::renderer::CloudShadowMap& cloud_shadow,
                                     const engine::renderer::ClusteredLights& lights,
                                     const engine::renderer::IblViewSet& ibl,
+                                    const engine::renderer::RadianceCacheView& gi,
                                     const entt::registry* registry) {
     if (!volumetrics_) return;
     VolumetricsFrame v;
@@ -36,6 +37,7 @@ void FrameRenderer::add_volumetrics(engine::rhi::RenderGraph& graph, const Frame
     v.ambient = glm::vec3(fs.light.ambient);
     v.irradiance = ibl.irradiance;
     v.ibl_intensity = ibl.valid() ? settings_.ibl.intensity : 0.0F;
+    v.gi = gi;
     v.pre_exposure = pre_exposure_;
     v.previous_pre_exposure = previous_pre_exposure_;
     v.shadows = &shadows;

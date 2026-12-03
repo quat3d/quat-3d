@@ -77,6 +77,7 @@
 #include "engine/renderer/ibl_pass.hpp"
 #include "engine/renderer/light_cull_pass.hpp"
 #include "engine/renderer/lighting_pass.hpp"
+#include "engine/renderer/radiance_cache.hpp"
 #include "engine/renderer/wind_field_pass.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "engine/weather/lightning.hpp"
@@ -199,6 +200,9 @@ struct PrecipitationTargets {
     rhi::ResourceHandle occlusion{}; // RainOcclusionPass map (invalid: nothing is covered)
     ClusteredLights     lights{};
     IblViewSet          ibl{};       // sky irradiance (invalid: black fallback)
+    // R15.2: drops, flakes and splashes take the radiance cache's indirect
+    // light where it covers them (invalid: the sky's).
+    RadianceCacheView   gi{};
 };
 
 // R8 UNORM: the draw pass's reactive mask for TAA (UpscalerInputs::reactive).

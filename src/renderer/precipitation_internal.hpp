@@ -4,6 +4,7 @@
 // and precipitation_draw.cpp (the draw pass): the pass state.
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "engine/renderer/ibl_pass.hpp"
@@ -12,6 +13,7 @@
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/managed_pipeline.hpp"
+#include "gi_binding.hpp"
 
 namespace engine::renderer {
 
@@ -27,8 +29,10 @@ struct PrecipitationDrawPush {
 enum PrecipSimSlot : std::uint8_t { ps_frame, ps_particles, ps_wind, ps_occlusion, ps_sampler };
 // precipitation_draw.slang's resources, in request order.
 enum PrecipDrawSlot : std::uint8_t { pd_frame, pd_particles, pd_bolt, pd_occlusion, pd_depth,
-                                     pd_irradiance, pd_sampler, pd_cluster_params, pd_lights,
-                                     pd_cluster_grid, pd_cluster_indices };
+                                     pd_irradiance, pd_sampler, pd_cluster_params,
+                                     pd_lights, pd_cluster_grid, pd_cluster_indices,
+                                     pd_gi_volume, pd_gi_irradiance, pd_gi_visibility,
+                                     pd_gi_probe_data };
 
 struct PrecipitationSlot {
     rhi::GpuBuffer        frame; // host-visible PrecipitationFrameGpu
@@ -61,6 +65,7 @@ struct PrecipitationPass::State {
     rhi::Sampler       sampler;         // linear, clamp
     IblMaps            fallback_ibl;
     EmptyLightClusters empty_lights;
+    std::shared_ptr<detail::GiBinding> gi; // R15.2: the radiance cache (created on the first draw)
     std::uint32_t      frame_index = 0;
 
     std::vector<PrecipitationSlot> slots;
