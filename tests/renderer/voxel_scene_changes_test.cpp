@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <random>
@@ -136,6 +137,31 @@ TEST(VoxelSceneChanges, OnlyTheInstancesThatChangedReportTheirBoxes) {
     add_draw(two, as.other, as.stone, row(10, 5.0F));
     EXPECT_EQ(changes.update(&two, {}).size(), 1U);
     EXPECT_EQ(changes.update(&edge, {}).size(), 1U);
+}
+
+// A reordered list takes the multiset fallback; one placement gone from it
+// reports exactly its box, wherever its hash sorts — the first, the last
+// (left over after the merge: #491 re-review) or between. Every placement
+// is removed in turn, so one of them is the one that sorts last.
+TEST(VoxelSceneChanges, AReorderedListMissingOnePlacementReportsOnlyIt) {
+    Assets as;
+    const std::vector<glm::vec3> base = row(60);
+    r::InstancedDrawList whole;
+    add_draw(whole, as.cube, as.stone, base);
+    std::mt19937 rng(20261203U);
+    for (std::size_t gone = 0; gone < base.size(); ++gone) {
+        d::SceneChanges changes;
+        (void)changes.update(&whole, {});
+        std::vector<glm::vec3> shuffled = base;
+        shuffled.erase(shuffled.begin() + static_cast<std::ptrdiff_t>(gone));
+        std::shuffle(shuffled.begin(), shuffled.end(), rng);
+        r::InstancedDrawList frame;
+        add_draw(frame, as.cube, as.stone, shuffled);
+        const std::span<const d::WorldBox> changed = changes.update(&frame, {});
+        ASSERT_EQ(changed.size(), 1U) << "placement " << gone;
+        EXPECT_EQ(changed[0].lo, base[gone] - 0.5F) << "placement " << gone;
+        EXPECT_EQ(changed[0].hi, base[gone] + 0.5F) << "placement " << gone;
+    }
 }
 
 TEST(VoxelSceneChanges, RemovedDrawsAndSkinnedDraws) {

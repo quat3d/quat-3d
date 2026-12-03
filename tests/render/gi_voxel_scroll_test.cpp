@@ -462,7 +462,7 @@ TEST(GpuGiVoxelScroll, PlacementsGatheredAtTheVolumesEdgeDirtyNothing) {
                     EXPECT_EQ(rebuilt[k].lo, slabs[k].lo) << "step " << step << " level " << l;
                     EXPECT_EQ(rebuilt[k].hi, slabs[k].hi) << "step " << step << " level " << l;
                 }
-                        if (l == coarsest && before.base != now.base) ++coarse_scrolls;
+                if (l == coarsest && before.base != now.base) ++coarse_scrolls;
             }
         }
         // Every fourth step, the kept volumes equal a fresh voxelisation of
