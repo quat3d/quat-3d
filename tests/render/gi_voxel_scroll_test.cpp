@@ -7,18 +7,27 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <random>
 #include <span>
 #include <vector>
 
+#include <entt/entity/registry.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <gtest/gtest.h>
+
+#include "engine/asset/asset_manager.hpp"
+#include "engine/asset/material_asset.hpp"
+#include "engine/asset/mesh_asset.hpp"
+#include "engine/scene/components.hpp"
+#include "engine/scene/instanced_mesh.hpp"
 
 #include "engine/renderer/draw_batching.hpp"
 #include "engine/renderer/probe_grid.hpp"
@@ -190,49 +199,6 @@ Comparison compare(const std::vector<std::byte>& a, const std::vector<std::byte>
     return c;
 }
 
-TEST(GpuGiVoxelScroll, ScrolledVoxelsEqualAFreshVoxelisation) {
-    QUAT_REQUIRE_GPU(g);
-    auto scene = make_scroll_scene(*g);
-    ASSERT_OK(scene);
-    auto incremental = make_tracer(*g);
-    ASSERT_OK(incremental);
-    const r::GiSettings s = test_gi();
-    // A fixed-seed walk: steps of up to a spacing and a half on every axis
-    // (scrolls along any mix of axes, either way), the free box and one
-    // instanced cube moving every third step. After every step the kept
-    // volume must equal one voxelised from scratch for the same cascade.
-    std::mt19937 rng(20261203U);
-    std::uniform_real_distribution<float> step(-2.2F, 2.2F);
-    glm::vec3 camera{0.0F, 2.0F, 0.0F};
-    std::optional<r::ProbeCascade> cascade;
-    int scrolls = 0;
-    for (int i = 0; i < 14; ++i) {
-        if (i % 3 == 2) {
-            scene->scene.models[3] = glm::translate(glm::mat4(1.0F), glm::vec3(step(rng), 0.0F, step(rng)));
-            scene->cubes[2] = glm::translate(glm::mat4(1.0F), glm::vec3(step(rng), 0.5F, -4.0F));
-        }
-        const r::InstancedDrawList draws = r::batch_draws(scene->items());
-        auto c = voxelise(*g, **incremental, s, camera, cascade ? &*cascade : nullptr, draws);
-        ASSERT_OK(c);
-        if (cascade && cascade->finest().base != c->finest().base) ++scrolls;
-        cascade = *c;
-        auto fresh = make_tracer(*g);
-        ASSERT_OK(fresh);
-        ASSERT_OK(prepare(*g, **fresh, *c, draws));
-        for (int l = 0; l < c->count; ++l) ASSERT_EQ((*incremental)->volume(l), (*fresh)->volume(l));
-        auto a = volumes(*g, **incremental);
-        ASSERT_OK(a);
-        auto b = volumes(*g, **fresh);
-        ASSERT_OK(b);
-        ASSERT_EQ(a->size(), b->size());
-        const Comparison cmp = compare(*a, *b);
-        EXPECT_GT(cmp.solid, 1000U) << "the scene fills the volume";
-        EXPECT_EQ(cmp.differ, 0U) << "texels differing from a fresh voxelisation after step " << i;
-        camera += glm::vec3(step(rng), 0.5F * step(rng), step(rng));
-    }
-    EXPECT_GE(scrolls, 8) << "the walk scrolls the finest level";
-}
-
 // A flat terrain tile of `size` metres at `origin` (heights 0).
 struct Tile {
     rhi::GpuImage        image;
@@ -259,6 +225,121 @@ std::expected<Tile, Error> flat_tile(quat::test::GpuContext& g, glm::vec2 origin
     t.tile.max_height = 0.25F;
     t.tile.resolution = res;
     return t;
+}
+
+// A terrain tile of `size` metres at `origin` whose heights (base_y 0)
+// follow `height(world xz)` at the texel centres.
+template <typename Height>
+std::expected<Tile, Error> sloped_tile(quat::test::GpuContext& g, glm::vec2 origin, float size,
+                                       std::uint32_t res, Height height) {
+    std::vector<float> heights(static_cast<std::size_t>(res) * res);
+    Tile t;
+    t.tile.min_height = 1e30F;
+    t.tile.max_height = -1e30F;
+    for (std::uint32_t y = 0; y < res; ++y) {
+        for (std::uint32_t x = 0; x < res; ++x) {
+            const glm::vec2 xz = origin + (glm::vec2(x, y) + 0.5F) * (size / static_cast<float>(res));
+            const float h = height(xz);
+            heights[static_cast<std::size_t>(y) * res + x] = h;
+            t.tile.min_height = std::min(t.tile.min_height, h);
+            t.tile.max_height = std::max(t.tile.max_height, h);
+        }
+    }
+    auto image = rhi::upload_device_image(g.allocator, g.transfer, heights.data(),
+                                          heights.size() * sizeof(float), {res, res},
+                                          VK_FORMAT_R32_SFLOAT);
+    if (!image) return std::unexpected(image.error());
+    t.image = std::move(*image);
+    auto view = rhi::create_image_view(g.device.handle(), t.image.handle(), VK_FORMAT_R32_SFLOAT);
+    if (!view) return std::unexpected(view.error());
+    t.view = std::move(*view);
+    t.tile.view = t.view.handle();
+    t.tile.origin_xz = origin;
+    t.tile.size_m = size;
+    t.tile.resolution = res;
+    return t;
+}
+
+TEST(GpuGiVoxelScroll, ScrolledVoxelsEqualAFreshVoxelisation) {
+    QUAT_REQUIRE_GPU(g);
+    auto scene = make_scroll_scene(*g);
+    ASSERT_OK(scene);
+    auto incremental = make_tracer(*g);
+    ASSERT_OK(incremental);
+    const r::GiSettings s = test_gi();
+    // Sloped terrain over every level (a constant height would hide errors
+    // in a box's y range): 3 x 3 tiles of 48 m, one continuous rolling
+    // surface from 4 m below the floor to 5 m above it.
+    const auto rolling = [](glm::vec2 p) {
+        return 0.5F + 0.03F * p.x + 0.02F * p.y + 2.0F * std::sin(0.21F * p.x) * std::cos(0.17F * p.y);
+    };
+    std::vector<Tile> tiles;
+    for (int tz = -1; tz <= 1; ++tz) {
+        for (int tx = -1; tx <= 1; ++tx) {
+            auto t = sloped_tile(*g, {48.0F * static_cast<float>(tx) - 24.0F,
+                                      48.0F * static_cast<float>(tz) - 24.0F},
+                                 48.0F, 32, rolling);
+            ASSERT_OK(t);
+            tiles.push_back(std::move(*t));
+        }
+    }
+    std::optional<Tile> streamed;
+    bool streamed_on_a_scroll = false;
+    // A fixed-seed walk: steps of up to a spacing and a half on every axis
+    // (scrolls along any mix of axes, either way), the free box and one
+    // instanced cube moving every third step. A rippled tile streams in
+    // under the camera on the first step from the sixth that scrolls (its
+    // change box overlaps the slabs). After every step the kept volume must
+    // equal one voxelised from scratch for the same cascade.
+    std::mt19937 rng(20261203U);
+    std::uniform_real_distribution<float> step(-2.2F, 2.2F);
+    glm::vec3 camera{0.0F, 2.0F, 0.0F};
+    std::optional<r::ProbeCascade> cascade;
+    int scrolls = 0;
+    for (int i = 0; i < 14; ++i) {
+        if (i % 3 == 2) {
+            scene->scene.models[3] = glm::translate(glm::mat4(1.0F), glm::vec3(step(rng), 0.0F, step(rng)));
+            scene->cubes[2] = glm::translate(glm::mat4(1.0F), glm::vec3(step(rng), 0.5F, -4.0F));
+        }
+        const r::InstancedDrawList draws = r::batch_draws(scene->items());
+        const r::ProbeCascade coming =
+            r::probe_cascade_around(s, camera, cascade ? &*cascade : nullptr);
+        if (!streamed && i >= 6 && cascade && coming.finest().base != cascade->finest().base) {
+            // 40 m around the camera: past the finest volume's faces (36 m
+            // across), so its change box overlaps that level's slabs, where
+            // it crosses the floor (voxels holding both a mesh and the
+            // terrain: one built twice would weigh the terrain double).
+            const glm::vec2 at{camera.x - 20.0F, camera.z - 20.0F};
+            auto t = sloped_tile(*g, at, 40.0F, 40, [&](glm::vec2 p) {
+                return 0.4F + 0.9F * std::sin(0.37F * (p.x - at.x)) + 0.6F * std::cos(0.29F * (p.y - at.y));
+            });
+            ASSERT_OK(t);
+            streamed = std::move(*t);
+            streamed_on_a_scroll = true;
+        }
+        std::vector<r::TerrainHeightTile> terrain;
+        for (const Tile& t : tiles) terrain.push_back(t.tile);
+        if (streamed) terrain.push_back(streamed->tile);
+        auto c = voxelise(*g, **incremental, s, camera, cascade ? &*cascade : nullptr, draws, terrain);
+        ASSERT_OK(c);
+        if (cascade && cascade->finest().base != c->finest().base) ++scrolls;
+        cascade = *c;
+        auto fresh = make_tracer(*g);
+        ASSERT_OK(fresh);
+        ASSERT_OK(prepare(*g, **fresh, *c, draws, terrain));
+        for (int l = 0; l < c->count; ++l) ASSERT_EQ((*incremental)->volume(l), (*fresh)->volume(l));
+        auto a = volumes(*g, **incremental);
+        ASSERT_OK(a);
+        auto b = volumes(*g, **fresh);
+        ASSERT_OK(b);
+        ASSERT_EQ(a->size(), b->size());
+        const Comparison cmp = compare(*a, *b);
+        EXPECT_GT(cmp.solid, 1000U) << "the scene fills the volume";
+        EXPECT_EQ(cmp.differ, 0U) << "texels differing from a fresh voxelisation after step " << i;
+        camera += glm::vec3(step(rng), 0.5F * step(rng), step(rng));
+    }
+    EXPECT_GE(scrolls, 8) << "the walk scrolls the finest level";
+    EXPECT_TRUE(streamed_on_a_scroll) << "a tile streamed in on a step that scrolled";
 }
 
 TEST(GpuGiVoxelScroll, AStreamedInTerrainTileRevoxelisesOnlyItsFootprint) {
@@ -298,6 +379,97 @@ TEST(GpuGiVoxelScroll, AStreamedInTerrainTileRevoxelisesOnlyItsFootprint) {
     auto b = volumes(*g, **fresh);
     ASSERT_OK(b);
     EXPECT_EQ(*a, *b);
+}
+
+// #491 review: the app gathers InstancedMesh placements culled to the
+// coarsest volume, grown (voxel_gather_cull), so the gathered list changes
+// as the volume scrolls. A walk through a field of scattered placements,
+// gathered as frame_gi gathers them, rebuilds on every level exactly the
+// slabs that entered: the placements that come and go change no voxel the
+// last voxelisation kept. (When the batch was one record, every coarsest
+// scroll rebuilt every level whole.)
+TEST(GpuGiVoxelScroll, PlacementsGatheredAtTheVolumesEdgeDirtyNothing) {
+    QUAT_REQUIRE_GPU(g);
+    namespace a = engine::asset;
+    namespace sc = engine::scene;
+    a::AssetManager assets;
+    const auto mesh = assets.load<a::MeshAsset>("test/rock", [](const std::filesystem::path&) {
+        a::MeshAsset m;
+        m.bounds = {glm::vec3(-0.6F), glm::vec3(0.6F)};
+        return std::expected<a::MeshAsset, Error>(std::move(m));
+    });
+    const auto material = assets.load<a::MaterialAsset>("test/stone", [](const std::filesystem::path&) {
+        return std::expected<a::MaterialAsset, Error>(a::MaterialAsset{});
+    });
+    // Rocks every 7 m (jittered, rotated, scaled) over 420 m square.
+    entt::registry registry;
+    const entt::entity field = registry.create();
+    registry.emplace<sc::Transform>(field).world = glm::mat4(1.0F);
+    auto& placements = registry.emplace<sc::InstancedMesh>(field);
+    std::mt19937 rng(491);
+    std::uniform_real_distribution<float> jitter(-2.5F, 2.5F);
+    for (int z = -30; z <= 30; ++z) {
+        for (int x = -30; x <= 30; ++x) {
+            sc::InstanceTransform t;
+            t.position = {7.0F * static_cast<float>(x) + jitter(rng), 0.3F * jitter(rng),
+                          7.0F * static_cast<float>(z) + jitter(rng)};
+            t.rotation = glm::angleAxis(jitter(rng), glm::vec3(0.0F, 1.0F, 0.0F));
+            t.scale = glm::vec3(1.0F + 0.2F * jitter(rng));
+            placements.instances.push_back(t);
+        }
+    }
+    sc::InstancedMeshParts parts;
+    parts.parts.push_back(sc::InstancedMeshPart{mesh, material, glm::mat4(1.0F)});
+    parts.bounds = sc::instanced_parts_bounds(parts.parts);
+    parts.resolved = sc::instanced_mesh_source_hash(placements);
+    registry.emplace<sc::InstancedMeshParts>(field, std::move(parts));
+
+    r::GiSettings s;
+    s.enabled = true;
+    s.probes_xz = 8;
+    s.probes_y = 4;
+    s.probe_spacing_m = 1.5F;
+    s.cascades = 3;
+    auto tracer = make_tracer(*g);
+    ASSERT_OK(tracer);
+    std::optional<r::ProbeCascade> previous;
+    std::size_t first_count = 0;
+    bool list_changed = false;
+    int coarse_scrolls = 0;
+    for (int step = 0; step < 24; ++step) {
+        const glm::vec3 camera{1.9F * static_cast<float>(step), 1.7F, -0.8F * static_cast<float>(step)};
+        const r::ProbeCascade cascade =
+            r::probe_cascade_around(s, camera, previous ? &*previous : nullptr);
+        const int coarsest = cascade.count - 1;
+        const r::VoxelVolume gather =
+            r::voxel_volume_for(cascade.levels[static_cast<std::size_t>(coarsest)]);
+        r::InstancedDrawList draws;
+        (void)sc::append_instanced_draws(registry, r::voxel_gather_cull(gather),
+                                         sc::InstancedPass::opaque, draws);
+        ASSERT_FALSE(draws.instances.empty());
+        if (step == 0) first_count = draws.instances.size();
+        list_changed = list_changed || draws.instances.size() != first_count;
+        ASSERT_OK(prepare(*g, **tracer, cascade, draws));
+        if (previous) {
+            for (int l = 0; l < cascade.count; ++l) {
+                const auto i = static_cast<std::size_t>(l);
+                const r::VoxelVolume before = r::voxel_volume_for(previous->levels[i]);
+                const r::VoxelVolume now = r::voxel_volume_for(cascade.levels[i]);
+                const std::vector<r::VoxelRegion> slabs = r::scroll_slabs(before, now);
+                const std::span<const r::VoxelRegion> rebuilt = (*tracer)->last_regions(l);
+                ASSERT_EQ(rebuilt.size(), slabs.size()) << "step " << step << " level " << l;
+                for (std::size_t k = 0; k < slabs.size(); ++k) {
+                    EXPECT_EQ(rebuilt[k].lo, slabs[k].lo) << "step " << step << " level " << l;
+                    EXPECT_EQ(rebuilt[k].hi, slabs[k].hi) << "step " << step << " level " << l;
+                }
+                if (l == coarsest && before.base != now.base) ++coarse_scrolls;
+            }
+        }
+        previous = cascade;
+    }
+    // The walk does what the test is for.
+    EXPECT_GE(coarse_scrolls, 3);
+    EXPECT_TRUE(list_changed) << "placements entered and left the gathered list";
 }
 
 } // namespace

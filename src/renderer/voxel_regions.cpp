@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include <glm/gtc/matrix_transform.hpp>
+
 namespace engine::renderer {
 
 namespace {
@@ -28,10 +30,13 @@ VoxelBox voxel_box_of(const VoxelVolume& volume, const glm::vec3& lo, const glm:
                       int margin) {
     if (!(volume.voxel_size > 0.0F)) return {};
     // Absolute voxels straight from world coordinates (the same box whatever
-    // the volume's placement), clamped in float to one voxel beyond the
-    // volume so a far box never overflows the int conversion.
-    const glm::vec3 first = glm::vec3(volume.base) - 1.0F;
-    const glm::vec3 last = glm::vec3(volume.base + volume.dims);
+    // the volume's placement), clamped in float to just beyond the margin
+    // around the volume, so a far box never overflows the int conversion
+    // and one that misses the volume by more than the margin stays clear of
+    // it (#491 review: clamping to one voxel beyond, then adding the
+    // margin, put every far box on the volume's face).
+    const glm::vec3 first = glm::vec3(volume.base - margin - 1);
+    const glm::vec3 last = glm::vec3(volume.base + volume.dims + margin);
     const glm::vec3 a = glm::clamp(glm::floor(lo / volume.voxel_size), first, last);
     const glm::vec3 b = glm::clamp(glm::floor(hi / volume.voxel_size), first, last);
     VoxelBox box{glm::max(glm::ivec3(a) - margin, volume.base),
@@ -81,6 +86,14 @@ int voxel_clip_owner(std::span<const VoxelRegion> clips, const glm::ivec3& p) {
         if (contains(clips[i], p)) return static_cast<int>(i);
     }
     return -1;
+}
+
+glm::mat4 voxel_gather_cull(const VoxelVolume& coarsest) {
+    const float grow = static_cast<float>(k_voxel_gather_margin) * coarsest.voxel_size;
+    const glm::vec3 lo = coarsest.min_corner() - grow;
+    const glm::vec3 hi = coarsest.min_corner() + glm::vec3(coarsest.dims) * coarsest.voxel_size + grow;
+    // Looking down -z with the identity view: view-space z in [-far, -near].
+    return glm::ortho(lo.x, hi.x, lo.y, hi.y, -hi.z, -lo.z);
 }
 
 } // namespace engine::renderer

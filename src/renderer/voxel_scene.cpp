@@ -355,15 +355,19 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
         }
     }
     std::array<std::vector<VoxelRegion>, k_max_cascades> clips{};
+    std::array<std::vector<VoxelBox>, k_max_cascades> batch_boxes{};
     bool any = false;
     for (int l = 0; l < s.levels; ++l) {
         const auto i = static_cast<std::size_t>(l);
         Impl::Level& lv = s.level[i];
         const VoxelVolume& vol = now[i];
         const std::uint64_t whole = level_signature(vol, in);
-        std::vector<detail::SceneRecord> batches;
-        batches.reserve(footprints.size());
-        for (const detail::Footprint& f : footprints) batches.push_back(detail::batch_record(f, vol));
+        std::vector<detail::SceneRecord> records;
+        batch_boxes[i].reserve(footprints.size());
+        for (const detail::Footprint& f : footprints) {
+            detail::append_records(f, vol, records);
+            batch_boxes[i].push_back(detail::batch_box(f, vol));
+        }
         std::vector<detail::SceneRecord> tiles;
         for (const TerrainHeightTile& t : in.terrain) {
             if (t.view == VK_NULL_HANDLE || !(t.size_m > 0.0F) || t.resolution == 0) continue;
@@ -374,13 +378,16 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
             boxes.push_back(full_region(vol));
         } else {
             boxes = scroll_slabs(lv.volume, vol);
-            const VoxelBox changed = box_union(detail::dirty_box(lv.batches, batches),
-                                               detail::dirty_box(lv.tiles, tiles));
+            // Changes inside the slabs are rebuilt with them.
+            std::vector<VoxelBox> covered;
+            for (const VoxelRegion& r : boxes) covered.push_back({r.lo + vol.base, r.hi + vol.base});
+            const VoxelBox changed = box_union(detail::dirty_box(lv.records, records, vol, covered),
+                                               detail::dirty_box(lv.tiles, tiles, vol, covered));
             const VoxelRegion region = region_in(vol, changed);
             if (!region.empty()) boxes.push_back(region);
         }
         lv.volume = vol;
-        lv.batches = std::move(batches);
+        lv.records = std::move(records);
         lv.tiles = std::move(tiles);
         lv.signature = whole;
         lv.voxelised = true;
@@ -420,7 +427,7 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
             std::uint32_t level_mask = 0;
             for (int l = 0; l < s.levels; ++l) {
                 const auto i = static_cast<std::size_t>(l);
-                const VoxelRegion r = region_in(s.level[i].volume, s.level[i].batches[di].box);
+                const VoxelRegion r = region_in(s.level[i].volume, batch_boxes[i][di]);
                 if (overlaps_any(r, clips[i])) level_mask |= 1U << l;
             }
             if (level_mask == 0) continue;

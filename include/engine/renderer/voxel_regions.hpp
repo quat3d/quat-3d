@@ -65,4 +65,15 @@ struct VoxelBox {
 // writes it only for that box, so it is built exactly once.
 [[nodiscard]] int voxel_clip_owner(std::span<const VoxelRegion> clips, const glm::ivec3& p);
 
+// The voxel scene gathers the placements whose bounds touch the coarsest
+// level's volume grown by this many of its voxels: a placement that enters
+// or leaves the gathered set when the volume scrolls then lies beyond the
+// voxels the last voxelisation kept (a record's box has one voxel of
+// margin), inside the scroll slabs, so the change dirties nothing else.
+inline constexpr int k_voxel_gather_margin = 2;
+
+// The cull matrix (an orthographic view-projection, Vulkan [0, 1] depth)
+// of that grown box, for scene::append_instanced_draws.
+[[nodiscard]] glm::mat4 voxel_gather_cull(const VoxelVolume& coarsest);
+
 } // namespace engine::renderer

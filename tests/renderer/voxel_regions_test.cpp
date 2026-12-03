@@ -10,6 +10,7 @@
 #include <regex>
 #include <string>
 #include <set>
+#include <span>
 #include <tuple>
 #include <vector>
 
@@ -120,6 +121,24 @@ TEST(VoxelRegions, AVoxelKeepsItsStorageWhileTheVolumeScrolls) {
     EXPECT_EQ(texels.size(), static_cast<std::size_t>(dims.x * dims.y * dims.z));
 }
 
+// A box beyond the volume touches it only through its margin: one that
+// misses it by more than the margin is empty, however far (a placement
+// leaving the gathered set far from a finer level touches none of it).
+TEST(VoxelRegions, ABoxBeyondTheMarginMissesTheVolume) {
+    const r::VoxelVolume v = volume({0, 0, 0}, {8, 8, 8}); // 4 m, voxels 0.5 m
+    EXPECT_TRUE(r::voxel_box_of(v, {5.2F, 1.0F, 1.0F}, {6.0F, 2.0F, 2.0F}, 1).empty());
+    EXPECT_TRUE(r::voxel_box_of(v, {500.0F, 1.0F, 1.0F}, {600.0F, 2.0F, 2.0F}, 1).empty());
+    EXPECT_TRUE(r::voxel_box_of(v, {-9.0F, 1.0F, 1.0F}, {-0.6F, 2.0F, 2.0F}, 1).empty());
+    // Within the margin (the voxel just beyond the face): the face layer.
+    const r::VoxelBox near = r::voxel_box_of(v, {4.1F, 1.0F, 1.0F}, {4.4F, 2.0F, 2.0F}, 1);
+    EXPECT_EQ(near.lo, glm::ivec3(7, 1, 1));
+    EXPECT_EQ(near.hi, glm::ivec3(7, 5, 5));
+    // A huge box still covers the volume.
+    const r::VoxelBox all = r::voxel_box_of(v, glm::vec3(-1e9F), glm::vec3(1e9F), 1);
+    EXPECT_EQ(all.lo, glm::ivec3(0));
+    EXPECT_EQ(all.hi, glm::ivec3(7));
+}
+
 TEST(VoxelRegions, AVoxelInSeveralClipBoxesBelongsToTheFirst) {
     const std::vector<r::VoxelRegion> clips{{{0, 0, 0}, {1, 3, 4}}, {{1, 0, 0}, {5, 0, 4}}};
     EXPECT_EQ(r::voxel_clip_owner(clips, {1, 0, 2}), 0);
@@ -144,28 +163,78 @@ TEST(VoxelRegions, RecordsAreIndependentOfThePlacement) {
 
 TEST(VoxelRegions, OnlyChangedRecordsDirtyTheirBoxes) {
     namespace d = engine::renderer::detail;
+    const r::VoxelVolume v = volume({-20, -20, -20}, {64, 64, 64});
     const r::VoxelBox box_a{{0, 0, 0}, {2, 2, 2}};
     const r::VoxelBox box_b{{10, 0, 0}, {12, 1, 1}};
     const r::VoxelBox moved_b{{14, 0, 0}, {16, 1, 1}};
     const std::vector<d::SceneRecord> before{{1, 100, false, box_a}, {2, 200, false, box_b}};
     // Nothing changed: no box.
-    EXPECT_TRUE(d::dirty_box(before, before).empty());
-    // b moved: its old and new boxes.
+    EXPECT_TRUE(d::dirty_box(before, before, v).empty());
+    // b moved (a new hash): its old and new boxes.
     const std::vector<d::SceneRecord> moved{{1, 100, false, box_a}, {2, 201, false, moved_b}};
-    const r::VoxelBox dirty = d::dirty_box(before, moved);
+    const r::VoxelBox dirty = d::dirty_box(before, moved, v);
     EXPECT_EQ(dirty.lo, glm::ivec3(10, 0, 0));
     EXPECT_EQ(dirty.hi, glm::ivec3(16, 1, 1));
     // b removed: its old box; a new record: its box.
     const std::vector<d::SceneRecord> removed{{1, 100, false, box_a}};
-    EXPECT_EQ(d::dirty_box(before, removed), box_b);
-    EXPECT_EQ(d::dirty_box(removed, before), box_b);
-    // Two records with one key are matched in order (an instanced mesh's
-    // LOD buckets): unchanged, they dirty nothing.
-    const std::vector<d::SceneRecord> twins{{3, 1, false, box_a}, {3, 2, false, box_b}};
-    EXPECT_TRUE(d::dirty_box(twins, twins).empty());
+    EXPECT_EQ(d::dirty_box(before, removed, v), box_b);
+    EXPECT_EQ(d::dirty_box(removed, before, v), box_b);
+    // Equal records are interchangeable (an instanced mesh's LOD buckets,
+    // twin placements): unchanged, in any order, they dirty nothing.
+    const std::vector<d::SceneRecord> twins{{3, 1, false, box_a}, {3, 1, false, box_a},
+                                            {3, 2, false, box_b}};
+    const std::vector<d::SceneRecord> reordered{{3, 2, false, box_b}, {3, 1, false, box_a},
+                                                {3, 1, false, box_a}};
+    EXPECT_TRUE(d::dirty_box(twins, reordered, v).empty());
+    // One of two twins gone: its box, once.
+    EXPECT_EQ(d::dirty_box(twins, std::span(twins).subspan(1), v), box_a);
     // A skinned record is dirty every time.
-    const std::vector<d::SceneRecord> skinned{{4, 1, true, box_a}};
-    EXPECT_EQ(d::dirty_box(skinned, skinned), box_a);
+    const std::vector<d::SceneRecord> skinned{{4, 0, true, box_a}};
+    EXPECT_EQ(d::dirty_box(skinned, skinned, v), box_a);
+}
+
+// #491 review: a batch is matched instance by instance. Placements that
+// enter or leave its list (culled at the gathered volume's edge) dirty
+// their own boxes only, not the batch's; one moving among many dirties its
+// own old and new boxes.
+TEST(VoxelRegions, ABatchDirtiesOnlyTheInstancesThatChanged) {
+    namespace d = engine::renderer::detail;
+    const r::VoxelVolume v = volume({-20, -20, -20}, {64, 64, 64});
+    std::vector<d::SceneRecord> before;
+    for (int i = 0; i < 20; ++i) {
+        const glm::ivec3 at{-18 + 2 * i, 0, 0};
+        before.push_back({7, 1000U + static_cast<std::uint64_t>(i), false, {at, at + 1}});
+    }
+    // The first placement leaves, a new one enters at the far end, and the
+    // tenth moves up by 3.
+    std::vector<d::SceneRecord> now(before.begin() + 1, before.end());
+    now.push_back({7, 2000, false, {{24, 0, 0}, {25, 1, 1}}});
+    now[8] = {7, 3000, false, {{0, 3, 0}, {1, 4, 1}}};
+    const r::VoxelBox dirty = d::dirty_box(before, now, v);
+    // The union of the four boxes that changed, not of the whole batch's.
+    EXPECT_EQ(dirty.lo, glm::ivec3(-18, 0, 0));
+    EXPECT_EQ(dirty.hi, glm::ivec3(25, 4, 1));
+    // Without the two far ones, only the moved placement.
+    std::vector<d::SceneRecord> moved_only = before;
+    moved_only[9] = {7, 3000, false, {{0, 3, 0}, {1, 4, 1}}};
+    EXPECT_EQ(d::dirty_box(before, moved_only, v), (r::VoxelBox{{0, 0, 0}, {1, 4, 1}}));
+}
+
+// Boxes outside the volume, or inside the covered (scroll-slab) boxes, are
+// left out; one straddling a slab's edge stays.
+TEST(VoxelRegions, ChangesInsideTheSlabsOrOutsideTheVolumeDirtyNothing) {
+    namespace d = engine::renderer::detail;
+    const r::VoxelVolume v = volume({0, 0, 0}, {16, 8, 16});
+    const std::vector<r::VoxelBox> slabs{{{12, 0, 0}, {15, 7, 15}}, {{0, 0, 13}, {11, 7, 15}}};
+    const std::vector<d::SceneRecord> none;
+    const auto one = [](const r::VoxelBox& b) { return std::vector<d::SceneRecord>{{9, 9, false, b}}; };
+    // In one slab, across both slabs, outside the volume.
+    EXPECT_TRUE(d::dirty_box(none, one({{13, 1, 1}, {14, 2, 2}}), v, slabs).empty());
+    EXPECT_TRUE(d::dirty_box(none, one({{10, 1, 13}, {13, 2, 14}}), v, slabs).empty());
+    EXPECT_TRUE(d::dirty_box(one({{-5, 1, 1}, {-2, 2, 2}}), none, v, slabs).empty());
+    // Straddling a slab's edge: kept, clipped to the volume.
+    EXPECT_EQ(d::dirty_box(none, one({{10, 1, 1}, {20, 2, 2}}), v, slabs),
+              (r::VoxelBox{{10, 1, 1}, {15, 2, 2}}));
 }
 
 // The C++ mirrors of lib/gi_voxels.slang's layout constants (#441 item 11:

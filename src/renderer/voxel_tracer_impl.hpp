@@ -93,7 +93,7 @@ struct VoxelTracer::Impl {
         VoxelVolume   volume{};
         bool          voxelised = false;
         std::uint64_t signature = 0; // dims, voxel size, terrain albedo (a change rebuilds everything)
-        std::vector<detail::SceneRecord> batches; // the draw batches, in draw order
+        std::vector<detail::SceneRecord> records; // the draws' instances (skinned: whole draws)
         std::vector<detail::SceneRecord> tiles;   // the terrain tiles
         std::vector<VoxelRegion> last_regions;    // the clip boxes last rebuilt
     };

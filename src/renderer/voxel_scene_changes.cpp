@@ -50,13 +50,18 @@ Footprint footprint(const InstancedDraw& d, const InstancedDrawList& list) {
     const std::size_t first = std::min<std::size_t>(d.first_instance, list.instances.size());
     const std::size_t count = std::min<std::size_t>(d.instance_count, list.instances.size() - first);
     const std::span<const InstanceData> instances(list.instances.data() + first, count);
-    // Thousands of placements a frame: xxhash64 over the instance records.
-    f.hash = core::xxhash64(std::as_bytes(instances), key);
-    if (d.mesh != nullptr) {
-        for (const InstanceData& inst : instances) grow_bounds(f.lo, f.hi, d.mesh->bounds, inst.model);
+    f.instances.reserve(instances.size());
+    for (const InstanceData& inst : instances) {
+        InstanceFootprint i;
+        // Thousands of placements a frame: xxhash64 over each record.
+        i.hash = core::xxhash64(std::as_bytes(std::span(&inst, 1)), key);
+        if (d.mesh != nullptr) grow_bounds(i.lo, i.hi, d.mesh->bounds, inst.model);
+        f.lo = glm::min(f.lo, i.lo);
+        f.hi = glm::max(f.hi, i.hi);
+        f.instances.push_back(i);
     }
     f.skinned = d.skinned_vertices != VK_NULL_HANDLE;
-    if (f.skinned) {
+    if (f.skinned && f.lo.x <= f.hi.x) {
         const glm::vec3 grow = (f.hi - f.lo) * k_skinned_bounds_growth;
         f.lo -= grow;
         f.hi += grow;
@@ -64,14 +69,39 @@ Footprint footprint(const InstancedDraw& d, const InstancedDrawList& list) {
     return f;
 }
 
-SceneRecord batch_record(const Footprint& f, const VoxelVolume& volume) {
-    SceneRecord r;
-    r.key = f.key;
-    r.hash = f.hash;
-    r.always_dirty = f.skinned;
-    // One voxel of margin: conservative voxelisation reaches into it.
-    r.box = f.lo.x <= f.hi.x ? voxel_box_of(volume, f.lo, f.hi, 1) : VoxelBox{};
-    return r;
+namespace {
+
+// One voxel of margin: conservative voxelisation reaches into it.
+[[nodiscard]] VoxelBox bounds_box(const VoxelVolume& volume, const glm::vec3& lo,
+                                  const glm::vec3& hi) {
+    return lo.x <= hi.x ? voxel_box_of(volume, lo, hi, 1) : VoxelBox{};
+}
+
+[[nodiscard]] std::int64_t box_volume(const VoxelBox& b) {
+    if (b.empty()) return 0;
+    const glm::i64vec3 e = glm::i64vec3(b.hi - b.lo) + std::int64_t{1};
+    return e.x * e.y * e.z;
+}
+
+[[nodiscard]] VoxelBox intersect(const VoxelBox& a, const VoxelBox& b) {
+    const VoxelBox r{glm::max(a.lo, b.lo), glm::min(a.hi, b.hi)};
+    return r.empty() ? VoxelBox{} : r;
+}
+
+} // namespace
+
+void append_records(const Footprint& f, const VoxelVolume& volume, std::vector<SceneRecord>& out) {
+    if (f.skinned) {
+        out.push_back({f.key, 0, true, bounds_box(volume, f.lo, f.hi)});
+        return;
+    }
+    for (const InstanceFootprint& i : f.instances) {
+        out.push_back({f.key, i.hash, false, bounds_box(volume, i.lo, i.hi)});
+    }
+}
+
+VoxelBox batch_box(const Footprint& f, const VoxelVolume& volume) {
+    return bounds_box(volume, f.lo, f.hi);
 }
 
 SceneRecord tile_record(const TerrainHeightTile& t, const VoxelVolume& volume) {
@@ -95,28 +125,49 @@ SceneRecord tile_record(const TerrainHeightTile& t, const VoxelVolume& volume) {
     return r;
 }
 
-VoxelBox dirty_box(std::span<const SceneRecord> before, std::span<const SceneRecord> now) {
+VoxelBox dirty_box(std::span<const SceneRecord> before, std::span<const SceneRecord> now,
+                   const VoxelVolume& volume, std::span<const VoxelBox> covered) {
+    struct Identity {
+        std::uint64_t key = 0;
+        std::uint64_t hash = 0;
+        bool operator==(const Identity&) const = default;
+    };
+    struct IdentityHash {
+        std::size_t operator()(const Identity& i) const {
+            return static_cast<std::size_t>(i.key ^ (i.hash * 0x9E3779B97F4A7C15ULL));
+        }
+    };
     struct Slots {
         std::vector<const SceneRecord*> records;
         std::size_t matched = 0;
     };
-    std::unordered_map<std::uint64_t, Slots> old;
-    for (const SceneRecord& r : before) old[r.key].records.push_back(&r);
+    const VoxelBox whole{volume.base, volume.base + volume.dims - 1};
     VoxelBox dirty;
+    const auto add = [&](const VoxelBox& box) {
+        const VoxelBox b = intersect(box, whole);
+        if (b.empty()) return;
+        std::int64_t inside = 0;
+        for (const VoxelBox& c : covered) inside += box_volume(intersect(b, c));
+        if (inside >= box_volume(b)) return; // the covering boxes are disjoint
+        dirty = box_union(dirty, b);
+    };
+    std::unordered_map<Identity, Slots, IdentityHash> old;
+    for (const SceneRecord& r : before) old[{r.key, r.hash}].records.push_back(&r);
     for (const SceneRecord& r : now) {
-        const auto it = old.find(r.key);
+        const auto it = old.find({r.key, r.hash});
         if (it == old.end() || it->second.matched >= it->second.records.size()) {
-            dirty = box_union(dirty, r.box);
+            add(r.box);
             continue;
         }
         const SceneRecord& was = *it->second.records[it->second.matched++];
-        if (was.hash != r.hash || r.always_dirty) dirty = box_union(dirty, box_union(was.box, r.box));
+        if (r.always_dirty) {
+            add(was.box);
+            add(r.box);
+        }
     }
     // Records of the last voxelisation with no counterpart now: removed.
-    for (const auto& [key, slots] : old) {
-        for (std::size_t i = slots.matched; i < slots.records.size(); ++i) {
-            dirty = box_union(dirty, slots.records[i]->box);
-        }
+    for (const auto& [identity, slots] : old) {
+        for (std::size_t i = slots.matched; i < slots.records.size(); ++i) add(slots.records[i]->box);
     }
     return dirty;
 }
