@@ -143,7 +143,11 @@ Issue #331; quat-mcp `script_break`, `script_watch`, `script_debug`
   before the next one. A frame the loop splits into simulation slices
   (a long or time-scaled frame) holds after the stop too: no script runs
   in its later slices. Continuing (`debug.resume`) or stepping
-  (`debug.step`) resumes exactly where the game was.
+  (`debug.step`) resumes exactly where the game was. A stop drops any
+  `debug.step` steps still queued (their reply says `cut_short`), or the game
+  would step on past it. Breakpoints fire only in simulated frames: a line
+  that `script.call` or `script.eval` runs outside `update()` (for instance
+  while the game is paused) is neither a hit nor counted in `hits`.
 - **Paths:** a breakpoint's file is read through the confined walk
   (`core::read_confined` below `assets/scripts/`), so `..`, absolute paths
   and symlinks leading out of the folder are refused.
