@@ -357,6 +357,9 @@ jobs:
         id: showcase-downloads
         if: ${{ !cancelled() && steps.build.outcome == 'success' && env.CI_SHOTS == 'true' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Bounded; a stall or failure reads as a miss (#494).
+        timeout-minutes: 2
+        continue-on-error: true
         with:
           path: |
             assets/meshes/polyhaven
@@ -386,6 +389,9 @@ jobs:
         # Retried on a miss (#465): a rate-limited restore would re-cook
         # every model.
         uses: ./.github/actions/cache-restore-retry
+        # 3 attempts, 3 x 2 + 2 x 71 s = 8.4 min worst case (wrapper description).
+        timeout-minutes: 10
+        continue-on-error: true
         with:
           label: showcase cooked models
           miss-cost: every showcase model and terrain set is cooked again
@@ -567,6 +573,9 @@ jobs:
       - name: Restore showcase downloads
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Bounded; a stall or failure reads as a miss (#494).
+        timeout-minutes: 2
+        continue-on-error: true
         with:
           path: |
             assets/meshes/polyhaven
@@ -595,6 +604,9 @@ jobs:
         # Retried on a miss (#465): a rate-limited restore would re-cook
         # every model.
         uses: ./.github/actions/cache-restore-retry
+        # 3 attempts, 3 x 2 + 2 x 71 s = 8.4 min worst case (wrapper description).
+        timeout-minutes: 10
+        continue-on-error: true
         with:
           label: showcase cooked models
           miss-cost: every showcase model and terrain set is cooked again
@@ -783,6 +795,9 @@ jobs:
       # downloads and cooks its own copy; linux-build saves it.
       - name: Restore showcase downloads
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Bounded; a stall or failure reads as a miss (#494).
+        timeout-minutes: 2
+        continue-on-error: true
         with:
           path: |
             assets/meshes/polyhaven
@@ -809,6 +824,9 @@ jobs:
         # Retried on a miss (#465): a rate-limited restore would re-cook
         # every model.
         uses: ./.github/actions/cache-restore-retry
+        # 3 attempts, 3 x 2 + 2 x 71 s = 8.4 min worst case (wrapper description).
+        timeout-minutes: 10
+        continue-on-error: true
         with:
           label: showcase cooked models
           miss-cost: every showcase model and terrain set is cooked again
@@ -1584,6 +1602,9 @@ jobs:
         id: spvc-cache
         if: always() && steps.mvk.outcome == 'success'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Bounded; a stall or failure reads as a miss (#494).
+        timeout-minutes: 2
+        continue-on-error: true
         with:
           path: ${{ runner.temp }}/mvk-spirv-cross
           key: mvk-spirv-cross-${{ runner.os }}-${{ steps.mvk.outputs.tags }}
@@ -1700,6 +1721,9 @@ jobs:
         id: mvk-downloads
         if: always() && steps.mvk.outcome == 'success' && needs.changes.outputs.full != 'false'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Bounded; a stall or failure reads as a miss (#494).
+        timeout-minutes: 2
+        continue-on-error: true
         with:
           path: ${{ runner.temp }}/moltenvk/downloads
           key: moltenvk-releases-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/fetch-moltenvk-release.sh') }}
