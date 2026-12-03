@@ -57,6 +57,12 @@ void EditorBridge::create(SDL_Window* window, bool enabled) {
         if (const char* focus = std::getenv("QUAT_EDITOR_FOCUS"); focus != nullptr) {
             editor_.focus_panel(focus);
         }
+        // QUAT_EDITOR_CAPTURE=1: pinned fps text and Assets listing, so a
+        // capture does not depend on speed or on today's repository tree.
+        if (engine::core::env_flag("QUAT_EDITOR_CAPTURE")) {
+            editor_.set_capture_mode(engine::core::path_to_utf8(
+                project_root() / "tests" / "fixtures" / "editor-capture"));
+        }
         // QUAT_EDITOR_LAYOUT=default: ignore (and keep) the saved layout.
         if (const char* layout = std::getenv("QUAT_EDITOR_LAYOUT");
             layout != nullptr && std::string_view(layout) == "default") {

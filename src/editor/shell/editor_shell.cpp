@@ -435,7 +435,7 @@ void EditorShell::draw_panels() {
                              panel_window_name(Panel::hierarchy).c_str(), open(Panel::hierarchy));
     }
     if (!c.project_root.empty() && c.instantiate_request != nullptr) {
-        draw_asset_browser(c.project_root, *c.instantiate_request, assets,
+        draw_asset_browser(displayed_asset_root(capture, c.project_root), *c.instantiate_request, assets,
                            panel_window_name(Panel::assets).c_str(), open(Panel::assets));
     }
     panels::draw_console(*console, panel_window_name(Panel::console).c_str(), open(Panel::console));
