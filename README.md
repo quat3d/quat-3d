@@ -576,8 +576,13 @@ What the host enforces:
   connections from one IPv4 address (default 4), and an address whose client
   failed the hello, timed out or hung up before sending it is refused for
   `QUAT_NET_RETRY_BACKOFF` seconds (default 2). That backoff is also what
-  stops a squatter from reconnecting to stay younger than a newcomer, so
-  `QUAT_NET_RETRY_BACKOFF=0` turns that defence off. A host bound beyond loopback
+  stops a squatter from reconnecting to stay younger than a newcomer: the
+  host remembers how long the address has been connecting (8 backoffs, 16 s
+  by default), and a connection it opens after the backoff is evicted as old
+  as that, not as new. A squatter that rotates between groups of addresses
+  wins one round (a client slower than 2 s to authenticate can be evicted)
+  but then needs fresh addresses every round. `QUAT_NET_RETRY_BACKOFF=0`
+  turns that defence off. A host bound beyond loopback
   notes at startup that 127.0.0.1 is exempt.
 - **IPv4 only:** a peer with any other address is refused ("only IPv4 peers
   are accepted").
