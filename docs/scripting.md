@@ -125,7 +125,40 @@ over the remote endpoint (ROADMAP A10.3, issue #327; quat-mcp
   `self` is bound when an entity is given, and `print` is captured into the
   reply.
 
-### Threat model
+### Breakpoints and watches
+
+Issue #331; quat-mcp `script_break`, `script_watch`, `script_debug`
+([remote-control.md](remote-control.md#breakpoints-and-watches-331)).
+
+- **Breakpoints** name a file and line (and optionally a condition). While
+  any exist, the VM's line hook is installed (it costs every script line,
+  so it is removed with the last breakpoint). When a breakpoint's line runs,
+  the hook records the call stack with each frame's locals, read raw (no
+  metamethod runs, nothing is allocated in Lua). At most 64 hits per frame
+  are kept, and an unconditional breakpoint keeps only its first.
+- **The stop:** a callback cannot be suspended mid-frame (it runs inside a
+  protected call in the frame loop), so it runs to its end. At the end of
+  the update the first recorded hit whose condition holds becomes the stop:
+  the simulation clock pauses, so the frame finishes and the game holds
+  before the next one. A frame the loop splits into simulation slices
+  (a long or time-scaled frame) holds after the stop too: no script runs
+  in its later slices. Continuing (`debug.resume`) or stepping
+  (`debug.step`) resumes exactly where the game was.
+- **Paths:** a breakpoint's file is read through the confined walk
+  (`core::read_confined` below `assets/scripts/`), so `..`, absolute paths
+  and symlinks leading out of the folder are refused.
+- **Watches** are expressions over a running script's `self`, evaluated
+  once per simulated frame after the callbacks. `change` stops when the
+  value differs from the previous frame's, `true` while it holds, `never`
+  only records it.
+- **Conditions and watches cannot change the game.** They compile as text
+  (`return (<expr>)`), run in an environment over the pure libraries only
+  (`string`, `table`, `math`, `utf8` and the side-effect-free base
+  functions: no engine API, `require` or `print`), on copies of the values
+  (locals two levels deep, `self` three), and under a 100,000-instruction
+  budget. An error is recorded on the breakpoint or watch and never stops
+  the game.
+
 
 Who can reach these calls:
 
