@@ -8,7 +8,6 @@
 
 #include <nlohmann/json.hpp>
 
-#include "engine/asset/material_asset.hpp"
 #include "engine/core/json_fields.hpp"
 
 namespace engine::asset {
@@ -53,16 +52,6 @@ read_parallax_extras(std::string_view extras_json, std::size_t texture_count) {
     f.number("reference", out.reference, 0.0F, 1.0F);
     if (auto ok = f.finish(); !ok) return std::unexpected(ok.error());
     return out;
-}
-
-bool material_asks_for_relief(const MaterialAsset& material) {
-    return material.shader.empty() && material_has_relief(material.params);
-}
-
-bool material_draws_relief(const MaterialAsset& material) {
-    const AssetHandle<TextureAsset>& height = material.textures.height;
-    return material_asks_for_relief(material) && height.valid() && height.is_loaded() &&
-           height->valid();
 }
 
 void apply_parallax(const ParallaxExtras& extras, bool has_texture, PbrMaterialParams& params) {
