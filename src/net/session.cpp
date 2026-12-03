@@ -85,7 +85,7 @@ std::expected<NetSession, core::Error> NetSession::host(entt::registry& registry
     // listen() accepted the address, so it parses; 127.0.0.0/8 is loopback.
     const bool loopback = (parse_ipv4(config.server.bind).value_or(0U) >> 24U) == 127U;
     std::fprintf(stderr, "[net] hosting on %s:%u (%s, up to %u connections, %s%s)\n",
-                 config.server.bind.c_str(), static_cast<unsigned>(config.server.port),
+                 config.server.bind.c_str(), static_cast<unsigned>(session.server_->port()),
                  loopback ? "this machine only" : "reachable from the network",
                  config.server.max_clients,
                  config.access.join_token.empty() ? "no join token" : "join token required",
@@ -97,6 +97,9 @@ std::expected<NetSession, core::Error> NetSession::host(entt::registry& registry
                              "set QUAT_NET_TOKEN\n",
                      config.access.owner_token.empty() ? "take the player character"
                                                        : "watch the session");
+    }
+    if (const auto note = loopback_exemption_warning(config.server)) {
+        std::fprintf(stderr, "%s\n", note->c_str());
     }
     return session;
 }
@@ -217,6 +220,7 @@ void NetSession::host_event(entt::registry& registry, entt::entity character,
         return;
     case HostAccess::Verdict::authenticated:
         std::fprintf(stderr, "[net] client %u authenticated\n", ev.client);
+        server_->mark_authenticated(ev.client); // never evicted for a newcomer (#75)
         replication_.request_keyframe(); // it has no baseline yet
         sync_owner(registry, character);
         return;
@@ -309,6 +313,7 @@ void NetSession::client_update(entt::registry& registry, physics::PhysicsWorld* 
             hello_sent_ = false;
             hello_refusals_ = 0;
             predictor_.reset();
+            receiver_.reset(); // a later host never inherits this one's poses (#249)
             if (character != entt::null && registry.valid(character)) {
                 registry.remove<scene::NetDriven>(character); // local simulation resumes
             }
@@ -319,7 +324,7 @@ void NetSession::client_update(entt::registry& registry, physics::PhysicsWorld* 
         if (decode_character_state(ev.payload, acked, server)) {
             if (!latest || acked > latest->first) latest.emplace(acked, server);
         } else {
-            receiver_.receive(ev.payload);
+            receiver_.receive(registry, ev.payload);
         }
     }
     // A hello the transport refused is retried every frame until it goes out

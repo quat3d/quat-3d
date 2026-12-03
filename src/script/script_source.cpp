@@ -8,6 +8,7 @@
 #include <memory>
 #include <system_error>
 
+#include "engine/core/confined_file.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/scene/script_component.hpp"
 #include "sol_config.hpp"
@@ -86,6 +87,38 @@ std::expected<std::string, core::Error> read_script(const fs::path& file) {
     in.read(text.data(), static_cast<std::streamsize>(text.size()));
     text.resize(static_cast<std::size_t>(in.gcount()));
     return text;
+}
+
+// The engine's scripts folder is <project>/assets/scripts: a base below the
+// project root, reached without following links, so swapping assets/scripts
+// (or assets) for a link out of the project cannot redirect script reads or
+// the code Lua loads.
+core::ConfinedRoot project_scripts(const fs::path& project_root) {
+    return core::ConfinedRoot{project_root, std::string(scene::k_scripts_dir)};
+}
+
+fs::path scripts_dir(const core::ConfinedRoot& scripts) {
+    return scripts.base.empty() ? scripts.root
+                                : (scripts.root / core::path_from_utf8(scripts.base)).lexically_normal();
+}
+
+std::expected<std::string, core::Error> read_script(const core::ConfinedRoot& scripts,
+                                                    std::string_view relative) {
+    if (auto ok = scene::validate_script_path(relative); !ok) return std::unexpected(ok.error());
+    auto bytes = core::read_confined(scripts, relative, k_max_script_bytes);
+    if (!bytes) {
+        const std::string name(relative);
+        switch (bytes.error().kind) {
+        case core::ConfinedError::Kind::too_large:
+            return std::unexpected(core::Error{name + " is larger than " +
+                                               std::to_string(k_max_script_bytes) + " bytes"});
+        case core::ConfinedError::Kind::escapes:
+            return std::unexpected(core::Error{"the script path resolves outside assets/scripts/"});
+        default:
+            return std::unexpected(core::Error{"cannot read " + name + ": " + bytes.error().message});
+        }
+    }
+    return std::string(reinterpret_cast<const char*>(bytes->data()), bytes->size());
 }
 
 std::vector<std::string> list_scripts(const fs::path& scripts_root) {

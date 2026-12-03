@@ -23,9 +23,9 @@
 //            Heightmap (with TerrainFields) a frame or two later.
 //
 // The CPU generator (terrain::generate with Synthesis::vista) is the
-// reference: GPU tiles agree with it within the tolerance the
-// GpuTerrainVista tests state (sub-millimetre, from the same world), and GPU
-// tiles share bit-identical edges.
+// reference: the GPU's pre-erosion field is the CPU's bit for bit (det_float,
+// #392), eroded tiles agree within the tolerance the GpuTerrainVista tests
+// state (from the same world), and GPU tiles share bit-identical edges.
 // Requests are served in order; a block or world still needed by a queued
 // tile is never evicted.
 

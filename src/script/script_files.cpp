@@ -103,7 +103,7 @@ void ScriptRuntime::poll_changes() {
     for (const core::FileChange& change : impl_->watcher->poll()) {
         const std::string rel =
             core::path_to_generic_utf8(
-                change.path.lexically_relative(impl_->options.scripts_root));
+                change.path.lexically_relative(scripts_dir(impl_->options.scripts)));
         if (scene::validate_script_path(rel)) reload(rel);
     }
 }
@@ -117,9 +117,9 @@ void ScriptRuntime::reload(std::string_view path_view) {
         return;
     }
     // Edit mode: only check the file, so the editor shows errors before Play.
-    auto file = script_file(impl_->options.scripts_root, path);
+    auto file = script_file(scripts_dir(impl_->options.scripts), path);
     if (!file) return;
-    auto source = read_script(*file);
+    auto source = read_script(impl_->options.scripts, path);
     if (!source) {
         if (const auto it = std::ranges::find(impl_->statuses, path, &ScriptStatus::path);
             it != impl_->statuses.end()) {
@@ -163,11 +163,11 @@ void ScriptRuntime::Impl::reload_running(const std::string& path) {
         if (!s.modules.contains(path)) return; // only a library
     }
 
-    auto file = script_file(options.scripts_root, path);
+    auto file = script_file(scripts_dir(options.scripts), path);
     std::expected<sol::table, std::string> fresh = std::unexpected(std::string());
     if (!file) {
         fresh = std::unexpected(file.error().message);
-    } else if (auto source = read_script(*file); !source) {
+    } else if (auto source = read_script(options.scripts, path); !source) {
         fresh = std::unexpected(source.error().message);
     } else {
         s.ctx.current_path = path;
@@ -213,7 +213,7 @@ ScriptRuntime::declared_properties(std::string_view path_view) {
             return detail::read_properties(it->second);
         }
     }
-    auto file = script_file(impl_->options.scripts_root, path);
+    auto file = script_file(scripts_dir(impl_->options.scripts), path);
     if (!file) return std::unexpected(file.error());
     const FileStamp stamp = stamp_of(*file);
     if (!stamp.exists) return std::unexpected(core::Error{"assets/scripts/" + path + " does not exist"});
@@ -226,10 +226,10 @@ ScriptRuntime::declared_properties(std::string_view path_view) {
     d.stamp = stamp.time;
     d.size = stamp.size;
     d.properties = [&]() -> std::expected<std::vector<scene::ScriptProperty>, core::Error> {
-        auto source = read_script(*file);
+        auto source = read_script(impl_->options.scripts, path);
         if (!source) return std::unexpected(source.error());
         detail::ApiContext ctx; // no scene: top-level code cannot touch it; outlives the state
-        auto vm = detail::LuaVm::create(impl_->options.scripts_root, k_describe_limits);
+        auto vm = detail::LuaVm::create(impl_->options.scripts, k_describe_limits);
         if (!vm) return std::unexpected(vm.error());
         detail::register_api(**vm, ctx);
         auto module = (*vm)->load_module(path, *source);

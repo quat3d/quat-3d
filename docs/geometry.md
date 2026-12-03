@@ -108,8 +108,9 @@ Every generator returns bit-identical `MeshData` for the same input on Linux,
 Windows and macOS, x86-64 and arm64, so `mesh_hash` can key caches, and
 networked or replayed games can regenerate rather than transfer geometry.
 
-- `engine_geometry` compiles without floating-point contraction
-  (`-ffp-contract=off`; `/fp:precise` on MSVC). Fused multiply-adds round
+- `engine_geometry`, like every engine target, compiles without
+  floating-point contraction (`-ffp-contract=off`; `/fp:precise` on MSVC;
+  set project-wide on `engine_flags`, #101). Fused multiply-adds round
   once instead of twice, and compilers fuse differently: GCC fuses across
   statements by default, clang only within one, and arm64 always has FMA.
 - No libm transcendentals: `sin`, `cos`, `atan2` and `acos` come from

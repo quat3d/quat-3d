@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <optional>
+#include <string>
 #include <variant>
 #include <vector>
 
 #include <fastgltf/tools.hpp>
 
+#include "engine/asset/material_parallax.hpp"
 #include "scene/gltf/gltf_io.hpp"
 
 namespace engine::scene::gltf_detail {
@@ -62,7 +64,7 @@ data_source_bytes(const fastgltf::Asset& asset, const fastgltf::DataSource& sour
         source);
 }
 
-std::vector<ImageUsage> image_usages(const fastgltf::Asset& asset) {
+std::vector<ImageUsage> image_usages(const fastgltf::Asset& asset, const GltfExtras* extras) {
     const std::size_t n = asset.images.size();
     std::vector<ImageUsage> out(n);
     std::vector<std::uint8_t> srgb(n), normal(n), single(n), other(n);
@@ -94,6 +96,18 @@ std::vector<ImageUsage> image_usages(const fastgltf::Asset& asset) {
                 std::optional<float>& c = out[*img].alpha_test_cutoff;
                 const float cutoff = std::clamp(mat.alphaCutoff, 0.0F, 1.0F);
                 c = c.has_value() ? std::min(*c, cutoff) : cutoff;
+            }
+        }
+    }
+    // Parallax height maps (R28): referenced from the material extras only.
+    // A malformed block is reported where the material is read.
+    if (extras != nullptr) {
+        for (const std::string& text : extras->materials) {
+            const auto parallax = asset::read_parallax_extras(text, asset.textures.size());
+            if (!parallax || !parallax->has_value()) continue;
+            if (const auto img = texture_image(asset.textures[(*parallax)->height_texture]);
+                img && *img < n) {
+                single[*img] = 1;
             }
         }
     }

@@ -5,7 +5,7 @@
 // no ECS, renderer or Vulkan dependencies (library engine_gltf_io).
 //
 //   validate.cpp        parse_gltf(), validate_asset()
-//   external_sources.cpp  load_external_sources(): confined external files
+//   external_sources.cpp  load_external_sources(), read_gltf_file(): confined files
 //   meshopt_decode.cpp  EXT_meshopt_compression buffer views
 //   gltf_source.cpp     data source bytes, texture image selection
 
@@ -112,6 +112,14 @@ inline constexpr std::uint64_t k_max_external_total_bytes = std::uint64_t{1} << 
 load_external_sources(fastgltf::Asset& asset, const std::filesystem::path& base_dir,
                       const std::filesystem::path& uri_root);
 
+// The glTF / GLB file itself (#385). With a `root` (the scene's project), the
+// file must lie inside it and is read through core::read_confined: walked
+// from the root, so a directory swapped for a symlink cannot redirect the
+// read. Without one (a file an operator named directly) it is read by path.
+// At most k_max_external_file_bytes.
+[[nodiscard]] std::expected<fastgltf::GltfDataBuffer, core::Error>
+read_gltf_file(const std::filesystem::path& file, const std::filesystem::path& root);
+
 // Parse with kParserExtensions / kLoadOptions, load the external files
 // (load_external_sources, confined under `uri_root`), decode
 // EXT_meshopt_compression views, then validate_asset(): the one entry every
@@ -151,6 +159,9 @@ struct ImageUsage {
     bool                     fallback    = false;
     std::optional<float>     alpha_test_cutoff;
 };
-[[nodiscard]] std::vector<ImageUsage> image_usages(const fastgltf::Asset& asset);
+// `extras` (the materials' extras, when parsed) adds the parallax height maps
+// (engine/asset/material_parallax.hpp) as single-channel linear data.
+[[nodiscard]] std::vector<ImageUsage> image_usages(const fastgltf::Asset& asset,
+                                                   const GltfExtras* extras = nullptr);
 
 } // namespace engine::scene::gltf_detail

@@ -25,7 +25,10 @@ void InputRuntime::init(const std::filesystem::path& project_root,
         project_root / std::filesystem::path(engine::project::k_input_action_map_file);
     std::error_code ec;
     if (std::filesystem::exists(project_map, ec)) {
-        auto loaded = engine::input::load_action_map_file(project_map);
+        // Read by walking from the project root (#385): an actions.json
+        // that links out of the project is refused.
+        auto loaded = engine::input::load_action_map_file(project_root,
+                                                          engine::project::k_input_action_map_file);
         if (!loaded) {
             engine::core::log(LogLevel::error, "input", "{} (using the default action map)", loaded.error().message);
         } else if (auto ok = engine::input::merge_action_map(map, std::move(*loaded)); !ok) {

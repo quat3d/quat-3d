@@ -11,6 +11,7 @@
 #include <string_view>
 #include <vector>
 
+#include "engine/core/confined_file.hpp"
 #include "engine/core/error.hpp"
 
 namespace engine::script {
@@ -38,6 +39,21 @@ script_file(const std::filesystem::path& scripts_root, std::string_view relative
 
 // Reads a script (at most k_max_script_bytes).
 [[nodiscard]] std::expected<std::string, core::Error> read_script(const std::filesystem::path& file);
+// The scripts folder of the project at `project_root`: assets/scripts/ as a
+// confinement base, reached without following links (#385, #434).
+[[nodiscard]] core::ConfinedRoot project_scripts(const std::filesystem::path& project_root);
+// The folder `scripts` names, for listings, watching and script_file (which
+// open nothing).
+[[nodiscard]] std::filesystem::path scripts_dir(const core::ConfinedRoot& scripts);
+
+// Reads script `relative` (validated as script_file does) through
+// core::read_confined, confined to `scripts`, so nothing swapped on the path
+// after a check can redirect the read (#385). The boundary is the one the
+// caller passes (project_scripts(project) in the engine), never inferred from
+// how a path is spelled (#434). Use this for any script path that came from
+// data (scenes, require, remote requests).
+[[nodiscard]] std::expected<std::string, core::Error> read_script(const core::ConfinedRoot& scripts,
+                                                                  std::string_view relative);
 
 // Every *.lua under `scripts_root` (recursive), as sorted relative paths,
 // at most k_max_listed_scripts; files whose path is not a valid script path

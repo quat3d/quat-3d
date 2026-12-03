@@ -17,9 +17,13 @@
 #                    except editor scenes: their UI text must stay readable)
 #   <scene>.log      the scene's stdout + stderr
 #   results.tsv      scene, status (ok / crashed (exit N) / timed out / no image),
-#                    seconds, description, the row's timeout in seconds — read
-#                    by check_capture.py --results (which warns about ok rows
-#                    near their timeout, #355) and ci-publish-screenshots.sh
+#                    seconds, description, the row's timeout in seconds, and
+#                    the seconds the game's capture settle waited for
+#                    asynchronous work ("-" when it wrote no report;
+#                    src/app/capture_settle.hpp; a settle that timed out is a
+#                    bad capture) — read by check_capture.py --results (which
+#                    warns about ok rows near their timeout, #355) and
+#                    ci-publish-screenshots.sh
 #   summary.md       the results table, with the log tail of every failure
 # summary.md is also appended to $GITHUB_STEP_SUMMARY when set. Exits 1 when
 # any scene failed.
@@ -105,11 +109,9 @@ while IFS= read -r -u 3 hdri; do
   "$ROOT/scripts/fetch-hdri.sh" $hdri >/dev/null || echo "::warning::could not fetch HDRI $hdri"
 done 3<<<"$hdris"
 
-# The last $2 lines of log $1 without the line libc++'s libunwind prints for
-# every function lavapipe's LLVM JIT registers (hundreds per run; they would
-# push everything useful out of the tail).
+# The last $2 lines of log $1.
 log_tail() {
-  grep -v -e '__unw_add_dynamic_fde' "$1" | tail -n "$2"
+  tail -n "$2" "$1"
 }
 
 # PPM width from the header the engine writes ("P6\n<w> <h>\n255\n").
@@ -147,6 +149,27 @@ json.dump(scene, open(sys.argv[2], "w"), indent=2)
 PY
 fi
 
+# The parallax rows' variants of parallax_courtyard.json (R28): relief off
+# (render_settings.parallax.enabled false) and a grazing close-up of the wall
+# foot and the cobbles, each on and off, for the owner's before / after.
+if grep -qE '^parallax-(courtyard-off|closeup|closeup-off)$' <<<"$listed"; then
+  python3 - "$ROOT/assets/scenes/parallax_courtyard.json" "$OUT" <<'PY' || die "parallax variants"
+import copy, json, os, sys
+base = json.load(open(sys.argv[1]))
+def variant(name, relief, camera=None):
+    scene = copy.deepcopy(base)
+    scene["render_settings"]["parallax"] = {"enabled": relief}
+    if camera is not None:
+        cam = next(e for e in scene["entities"] if e.get("name") == "Camera")
+        cam["transform"]["position"], cam["transform"]["look_at"] = camera
+    json.dump(scene, open(os.path.join(sys.argv[2], name), "w"), indent=2)
+closeup = ([0.3, 0.45, -2.1], [-2.5, 0.15, -2.95])
+variant("parallax_courtyard_off.json", False)
+variant("parallax_closeup.json", True, closeup)
+variant("parallax_closeup_off.json", False, closeup)
+PY
+fi
+
 # scripts/screenshot_rows.py rows: name|frames|timeout|editor|checks|env|
 # assets|caption, the selected rows in table order.
 while IFS='|' read -r -u 3 name frames row_timeout editor row_checks scene_env manifest description; do
@@ -160,21 +183,39 @@ while IFS='|' read -r -u 3 name frames row_timeout editor row_checks scene_env m
     continue
   fi
   row_timeout="${row_timeout:-$TIMEOUT}"
+  # The capture's settle limit stays well inside the row's timeout, so a
+  # settle that runs out still writes its report ("still pending: ...")
+  # before the kill: a third of the row, at most the game's 120 s default.
+  # An exported QUAT_SETTLE_TIMEOUT_S or the row's own env wins.
+  settle_s=$((row_timeout / 3 < 120 ? row_timeout / 3 : 120))
+  settle_s="${QUAT_SETTLE_TIMEOUT_S:-$settle_s}"
   ppm="$OUT/$name.ppm"
   png="$OUT/$name.png"
   log="$OUT/$name.log"
-  rm -f "$ppm" "$png"
+  rm -f "$ppm" "$png" "$ppm.settle.tsv"
   echo "::group::scene $name ($frames frames${scene_env:+, $scene_env})"
   start=$SECONDS
   # shellcheck disable=SC2086 # scene_env is a list of VAR=value words
   xvfb-run -a -s "-screen 0 1920x1080x24" \
     env SDL_VIDEO_DRIVER=x11 QUAT_NO_AUDIO=1 QUAT_NO_VSYNC=1 QUAT_NON_FINITE_CHECK=1 \
-        QUAT_MAX_FRAMES="$frames" QUAT_FIXED_DT="$CAPTURE_DT" QUAT_SCREENSHOT="$ppm" $scene_env \
+        QUAT_MAX_FRAMES="$frames" QUAT_FIXED_DT="$CAPTURE_DT" QUAT_SCREENSHOT="$ppm" \
+        QUAT_SETTLE_TIMEOUT_S="$settle_s" $scene_env \
     timeout --kill-after=15 "$row_timeout" "$GAME" >"$log" 2>&1
   code=$?
   elapsed=$((SECONDS - start))
   log_tail "$log" 20
   echo "::endgroup::"
+
+  # The game's capture settle (src/app/capture_settle.hpp): seconds it held
+  # the captured frame for asynchronous work, and whether it gave up.
+  settle_s="-"
+  settle_timed_out=0
+  settle_pending=""
+  if [ -f "$ppm.settle.tsv" ]; then
+    IFS=$'\t' read -r settle_s _held settle_timed_out settle_pending \
+      < <(sed -n 2p "$ppm.settle.tsv") || true
+    rm -f "$ppm.settle.tsv"
+  fi
 
   if [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then
     status="timed out"
@@ -182,6 +223,11 @@ while IFS='|' read -r -u 3 name frames row_timeout editor row_checks scene_env m
     status="crashed (exit $code)"
   elif [ ! -s "$ppm" ]; then
     status="no image"
+  elif grep -q '^libunwind: ' "$log"; then
+    # lavapipe's JIT registered its unwind tables with LLVM's libunwind
+    # instead of libgcc_s (#194; engine_flags' link options in the root
+    # CMakeLists.txt keep libgcc_s first).
+    status="libunwind errors ($(grep -c '^libunwind: ' "$log") lines, #194)"
   else
     status="ok"
     # scripts/check_capture.py: no exact-black block (a NaN/Inf spreading
@@ -197,6 +243,10 @@ while IFS='|' read -r -u 3 name frames row_timeout editor row_checks scene_env m
     if ! python3 "$ROOT/scripts/check_capture.py" --print-mean "${check_args[@]}" "$ppm" \
         >>"$log" 2>&1; then
       status="bad capture: $(grep '^check_capture:' "$log" | tail -n1 | sed 's/^[^:]*: [^:]*: //')"
+    fi
+    # Captured before its asynchronous work landed (QUAT_SETTLE_TIMEOUT_S).
+    if [ "$status" = "ok" ] && [ "$settle_timed_out" = 1 ]; then
+      status="bad capture: settle timed out after ${settle_s} s, still pending: ${settle_pending}"
     fi
     # Mean luma per row for the time-of-day order check after the loop.
     mean="$(grep '^mean_luma ' "$log" | tail -n1 | cut -d' ' -f2)"
@@ -220,7 +270,8 @@ while IFS='|' read -r -u 3 name frames row_timeout editor row_checks scene_env m
   if grep -q '^\[warn\] non-finite' "$log"; then
     echo "::warning title=Non-finite values in $name::$(grep -m1 '^\[warn\] non-finite' "$log")"
   fi
-  printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$status" "$elapsed" "$description" "$row_timeout" >>"$results"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$status" "$elapsed" "$description" "$row_timeout" \
+    "$settle_s" >>"$results"
   if [ "$status" != "ok" ]; then
     failed=1
     echo "::error title=Screenshot $name::$status after ${elapsed} s (log: $name.log)"

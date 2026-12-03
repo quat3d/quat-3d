@@ -5,11 +5,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
 
 #include "engine/core/log.hpp"
+#include "engine/core/utf8_path.hpp"
 #include "socket.hpp"
 
 namespace engine::remote {
@@ -84,8 +86,11 @@ struct Method {
     RpcServer::DeferredHandler   deferred;
 };
 
+using Clock = std::chrono::steady_clock;
+
 struct Client {
     std::uint32_t id = 0;
+    Clock::time_point accepted_at{};
     detail::Socket sock;
     std::string    inbuf;
     std::string    outbuf;
@@ -154,6 +159,13 @@ struct RpcServer::Impl {
         if (Client* c = find_client(client)) queue(*c, make_response(id, result));
     }
 
+    // Longest line (and unread input) a client may send: session.hello is
+    // tiny, so an unauthenticated client gets a much smaller allowance.
+    [[nodiscard]] std::size_t line_limit(const Client& c) const {
+        return c.authed ? config.max_message_bytes
+                        : std::min(config.max_message_bytes, config.max_unauthenticated_bytes);
+    }
+
     void register_builtins();
     void handle_line(Client& c, std::string_view line);
     void read_client(Client& c);
@@ -203,11 +215,47 @@ RpcServer::RpcServer(RpcServer&&) noexcept = default;
 RpcServer& RpcServer::operator=(RpcServer&&) noexcept = default;
 RpcServer::~RpcServer() = default;
 
-std::expected<RpcServer, core::Error> RpcServer::listen(RpcServerConfig config) {
+std::expected<void, core::Error> validate(const RpcServerConfig& config) {
+    const auto fail = [](std::string what) {
+        return std::unexpected(core::Error{"remote: " + std::move(what)});
+    };
     if (config.token.empty()) {
-        return std::unexpected(core::Error{
-            "the remote-control endpoint needs a session token (RpcServerConfig::token)"});
+        return fail("the remote-control endpoint needs a session token (RpcServerConfig::token)");
     }
+    // The token is untrusted (QUAT_REMOTE_TOKEN, a token file). A client can
+    // only send what JSON can carry, and the strict dump() below would abort
+    // a -fno-exceptions build on invalid UTF-8.
+    if (!core::is_valid_utf8(config.token) ||
+        std::any_of(config.token.begin(), config.token.end(),
+                    [](char ch) { return static_cast<unsigned char>(ch) < 0x20 || ch == 0x7F; })) {
+        return fail("the session token must be valid UTF-8 without control characters "
+                    "(check QUAT_REMOTE_TOKEN)");
+    }
+    if (config.max_clients == 0) return fail("max_clients must be at least 1");
+    if (config.max_requests_per_poll < 1) return fail("max_requests_per_poll must be at least 1");
+    if (config.auth_timeout <= std::chrono::milliseconds::zero()) {
+        return fail("auth_timeout must be positive (a client needs time to send session.hello)");
+    }
+    // The hello line as a client sends it, with the configured token.
+    const Json hello{{"jsonrpc", "2.0"},
+                     {"id", 1},
+                     {"method", "session.hello"},
+                     {"params", {{"token", config.token}}}};
+    const std::size_t needed =
+        hello.dump(-1, ' ', false, Json::error_handler_t::replace).size() + 1 + hello_slack_bytes;
+    if (config.max_unauthenticated_bytes < needed) {
+        return fail("max_unauthenticated_bytes must be at least " + std::to_string(needed) +
+                    " (a session.hello with this token, plus slack)");
+    }
+    if (config.max_message_bytes < needed) {
+        return fail("max_message_bytes must be at least " + std::to_string(needed) +
+                    " (a session.hello with this token, plus slack)");
+    }
+    return {};
+}
+
+std::expected<RpcServer, core::Error> RpcServer::listen(RpcServerConfig config) {
+    if (auto ok = validate(config); !ok) return std::unexpected(ok.error());
     RpcServer server;
     auto sock = detail::listen_loopback(config.port);
     if (!sock) return std::unexpected(sock.error());
@@ -409,7 +457,8 @@ void RpcServer::Impl::read_client(Client& c) {
             return;
         }
         c.inbuf.append(buf, r.bytes);
-        if (c.inbuf.size() > config.max_message_bytes + sizeof(buf)) break; // checked below
+        // Checked below; stop reading once past the limit that applies.
+        if (c.inbuf.size() > line_limit(c) + sizeof(buf)) break;
     }
 }
 
@@ -455,6 +504,7 @@ void RpcServer::poll() {
         c.id = s.next_client++;
         if (s.next_client == 0) s.next_client = 1; // 0 means "no client"
         c.sock = std::move(*accepted);
+        c.accepted_at = Clock::now();
         s.clients.push_back(std::move(c));
     }
 
@@ -471,13 +521,14 @@ void RpcServer::poll() {
             const std::size_t nl = c.inbuf.find('\n', start);
             const std::size_t line_len =
                 (nl == std::string::npos ? c.inbuf.size() : nl) - start;
-            if (nl == std::string::npos || line_len > s.config.max_message_bytes) {
-                if (line_len > s.config.max_message_bytes) {
-                    s.queue(c, make_response(nullptr,
-                                             rpc_fail(rpc_code::invalid_request,
-                                                      "message exceeds " +
-                                                          std::to_string(s.config.max_message_bytes) +
-                                                          " bytes")));
+            const std::size_t limit = s.line_limit(c);
+            if (nl == std::string::npos || line_len > limit) {
+                if (line_len > limit) {
+                    s.queue(c, make_response(
+                                   nullptr,
+                                   rpc_fail(rpc_code::invalid_request,
+                                            "message exceeds " + std::to_string(limit) + " bytes" +
+                                                (c.authed ? "" : " (before session.hello)"))));
                     c.closing = true;
                 }
                 break;
@@ -490,6 +541,25 @@ void RpcServer::poll() {
         }
         Client& c = s.clients[i];
         if (start > 0) c.inbuf.erase(0, std::min(start, c.inbuf.size()));
+    }
+
+    // Authentication deadline (issue #71): a connection that has not sent a
+    // valid session.hello in time gives its slot back. One that is already
+    // closing (its error is queued) is dropped too, so a peer that never
+    // reads cannot keep the slot either.
+    const Clock::time_point now = Clock::now();
+    for (Client& c : s.clients) {
+        if (c.authed || c.dead || now - c.accepted_at < s.config.auth_timeout) continue;
+        if (!c.closing) {
+            s.queue(c, make_response(nullptr,
+                                     rpc_fail(rpc_code::unauthorized,
+                                              "no session.hello within " +
+                                                  std::to_string(s.config.auth_timeout.count()) +
+                                                  " ms of connecting")));
+            c.closing = true;
+            s.flush_client(c);
+        }
+        c.dead = true;
     }
 
     for (Client& c : s.clients) s.flush_client(c);

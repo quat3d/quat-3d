@@ -36,10 +36,21 @@ struct Instance {
     bool          failed = false;
 };
 
+// What script.eval's print() captured (script_debug.cpp). One per session,
+// outliving the Lua state's closures that point at it: eval code may keep
+// its `print`, which then captures nothing once the eval returned.
+struct EvalOutput {
+    std::vector<std::string> lines;
+    std::size_t              bytes = 0;
+    bool                     truncated = false;
+    bool                     active = false; // an eval is running
+};
+
 // A play session: the Lua state and everything referencing it. Members are
 // destroyed bottom-up, so the references go before the state, and the
 // state before the context its bindings point at.
 struct Session {
+    EvalOutput                                  eval_output; // before vm: outlives it
     ApiContext                                  ctx;
     std::unique_ptr<LuaVm>                      vm;
     std::unordered_map<std::string, sol::table> modules;       // path -> loaded module

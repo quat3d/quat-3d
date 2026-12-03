@@ -13,6 +13,8 @@
 // its matrix arrays out of the constant buffer). Callers pass the float4
 // members they need, matrices column by column (precip_cols).
 
+import int_mod; // euclid_mod (window_cell)
+
 // engine::weather::PrecipitationParticle (std430, 32 bytes).
 public struct PrecipParticle {
     public float3 position;
@@ -191,11 +193,7 @@ float splash_cell_random(int2 cell, uint cycle, uint seed, uint stream) {
 
 int window_cell(int b, int s) {
     int g = int(SPLASH_GRID);
-    int d = (s - b) % g;
-    if (d < 0) {
-        d += g;
-    }
-    return b + d;
+    return b + euclid_mod(s - b, g); // s - b may be negative (lib/int_mod.slang)
 }
 
 // engine::weather::splash_window_fade: 1 inside, 0 before the window's edge.

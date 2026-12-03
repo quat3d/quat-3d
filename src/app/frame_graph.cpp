@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -165,6 +166,7 @@ FrameScene FrameRenderer::gather(engine::scene::Scene& scene,
         item.model = t.world;
         const auto key = static_cast<std::uint64_t>(entt::to_integral(e));
         item.prev_model = temporal_.motion().advance(key, t.world);
+        item.pick.object = entt::to_integral(e); // render.pick reports the entity
 
         // Morph targets, then skinning (#302): the item draws the deformed
         // vertices the compute passes write before the graph runs.
@@ -323,7 +325,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
     lod_slots_.begin_frame();
     const engine::scene::FrameDrawLists batches = engine::scene::build_frame_draw_lists(
         *in.registry, fs.draws, fs.shadow_draws, cam.view_proj, fs.shadow_cull_view_proj,
-        &temporal_.motion(), &lod_slots_);
+        &temporal_.motion(), &lod_slots_, /*pick_owners=*/static_cast<bool>(in.pick));
     const engine::renderer::InstancedDrawList& shadow_batches = batches.shadow;
     const engine::renderer::InstancedDrawList& opaque_batches = batches.opaque;
     const engine::renderer::RenderSettings& settings = settings_;
@@ -341,6 +343,13 @@ bool FrameRenderer::record(const FrameInputs& in) {
         fs.season ? std::optional<float>(fs.season->year_phase) : std::nullopt;
     fr.mesh.set_season_phase(season_phase);
     fr.shadow.set_season_phase(season_phase);
+    // R28: parallax relief (the GBuffer and the casters agree on it), which
+    // self-shadows toward the sun the scene is lit by.
+    fr.mesh.set_relief(settings.parallax.enabled);
+    fr.shadow.set_relief(settings.parallax.enabled);
+    fr.mesh.set_sun(fs.light.color.w > 0.0F
+                        ? std::optional<glm::vec3>(glm::vec3(fs.light.direction))
+                        : std::nullopt);
     auto gbuffer = fr.mesh.add_to_graph(graph, render_extent, fs.jittered_vp, opaque_batches,
                                         fs.motion);
     if (!gbuffer) {
@@ -354,6 +363,14 @@ bool FrameRenderer::record(const FrameInputs& in) {
         in.terrain->add_to_graph(graph, *gbuffer, render_extent, fs.jittered_vp, cam.position,
                                  in.terrain_anchor, in.terrain_snowline, fov_y,
                                  current_csm().enabled ? &fs.shadow_cull_view_proj : nullptr);
+    }
+    // render.pick (#333): the frame's opaque surfaces again, into the picked
+    // pixel only (pick_readback.hpp), through the unjittered view.
+    failed_picks_[frame_].reset();
+    if (in.pick && !picks_[frame_].add_to_graph(graph, *allocator_, *in.pick, render_extent,
+                                                 cam.view_proj, cam.position, opaque_batches,
+                                                 fr.mesh, in.terrain)) {
+        failed_picks_[frame_] = in.pick->ticket;
     }
     // R13.2: the rain-occlusion map (covered ground stays dry), puddle
     // ripples and the lightning flash (precipitation_runtime.cpp). Before

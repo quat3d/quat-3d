@@ -58,9 +58,7 @@ RpcResult settings_get(Context& ctx, const Json& params) {
 [[nodiscard]] std::expected<void, RpcError> check_lut(Context& ctx, const std::string& path) {
     if (path.empty()) return {};
     if (!ctx.services.project_root) return unavailable("the project root (grading.lut)");
-    auto file = confine_to_root(ctx.services.project_root(), path);
-    if (!file) return bad_params("grading.lut: " + file.error().message);
-    if (auto lut = asset::load_cube_lut(*file); !lut) {
+    if (auto lut = asset::load_cube_lut(ctx.services.project_root(), path); !lut) {
         return bad_params("grading.lut: " + lut.error().message);
     }
     return {};
@@ -127,7 +125,8 @@ RpcResult settings_schema(Context& /*ctx*/, const Json& params) {
                               {asset::material_has_metallic_roughness, "metallic_roughness"},
                               {asset::material_has_emissive, "emissive"},
                               {asset::material_has_occlusion, "occlusion"},
-                              {asset::material_has_thickness, "thickness"}};
+                              {asset::material_has_thickness, "thickness"},
+                              {asset::material_has_height, "height"}};
     Json out = Json::array();
     for (const Slot& s : slots) {
         if ((flags & s.bit) != 0) out.push_back(s.name);

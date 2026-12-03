@@ -22,6 +22,11 @@
 //     drop and colour ramp);
 //   * the LOD crossfade (lib/gbuffer_common.slang ILodFade, R9.4.2): the
 //     *_dithered twins draw the instances blending between two levels.
+//   * the relief (lib/gbuffer_common.slang IRelief, R28): the *_parallax
+//     twins of the opaque and alpha-tested entry points march the material's
+//     height map (parallax occlusion) before the material is read, and also
+//     write the displaced depth (conservative, SV_DepthGreaterEqual), its
+//     velocity and the relief's self-shadow. Seasonal materials draw flat.
 // All write the same targets (alpha_variant_shader_test checks this on the
 // SPIR-V).
 
@@ -95,4 +100,87 @@ GBufferOut fragment_masked_dithered(GBufferVsOut input, bool front_face : SV_IsF
 GBufferOut fragment_seasonal_dithered(GBufferVsOut input, bool front_face : SV_IsFrontFace) {
     return gbuffer_shade<AlphaFromMaterialFlags, SeasonalFoliage, LodDithered>(input,
                                                                                 front_face);
+}
+
+// The pick pass (render.pick, lib/pick.slang): the same coverage as the
+// GBuffer entry points above (the material's sampling, alpha test, seasonal
+// leaf drop and crossfade dither, in the same order), writing which instance
+// covers the pixel and its normal instead of the surface attributes.
+PickOut pick_shade<A : IAlphaMode, S : ISeasonal, F : ILodFade>(GBufferVsOut input,
+                                                                bool front_face) {
+    SurfaceSample s = gbuffer_evaluate<StandardMaterial>(input);
+    AlphaTestInput alpha_input;
+    alpha_input.object_pos = input.object_pos;
+    alpha_input.seed = pc.alpha_hash;
+    A::test(s.alpha, g_material.params.alpha_cutoff, alpha_input);
+    SeasonInput season = gbuffer_season_input(input);
+    S::drop(g_material.params, season);
+    F::test(input);
+    return gbuffer_pick(input, front_face);
+}
+
+[shader("fragment")]
+PickOut pick_main(GBufferVsOut input, bool front_face : SV_IsFrontFace) {
+    return pick_shade<AlphaOpaque, NoSeason, LodSolid>(input, front_face);
+}
+
+[shader("fragment")]
+PickOut pick_masked(GBufferVsOut input, bool front_face : SV_IsFrontFace) {
+    return pick_shade<AlphaMasked, NoSeason, LodSolid>(input, front_face);
+}
+
+[shader("fragment")]
+PickOut pick_seasonal(GBufferVsOut input, bool front_face : SV_IsFrontFace) {
+    return pick_shade<AlphaFromMaterialFlags, SeasonalFoliage, LodSolid>(input, front_face);
+}
+
+[shader("fragment")]
+PickOut pick_dithered(GBufferVsOut input, bool front_face : SV_IsFrontFace) {
+    return pick_shade<AlphaOpaque, NoSeason, LodDithered>(input, front_face);
+}
+
+[shader("fragment")]
+PickOut pick_masked_dithered(GBufferVsOut input, bool front_face : SV_IsFrontFace) {
+    return pick_shade<AlphaMasked, NoSeason, LodDithered>(input, front_face);
+}
+
+[shader("fragment")]
+PickOut pick_seasonal_dithered(GBufferVsOut input, bool front_face : SV_IsFrontFace) {
+    return pick_shade<AlphaFromMaterialFlags, SeasonalFoliage, LodDithered>(input, front_face);
+}
+
+// Relief (R28): the march runs first (its derivatives in uniform control
+// flow), then the material at the displaced uv with the undisplaced pixel's
+// gradients, then the same discards in the same order as gbuffer_shade.
+GBufferReliefOut gbuffer_shade_relief<A : IAlphaMode, F : ILodFade, R : IRelief>(
+    GBufferVsOut input, bool front_face) {
+    const GBufferRelief relief = R::march(input, front_face);
+    SurfaceSample s = R::evaluate(input, relief);
+    AlphaTestInput alpha_input;
+    alpha_input.object_pos = input.object_pos;
+    alpha_input.seed = pc.alpha_hash;
+    A::test(s.alpha, g_material.params.alpha_cutoff, alpha_input);
+    F::test(input);
+    return gbuffer_relief_output(input, relief, gbuffer_pack(input, s, front_face));
+}
+
+[shader("fragment")]
+GBufferReliefOut fragment_parallax(GBufferVsOut input, bool front_face : SV_IsFrontFace) {
+    return gbuffer_shade_relief<AlphaOpaque, LodSolid, ParallaxOcclusion>(input, front_face);
+}
+
+[shader("fragment")]
+GBufferReliefOut fragment_masked_parallax(GBufferVsOut input, bool front_face : SV_IsFrontFace) {
+    return gbuffer_shade_relief<AlphaMasked, LodSolid, ParallaxOcclusion>(input, front_face);
+}
+
+[shader("fragment")]
+GBufferReliefOut fragment_parallax_dithered(GBufferVsOut input, bool front_face : SV_IsFrontFace) {
+    return gbuffer_shade_relief<AlphaOpaque, LodDithered, ParallaxOcclusion>(input, front_face);
+}
+
+[shader("fragment")]
+GBufferReliefOut fragment_masked_parallax_dithered(GBufferVsOut input,
+                                                   bool front_face : SV_IsFrontFace) {
+    return gbuffer_shade_relief<AlphaMasked, LodDithered, ParallaxOcclusion>(input, front_face);
 }

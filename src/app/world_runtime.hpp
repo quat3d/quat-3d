@@ -60,6 +60,7 @@ class Scene;
 
 namespace quat::app {
 
+class CaptureSettle;
 struct RemoteBridgeTargets;
 
 // The navmesh and its bake requests. Bakes run in service_navmesh_request();
@@ -144,6 +145,15 @@ public:
     [[nodiscard]] entt::entity demo_root() const { return demo_.root; }
     // What the opening camera framing leaves out (the showcase's pedestal).
     [[nodiscard]] entt::entity framing_exclude() const { return demo_.pedestal; }
+    // A scene file (or File > New) replaced the scene: drop what belonged to
+    // the old one — the navmesh baked from its geometry (re-arming the
+    // auto-bake) and the demo's entity references. Every path that replaces
+    // the scene calls it: the editor's File > New / Open and the remote
+    // scene.load (#503).
+    void on_scene_replaced(const char* why) {
+        invalidate_navmesh(why);
+        clear_demo_entities();
+    }
     // The loop drops the demo's entity references when a scene file replaces
     // the scene.
     void clear_demo_entities() {
@@ -233,6 +243,15 @@ public:
     [[nodiscard]] GrassRuntime* grass() { return grass_ ? &*grass_ : nullptr; }
     // GPU particles (R10.3); null before init().
     [[nodiscard]] ParticleRuntime* particles() { return particles_ ? &*particles_ : nullptr; }
+
+    // Appends the name of each source of asynchronous work whose result a
+    // coming frame will show (terrain tiles and texture sets, the vista and
+    // far field, particle flipbooks), or of a terrain transition still
+    // running. Empty when a capture can be taken (capture_settle.hpp).
+    void pending_async_work(std::vector<std::string_view>& out) const;
+    // Before the captured frame of a bounded run: asks `settle` with this
+    // world's pending work at wall-clock `now_s`; true holds the frame.
+    [[nodiscard]] bool capture_holds(CaptureSettle& settle, double now_s) const;
     // Rain / snow / lightning (R13.2); null before init().
     [[nodiscard]] PrecipitationRuntime* precipitation() {
         return precipitation_ ? &*precipitation_ : nullptr;

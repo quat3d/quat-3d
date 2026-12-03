@@ -11,8 +11,10 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -88,7 +90,8 @@ Application::Platform::~Platform() {
     if (sdl_initialized) SDL_Quit();
 }
 
-Application::Application(AppConfig config) : config_(std::move(config)) {}
+Application::Application(AppConfig config)
+    : config_(std::move(config)), capture_settle_(config_.settle_timeout_s) {}
 
 Application::~Application() {
     // ---- Teardown ----------------------------------------------------------
@@ -171,7 +174,7 @@ bool Application::init_platform() {
         return false;
     }
     if (config_.window_icon) {
-        if (auto icon = set_window_icon(platform_.window, *config_.window_icon); !icon) {
+        if (auto icon = set_window_icon(platform_.window, *config_.window_icon, config_.window_icon_root); !icon) {
             std::fprintf(stderr, "[warn] %s\n", icon.error().message.c_str());
         }
     } else if (std::error_code ec;
@@ -630,6 +633,7 @@ bool Application::run_frame() {
         // frame after restore would advance everything by the whole gap.
         frame_timer_.skip(SDL_GetTicksNS());
         run_unrendered_step();
+        remote_->expire_picks(/*drawing=*/false); // no frame will answer them
         return true;
     };
     if (pixel_extent.width == 0 || pixel_extent.height == 0) return skip_unrendered();
@@ -646,6 +650,10 @@ bool Application::run_frame() {
     remote_->release_retired(); // the slot's frame is done: free what it read
     if (shader_reload_) shader_reload_->update(presented_); // R2: swap rebuilt pipelines
     remote_->on_frame_complete(slot); // the slot's screenshot readback landed
+    if (const std::optional<PickAnswer> pick = renderer_.take_pick(slot)) {
+        remote_->answer_pick(*pick); // and its render.pick readback
+    }
+    remote_->expire_picks(/*drawing=*/true);
     switch (renderer_.acquire_and_begin()) {
     case FrameRenderer::Acquire::retry:
 #ifdef ENGINE_EDITOR
@@ -673,7 +681,19 @@ bool Application::run_frame() {
     // Measured frame time, or the fixed one of a reproducible run (#128); the
     // timer keeps ticking either way so switching modes never sees a gap.
     const float measured_dt = frame_timer_.tick(SDL_GetTicksNS());
-    const float dt = config_.fixed_dt.value_or(measured_dt);
+    // The captured frame of a bounded run waits for asynchronous work
+    // (capture_settle.hpp): while it holds, the frame renders with
+    // simulation and render time frozen, so the capture shows the same world
+    // however long the wait; only terrain transitions (tile fades) and the
+    // render-frame index (rendered_: TAA jitter, sampling seeds) advance.
+    const std::uint64_t max_frames = config_.max_frames;
+    const bool capture_frame =
+        max_frames != 0 && presented_ + 1 >= max_frames && config_.screenshot_path.has_value();
+    const bool hold = capture_frame && capture_settle_.enabled() &&
+                      world_.capture_holds(capture_settle_,
+                                           static_cast<double>(SDL_GetTicksNS()) * 1e-9);
+    const float run_dt = config_.fixed_dt.value_or(measured_dt);
+    const float dt = hold ? 0.0F : run_dt;
     renderer_.advance_time(dt);
     const float sim_dt = remote_->advance_sim(dt); // A5: pause / step / time scale
 
@@ -690,9 +710,9 @@ bool Application::run_frame() {
     // frame returning from it): the temporal history restarts instead of
     // blending across the jump (R11).
     if (remote_->take_camera_cut()) renderer_.reset_temporal();
-    const FrameScene frame_scene = renderer_.gather(scene_, view, draw_extent, presented_);
+    const FrameScene frame_scene = renderer_.gather(scene_, view, draw_extent, rendered_);
 
-    world_.update_terrain(scene_, cam.position, dt);
+    world_.update_terrain(scene_, cam.position, hold ? run_dt : dt); // fades go on
     camera_.pos.y += world_.take_demo_shift(); // the content moved onto the terrain (#7)
 #ifdef ENGINE_EDITOR
     editor_.handle_ground_click();
@@ -710,6 +730,11 @@ bool Application::run_frame() {
     if (!editor_.through_scene_camera()) frame_inputs.view_lens = &camera_.lens;
 #else
     if (camera_.renders_own_view()) frame_inputs.view_lens = &camera_.lens;
+#endif
+#if !defined(QUAT_SHIPPING)
+    // render.pick (#333) picks what the user's view shows: never on a frame
+    // rendered from a screenshot's own camera.
+    if (!shot) frame_inputs.pick = remote_->pick_query();
 #endif
     frame_inputs.grass = world_.grass();
     frame_inputs.particles = world_.particles();
@@ -743,9 +768,13 @@ bool Application::run_frame() {
     remote_->record_capture(renderer_.command_buffer(), renderer_.frame_slot(),
                             renderer_.capture_source());
 
-    const std::uint64_t max_frames = config_.max_frames;
-    if (!renderer_.submit_and_present(max_frames != 0 && presented_ + 1 >= max_frames)) {
+    if (!renderer_.submit_and_present(max_frames != 0 && presented_ + 1 >= max_frames && !hold)) {
         return false;
+    }
+    ++rendered_;
+    if (hold) return true; // the captured frame is still ahead: the world stays put
+    if (capture_frame && capture_settle_.enabled()) {
+        report_capture_settle(*config_.screenshot_path, capture_settle_);
     }
 
     // Average frame time over the run, skipping the first frame (it carries

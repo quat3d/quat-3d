@@ -232,11 +232,11 @@ int sandbox_require(lua_State* L) {
     bool compiled = false;
     {
         const std::string rel(chunk);
-        auto file = script_file(vm_of(L)->scripts_root, rel);
+        auto file = script_file(scripts_dir(vm_of(L)->scripts), rel);
         if (!file) {
             std::snprintf(error, sizeof(error), "require '%s': %s", name,
                           file.error().message.c_str());
-        } else if (auto source = read_script(*file); !source) {
+        } else if (auto source = read_script(vm_of(L)->scripts, rel); !source) {
             std::snprintf(error, sizeof(error), "require '%s': %s", name,
                           source.error().message.c_str());
         } else {
@@ -282,12 +282,12 @@ bool native_leave(lua_State* L) {
 
 const char* abort_message(lua_State* L) { return vm_of(L)->abort_message; }
 
-std::expected<std::unique_ptr<LuaVm>, core::Error> LuaVm::create(const std::filesystem::path& scripts_root,
+std::expected<std::unique_ptr<LuaVm>, core::Error> LuaVm::create(const core::ConfinedRoot& scripts,
                                                                  const VmLimits& limits) {
     auto vm = std::make_unique<LuaVm>(Token{});
     vm->vm_ = std::make_unique<VmState>();
     vm->vm_->limits = limits;
-    vm->vm_->scripts_root = scripts_root;
+    vm->vm_->scripts = scripts;
     vm->lua_ = std::make_unique<sol::state>(&vm_panic, &vm_alloc, vm->vm_.get());
     if (vm->lua_->lua_state() == nullptr) {
         return std::unexpected(core::Error{"cannot create a Lua state"});
@@ -397,6 +397,29 @@ std::expected<sol::table, std::string> LuaVm::load_module(std::string_view path,
     sol::table module(L, -1);
     lua_settop(L, base);
     return module;
+}
+
+std::expected<sol::table, std::string> LuaVm::load_chunk(std::string_view code,
+                                                         std::string_view name) {
+    lua_State* L = state();
+    const int base = lua_gettop(L);
+    const std::string chunk_name = "=" + std::string(name);
+    if (luaL_loadbufferx(L, code.data(), code.size(), chunk_name.c_str(), "t") != LUA_OK) {
+        std::string msg = lua_tostring(L, -1) != nullptr ? lua_tostring(L, -1) : "compile error";
+        lua_settop(L, base);
+        return std::unexpected(std::move(msg));
+    }
+    sandbox_.push(L);
+    set_environment(L, base + 1, -1);
+    lua_pop(L, 1);
+    lua_getupvalue(L, base + 1, 1); // the environment
+    sol::table env(L, -1);
+    lua_pop(L, 1); // leaves the function on top
+    return env;
+}
+
+std::uint64_t LuaVm::set_call_instructions(std::uint64_t instructions) {
+    return std::exchange(vm_->limits.call_instructions, instructions);
 }
 
 std::expected<void, std::string> LuaVm::finish_call(int base, int nargs, int nresults) {

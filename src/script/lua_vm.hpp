@@ -29,6 +29,7 @@
 #include <string_view>
 #include <utility>
 
+#include "engine/core/confined_file.hpp"
 #include "engine/core/error.hpp"
 #include "sol_config.hpp"
 
@@ -43,7 +44,7 @@ struct VmLimits {
 // Shared with the C callbacks (the allocator's user data).
 struct VmState {
     VmLimits              limits;
-    std::filesystem::path scripts_root;
+    core::ConfinedRoot    scripts; // where require() reads from (#434)
     std::size_t           bytes = 0;
     std::size_t           call_start_bytes = 0;
     std::uint64_t         instructions = 0;
@@ -69,7 +70,7 @@ class LuaVm {
 
 public:
     [[nodiscard]] static std::expected<std::unique_ptr<LuaVm>, core::Error>
-    create(const std::filesystem::path& scripts_root, const VmLimits& limits);
+    create(const core::ConfinedRoot& scripts, const VmLimits& limits);
 
     explicit LuaVm(Token /*token*/) {}
 
@@ -108,6 +109,24 @@ public:
         (sol::stack::push(L, std::forward<Args>(args)), ...);
         return finish_call(base, static_cast<int>(sizeof...(Args)), 0);
     }
+
+    // ---- Debugging (script.eval / script.call, ROADMAP A10.3, #327) --------
+    // Compiles `code` as chunk `name` — text only, never bytecode — in a
+    // fresh environment whose missing globals come from the sandbox (what
+    // scripts see, and nothing more), and pushes the function. Returns the
+    // environment, to bind extra names (`self`, a capturing `print`).
+    [[nodiscard]] std::expected<sol::table, std::string> load_chunk(std::string_view code,
+                                                                     std::string_view name);
+    // Calls the function `nargs` arguments below the top, protected and under
+    // the limits, as call() does; its results stay on the stack above `base`
+    // (the top before the function was pushed). On error the stack is reset
+    // to `base`.
+    [[nodiscard]] std::expected<void, std::string> call_on_stack(int base, int nargs) {
+        return finish_call(base, nargs, LUA_MULTRET);
+    }
+    // The instruction budget of the next outermost call; returns the previous
+    // one (eval runs under a smaller budget, then restores it).
+    std::uint64_t set_call_instructions(std::uint64_t instructions);
 
     // Lua heap in use (bytes).
     [[nodiscard]] std::size_t memory() const { return vm_->bytes; }
