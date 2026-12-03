@@ -373,8 +373,12 @@ jobs:
       - name: Restore showcase cooked models
         id: showcase-cooked
         if: ${{ !cancelled() && steps.build.outcome == 'success' && env.CI_SHOTS == 'true' }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Retried on a miss (#465): a rate-limited restore would re-cook
+        # every model.
+        uses: ./.github/actions/cache-restore-retry
         with:
+          label: showcase cooked models
+          miss-cost: every showcase model and terrain set is cooked again
           path: |
             assets/meshes/polyhaven/*/*.glb
             assets/meshes/polyhaven/*/*.cook-stamp
@@ -574,8 +578,12 @@ jobs:
 
       - name: Restore showcase cooked models
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Retried on a miss (#465): a rate-limited restore would re-cook
+        # every model.
+        uses: ./.github/actions/cache-restore-retry
         with:
+          label: showcase cooked models
+          miss-cost: every showcase model and terrain set is cooked again
           path: |
             assets/meshes/polyhaven/*/*.glb
             assets/meshes/polyhaven/*/*.cook-stamp
@@ -776,8 +784,12 @@ jobs:
           echo "sha256=$h" >> "$GITHUB_OUTPUT"
 
       - name: Restore showcase cooked models
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Retried on a miss (#465): a rate-limited restore would re-cook
+        # every model.
+        uses: ./.github/actions/cache-restore-retry
         with:
+          label: showcase cooked models
+          miss-cost: every showcase model and terrain set is cooked again
           path: |
             assets/meshes/polyhaven/*/*.glb
             assets/meshes/polyhaven/*/*.cook-stamp
