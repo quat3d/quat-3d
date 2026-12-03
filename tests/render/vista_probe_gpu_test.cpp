@@ -49,7 +49,7 @@ constexpr std::uint32_t k_count = 1U << 16U;
 
 struct ProbePush {
     std::uint32_t count = 0;
-    std::uint32_t mode = 0; // 0 detail, 1 gullies, 2 gully_point, 3 its vector steps
+    std::uint32_t mode = 0; // 0 detail, 1 gullies, 2 gully_point, 3 its steps, 4 float2 form
     std::uint32_t pad[2] = {};
 };
 
@@ -66,7 +66,8 @@ struct ProbePush {
 // Deterministic inputs, laid out as vista_probe.slang reads them.
 [[nodiscard]] std::vector<float> probe_inputs(std::uint32_t mode) {
     std::vector<float> in(8 * static_cast<std::size_t>(k_count));
-    std::uint32_t state = 777U + mode;
+    // Mode 4 reads mode 2's inputs: those on which #448's kernel failed.
+    std::uint32_t state = 777U + (mode == 4 ? 2U : mode);
     const auto unit = [&] {
         state = state * 1664525U + 1013904223U;
         return static_cast<float>(state >> 8U) * (1.0F / 16777216.0F);
@@ -133,12 +134,12 @@ struct ProbePush {
                                     octave * 83492791U);
             const glm::vec2 jitter(t::detail::hash_unit(h0),
                                    t::detail::hash_unit(t::detail::hash_u32(h0)));
-            if (mode == 2) {
+            if (mode == 2 || mode == 4) {
                 const glm::vec2 pt = t::detail::gully_point(c, octave, v[3]);
                 o[0] = pt.x;
                 o[1] = pt.y;
-                o[2] = jitter.x;
-                o[3] = jitter.y;
+                o[2] = mode == 2 ? jitter.x : 0.0F;
+                o[3] = mode == 2 ? jitter.y : 0.0F;
             } else {
                 const glm::vec2 s = c + 0.1F;
                 const glm::vec2 u = s + 0.8F * jitter;
@@ -266,7 +267,7 @@ void check_stage(std::uint32_t mode, const char* name) {
     // (gully_point's cell indices and octave stay whole: its wavelength moves).
     std::vector<float> nudged = in;
     for (std::size_t i = 0; i < nudged.size(); ++i) {
-        if (mode >= 2 && i % 8 != (mode == 2 ? 3U : 1U)) continue;
+        if (mode >= 2 && i % 8 != (mode == 3 ? 1U : 3U)) continue;
         nudged[i] = std::nextafter(nudged[i], 2.0F * nudged[i] + 1.0F);
     }
     EXPECT_GT(differing_words(gpu, cpu_outputs(mode, nudged)), gpu.size() / 4)
@@ -289,6 +290,13 @@ TEST(GpuVistaProbe, GulliesMatchTheCpuBitForBit) { check_stage(1, "vista_gullies
 // The gully filter's integer part: cell index -> hash -> jittered point.
 TEST(GpuVistaProbe, GullyPointsMatchTheCpuBitForBit) { check_stage(2, "gully_point"); }
 
-// gully_point's vector steps: c + 0.1, then + 0.8 jitter (#448: on MoltenVK
-// the point's z lane alone was off by about its cell index x the wavelength).
+// gully_point's vector steps: c + 0.1, then + 0.8 jitter.
 TEST(GpuVistaProbe, GullyPointStepsMatchTheCpuBitForBit) { check_stage(3, "gully_point steps"); }
+
+// gully_point's former float2 form, alone in its kernel: the reproduction of
+// #448, where MoltenVK lost the point's z lane (off by about its cell index x
+// the wavelength) and vista_gullies differed by up to 220 m. Exact elsewhere;
+// on MoltenVK it reports and skips like the stages above.
+TEST(GpuVistaProbe, FormerVectorGullyPointMatchesTheCpuBitForBit) {
+    check_stage(4, "gully_point (former float2 form)");
+}

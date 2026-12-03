@@ -208,7 +208,13 @@ tile edges too.
   detail (`vista_detail`, height and gradient) and the gully filter
   (`vista_gullies`), each on synthetic inputs: the tile tests see only the
   height, which without gullies never depends on the detail's gradient
-  (#448). The same functions also make CPU
+  (#448). On MoltenVK the detail was exact and the gully filter was not:
+  Metal dropped the z lane of a gully point's float2 arithmetic (off by
+  about its cell index times the wavelength) in some kernels and not in
+  others, with the same MSL expression. The filter is now written in
+  scalar lanes on both sides, the same operations per lane, so the bits did
+  not change; `GpuVistaProbe` also keeps the former float2 form, alone in
+  its kernel, as the reproduction. The same functions also make CPU
   vista tiles identical across platforms, where libm's sin, cos and pow are
   not. `GpuTerrainVista` asserts, on 2600 m of relief:
 
