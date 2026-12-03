@@ -58,6 +58,10 @@ std::optional<PhysicsWorld::BodyState> PhysicsWorld::body_state(std::uint32_t bo
         s.linear_damping = mp->GetLinearDamping();
         s.angular_damping = mp->GetAngularDamping();
         if (b.IsDynamic() && mp->GetInverseMass() > 0.0F) s.mass = 1.0F / mp->GetInverseMass();
+        if (b.IsDynamic()) {
+            const JPH::Mat44 inv = b.GetInverseInertia();
+            for (JPH::uint c = 0; c < 3; ++c) s.inverse_inertia[static_cast<int>(c)] = to_glm(inv.GetColumn3(c));
+        }
     }
     if (b.IsStatic()) { // a static body never moves, whatever it was built with
         s.linear_velocity = glm::vec3(0.0F);
