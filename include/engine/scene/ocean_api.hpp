@@ -39,7 +39,9 @@ class Scene;
 // physics tick (R16.2): `simulated` (false until a tick floated it), `step`,
 // `hull` {triangles, vertices, volume_m3, area_m2, length_m},
 // `submerged_volume_m3`, `submerged_fraction`, `wetted_area_m2`,
-// `centre_of_buoyancy` (world), `hydrostatic_force`, `drag_force`,
+// `centre_of_buoyancy` (world), `hydrostatic_force`, `drag_force` (with
+// `slamming_force`, its water-entry part), `water_velocity` (the waves'
+// mean orbital velocity over the wetted hull, R16.3),
 // `added_mass_kg` (what the solver carried that tick) and the `force` /
 // `torque` applied to the body. Fails when
 // `e` has no buoyancy component.
