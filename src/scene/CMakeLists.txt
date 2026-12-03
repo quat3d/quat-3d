@@ -43,6 +43,7 @@ add_library(engine_scene STATIC
     particle_json.cpp
     script_component.cpp
     scene_snapshot.cpp
+    debug_lines.cpp
     component_json_animation.cpp
     material_override.cpp
     render_settings_json.cpp
@@ -111,17 +112,10 @@ target_link_libraries(engine_scene PRIVATE fastgltf::fastgltf engine_gltf_io)
 target_include_directories(engine_scene SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
 target_include_directories(engine_scene PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_include_directories(engine_scene PUBLIC ${ENGINE_PUBLIC_INCLUDE})
-# Scatter placement (R9.2 / R9.5) is bit-identical on every platform, like
-# engine_spline: no floating-point contraction (FMA fusion, which clang
-# enables by default on arm64). MSVC's default /fp:precise does not contract.
-if(NOT MSVC)
-    set_source_files_properties(scatter.cpp scatter_place.cpp scatter_curve.cpp scatter_surface.cpp
-        scatter_mask.cpp scatter_brush.cpp scatter_system.cpp
-        PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
-    # Ocean buoyancy (R16.1, R16.2) samples the deterministic CPU reference
-    # (engine_water) and must round the same on every platform too.
-    set_source_files_properties(ocean.cpp ocean_buoyancy.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
-endif()
+# Scatter placement (R9.2 / R9.5) and ocean buoyancy (R16.1 / R16.2, sampling
+# engine_water's CPU reference: ocean.cpp, ocean_buoyancy.cpp) are
+# bit-identical on every platform: they rely on engine_flags' project-wide
+# "no floating-point contraction" (#101).
 # Codec components (ROADMAP S9): one file per component in codec/, each
 # defining engine::scene::codec::register_<file stem>(ComponentRegistry&). The
 # call list is generated from the directory: a new component is a new file.

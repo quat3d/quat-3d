@@ -106,7 +106,7 @@ Registered register_alone(const detail::ApiGroup& group, const std::filesystem::
     engine::scene::Scene scene;
     detail::ApiContext ctx;
     ctx.scene = &scene;
-    auto vm = detail::LuaVm::create(root, {});
+    auto vm = detail::LuaVm::create(engine::core::ConfinedRoot{root, {}}, {});
     EXPECT_OK(vm);
     if (!vm) return {};
     lua_State* L = (*vm)->state();
@@ -190,7 +190,7 @@ TEST(ScriptApiGroups, RegisterApiAddsEveryGroup) {
     engine::scene::Scene scene;
     detail::ApiContext ctx;
     ctx.scene = &scene;
-    auto vm = detail::LuaVm::create(dir.path(), {});
+    auto vm = detail::LuaVm::create(engine::core::ConfinedRoot{dir.path(), {}}, {});
     ASSERT_OK(vm);
     lua_State* L = (*vm)->state();
     lua_getfield(L, LUA_REGISTRYINDEX, "quat.sandbox");

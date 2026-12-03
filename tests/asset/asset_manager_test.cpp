@@ -3,6 +3,8 @@
 
 #include <expected>
 #include <filesystem>
+#include <fstream>
+#include <random>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -131,6 +133,58 @@ TEST_F(AssetManagerCache, GetFindsCachedAssetsAndNothingForUnknownIds) {
     ASSERT_TRUE(found.valid());
     EXPECT_EQ(found->value, 42);
     EXPECT_FALSE(manager.get<DummyAsset>(AssetId{0xDEADBEEF}).valid());
+}
+
+// #305: a model overwritten on disk is read again. invalidate() forgets a
+// file's assets and its `#` sub-assets (other files keep theirs; handles
+// already held keep their data); refresh_source() does it when the file's
+// size or modification time changed since the previous call.
+TEST_F(AssetManagerCache, InvalidateForgetsAFileAndItsSubAssetsOnly) {
+    int loads = 0;
+    const auto load = [&](const std::string& key, int value) {
+        return manager.load<DummyAsset>(key, [&, value](const std::filesystem::path&) -> std::expected<DummyAsset, Error> {
+            ++loads;
+            return DummyAsset{value, key};
+        });
+    };
+    const auto mesh = load("models/hero.glb#mesh0.prim0", 1);
+    (void)load("models/hero.glb#img0", 2);
+    (void)load("models/hero.glb2#mesh0", 3); // another file sharing the prefix
+    (void)manager.load<int>("models/hero.glb#clip0", [](const std::filesystem::path&) -> std::expected<int, Error> {
+        return 7;
+    });
+    EXPECT_EQ(manager.invalidate("./models//hero.glb"), 3U) << "every type, normalised path";
+    EXPECT_EQ(mesh->value, 1) << "a held handle keeps its data";
+    loads = 0;
+    EXPECT_EQ(load("models/hero.glb#mesh0.prim0", 10)->value, 10) << "the next load reads again";
+    EXPECT_EQ(load("models/hero.glb2#mesh0", 30)->value, 3) << "the other file stayed cached";
+    EXPECT_EQ(loads, 1);
+}
+
+TEST_F(AssetManagerCache, RefreshSourceInvalidatesOnlyWhenTheFileChanged) {
+    // Unique per run: concurrent test processes must not share it.
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() /
+        ("quat_refresh_source_test_" + std::to_string(std::random_device{}()));
+    std::filesystem::create_directories(dir);
+    const std::filesystem::path file = dir / "hero.glb";
+    const auto write = [&](const std::string& bytes) {
+        std::ofstream(file, std::ios::binary | std::ios::trunc) << bytes;
+    };
+    write("one");
+    const auto mesh = [&] {
+        return manager.load<DummyAsset>("hero.glb#mesh0", [](const std::filesystem::path&) -> std::expected<DummyAsset, Error> {
+            return DummyAsset{1, "mesh"};
+        });
+    };
+    EXPECT_EQ(manager.refresh_source("hero.glb", file), 0U) << "first sight";
+    (void)mesh();
+    EXPECT_EQ(manager.refresh_source("hero.glb", file), 0U) << "unchanged";
+    write("longer"); // the size differs whatever the clock's resolution
+    EXPECT_EQ(manager.refresh_source("hero.glb", file), 1U);
+    EXPECT_EQ(manager.refresh_source("hero.glb", file), 0U) << "the new stamp is recorded";
+    EXPECT_EQ(manager.refresh_source("hero.glb", dir / "missing.glb"), 0U);
+    std::filesystem::remove_all(dir);
 }
 
 } // namespace

@@ -110,6 +110,8 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - Global illumination (tier 0, runs on every GPU including Macs): a probe
   volume that follows the camera, traced through a voxel copy of the scene in
   compute, bounces sunlight and sky light — colour bleeding, darker interiors.
+  Glass, water, rain, fog and lit particles take the same indirect light, so
+  fog in a closed room is lit by the room and not by the sky outside.
   Off by default; turn it on with the `gi` render settings group
 - Temporal anti-aliasing and upscaling (TAAU) with per-object motion vectors for
   moving, skinned, instanced and wind-animated geometry; render scale modes
@@ -220,8 +222,10 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   the water column over what lies beneath, and light through thin crests;
   boats and crates float on it (`buoyancy` component): their hulls are
   clipped at the waves of a deterministic CPU model of the same sea and
-  feel hydrostatic pressure, drag and added mass per triangle (`ocean.set`,
-  `ocean.buoyancy`, Lua `ocean`, MCP `ocean_set` / `ocean_buoyancy`)
+  feel hydrostatic pressure, drag through the waves' moving water, slamming
+  on water entry and added mass per triangle (`ocean.set`, `ocean.velocity`,
+  `ocean.buoyancy`, Lua `ocean`, MCP `ocean_set` / `ocean_velocity` /
+  `ocean_buoyancy`)
 - Jolt physics: rigid bodies, character controllers that collide with each
   other, triggers, terrain collision, joints (fixed, point, hinge, slider,
   distance) with limits and motors, contact and trigger events, and gravity
@@ -518,8 +522,10 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_NO_UI=1` | Run without the editor UI |
 | `QUAT_EDITOR_THEME=light` | Start the editor in the light theme |
 | `QUAT_EDITOR_LAYOUT=default` | Start from the default layout and do not save it (captures, tests) |
+| `QUAT_EDITOR_CAPTURE=1` | Deterministic editor captures: fixed fps / frame-time text, and the Assets panel lists `tests/fixtures/editor-capture` instead of the live tree (CI editor rows) |
 | `QUAT_EDITOR_SELECT=<name>` / `QUAT_EDITOR_FOCUS=<panel>` | Select an entity / bring a panel forward at startup (`scripts/editor-screenshots.sh`) |
-| `QUAT_WINDOW_SIZE=<w>x<h>` | Initial window size (default 1280x720) |
+| `QUAT_WINDOW_SIZE=<w>x<h>` | Initial window size (default 1280x720); in headless mode, the render resolution |
+| `QUAT_HEADLESS=1` | Headless present mode: render with no window surface and no display server, into offscreen images on any Vulkan GPU (for GPUs that cannot present, such as NVIDIA on Modal, and CI without Xvfb). Screenshots (`QUAT_SCREENSHOT`), `QUAT_MAX_FRAMES` and remote control work as usual, and frames are byte-identical to windowed ones — see [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#headless-present-mode) |
 | `QUAT_NO_VSYNC=1` | Disable vsync |
 | `QUAT_NO_MUTABLE_SWAPCHAIN=1` | Act as a driver without `VK_KHR_swapchain_mutable_format`: the editor UI composites through a scratch image and a copy instead of a UNORM view of the swapchain (same pixels; for checking that fallback, which MoltenVK older than 1.4.3 always uses) |
 | `QUAT_NO_AUDIO=1` | Mute: run audio without opening a playback device |

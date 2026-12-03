@@ -154,6 +154,10 @@ using ConfineStepHook = void (*)(void* user, std::size_t step);
 // The step writes and removals report after the walk, right before the
 // file is created, renamed or deleted in the walked directory.
 inline constexpr std::size_t k_step_after_walk = ~std::size_t{0};
+// The step POSIX walks report right before a directory on the path (the
+// base included) is opened, after it was inspected: the window in which a
+// folder can turn into a symlink between fstatat and openat (#434).
+inline constexpr std::size_t k_step_before_dir_open = ~std::size_t{0} - 1;
 void set_confine_step_hook(ConfineStepHook hook, void* user);
 } // namespace detail
 

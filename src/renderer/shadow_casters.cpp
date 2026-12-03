@@ -61,7 +61,7 @@ enum class CasterKind : std::uint8_t { opaque, masked, seasonal, relief, translu
     // R28: the GBuffer's relief test (gbuffer_variant: the built-in program),
     // so relief shades and shadows the same surfaces. Its caster also runs
     // the alpha test of MASK materials.
-    if (relief && material->shader.empty() && asset::material_has_relief(material->params)) {
+    if (relief && asset::material_draws_relief(*material)) {
         return CasterKind::relief;
     }
     return (flags & asset::material_alpha_mask) != 0 ? CasterKind::masked : CasterKind::opaque;
@@ -241,6 +241,12 @@ std::expected<void, core::Error> ShadowPass::add_caster(const InstancedDraw& d,
     fd.submeshes = d.mesh->submeshes;
     fd.first_instance = d.first_instance;
     fd.instance_count = d.instance_count;
+    // Relief casters on the material's first frame, before its height map
+    // has streamed in (#459).
+    if (relief_ && d.material != nullptr && d.material->valid() &&
+        asset::material_asks_for_relief(*d.material)) {
+        if (auto r = ensure_relief_casters(); !r) return r;
+    }
     const CasterKind kind = caster_kind(d.material, relief_);
     if (kind == CasterKind::opaque) {
         frame_draws_.push_back(fd);

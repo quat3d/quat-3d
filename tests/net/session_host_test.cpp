@@ -42,7 +42,6 @@ struct Host {
     std::optional<net::NetSession> session;
 
     [[nodiscard]] static std::optional<Host> start(net::HostConfig& config) {
-        config.server.port = quat::test::next_loopback_port();
         std::optional<Host> host(std::in_place);
         // A replicated prop (named + Transform) and the player character.
         host->crate = host->registry.create();
@@ -51,7 +50,12 @@ struct Host {
         host->player = host->registry.create();
         host->registry.emplace<s::Transform>(host->player);
         host->registry.emplace<s::CharacterController>(host->player);
-        auto session = net::NetSession::host(host->registry, config);
+        // NetSession::host fails before touching the registry when its
+        // listen does, so retrying on another port is safe.
+        auto session = quat::test::on_free_port([&](std::uint16_t port) {
+            config.server.port = port;
+            return net::NetSession::host(host->registry, config);
+        });
         if (!session) {
             ADD_FAILURE() << session.error().message;
             return std::nullopt;

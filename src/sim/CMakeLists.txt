@@ -12,6 +12,14 @@
 add_library(engine_sim STATIC
     fixed.cpp
     angle.cpp
-    convert.cpp)
+    convert.cpp
+    bytes.cpp
+    command.cpp
+    units.cpp
+    world.cpp
+    world_engine.cpp
+    world_state.cpp
+    tick_scheduler.cpp
+    replay.cpp)
 target_link_libraries(engine_sim PUBLIC engine_flags engine_core)
 target_include_directories(engine_sim PUBLIC ${ENGINE_PUBLIC_INCLUDE})

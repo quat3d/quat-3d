@@ -91,6 +91,11 @@ required_entity(core::JsonFields& fields, const entt::registry& registry, std::s
 // Recomputes Transform::world for `e` and its descendants, so reads in the
 // same frame (scene.get, camera.frame) see edits immediately.
 void refresh_world(entt::registry& registry, entt::entity e);
+// After an edit moved `e`'s world transform (call refresh_world first):
+// moves the rigid bodies and character controllers of `e` and everything
+// under it there, as Lua's set_position does, so the next physics step does
+// not write their old poses back (#305). No-op without a physics world.
+void teleport_subtree(const Context& ctx, entt::registry& registry, entt::entity e);
 
 // `e` and all of its descendants (pre-order; cycle-safe).
 [[nodiscard]] std::vector<entt::entity> subtree(const entt::registry& registry, entt::entity e);
@@ -197,6 +202,14 @@ project_path(const Context& ctx, core::JsonFields& fields, std::string_view key,
 // sources; the error names the layer, the set and what is missing.
 [[nodiscard]] std::expected<void, RpcError>
 check_material_texture_sets(const Context& ctx, const terrain::TerrainMaterial& material);
+
+// ---- Debug overlays (#277) ---------------------------------------------------
+
+// A list of overlay names (colliders, navmesh, joints, routes) as the
+// overlays it turns on: render.screenshot's `overlays`, debug.shapes' `kinds`.
+// The error names `field` and lists the known names.
+[[nodiscard]] std::expected<scene::DebugOverlays, RpcError> overlay_list(const Json& names,
+                                                                         std::string_view field);
 
 // ---- Registration ------------------------------------------------------------
 

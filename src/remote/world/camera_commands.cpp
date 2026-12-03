@@ -211,17 +211,28 @@ RpcResult camera_frame(Context& ctx, const Json& params) {
     return pose_json(ctx.services.camera_get());
 }
 
-// render.screenshot {max_size?, camera?}. An explicit camera starts from the
-// viewport camera's pose (fields it omits keep the viewport's values) and is
-// rendered for one frame without touching the viewport camera (issue #41).
+// render.screenshot {max_size?, camera?, overlays?}. An explicit camera starts
+// from the viewport camera's pose (fields it omits keep the viewport's values)
+// and is rendered for one frame without touching the viewport camera (issue
+// #41). `overlays` (a list of names) replaces the debug overlay toggles for
+// the captured frame (#277); [] captures without any.
 void screenshot(Context& ctx, const Json& params, Responder responder) {
     core::JsonFields f(params, "");
     ScreenshotRequest request;
     f.integer("max_size", request.max_size, 16, 8192);
     const Json* camera = f.raw("camera");
+    const Json* overlays = f.raw("overlays");
     if (auto ok = finish(f); !ok) {
         responder.reply(std::unexpected(ok.error()));
         return;
+    }
+    if (overlays != nullptr && !overlays->is_null()) {
+        auto list = overlay_list(*overlays, "overlays");
+        if (!list) {
+            responder.reply(std::unexpected(list.error()));
+            return;
+        }
+        request.overlays = *list;
     }
     if (camera != nullptr && !camera->is_null()) {
         CameraPose pose = ctx.services.camera_get ? ctx.services.camera_get() : CameraPose{};
@@ -272,8 +283,9 @@ void register_camera_commands(RpcServer& server, const ContextPtr& ctx) {
         "render.screenshot",
         "PNG of the next rendered frame (the scene view, without editor UI): {max_size?=1024, "
         "camera?:{position?, look_at? | yaw_deg?/pitch_deg?, frame? (entity), fov_deg?, near?, "
-        "far?}} -> {mime, width, height, data (base64)}. A camera renders one frame from there "
-        "without moving the viewport camera.",
+        "far?}, overlays?: [colliders | navmesh | joints | routes]} -> {mime, width, height, data "
+        "(base64)}. A camera renders one frame from there without moving the viewport camera; "
+        "overlays replace the debug.overlays toggles for that frame.",
         [ctx](const Json& p, Responder r) { screenshot(*ctx, p, std::move(r)); });
 }
 
