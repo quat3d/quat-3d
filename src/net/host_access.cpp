@@ -113,8 +113,7 @@ HostAccess::Decision HostAccess::on_message(ClientId client,
     const std::optional<Hello> hello = decode_hello(payload);
     const bool owner_token = hello && !config_.owner_token.empty() &&
                              tokens_equal(hello->token, config_.owner_token);
-    const bool join_token = hello && (config_.join_token.empty() ||
-                                      tokens_equal(hello->token, config_.join_token));
+    const bool join_token = hello.has_value(); // MUTATION (#507, revert next): any token
     if (!hello || hello->version != protocol_version || !(owner_token || join_token)) {
         forget(client);
         return {Verdict::drop, CloseReason::auth_failed};
