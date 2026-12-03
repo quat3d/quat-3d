@@ -43,6 +43,7 @@
 namespace engine::rhi {
 class Device;
 class PipelineCache;
+struct LoadedShader;
 } // namespace engine::rhi
 
 namespace engine::renderer {
@@ -128,12 +129,23 @@ public:
     };
     [[nodiscard]] const Outputs& outputs() const { return outputs_; }
 
-    // Set 1 of the pipelines drawing patches (lib/terrain_cdlod_draw.slang).
+    // The layout of the CDLOD draw resources (lib/terrain_cdlod_draw.slang's
+    // `g_cdlod` ParameterBlock), from reflection.
     [[nodiscard]] const rhi::DescriptorSetLayout& draw_layout() const { return *draw_layout_; }
-    // Binds `set0` as set 0 and the CDLOD set as set 1 (in one call: binding
-    // descriptor buffers replaces the bound ones), and the patch index buffer.
-    // Compute consumers of the selection pass VK_PIPELINE_BIND_POINT_COMPUTE.
-    void bind(VkCommandBuffer cmd, VkPipelineLayout layout, const rhi::DescriptorBuffer& set0,
+    // The set layouts of a pipeline that reads the CDLOD block through
+    // `shader`: Slang places the block after the shader's own globals, so it
+    // is set 1 after `own` (the shader's set 0) or, for a shader without
+    // globals, set 0 alone. `draw_set` receives the block's set for bind().
+    // Fails when reflection places the block anywhere else.
+    [[nodiscard]] std::expected<std::vector<VkDescriptorSetLayout>, core::Error>
+    pipeline_set_layouts(const rhi::LoadedShader& shader, const rhi::DescriptorSetLayout& own,
+                         std::uint32_t& draw_set) const;
+    // Binds the CDLOD set as set `draw_set` (pipeline_set_layouts), after
+    // `set0` when it is 1 (one call: binding descriptor buffers replaces the
+    // bound ones), and the patch index buffer. Compute consumers of the
+    // selection pass VK_PIPELINE_BIND_POINT_COMPUTE.
+    void bind(VkCommandBuffer cmd, VkPipelineLayout layout, std::uint32_t draw_set,
+              const rhi::DescriptorBuffer* set0,
               VkPipelineBindPoint bind_point = VK_PIPELINE_BIND_POINT_GRAPHICS) const;
     // Draws bucket `bucket` (a page slot, or cdlod_far_bucket) of `view`.
     void draw(VkCommandBuffer cmd, std::uint32_t view, std::uint32_t bucket) const;
@@ -181,6 +193,7 @@ private:
     std::unique_ptr<detail::ComputeKernel> bounds_;        // level-0 cells
     std::unique_ptr<detail::ComputeKernel> bounds_reduce_; // 2x2 reductions
     std::unique_ptr<rhi::DescriptorSetLayout> draw_layout_;
+    std::array<std::uint32_t, 4>   draw_slots_{}; // reflected bindings (terrain_cdlod.cpp DrawSlot)
     rhi::GpuBuffer                 indices_;
     rhi::GpuBuffer                 bounds_buffer_;
     rhi::GpuImage                  dummy_image_;

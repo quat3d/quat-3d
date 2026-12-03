@@ -139,6 +139,7 @@ private:
     // Behind pointers: set_ refers to both, and the pass moves.
     std::unique_ptr<rhi::DescriptorBufferFunctions> db_fns_;
     std::unique_ptr<rhi::DescriptorSetLayout> layout_;
+    std::array<std::uint32_t, 21> slots_{}; // reflected bindings (ocean_surface_pass.cpp Slot)
     rhi::ManagedPipeline     pipeline_;
     rhi::DescriptorBuffer    set_;
     rhi::GpuBuffer           frame_;    // OceanSurfaceFrameGpu (host-visible)

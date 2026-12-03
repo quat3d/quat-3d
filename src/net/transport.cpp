@@ -24,6 +24,10 @@ namespace {
 // GNS global init, refcounted across endpoints (init once, kill with the last).
 int g_gns_refs = 0;
 
+[[nodiscard]] std::unexpected<ListenError> listen_fail(ListenFailure kind, std::string message) {
+    return std::unexpected(ListenError{kind, std::move(message)});
+}
+
 [[nodiscard]] std::expected<void, core::Error> gns_acquire() {
     if (g_gns_refs == 0) {
         SteamDatagramErrMsg err;
@@ -240,22 +244,18 @@ NetServer& NetServer::operator=(NetServer&&) noexcept = default;
 NetServer::~NetServer() = default;
 bool NetServer::valid() const { return impl_ != nullptr; }
 
-std::expected<NetServer, core::Error> NetServer::listen(std::uint16_t port) {
+std::expected<NetServer, ListenError> NetServer::listen(std::uint16_t port) {
     ServerConfig config;
     config.port = port;
     return listen(config);
 }
 
-std::expected<NetServer, core::Error> NetServer::listen(const ServerConfig& config) {
+std::expected<NetServer, ListenError> NetServer::listen(const ServerConfig& config) {
     // Validate before touching GNS.
-    if (auto ok = validate(config); !ok) return std::unexpected(ok.error());
-    if (config.port == 0) {
-        // GNS would report it as "port in use"; say what is wrong.
-        return fail("net: port 0 is not supported (GameNetworkingSockets needs a port of 1-65535)");
-    }
+    if (auto ok = validate(config); !ok) return listen_fail(ListenFailure::invalid_config, ok.error().message);
     const std::optional<std::uint32_t> ip = parse_ipv4(config.bind);
-    if (!ip) return fail("net: bad bind address '" + config.bind + "'");
-    if (auto r = gns_acquire(); !r) return std::unexpected(r.error());
+    if (!ip) return listen_fail(ListenFailure::invalid_config, "net: bad bind address '" + config.bind + "'");
+    if (auto r = gns_acquire(); !r) return listen_fail(ListenFailure::invalid_config, r.error().message);
 
     NetServer out;
     out.impl_ = std::make_unique<Impl>();
@@ -273,8 +273,10 @@ std::expected<NetServer, core::Error> NetServer::listen(const ServerConfig& conf
                reinterpret_cast<void*>(&global_on_status));
     out.impl_->listen_socket = out.impl_->sockets->CreateListenSocketIP(addr, 1, &opt);
     if (out.impl_->listen_socket == k_HSteamListenSocket_Invalid) {
-        return fail("net: listen socket creation failed on " + config.bind + ":" +
-                    std::to_string(config.port) + " (port in use, or no such interface?)");
+        return listen_fail(ListenFailure::socket_failed,
+                           "net: listen socket creation failed on " + config.bind + ":" +
+                               std::to_string(config.port) +
+                               " (port in use or excluded, or no such interface?)");
     }
     out.impl_->poll_group = out.impl_->sockets->CreatePollGroup();
     g_servers.push_back(out.impl_.get());

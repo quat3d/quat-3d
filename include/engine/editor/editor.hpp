@@ -281,6 +281,10 @@ public:
     // False: start from the default layout and never write the layout file
     // (QUAT_EDITOR_LAYOUT=default; headless captures, tests).
     void use_saved_layout(bool use);
+    // Deterministic captures (QUAT_EDITOR_CAPTURE=1): fixed fps / frame-time
+    // text, and the Assets panel lists the fixture project at `asset_root`
+    // (UTF-8) instead of the live tree. See src/editor/shell/capture_mode.hpp.
+    void set_capture_mode(const std::string& asset_root);
 
     // Frame flow: begin_frame() right after event processing, build_ui() once
     // the frame's numbers are known, end_frame() to obtain the draw data for

@@ -4,6 +4,8 @@
 
 #include <array>
 #include <cmath>
+#include <unordered_map>
+#include <vector>
 
 #include <entt/entity/registry.hpp>
 #include <glm/glm.hpp>
@@ -165,10 +167,27 @@ void navmesh(const DebugLineInput& in, Sink& sink) {
     }
 }
 
+// Per skeleton: each joint's bind-world origin, glm::inverse(inverse_bind)[3].
+using BindOriginCache =
+    std::unordered_map<const animation::SkeletonAsset*, std::vector<glm::vec4>>;
+
+const std::vector<glm::vec4>& bind_origins(BindOriginCache& cache,
+                                           const animation::SkeletonAsset& skeleton) {
+    auto [it, inserted] = cache.try_emplace(&skeleton);
+    if (inserted) {
+        it->second.reserve(skeleton.joints.size());
+        for (const animation::Joint& j : skeleton.joints) {
+            it->second.push_back(glm::inverse(j.inverse_bind)[3]);
+        }
+    }
+    return it->second;
+}
+
 // Bones (parent -> child) and a small cross per joint. joint_matrices are
 // skinning matrices (joint world * inverse bind), so undoing the inverse bind
 // leaves each joint's current world transform.
 void joints(const entt::registry& r, const DebugLineInput& in, Sink& sink) {
+    BindOriginCache bind_cache;
     for (auto [e, skinned] : r.view<const SkinnedMesh>().each()) {
         if (!selected(in, e)) continue;
         if (!skinned.skeleton.valid() || !skinned.skeleton.is_loaded()) continue;
@@ -176,11 +195,14 @@ void joints(const entt::registry& r, const DebugLineInput& in, Sink& sink) {
         if (skeleton.joints.empty() || skinned.joint_matrices.size() != skeleton.joints.size()) {
             continue;
         }
-        std::vector<glm::vec3> positions(skeleton.joints.size());
+        // Joint world position = skinning matrix * (inverse bind)^-1 applied
+        // to the origin, i.e. the bind-world matrix's translation column.
+        // That column depends on the skeleton alone, so entities sharing a
+        // skeleton (a crowd) reuse one set of inversions per collection.
+        const std::vector<glm::vec4>& bind_origin = bind_origins(bind_cache, skeleton);
+        std::vector<glm::vec3>        positions(skeleton.joints.size());
         for (std::size_t i = 0; i < skeleton.joints.size(); ++i) {
-            const glm::mat4 world =
-                skinned.joint_matrices[i] * glm::inverse(skeleton.joints[i].inverse_bind);
-            positions[i] = glm::vec3(world[3]);
+            positions[i] = glm::vec3(skinned.joint_matrices[i] * bind_origin[i]);
         }
         const std::uint32_t id = entt::to_integral(e);
         for (std::size_t i = 0; i < skeleton.joints.size(); ++i) {

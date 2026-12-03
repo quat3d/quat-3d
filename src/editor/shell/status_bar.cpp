@@ -109,7 +109,7 @@ void draw_status_bar(EditorShell& shell) {
 
         // Right-aligned: remote state, frame timing.
         char timing[64];
-        const float fps = ImGui::GetIO().Framerate;
+        const float fps = displayed_fps(shell.capture, ImGui::GetIO().Framerate);
         std::snprintf(timing, sizeof(timing), "%5.1f fps  %6.2f ms", static_cast<double>(fps),
                       fps > 0.0F ? 1000.0 / static_cast<double>(fps) : 0.0);
         char remote[64];
@@ -176,7 +176,7 @@ void draw_status_bar(EditorShell& shell) {
         }
         if (ctx != nullptr) {
             char detail[96];
-            std::snprintf(detail, sizeof(detail), "CPU frame %.2f ms, %d draws", static_cast<double>(ctx->frame_ms),
+            std::snprintf(detail, sizeof(detail), "CPU frame %.2f ms, %d draws", static_cast<double>(displayed_frame_ms(shell.capture, ctx->frame_ms)),
                           ctx->draw_count);
             ui::item_tooltip(detail);
         }

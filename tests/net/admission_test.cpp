@@ -249,13 +249,16 @@ TEST(NetAdmission, LoopbackIsExemptUnlessAsked) {
 
 TEST(NetAdmission, ConfigIsValidated) {
     ServerConfig c;
+    c.port = 24000;
     EXPECT_TRUE(engine::net::validate(c).has_value());
     c.max_per_address = 0;
     EXPECT_FALSE(engine::net::validate(c).has_value());
     c = ServerConfig{};
+    c.port = 24000;
     c.eviction_grace = -1.0F;
     EXPECT_FALSE(engine::net::validate(c).has_value());
     c = ServerConfig{};
+    c.port = 24000;
     c.failure_backoff = std::numeric_limits<float>::infinity();
     EXPECT_FALSE(engine::net::validate(c).has_value());
 }

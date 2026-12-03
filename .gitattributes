@@ -20,3 +20,10 @@ assets/branding/*.ico binary
 # SPDX reference licence texts (scripts/rust-notices.py): verbatim from
 # spdx.org/licenses, the same bytes on every platform.
 packaging/licenses/spdx/*.txt text eol=lf
+
+# quat-mcp embeds its Markdown, templates and icons with include_str!, and its
+# tests compare rendered text with "\n": the same bytes on every platform, or a
+# Windows checkout with core.autocrlf embeds CRLF (#527). docs/scripting.md is
+# embedded too (src/content.rs).
+tools/quat-mcp/** text eol=lf
+docs/scripting.md text eol=lf

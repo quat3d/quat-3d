@@ -24,6 +24,7 @@ add_library(engine_core STATIC
     confined_file.cpp
     confined_file_posix.cpp
     confined_file_win32.cpp
+    confined_file_win32_read.cpp
     crash_report.cpp
     crash_report_posix.cpp
     crash_report_windows.cpp
