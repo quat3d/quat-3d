@@ -112,6 +112,13 @@ TEST(NetTransportConfig, InvalidConfigsAreRefused) {
     const auto zero = engine::net::NetServer::listen(config);
     ASSERT_FALSE(zero.has_value());
     EXPECT_NE(zero.error().message.find("port 0"), std::string::npos) << zero.error().message;
+    EXPECT_EQ(zero.error().kind, engine::net::ListenFailure::invalid_config);
+    // validate() is the public check: it refuses port 0 itself (#488).
+    const auto checked = engine::net::validate(config);
+    ASSERT_FALSE(checked.has_value());
+    EXPECT_NE(checked.error().message.find("port 0"), std::string::npos) << checked.error().message;
+    config.port = quat::test::random_test_port();
+    EXPECT_OK(engine::net::validate(config));
 }
 
 // #484: parallel test processes must not collide on ports. Test servers
@@ -143,7 +150,8 @@ TEST(NetTransportConfig, TestServersFindAFreePort) {
 
     const auto taken = engine::net::NetServer::listen(a->port());
     ASSERT_FALSE(taken.has_value()) << "two servers on one port";
-    EXPECT_TRUE(quat::test::port_taken(taken.error())) << taken.error().message;
+    EXPECT_EQ(taken.error().kind, engine::net::ListenFailure::socket_failed) << taken.error().message;
+    EXPECT_TRUE(quat::test::port_taken(taken.error()));
     EXPECT_EQ(engine::net::NetServer().port(), 0) << "an invalid server has no port";
 
     // The retry: taken ports are skipped, any other failure is returned.
@@ -165,6 +173,35 @@ TEST(NetTransportConfig, TestServersFindAFreePort) {
     });
     EXPECT_FALSE(other.has_value());
     EXPECT_EQ(calls, 1) << "a bad config is not a taken port";
+    EXPECT_EQ(other.error().kind, engine::net::ListenFailure::invalid_config);
+}
+
+// #488: the retry keys on the failure kind, not on message text, and says so
+// when it runs out of ports. Transport-free: the listen is a stand-in.
+TEST(NetTransportConfig, FreePortSearchKeysOnTheKindAndReportsExhaustion) {
+    int calls = 0;
+    const auto exhausted = quat::test::on_free_port([&](std::uint16_t) {
+        ++calls;
+        return std::expected<int, engine::net::ListenError>(std::unexpected(engine::net::ListenError{
+            engine::net::ListenFailure::socket_failed, "any wording at all"}));
+    });
+    ASSERT_FALSE(exhausted.has_value());
+    EXPECT_EQ(calls, quat::test::k_port_attempts) << "every taken port is retried";
+    const std::string& message = exhausted.error().message;
+    EXPECT_NE(message.find(std::to_string(quat::test::k_port_attempts) + " random ports"), std::string::npos)
+        << message;
+    EXPECT_NE(message.find("20000"), std::string::npos) << message;
+    EXPECT_NE(message.find("any wording at all"), std::string::npos) << "the last failure is kept";
+
+    calls = 0;
+    const auto refused = quat::test::on_free_port([&](std::uint16_t) {
+        ++calls;
+        return std::expected<int, engine::net::ListenError>(std::unexpected(engine::net::ListenError{
+            engine::net::ListenFailure::invalid_config, "listen socket creation failed"}));
+    });
+    ASSERT_FALSE(refused.has_value());
+    EXPECT_EQ(calls, 1) << "the message text no longer decides the retry";
+    EXPECT_EQ(refused.error().message, "listen socket creation failed");
 }
 
 // Binding every interface is possible when asked for; loopback still reaches it.

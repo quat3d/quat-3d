@@ -71,9 +71,11 @@ NetSession NetSession::from_environment(entt::registry& registry) {
     return {};
 }
 
-std::expected<NetSession, core::Error> NetSession::host(entt::registry& registry,
+std::expected<NetSession, ListenError> NetSession::host(entt::registry& registry,
                                                         const HostConfig& config) {
-    if (auto ok = validate(config.access); !ok) return std::unexpected(ok.error());
+    if (auto ok = validate(config.access); !ok) {
+        return std::unexpected(ListenError{ListenFailure::invalid_config, ok.error().message});
+    }
     auto server = NetServer::listen(config.server);
     if (!server) return std::unexpected(server.error());
 
