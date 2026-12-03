@@ -27,11 +27,11 @@ struct PushConstants {
 }
 [[vk::push_constant]] PushConstants pc;
 
-[[vk::binding(0)]] Texture2D           g_transmittance;
-[[vk::binding(1)]] Texture2D           g_multiscatter;
-[[vk::binding(2)]] SamplerState        g_samp;
-[[vk::binding(3)]] [format("rgba16f")] RWTexture2D<float4> g_out;
-[[vk::binding(4)]] Texture2D           g_sky_irradiance; // RGBA32F, Load only
+Texture2D           g_transmittance;
+Texture2D           g_multiscatter;
+SamplerState        g_samp;
+[format("rgba16f")] RWTexture2D<float4> g_out;
+Texture2D           g_sky_irradiance; // RGBA32F, Load only
 
 static const int STEPS = 32;
 

@@ -18,29 +18,29 @@
 
 import grass_common;
 
-[[vk::binding(0)]] ConstantBuffer<GrassParams>  g_params;
-[[vk::binding(1)]] RWStructuredBuffer<GrassBlade> g_blades;
-[[vk::binding(2)]] RWStructuredBuffer<uint>     g_args;
-[[vk::binding(3)]] SamplerState                 g_sampler; // linear, clamp to edge
-[[vk::binding(4)]] Texture2D                    g_height0; // R32F terrain tiles (metres)
-[[vk::binding(5)]] Texture2D                    g_height1;
-[[vk::binding(6)]] Texture2D                    g_height2;
-[[vk::binding(7)]] Texture2D                    g_height3;
-[[vk::binding(8)]] Texture2D                    g_albedo;  // GBuffer albedo (root tint)
-[[vk::binding(9)]] Texture2D                    g_depth;   // GBuffer depth
+ConstantBuffer<GrassParams>  g_params;
+RWStructuredBuffer<GrassBlade> g_blades;
+RWStructuredBuffer<uint>     g_args;
+SamplerState                 g_sampler; // linear, clamp to edge
+Texture2D                    g_height0; // R32F terrain tiles (metres)
+Texture2D                    g_height1;
+Texture2D                    g_height2;
+Texture2D                    g_height3;
+Texture2D                    g_albedo;  // GBuffer albedo (root tint)
+Texture2D                    g_depth;   // GBuffer depth
 // The height tiles' edit paint (G19.1): alpha is the grass-density mask.
-[[vk::binding(10)]] Texture2D                   g_paint0;
-[[vk::binding(11)]] Texture2D                   g_paint1;
-[[vk::binding(12)]] Texture2D                   g_paint2;
-[[vk::binding(13)]] Texture2D                   g_paint3;
+Texture2D                   g_paint0;
+Texture2D                   g_paint1;
+Texture2D                   g_paint2;
+Texture2D                   g_paint3;
 // The height tiles' surface attributes (R26.1): standing water (R14.1).
-[[vk::binding(14)]] Texture2D                   g_attr0;
-[[vk::binding(15)]] Texture2D                   g_attr1;
-[[vk::binding(16)]] Texture2D                   g_attr2;
-[[vk::binding(17)]] Texture2D                   g_attr3;
+Texture2D                   g_attr0;
+Texture2D                   g_attr1;
+Texture2D                   g_attr2;
+Texture2D                   g_attr3;
 // The rain-occlusion map (R13.2; read when water.y > 0.5): covered ground
 // holds no water.
-[[vk::binding(18)]] Texture2D<float>            g_rain_occlusion;
+Texture2D<float>            g_rain_occlusion;
 
 static const uint TILE = 8;
 

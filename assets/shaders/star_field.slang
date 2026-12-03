@@ -58,15 +58,15 @@ struct VisibleStar {
     float4 radiance; // rgb pre-exposed E / Omega_pixel
 }
 
-[[vk::binding(0)]] ConstantBuffer<StarFrame>       g_frame;
-[[vk::binding(1)]] StructuredBuffer<Star>          g_stars;
-[[vk::binding(2)]] RWStructuredBuffer<VisibleStar> g_visible;
-[[vk::binding(3)]] RWStructuredBuffer<uint>        g_tile_counts;
-[[vk::binding(4)]] RWStructuredBuffer<uint>        g_tile_lists;
-[[vk::binding(5)]] Texture2D                       g_transmittance;
-[[vk::binding(6)]] SamplerState                    g_samp;
-[[vk::binding(7)]] Texture2D                       g_depth;
-[[vk::binding(8)]] [format("rgba16f")] RWTexture2D<float4> g_hdr;
+ConstantBuffer<StarFrame>       g_frame;
+StructuredBuffer<Star>          g_stars;
+RWStructuredBuffer<VisibleStar> g_visible;
+RWStructuredBuffer<uint>        g_tile_counts;
+RWStructuredBuffer<uint>        g_tile_lists;
+Texture2D                       g_transmittance;
+SamplerState                    g_samp;
+Texture2D                       g_depth;
+[format("rgba16f")] RWTexture2D<float4> g_hdr;
 
 static const int  FOOTPRINT = 2; // pixels each side of the centre pixel
 static const uint TILE = 16;

@@ -261,6 +261,25 @@ it, plus `slangc -v`), and on spirv-val's when `ENGINE_VALIDATE_SHADERS` is
 on. The fingerprint is taken on every build (about 0.4 s) and only a change
 re-cooks, whatever the files' timestamps say.
 
+## Descriptor bindings
+
+Shaders declare resources by name only; no `[[vk::binding]]` (the
+`ShaderSources.DeclareNoFixedBindings` test fails on one). A pass lists the
+resources it binds as `rhi::BindingRequest`s, builds its set layout with
+`rhi::reflected_bindings` and writes each descriptor at the slot reflection
+returned. A resource group that needs a descriptor set of its own is a
+`ParameterBlock<T>`: its members reflect as `g_block.member`, and Slang puts
+the block after the shader's own globals (set 1 under them, set 0 in a
+shader without any), so take the set from reflection too
+(`TerrainCdlod::pipeline_set_layouts`).
+
+`GraphicsPipeline::create` and `ComputePipeline::create` check every set
+layout against what each entry point uses, read from its SPIR-V
+(`rhi::spirv_entry_point_resources`): a missing binding, another descriptor
+type, a smaller array or a stage the binding is not visible to fails
+creation with the shader parameter's name. A hot reload runs the same check
+before it swaps a shader in.
+
 ## Material shaders
 
 Authored materials (ROADMAP A6) are Slang modules in
