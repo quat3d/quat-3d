@@ -1249,7 +1249,7 @@ the engine.
     golden-hash test, `units.spawn`/`units.query`, and `sim.*` MCP and Lua.
     - [x] **G21.0.1** `Fix32` / `Angle16` fixed-point math, the sim RNG, the
       sim-rules lint and cross-OS math golden hashes (#456).
-    - [ ] **G21.0.2** `SimId` storage, commands and their scheduler, the
+    - [x] **G21.0.2** `SimId` storage, commands and their scheduler, the
       fixed-tick scheduler, `sim_state` serialisation and the per-tick hash
       (#461).
     - [ ] **G21.0.3** Record and verified replay, and the cross-OS golden
