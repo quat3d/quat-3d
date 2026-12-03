@@ -165,6 +165,14 @@ const rhi::GpuImage* VoxelTracer::position_volume() const {
     return impl_ && impl_->positions.valid() ? &impl_->positions.image : nullptr;
 }
 
+const rhi::GpuImage* VoxelTracer::normal_volume() const {
+    return impl_ && impl_->normals.valid() ? &impl_->normals.image : nullptr;
+}
+
+const rhi::GpuImage* VoxelTracer::emission_volume() const {
+    return impl_ && impl_->emission.valid() ? &impl_->emission.image : nullptr;
+}
+
 const VoxelVolume& VoxelTracer::volume(int level) const {
     return impl_->level[static_cast<std::size_t>(std::clamp(level, 0, k_max_cascades - 1))].volume;
 }
