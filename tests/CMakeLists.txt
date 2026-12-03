@@ -224,6 +224,10 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME ci_cache_restore_retry
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci_cache_restore_retry_test.py)
     set_tests_properties(ci_cache_restore_retry PROPERTIES SKIP_RETURN_CODE 77) # no PyYAML off CI
+    # No apt-get in CI without a time limit; a hanging mirror falls back (#470).
+    add_test(NAME ci_apt_timeouts
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci_apt_timeouts_test.py)
+    set_tests_properties(ci_apt_timeouts PROPERTIES SKIP_RETURN_CODE 77) # no PyYAML off CI
     # The CI screenshot rows (scripts/screenshots/*.json, #369): every row
     # file is valid and scripts/screenshot_rows.py selects as documented.
     # Discovers every tests/scripts/screenshot_rows*_test.py, so a test

@@ -99,6 +99,10 @@ runs:
     # fails (azure.archive.ubuntu.com and security.ubuntu.com both have),
     # update + install run once more against archive.ubuntu.com. apt checks
     # the archive signatures either way, and a second failure fails the job.
+    # A mirror can also hang without failing (#470: apt-get update sat
+    # silent until a 75-min job timeout, twice): every apt-get has a
+    # per-connection timeout and runs under `timeout`, so a hang becomes a
+    # failure and takes the fallback.
     - name: apt package list (Linux)
       id: apt
       if: runner.os == 'Linux'
@@ -144,7 +148,12 @@ runs:
         # and when it refuses (403) apt-get update fails the whole job.
         # Acquire::Retries: a mirror's transient 5xx (a 503 from
         # security.ubuntu.com failed merge-queue run 46425976178) is retried
-        # instead of failing the job.
+        # instead of failing the job. Acquire::*::Timeout: a connection that
+        # stalls for 30 s counts as failed (and is retried) instead of
+        # hanging. `timeout`: a bound on each whole apt-get run, 5 min for
+        # update and 20 min for install (a cold cache downloads ~300 MB), so
+        # a mirror that keeps a connection alive without progress cannot
+        # hold the job until its own timeout (#470).
         sudo find /etc/apt/sources.list.d -maxdepth 1 -name 'microsoft*' -delete
         # apt keeps its .debs in the restored cache directory itself, not in
         # /var/cache/apt/archives (a docker-clean style hook empties that one).
@@ -154,16 +163,22 @@ runs:
         mkdir -p "$cache/partial"
         sudo chown -R _apt "$cache"
         restored=("$cache"/*.deb)
+        # apt_get <seconds> <apt-get arguments...>
         apt_get() {
-          sudo apt-get -o Acquire::Retries=5 -o "Dir::Cache::Archives=$cache" \
-            -o APT::Keep-Downloaded-Packages=true "$@"
+          local limit=$1
+          shift
+          sudo timeout --kill-after=30 "$limit" apt-get -o Acquire::Retries=5 \
+            -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 \
+            -o "Dir::Cache::Archives=$cache" -o APT::Keep-Downloaded-Packages=true "$@"
         }
         update_install() {
           # shellcheck disable=SC2086 # PACKAGES is a word list
-          apt_get update && apt_get install -y --no-install-recommends $PACKAGES
+          apt_get 300 update && apt_get 1200 install -y --no-install-recommends $PACKAGES
         }
         if ! update_install; then
-          echo "::warning title=apt::update/install failed on the runner's mirror; retrying once on archive.ubuntu.com"
+          echo "::warning title=apt::update/install failed or timed out on the runner's mirror; retrying once on archive.ubuntu.com"
+          # A timed-out install may have stopped dpkg midway.
+          sudo dpkg --configure -a || true
           if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
             sudo sed -i -E 's#^URIs:.*#URIs: http://archive.ubuntu.com/ubuntu/#' /etc/apt/sources.list.d/ubuntu.sources
           fi
@@ -173,7 +188,7 @@ runs:
           update_install
         fi
         # Drop .debs the archive no longer offers; what is left is the cache.
-        apt_get autoclean -y >/dev/null
+        apt_get 120 autoclean -y >/dev/null
         sudo rm -rf "$cache/partial" "$cache/lock"
         now=("$cache"/*.deb)
         before=$(for f in "${restored[@]}"; do basename "$f"; done | sort)

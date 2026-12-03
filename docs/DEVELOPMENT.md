@@ -767,6 +767,15 @@ Vulkan SDK, Slang, vcpkg's tools, showcase downloads) restore once: waiting
 would cost as much as the download. `tests/scripts/ci_cache_restore_retry_test.py`
 checks the wrapper and where it must be used.
 
+apt can hang as well as fail: a mirror that keeps a connection open
+without progress held `apt-get update` until a 75-min job timeout twice
+(#470). Every apt-get in CI therefore has a 30 s per-connection timeout
+(`Acquire::http(s)::Timeout`), retries, and a `timeout` around the whole run
+(5 min for update, 20 min for install), so a hang becomes a failure and
+setup-build falls back to archive.ubuntu.com. `tests/scripts/ci_apt_timeouts_test.py`
+checks every apt-get under `.github/`. It also runs the install step against
+a stub mirror that hangs.
+
 Gates and policies:
 
 - **Warnings are errors** on every OS: CI configures with
