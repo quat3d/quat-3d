@@ -390,6 +390,8 @@ struct RemoteBridge::Impl {
                 .view = t.game_camera_view == nullptr || *t.game_camera_view,
                 .viewing = t.viewing_game_camera && t.viewing_game_camera()};
         };
+        s.mouse_captured = t.mouse_captured;
+        s.release_mouse = t.release_mouse;
         s.render_settings = t.render_settings;
         s.dynamic_meshes = t.dynamic_meshes;
         s.wind_clock = t.wind_clock;
@@ -403,6 +405,14 @@ struct RemoteBridge::Impl {
         s.terrain_height = t.terrain_height;
         s.terrain_status = t.terrain_status;
         s.spawn_model = [this](const std::filesystem::path& p) { return spawn_model(p); };
+        s.reload_model = [this](const std::filesystem::path& p) {
+            // Spawns cache a model under its absolute path, scene files under
+            // the project-relative one they name it by.
+            std::size_t n = t.assets->invalidate(engine::core::path_to_generic_utf8(p));
+            const std::filesystem::path rel = p.lexically_relative(t.project_root);
+            if (!rel.empty()) n += t.assets->invalidate(engine::core::path_to_generic_utf8(rel));
+            return n;
+        };
         s.screenshot = [this](const remote::ScreenshotRequest& req, remote::Responder r) {
             shots.request(req, std::move(r));
         };

@@ -10,6 +10,14 @@ use super::{Components, EntityRef};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct InputMouseParams {
+    /// Hand the mouse back to the UI if the window holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct InputActionsParams {
     /// Only this action (exact name). Omit to list every action.
     #[serde(default, skip_serializing_if = "Option::is_none")]

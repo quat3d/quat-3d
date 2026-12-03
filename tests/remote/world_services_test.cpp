@@ -71,6 +71,7 @@ TEST_F(WorldNoServices, AppCapabilitiesAreUnavailable) {
     err("scene.save", {{"path", "a.json"}}, code::unavailable);
     err("scene.load", {{"path", "a.json"}}, code::unavailable);
     err("asset.spawn_model", {{"path", "assets/a.glb"}}, code::unavailable);
+    err("asset.reload", {{"path", "assets/a.glb"}}, code::unavailable);
     err("environment.set", {{"clouds", {{"coverage", 0.5}}}}, code::unavailable);
     std::string fog_msg = err("environment.set", {{"fog", {{"density", 0.01}}}}, code::unavailable);
     EXPECT_TRUE(contains(fog_msg, "fog")) << fog_msg; // names the group asked for
@@ -622,6 +623,25 @@ TEST_F(WorldWithServices, ModelsSpawnAndGroup) {
         {{"path", "assets/models/tree.glb"}, {"components", {{"primitive", {{"shape", "blob"}}}}}},
         code::invalid_params);
     EXPECT_EQ(spawned.size(), calls); // nothing loaded for rejected requests
+}
+
+// asset.reload (#305): confined like asset.spawn_model, then the service.
+TEST_F(WorldWithServices, ModelsReload) {
+    std::vector<fs::path> reloaded;
+    services.reload_model = [&](const fs::path& p) {
+        reloaded.push_back(p);
+        return std::size_t{4};
+    };
+    register_commands();
+    root.write("assets/models/tree.glb", "glb");
+    EXPECT_EQ(ok("asset.reload", {{"path", "assets/models/tree.glb"}}),
+              (Json{{"path", "assets/models/tree.glb"}, {"dropped", 4}}));
+    ASSERT_EQ(reloaded.size(), 1U);
+    EXPECT_EQ(reloaded[0].filename(), "tree.glb");
+    err("asset.reload", {{"path", "../x.glb"}}, code::invalid_params);
+    err("asset.reload", {{"path", "assets/models/readme.txt"}}, code::invalid_params);
+    err("asset.reload", Json::object(), code::invalid_params);
+    EXPECT_EQ(reloaded.size(), 1U);
 }
 
 TEST_F(WorldWithServices, PlayStopAndNavBake) {
