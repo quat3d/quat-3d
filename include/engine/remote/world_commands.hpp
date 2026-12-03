@@ -49,6 +49,7 @@
 #include "engine/remote/rpc_server.hpp"
 #include "engine/renderer/hdri_sun.hpp"
 #include "engine/renderer/physical_camera.hpp"
+#include "engine/scene/debug_lines.hpp"
 #include "engine/weather/wind_field.hpp"
 
 namespace engine::core {
@@ -201,10 +202,12 @@ using PickReply = std::function<void(std::expected<PickResult, core::Error>)>;
 
 // A render.screenshot request. With `camera`, the application renders one
 // frame from that view (instead of the viewport camera, which it leaves
-// untouched) and captures that frame.
+// untouched) and captures that frame. With `overlays`, that frame draws those
+// debug overlays instead of the current toggles (#277).
 struct ScreenshotRequest {
-    std::uint32_t             max_size = 1024; // longer side of the reply, pixels
-    std::optional<CameraPose> camera;
+    std::uint32_t                       max_size = 1024; // longer side of the reply, pixels
+    std::optional<CameraPose>           camera;
+    std::optional<scene::DebugOverlays> overlays;
 };
 
 // One GPU memory heap for profile.counters (bytes; see rhi::GpuHeapStats).
@@ -323,6 +326,9 @@ struct WorldServices {
 
     // The current navmesh, or null / invalid when none is baked.
     std::function<const nav::NavMesh*()> navmesh;
+    // The debug overlay toggles the renderer draws (#277; debug.overlays).
+    // Empty or null: the method answers `unavailable`.
+    std::function<scene::DebugOverlays*()> debug_overlays;
 
     // ---- Weather (ROADMAP R13.1) -------------------------------------------------
 

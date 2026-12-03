@@ -419,6 +419,9 @@ struct RemoteBridge::Impl {
             s.nav_bake = [this] { return nav_bake(); };
             s.navmesh = [this]() -> const engine::nav::NavMesh* { return t.navmesh; };
         }
+        if (t.debug_overlays != nullptr) {
+            s.debug_overlays = [this] { return t.debug_overlays; };
+        }
         s.log_ring = &engine::core::log_ring();
         s.sim_clock = &clock;
         s.when_stepped = [this](std::uint64_t target, std::function<void()> done) {
@@ -785,6 +788,14 @@ std::optional<engine::remote::CameraPose> RemoteBridge::screenshot_view() {
     if (view || m.shot_frame_last) m.camera_cut = true;
     m.shot_frame_last = view.has_value();
     return view;
+#endif
+}
+
+std::optional<engine::scene::DebugOverlays> RemoteBridge::screenshot_overlays() const {
+#if defined(QUAT_SHIPPING)
+    return std::nullopt; // no remote screenshots
+#else
+    return impl_->shots.frame_overlays();
 #endif
 }
 

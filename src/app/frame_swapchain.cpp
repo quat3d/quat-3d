@@ -95,6 +95,10 @@ std::expected<void, std::string> FrameRenderer::after_swapchain_rebuild() {
                                                               *pipeline_cache_, shader_dir_, ldr);
             if (!tone) return std::unexpected("tonemap pass: " + tone.error().message);
             f.tonemap = std::move(*tone);
+            auto lines = engine::renderer::DebugLinePass::create(
+                *device_, *allocator_, *pipeline_cache_, shader_dir_, ldr);
+            if (!lines) return std::unexpected("debug line pass: " + lines.error().message);
+            f.debug_lines = std::move(*lines);
 #ifdef ENGINE_EDITOR
             // The editor viewport's image is in the LDR format: recreated on
             // its next use.

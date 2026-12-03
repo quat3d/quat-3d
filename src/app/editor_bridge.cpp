@@ -333,6 +333,7 @@ const ImDrawData* EditorBridge::build_ui(float dt, int draw_count, VkExtent2D re
     ui_ctx.nav_edges =
         world.navmesh().mesh.valid() ? &world.navmesh().mesh.debug_edges() : nullptr;
     ui_ctx.nav_status = &world.navmesh().status;
+    ui_ctx.debug_overlays = t_.debug_overlays;
     ui_ctx.new_scene_request = &new_scene_;
     ui_ctx.camera_speed = &t_.camera->speed_scale;
     ui_ctx.dt = dt;
