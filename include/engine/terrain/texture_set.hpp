@@ -37,6 +37,10 @@
 
 #include "engine/core/error.hpp"
 
+namespace engine::core {
+struct ConfinedRoot;
+} // namespace engine::core
+
 namespace engine::terrain {
 
 // The cooked files of every set (built-in or project), in its folder.
@@ -110,6 +114,12 @@ struct TextureSetSources {
 // ARM map is present (unless terrain_set.json names them).
 [[nodiscard]] std::expected<TextureSetSources, core::Error>
 find_texture_set_sources(const std::filesystem::path& folder, std::string_view label);
+// The same for the set at `set` (its folder is `set.base` under `set.root`,
+// reached without following links). terrain_set.json is read through the
+// confined walk (core/confined_file.hpp): use this overload for folders an
+// untrusted request names (#434).
+[[nodiscard]] std::expected<TextureSetSources, core::Error>
+find_texture_set_sources(const core::ConfinedRoot& set, std::string_view label);
 
 // The cook record of `sources` (texture_set_stamp_file's contents).
 [[nodiscard]] std::string texture_set_stamp(const TextureSetSources& sources);
@@ -138,6 +148,10 @@ enum class TextureSetState : std::uint8_t {
 // images are not checked in, terrain_set.json or not) is cooked when all
 // three cooked files exist. Reads no image.
 [[nodiscard]] TextureSetState texture_set_state(const std::filesystem::path& folder);
+// The same for the set at `set`; terrain_set.json and the cook-stamp are read
+// through the confined walk (#434). The folder listings still go by path:
+// they open nothing (#431).
+[[nodiscard]] TextureSetState texture_set_state(const core::ConfinedRoot& set);
 
 // Project sets under <project_root>/assets: folders holding a
 // terrain_set.json, the cooked files, or images named like an albedo and a
