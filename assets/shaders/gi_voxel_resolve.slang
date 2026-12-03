@@ -3,8 +3,10 @@
 // (R15.1): mean albedo with occupancy, mean normal with its coherence, mean
 // emission, and the surface's plane point or box; then clears each record
 // for the next voxelisation. Only
-// the region the voxelisation rebuilt (clip_lo .. clip_hi) is resolved;
-// voxels outside it keep their values.
+// the voxels the voxelisation rebuilt are resolved, one dispatch per clip
+// box, each writing the voxels its box owns (voxel_clip_owner: a voxel in
+// two boxes is resolved once, as its record is cleared here); voxels
+// outside every box keep their values.
 
 import gi_voxels;
 
@@ -13,7 +15,7 @@ ConstantBuffer<VoxelCascadeConstants>   g_voxels;
 // Mirrors ResolvePush in voxel_scene.cpp.
 struct ResolvePush {
     uint level; // the voxel cascade level to resolve
-    uint pad0;
+    uint clip;  // the clip box this dispatch covers
     uint pad1;
     uint pad2;
 }
@@ -29,8 +31,9 @@ RWByteAddressBuffer                     g_accum;
 [numthreads(4, 4, 4)]
 void compute_main(uint3 tid : SV_DispatchThreadID) {
     VoxelSceneConstants v = g_voxels.levels[pc.level];
-    int3 p = v.clip_lo.xyz + int3(tid);
-    if (any(p > v.clip_hi.xyz) || !voxel_inside(v, p)) return;
+    int3 p = v.clip_lo[pc.clip].xyz + int3(tid);
+    if (any(p > v.clip_hi[pc.clip].xyz) || !voxel_inside(v, p)) return;
+    if (voxel_clip_owner(v, p) != int(pc.clip)) return; // an earlier box resolves it
     uint at = voxel_linear(v, p) * VOXEL_ACCUM_STRIDE * 4;
     int3 texel = voxel_texel(v, p);
     uint4 a = g_accum.Load4(at);

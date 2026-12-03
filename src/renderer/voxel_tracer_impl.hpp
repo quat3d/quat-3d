@@ -15,12 +15,19 @@
 #include "engine/renderer/ibl_pass.hpp"
 #include "engine/renderer/instance_buffer.hpp"
 #include "engine/renderer/light_cull_pass.hpp"
+#include "engine/renderer/voxel_regions.hpp"
 #include "engine/renderer/voxel_tracer.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "tracked_image.hpp"
+#include "voxel_scene_changes.hpp"
 
 namespace engine::renderer {
+
+// Words (uints) of one voxel's accumulation record: VOXEL_ACCUM_STRIDE in
+// lib/gi_voxels.slang (tests/renderer/voxel_regions_test.cpp checks the two
+// agree).
+inline constexpr std::uint32_t gi_voxel_accum_words = 15;
 
 // Terrain tiles the voxeliser and the far terrain march read (GI_TERRAIN_TILES
 // in gi_voxelize_terrain.slang, TRACE_TERRAIN_TILES in gi_probe_trace.slang).
@@ -78,21 +85,17 @@ struct VoxelTracer::Impl {
     // This frame's imports of the volume images (valid in prepare()'s graph).
     rhi::ResourceHandle h_albedo{}, h_normals{}, h_emission{}, h_positions{};
 
-    // One (mesh, material) batch as the last voxelisation saw it.
-    struct Batch {
-        std::uint64_t key = 0;  // mesh, material, skinned buffer
-        std::uint64_t hash = 0; // key + instance transforms
-        bool          skinned = false;
-        VoxelRegion   region{}; // the voxels its instances touch
-    };
-
-    // One voxel cascade level (the volume of probe level l).
+    // One voxel cascade level (the volume of probe level l). The images
+    // are addressed toroidally (voxel_regions.hpp): `volume` is where the
+    // level stood at its last voxelisation, so the next one rebuilds only
+    // the slabs a scroll brings in and the box around what changed.
     struct Level {
         VoxelVolume   volume{};
         bool          voxelised = false;
-        std::uint64_t signature = 0; // volume + terrain (a change rebuilds everything)
-        std::vector<Batch> batches;
-        VoxelRegion   last_region{};
+        std::uint64_t signature = 0; // dims, voxel size, terrain albedo (a change rebuilds everything)
+        std::vector<detail::SceneRecord> batches; // the draw batches, in draw order
+        std::vector<detail::SceneRecord> tiles;   // the terrain tiles
+        std::vector<VoxelRegion> last_regions;    // the clip boxes last rebuilt
     };
     std::array<Level, k_max_cascades> level{};
     int levels = 0;
