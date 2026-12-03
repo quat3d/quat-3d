@@ -77,6 +77,13 @@ public:
     // True right after step() returned the first converge frame: the caller
     // restarts the temporal history for it.
     [[nodiscard]] bool restarts_history() const { return converged_ == 1; }
+    // The configured converge length (0: converge is off for this run), and how
+    // many observed frames ago work was last pending (nullopt: never).
+    [[nodiscard]] std::uint32_t converge_frames() const { return converge_frames_; }
+    [[nodiscard]] std::optional<std::uint64_t> frames_since_pending() const {
+        if (!last_pending_frame_) return std::nullopt;
+        return observed_frames_ - *last_pending_frame_;
+    }
 
     [[nodiscard]] double        waited_s() const { return waited_s_; }
     [[nodiscard]] std::uint64_t held_frames() const { return held_frames_; }

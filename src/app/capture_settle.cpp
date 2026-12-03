@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <format>
 #include <fstream>
+#include <string>
 
 namespace quat::app {
 
@@ -76,6 +77,18 @@ void report_capture_settle(const std::filesystem::path& screenshot, const Captur
     } else {
         std::fprintf(stderr, "[capture] settled after %.2f s (%llu held frames)\n",
                      settle.waited_s(), static_cast<unsigned long long>(settle.held_frames()));
+    }
+    // One line per capture: did the converge phase run (#529), and why.
+    if (settle.converge_frames() == 0) {
+        std::fprintf(stderr, "[capture] converge: off\n");
+    } else {
+        const auto since = settle.frames_since_pending();
+        std::fprintf(stderr,
+                     "[capture] converge: ran %u of %u frames (history reset: %s; last pending "
+                     "work %s frames before the shot)\n",
+                     settle.converged_frames(), settle.converge_frames(),
+                     settle.converged_frames() > 0 ? "yes" : "no",
+                     since ? std::to_string(*since).c_str() : "never");
     }
     if (auto w = write_settle_report(screenshot, settle); !w) {
         std::fprintf(stderr, "[capture] %s\n", w.error().message.c_str());
