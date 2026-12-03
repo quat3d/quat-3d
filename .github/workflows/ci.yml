@@ -1600,7 +1600,9 @@ jobs:
       # reference: the GPU's where the device is exact, otherwise the CPU's
       # through the runtime guard (GpuTerrainVistaGuard). This device's base
       # is still 170 m off (#448), so the tests that drive TerrainVistaSynth
-      # past the guard measure and skip here (MoltenVK only).
+      # past the guard measure and skip here (MoltenVK only), as do the
+      # GpuVistaProbe stage probes, whose counts say whether vista_detail's
+      # gradient or the gully filter itself differs on Metal (#448).
       # --require-gpu: a missing device fails instead of skipping.
       - name: Tests (GPU on MoltenVK, strict-float kernels, gate)
         if: always() && steps.build.outcome == 'success' && needs.changes.outputs.full != 'false'
@@ -1614,7 +1616,7 @@ jobs:
           done
           export VK_ICD_FILENAMES="$icd"
           tests="$(find build/macos-release -name engine_tests -type f -perm -u+x | head -n1)"
-          "$tests" --require-gpu --gtest_filter='GpuTerrainVista.TilesTrackTheCpuReferenceOnTheSameWorld:GpuTerrainVista.GpuTileMeetsACpuNeighbourAtTheSeam:GpuTerrainVista.CpuTwinKernelsLoadWithoutContraction:GpuTerrainVistaGuard.*'
+          "$tests" --require-gpu --gtest_filter='GpuTerrainVista.TilesTrackTheCpuReferenceOnTheSameWorld:GpuTerrainVista.GpuTileMeetsACpuNeighbourAtTheSeam:GpuTerrainVista.CpuTwinKernelsLoadWithoutContraction:GpuTerrainVistaGuard.*:GpuVistaProbe.*'
 
       # The GPU suites again on MoltenVK release builds other than
       # Homebrew's: every tag scripts/fetch-moltenvk-release.sh pins (by

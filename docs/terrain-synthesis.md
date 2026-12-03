@@ -200,7 +200,12 @@ tile edges too.
   contract (exact GPU tiles, or CPU tiles through the guard); the tests that
   drive `TerrainVistaSynth` past the guard measure and skip on MoltenVK only.
   `GpuDetFloat.MatchesTheCpuBitForBit` compares `det_float.slang` with
-  `det_float.cpp` on 65 536 inputs, with a one-ULP negative control. The same functions also make CPU
+  `det_float.cpp` on 65 536 inputs, with a one-ULP negative control.
+  `GpuVistaProbe` does the same for the refinement's two stages, the ridged
+  detail (`vista_detail`, height and gradient) and the gully filter
+  (`vista_gullies`), each on synthetic inputs: the tile tests see only the
+  height, which without gullies never depends on the detail's gradient
+  (#448). The same functions also make CPU
   vista tiles identical across platforms, where libm's sin, cos and pow are
   not. `GpuTerrainVista` asserts, on 2600 m of relief:
 

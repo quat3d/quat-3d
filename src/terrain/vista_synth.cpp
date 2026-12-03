@@ -196,8 +196,13 @@ VistaTexel vista_height(const GradientNoise& noise, const VistaShape& k, const W
 
 VistaTexel vista_height_at(const GradientNoise& noise, const VistaShape& k, const WorldMap& world,
                            glm::vec2 gf, glm::vec2 local) {
-    const WorldSample w = world_at(k, world, local);
+    VistaTexel t = vista_detail(noise, k, world_at(k, world, local), gf);
+    vista_gullies(k, local, t.height, t.grad);
+    return t;
+}
 
+VistaTexel vista_detail(const GradientNoise& noise, const VistaShape& k, const WorldSample& w,
+                        glm::vec2 gf) {
     // Detail envelope: valley floors stay smooth, ranges carry the full
     // detail, ridge lines a little more (world masks).
     const float altitude = glm::clamp(w.height * k.inv_relief, 0.0F, 1.0F);
@@ -257,9 +262,14 @@ VistaTexel vista_height_at(const GradientNoise& noise, const VistaShape& k, cons
     }
     // 0 when the band limit left no octave (a coarse far-field lattice).
     const float inv_total = total > 0.0F ? detf::rcp(total) : 0.0F;
-    float height = w.height + amp_m * (sum * inv_total - k_ridged_mean);
-    glm::vec2 grad = w.grad + dgrad * inv_total;
+    VistaTexel t;
+    t.height = w.height + amp_m * (sum * inv_total - k_ridged_mean);
+    t.grad = w.grad + dgrad * inv_total;
+    t.drainage = w.drainage;
+    return t;
+}
 
+void vista_gullies(const VistaShape& k, glm::vec2 local, float& height, glm::vec2& grad) {
     // Gully filter (Clay John, "Eroded Terrain Noise", Shadertoy 2020;
     // refined by Rune Skovbo Johansen, "Fast and Gorgeous Erosion Filter",
     // 2025): per octave, jittered cell points each carry a cosine whose
@@ -314,12 +324,6 @@ VistaTexel vista_height_at(const GradientNoise& noise, const VistaShape& k, cons
         height += a * v * inv_w;
         grad += a * inv_w * dv;
     }
-
-    VistaTexel t;
-    t.height = height;
-    t.grad = grad;
-    t.drainage = w.drainage;
-    return t;
 }
 
 } // namespace detail

@@ -129,13 +129,21 @@ public struct VistaTexelGpu {
     public float  drainage;
 }
 
-// vista_synth.cpp detail::vista_height at world texel lattice index g.
+// vista_synth.cpp detail::vista_height at world texel lattice index g: the
+// two stages below on the world sample there.
 public VistaTexelGpu vista_height<P : IPermutation, W : IWorldMap>(P perm, W world,
                                                                    VistaShapeGpu k, int2 g) {
     float2 gf = float2(float(g.x), float(g.y));
     float2 local = float2(gf.x * k.a.z + k.a.w, gf.y * k.a.z + k.a.w);
-    WorldSampleGpu w = world_at(world, k, local);
+    VistaTexelGpu t = vista_detail(perm, k, world_at(world, k, local), gf);
+    vista_gullies(k, local, t.height, t.grad);
+    return t;
+}
 
+// vista_synth.cpp detail::vista_detail: the warped, derivative-damped ridged
+// detail on the world sample w at tile-lattice index gf.
+public VistaTexelGpu vista_detail<P : IPermutation>(P perm, VistaShapeGpu k, WorldSampleGpu w,
+                                                    float2 gf) {
     float altitude = clamp(w.height * k.b.z, 0.0, 1.0);
     float envelope = (0.08 + 0.92 * det_smoothstep(0.02, 0.45, altitude)) *
                      (0.55 + 0.45 * w.uplift) * (1.0 + 0.5 * w.ridge);
@@ -175,9 +183,16 @@ public VistaTexelGpu vista_height<P : IPermutation, W : IWorldMap>(P perm, W wor
         amplitude *= gain;
     }
     float inv_total = total > 0.0 ? det_rcp(total) : 0.0;
-    float height = w.height + amp_m * (sum * inv_total - k_ridged_mean);
-    float2 grad = w.grad + dgrad * inv_total;
+    VistaTexelGpu t;
+    t.height = w.height + amp_m * (sum * inv_total - k_ridged_mean);
+    t.grad = w.grad + dgrad * inv_total;
+    t.drainage = w.drainage;
+    return t;
+}
 
+// vista_synth.cpp detail::vista_gullies: the gully filter at local metres,
+// updating the height and gradient in place.
+public void vista_gullies(VistaShapeGpu k, float2 local, inout float height, inout float2 grad) {
     for (int o = 0; o < 3; ++o) {
         if (k.c.z <= 0.0) break;
         float len2 = grad.x * grad.x + grad.y * grad.y;
@@ -222,10 +237,4 @@ public VistaTexelGpu vista_height<P : IPermutation, W : IWorldMap>(P perm, W wor
         height += amp * v * inv_w;
         grad += amp * inv_w * dv;
     }
-
-    VistaTexelGpu t;
-    t.height = height;
-    t.grad = grad;
-    t.drainage = w.drainage;
-    return t;
 }
