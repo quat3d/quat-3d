@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -15,6 +16,9 @@
 namespace engine::rhi {
 
 class Device;
+namespace detail {
+class SetLayoutRegistry;
+}
 
 // VK_EXT_descriptor_buffer device entry points (not exported by the loader).
 struct DescriptorBufferFunctions {
@@ -53,6 +57,9 @@ public:
     [[nodiscard]] VkDeviceSize binding_offset(std::uint32_t binding) const;
     [[nodiscard]] bool is_classic() const { return classic_; }
     [[nodiscard]] std::span<const VkDescriptorPoolSize> pool_sizes() const { return pool_sizes_; }
+    // The bindings the layout was created with. Pipeline creation checks them
+    // against the shaders (through the device's set-layout registry, #435).
+    [[nodiscard]] std::span<const DescriptorBinding> bindings() const { return bindings_; }
 
 private:
     void destroy() noexcept;
@@ -63,6 +70,8 @@ private:
     std::unordered_map<std::uint32_t, VkDeviceSize> offsets_;
     bool                  classic_ = false;
     std::vector<VkDescriptorPoolSize> pool_sizes_; // classic backend only
+    std::vector<DescriptorBinding> bindings_;
+    std::shared_ptr<detail::SetLayoutRegistry> registry_; // the device's; unregistered on destroy
 };
 
 // Host-visible buffer holding one set's worth of descriptors for a layout.

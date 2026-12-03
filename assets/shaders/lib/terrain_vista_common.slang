@@ -129,13 +129,21 @@ public struct VistaTexelGpu {
     public float  drainage;
 }
 
-// vista_synth.cpp detail::vista_height at world texel lattice index g.
+// vista_synth.cpp detail::vista_height at world texel lattice index g: the
+// two stages below on the world sample there.
 public VistaTexelGpu vista_height<P : IPermutation, W : IWorldMap>(P perm, W world,
                                                                    VistaShapeGpu k, int2 g) {
     float2 gf = float2(float(g.x), float(g.y));
     float2 local = float2(gf.x * k.a.z + k.a.w, gf.y * k.a.z + k.a.w);
-    WorldSampleGpu w = world_at(world, k, local);
+    VistaTexelGpu t = vista_detail(perm, k, world_at(world, k, local), gf);
+    vista_gullies(k, local, t.height, t.grad);
+    return t;
+}
 
+// vista_synth.cpp detail::vista_detail: the warped, derivative-damped ridged
+// detail on the world sample w at tile-lattice index gf.
+public VistaTexelGpu vista_detail<P : IPermutation>(P perm, VistaShapeGpu k, WorldSampleGpu w,
+                                                    float2 gf) {
     float altitude = clamp(w.height * k.b.z, 0.0, 1.0);
     float envelope = (0.08 + 0.92 * det_smoothstep(0.02, 0.45, altitude)) *
                      (0.55 + 0.45 * w.uplift) * (1.0 + 0.5 * w.ridge);
@@ -175,43 +183,70 @@ public VistaTexelGpu vista_height<P : IPermutation, W : IWorldMap>(P perm, W wor
         amplitude *= gain;
     }
     float inv_total = total > 0.0 ? det_rcp(total) : 0.0;
-    float height = w.height + amp_m * (sum * inv_total - k_ridged_mean);
-    float2 grad = w.grad + dgrad * inv_total;
+    VistaTexelGpu t;
+    t.height = w.height + amp_m * (sum * inv_total - k_ridged_mean);
+    t.grad = w.grad + dgrad * inv_total;
+    t.drainage = w.drainage;
+    return t;
+}
 
+// vista_synth.cpp detail::gully_point: cell c's jittered feature point (m).
+// Each lane is its own scalar chain, here and in vista_gullies (#448): Apple's
+// Metal compiler, behind MoltenVK, has dropped the z lane of this point's
+// float2 arithmetic (c + 0.1 + 0.8 jitter, as optnone fma wrappers) in some
+// kernels and not others, so no float2 arithmetic is left for it to split.
+// Per lane the operations are the CPU's, so the bits are too.
+public float2 gully_point(float2 c, uint octave, float wavelength) {
+    uint ci = uint(int(c.x));
+    uint cj = uint(int(c.y));
+    uint h0 = hash_u32(ci * 73856093u ^ cj * 19349663u ^ octave * 83492791u);
+    float jx = hash_unit(h0);
+    float jz = hash_unit(hash_u32(h0));
+    float px = (c.x + 0.1 + 0.8 * jx) * wavelength;
+    float pz = (c.y + 0.1 + 0.8 * jz) * wavelength;
+    return float2(px, pz);
+}
+
+// vista_synth.cpp detail::vista_gullies: the gully filter at local metres,
+// updating the height and gradient in place. Scalar lanes, as gully_point.
+public void vista_gullies(VistaShapeGpu k, float2 local, inout float height, inout float2 grad) {
     for (int o = 0; o < 3; ++o) {
         if (k.c.z <= 0.0) break;
-        float len2 = grad.x * grad.x + grad.y * grad.y;
+        float gx = grad.x;
+        float gz = grad.y;
+        float len2 = gx * gx + gz * gz;
         if (len2 < 1e-8) break;
         float inv_len = det_rsqrt(len2);
-        float2 dir = grad * inv_len;
-        float2 across = float2(-dir.y, dir.x);
+        float across_x = -(gz * inv_len);
+        float across_z = gx * inv_len;
         float inv_l = component(k.igully, o);
         float wavelength = component(k.gully, o);
-        float2 cell = float2(floor(local.x * inv_l), floor(local.y * inv_l));
+        float cell_x = floor(local.x * inv_l);
+        float cell_z = floor(local.y * inv_l);
         float v = 0.0;
-        float2 dv = float2(0.0, 0.0);
+        float dv_x = 0.0;
+        float dv_z = 0.0;
         float wsum = 0.0;
         for (int j = -1; j <= 1; ++j) {
             for (int i = -1; i <= 1; ++i) {
-                float2 c = cell + float2(float(i), float(j));
-                uint ci = uint(int(c.x));
-                uint cj = uint(int(c.y));
-                uint h0 = hash_u32(ci * 73856093u ^ cj * 19349663u ^ uint(o) * 83492791u);
-                float2 jitter = float2(hash_unit(h0), hash_unit(hash_u32(h0)));
-                float2 point = (c + 0.1 + 0.8 * jitter) * wavelength;
-                float2 off = (local - point) * inv_l;
-                float d2 = off.x * off.x + off.y * off.y;
+                float2 point = gully_point(float2(cell_x + float(i), cell_z + float(j)), uint(o),
+                                           wavelength);
+                float off_x = (local.x - point.x) * inv_l;
+                float off_z = (local.y - point.y) * inv_l;
+                float d2 = off_x * off_x + off_z * off_z;
                 // Weight exactly 0 at d2 >= 1; its +-0 terms change no bit
                 // (vista_synth.cpp skips them too).
                 if (d2 >= 1.0) continue;
                 float fall = max(0.0, 1.0 - d2);
                 float wgt = fall * fall;
-                float phase = (off.x * across.x + off.y * across.y) * k_two_pi;
+                float phase = (off_x * across_x + off_z * across_z) * k_two_pi;
                 float sin_phase;
                 float cos_phase;
                 det_sincos(phase, sin_phase, cos_phase);
                 v += wgt * cos_phase;
-                dv += (wgt * -sin_phase * k_two_pi * inv_l) * across;
+                float s = wgt * -sin_phase * k_two_pi * inv_l;
+                dv_x += s * across_x;
+                dv_z += s * across_z;
                 wsum += wgt;
             }
         }
@@ -220,12 +255,7 @@ public VistaTexelGpu vista_height<P : IPermutation, W : IWorldMap>(P perm, W wor
         float steep = det_smoothstep(0.08, 0.6, len2 * inv_len);
         float amp = k.c.z * 0.12 * wavelength * steep;
         height += amp * v * inv_w;
-        grad += amp * inv_w * dv;
+        float g = amp * inv_w;
+        grad = float2(gx + g * dv_x, gz + g * dv_z);
     }
-
-    VistaTexelGpu t;
-    t.height = height;
-    t.grad = grad;
-    t.drainage = w.drainage;
-    return t;
 }

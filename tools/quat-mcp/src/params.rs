@@ -481,6 +481,14 @@ pub struct ScreenshotParams {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct ReloadModelParams {
+    /// Project-relative path of a .gltf/.glb file, as `asset_list_models`
+    /// returns it.
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SpawnModelParams {
     /// Project-relative path of a .gltf/.glb file, exactly as `asset_list_models`
     /// returns it.

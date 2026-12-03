@@ -28,8 +28,8 @@ namespace gltf_detail {
 
 std::expected<std::vector<TextureData>, core::Error>
 extract_textures(const fastgltf::Asset& asset, const rhi::TextureCaps& caps,
-                 const asset::TextureLimits& limits) {
-    const std::vector<ImageUsage> uses = image_usages(asset);
+                 const asset::TextureLimits& limits, const GltfExtras* extras) {
+    const std::vector<ImageUsage> uses = image_usages(asset, extras);
     const std::size_t n = asset.images.size();
     std::vector<std::expected<TextureData, core::Error>> results(n);
     asset::DecodeBudget budget(limits.max_total_decoded_bytes);
@@ -92,9 +92,10 @@ extract_textures(const fastgltf::Asset& asset, const rhi::TextureCaps& caps,
 [[nodiscard]] std::expected<std::vector<TextureData>, core::Error>
 parse_and_extract_textures(fastgltf::GltfDataBuffer& data,
                            const std::filesystem::path& base_dir) {
-    auto asset = parse_gltf(data, base_dir);
+    GltfExtras extras;
+    auto asset = parse_gltf(data, base_dir, &extras);
     if (!asset) return std::unexpected(asset.error());
-    return extract_textures(*asset);
+    return extract_textures(*asset, {}, {}, &extras);
 }
 
 } // namespace gltf_detail
@@ -158,9 +159,10 @@ GltfLoader::load_textures(const std::filesystem::path& path, rhi::GpuAllocator& 
         return fail("fastgltf: could not read '" + core::path_to_utf8(path) + "': " +
                     std::string(fastgltf::getErrorMessage(file.error())));
     }
-    auto asset = parse_gltf(file.get(), path.parent_path());
+    GltfExtras extras;
+    auto asset = parse_gltf(file.get(), path.parent_path(), &extras);
     if (!asset) return std::unexpected(asset.error());
-    auto data = extract_textures(*asset, transfer.texture_caps);
+    auto data = extract_textures(*asset, transfer.texture_caps, {}, &extras);
     if (!data) return std::unexpected(data.error());
 
     std::vector<asset::TextureAsset> textures;

@@ -26,6 +26,7 @@ add_executable(engine_tests
     ${PROJECT_SOURCE_DIR}/src/app/game_boot.cpp
     ${PROJECT_SOURCE_DIR}/src/app/fly_camera_events.cpp # mouse-look routing (#235), SDL events only
     ${PROJECT_SOURCE_DIR}/src/app/app_config.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/present_mode.cpp # S11.3 present-mode selection
     ${PROJECT_SOURCE_DIR}/src/app/debug_overlays.cpp # debug overlay toggles and collection (#277)
     ${PROJECT_SOURCE_DIR}/src/app/module_methods.cpp # G17.1 (app layer, remote-only)
     ${PROJECT_SOURCE_DIR}/src/app/pick_requests.cpp # render.pick's queue and deadline (#333)
@@ -234,6 +235,9 @@ if(Python3_Interpreter_FOUND)
     # (tools/modal/gpu_guard.py); no network, no Modal client.
     add_test(NAME modal_gpu_guard
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_gpu_guard_test.py)
+    # The PPM comparison of CI's determinism and headless checks (S11.3).
+    add_test(NAME compare_ppm
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_ppm_test.py)
     # scripts/check-compile.sh compiles each file with its own target's
     # include directories, so a path the target can't resolve fails (#241).
     add_test(NAME check_compile_include_paths
@@ -243,6 +247,10 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME ci_windows_shards
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci_windows_shards_test.py)
     set_tests_properties(ci_windows_shards PROPERTIES SKIP_RETURN_CODE 77) # no PyYAML off CI
+    # ci.yml's quat-mcp job off Linux (#520): macOS and Windows, gated on `rust`.
+    add_test(NAME ci_rust_platforms
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci_rust_platforms_test.py)
+    set_tests_properties(ci_rust_platforms PROPERTIES SKIP_RETURN_CODE 77) # no PyYAML off CI
     # Expensive cache restores go through the retrying wrapper (#465): a
     # rate-limited restore reads as a miss.
     add_test(NAME ci_cache_restore_retry

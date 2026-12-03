@@ -16,7 +16,7 @@
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/formats.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
-#include "engine/rhi/swapchain.hpp"
+#include "engine/rhi/present_target.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
 
@@ -42,16 +42,16 @@ bool FrameRenderer::create_passes(const engine::rhi::Device& device,
                                   engine::rhi::PipelineCache& pipeline_cache,
                                   const engine::rhi::TransferContext& setup_transfer,
                                   const std::string& shader_dir,
-                                  engine::rhi::Swapchain& swapchain, bool with_ui) {
+                                  engine::rhi::PresentTarget& target, bool with_ui) {
     device_ = &device;
     allocator_ = &allocator;
-    swapchain_ = &swapchain;
+    present_target_ = &target;
     editor_active_ = with_ui;
     pipeline_cache_ = &pipeline_cache;
     shader_dir_ = shader_dir;
-    built_format_ = swapchain.format();
+    built_format_ = target.format();
 
-    const VkFormat swap_format = swapchain.format();
+    const VkFormat swap_format = target.format();
     // The swapchain is usually sRGB, which would double-encode if the tonemap
     // shader's explicit sRGB output were hardware-encoded again. So the
     // tonemap works in the matching UNORM format (the shader does the sRGB
@@ -131,7 +131,7 @@ bool FrameRenderer::create_passes(const engine::rhi::Device& device,
         if (with_ui) {
             auto ui = engine::renderer::ImGuiPass::create(device, allocator, pipeline_cache,
                                                           setup_transfer, shader_dir,
-                                                          swapchain.format());
+                                                          target.format());
             if (!ui) {
                 frames_ok = false;
                 std::fprintf(stderr, "[fatal] imgui pass creation failed: %s\n",
@@ -411,15 +411,16 @@ bool FrameRenderer::create_frame_sync(std::uint64_t gpu_timeout_ns) {
                      describe_gpu_fault(fences.error()).c_str());
         return false;
     }
-    // Present fences (VK_EXT_swapchain_maintenance1): a swapchain rebuild
-    // waits its presents out with the finite timeout (#234).
-    if (auto present = fences_.enable_present_fences(device_->swapchain_maintenance1());
+    // Present fences (VK_EXT_swapchain_maintenance1 for a window; always
+    // offscreen): a rebuild waits its presents out with the finite timeout
+    // (#234).
+    if (auto present = fences_.enable_present_fences(present_target_->present_fences_supported());
         !present) {
         std::fprintf(stderr, "[fatal] present fence creation failed: %s\n",
                      describe_gpu_fault(present.error()).c_str());
         return false;
     }
-    render_finished_.assign(swapchain_->image_count(), VK_NULL_HANDLE);
+    render_finished_.assign(present_target_->image_count(), VK_NULL_HANDLE);
     for (VkSemaphore& s : render_finished_) {
         s = make_semaphore(vk_device);
     }
@@ -452,7 +453,7 @@ void FrameRenderer::recreate_render_finished() {
     // use; existing ones are kept and only more are added for a swapchain
     // with more images (fewer leave the extra ones unused until teardown).
     const VkDevice vk_device = device_->handle();
-    while (render_finished_.size() < swapchain_->image_count()) {
+    while (render_finished_.size() < present_target_->image_count()) {
         render_finished_.push_back(make_semaphore(vk_device));
     }
 }
@@ -487,23 +488,21 @@ std::expected<std::uint32_t, GpuFault> FrameRenderer::wait_for_slot() {
 }
 
 FrameRenderer::Acquire FrameRenderer::acquire_and_begin() {
-    const VkDevice vk_device = device_->handle();
     image_index_ = 0;
     VkResult acquire = VK_SUCCESS;
     {
         QUAT_ZONE_C("acquire_image", engine::core::ProfileCategory::wait);
         // Bounded like the fence waits: a hung GPU never releases an image
-        // (see FrameFences::after_acquire).
-        acquire = vkAcquireNextImageKHR(vk_device, swapchain_->handle(),
-                                        fences_.acquire_timeout_ns(),
-                                        image_available_[frame_], VK_NULL_HANDLE, &image_index_);
+        // (see FrameFences::after_acquire). An offscreen target never blocks.
+        acquire = present_target_->acquire(fences_.acquire_timeout_ns(), image_available_[frame_],
+                                           image_index_);
     }
     const std::uint32_t last_slot = (frame_ + k_frames_in_flight - 1) % k_frames_in_flight;
     switch (fences_.after_acquire(acquire, last_slot)) {
     case AcquireVerdict::ok: break;
     case AcquireVerdict::recreate: surface_health_.request_swapchain(); return Acquire::retry;
     case AcquireVerdict::rebuild_surface:
-        std::fprintf(stderr, "[rhi] vkAcquireNextImageKHR: surface lost; recreating it\n");
+        std::fprintf(stderr, "[rhi] acquire: surface lost; recreating it\n");
         surface_health_.request_surface();
         return Acquire::retry;
     case AcquireVerdict::retry: return Acquire::retry;
@@ -534,13 +533,13 @@ FrameRenderer::Acquire FrameRenderer::acquire_and_begin() {
 }
 
 VkExtent2D FrameRenderer::present_extent() const {
-    return swapchain_->extent();
+    return present_target_->extent();
 }
 
 CaptureSource FrameRenderer::capture_source() const {
     // Remote screenshots copy the final scene image (no editor UI).
-    CaptureSource capture{swapchain_->images()[image_index_], swapchain_->format(),
-                          swapchain_->extent(), VK_IMAGE_LAYOUT_PRESENT_SRC_KHR};
+    CaptureSource capture{present_target_->images()[image_index_], present_target_->format(),
+                          present_target_->extent(), present_target_->present_layout()};
 #ifdef ENGINE_EDITOR
     if (editor_active_) {
         capture = {frames_[frame_].viewport_image.handle(), ldr_format_, draw_extent_,
@@ -595,30 +594,19 @@ bool FrameRenderer::submit_and_present(bool screenshot_frame) {
         }
     }
 
-    VkSwapchainKHR sc = swapchain_->handle();
-    // The present's own fence (VK_EXT_swapchain_maintenance1), so a rebuild
-    // can tell when this present is done (#234).
+    // The present's own fence (VK_EXT_swapchain_maintenance1 for a window,
+    // always offscreen), so a rebuild can tell when this present is done
+    // (#234).
     const auto present_fence = fences_.present_fence(frame_);
     if (!present_fence) {
         std::fprintf(stderr, "[fatal] %s\n", describe_gpu_fault(present_fence.error()).c_str());
         return false;
     }
-    VkSwapchainPresentFenceInfoEXT fence_info{};
-    fence_info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_FENCE_INFO_EXT;
-    fence_info.swapchainCount = 1;
-    fence_info.pFences = &*present_fence;
-    VkPresentInfoKHR present{};
-    present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
-    if (*present_fence != VK_NULL_HANDLE) present.pNext = &fence_info;
-    present.waitSemaphoreCount = 1;
-    present.pWaitSemaphores = &render_finished_[image_index_];
-    present.swapchainCount = 1;
-    present.pSwapchains = &sc;
-    present.pImageIndices = &image_index_;
     VkResult present_result = VK_SUCCESS;
     {
         QUAT_ZONE_C("present", engine::core::ProfileCategory::wait);
-        present_result = vkQueuePresentKHR(device_->present_queue(), &present);
+        present_result =
+            present_target_->present(render_finished_[image_index_], image_index_, *present_fence);
     }
     fences_.presented(frame_, present_result);
     switch (surface_health_.after_present(present_result)) {
@@ -627,11 +615,11 @@ bool FrameRenderer::submit_and_present(bool screenshot_frame) {
     case PresentVerdict::rebuild_surface:
         // The present's semaphore wait still runs (only device loss and
         // out-of-memory leave it unexecuted), so the frame slot is reusable.
-        std::fprintf(stderr, "[rhi] vkQueuePresentKHR: surface lost; recreating it\n");
+        std::fprintf(stderr, "[rhi] present: surface lost; recreating it\n");
         break;
     case PresentVerdict::fault: {
         const GpuFault fault =
-            fences_.report(classify_gpu_fault(present_result, "vkQueuePresentKHR")).error();
+            fences_.report(classify_gpu_fault(present_result, "present")).error();
         std::fprintf(stderr, "[fatal] %s\n", describe_gpu_fault(fault).c_str());
         return false;
     }

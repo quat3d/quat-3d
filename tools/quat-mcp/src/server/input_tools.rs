@@ -11,6 +11,7 @@ use super::results::{invalid_input, to_params};
 use crate::params::{
     CameraRigFrameParams, CameraRigGetParams, CameraRigSetParams, InputActionsParams,
     InputBindParams, InputContextParams, InputInjectDeviceParams, InputInjectParams,
+    InputMouseParams,
 };
 
 /// `camera.rig.set` takes the `camera_rig` fields at the top level: the
@@ -36,6 +37,12 @@ fn rig_set_params(p: &CameraRigSetParams) -> Result<Value, String> {
 
 #[tool_router(router = input_tools, vis = "pub(super)")]
 impl QuatServer {
+    #[doc = include_str!("../../content/tools/input_mouse.md")]
+    #[tool]
+    async fn input_mouse(&self, params: Parameters<InputMouseParams>) -> CallToolResult {
+        self.run("input.mouse", Some(to_params(&params.0))).await
+    }
+
     #[doc = include_str!("../../content/tools/input_actions.md")]
     #[tool]
     async fn input_actions(&self, params: Parameters<InputActionsParams>) -> CallToolResult {
@@ -109,6 +116,7 @@ pub(super) const POLICIES: &[Policy] = &[
     write("camera_rig_set", "Drive camera rig", Camera, true),
     write("camera_rig_frame", "Frame with camera rig", Camera, true),
     read("input_actions", "Input actions", Sim),
+    write("input_mouse", "Window mouse capture", Sim, true),
     write("input_inject", "Inject input", Sim, false),
     write("input_inject_device", "Inject device input", Sim, false),
     // Persists the player's rebinding file, replacing the action's bindings.

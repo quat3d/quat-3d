@@ -112,7 +112,7 @@ class TerrainPass;
 namespace engine::rhi {
 class Device;
 class PipelineCache;
-class Swapchain;
+class PresentTarget;
 } // namespace engine::rhi
 namespace engine::scene {
 class Scene;
@@ -316,6 +316,8 @@ public:
     // Makes a new window surface after VK_ERROR_SURFACE_LOST_KHR
     // (Device::recreate_surface; the device is the application's).
     using SurfaceRecreateFn = std::function<std::expected<VkSurfaceKHR, engine::core::Error>()>;
+    // Points the window's swapchain at the new surface (Swapchain::set_surface).
+    using SurfaceAttachFn = std::function<void(VkSurfaceKHR)>;
 
     FrameRenderer() = default;
     ~FrameRenderer();
@@ -327,13 +329,15 @@ public:
     // ---- Setup -------------------------------------------------------------
     // The frame slots' passes and the shared temporal state. `with_ui` adds
     // each slot's ImGui pass (editor builds with an active editor). Logs a
-    // [fatal] line and returns false on failure.
+    // [fatal] line and returns false on failure. `target` is the window's
+    // swapchain or, in headless present mode, the offscreen ring
+    // (engine/rhi/present_target.hpp); it outlives the renderer.
     [[nodiscard]] bool create_passes(const engine::rhi::Device& device,
                                      engine::rhi::GpuAllocator& allocator,
                                      engine::rhi::PipelineCache& pipeline_cache,
                                      const engine::rhi::TransferContext& setup_transfer,
                                      const std::string& shader_dir,
-                                     engine::rhi::Swapchain& swapchain, bool with_ui);
+                                     engine::rhi::PresentTarget& target, bool with_ui);
     // Every tunable renderer parameter (A8, including the R11 upscaler
     // group). Read by the passes each frame; the editor's Renderer panel, the
     // remote API and scene files edit it.
@@ -407,7 +411,12 @@ public:
 
     // ---- Per frame ---------------------------------------------------------
     void request_swapchain_recreate() { surface_health_.request_swapchain(); }
-    void set_surface_recreate(SurfaceRecreateFn fn) { recreate_surface_ = std::move(fn); }
+    // How a lost window surface is replaced (#234); never set in headless
+    // present mode, whose offscreen target has no surface to lose.
+    void set_window_surface(SurfaceRecreateFn recreate, SurfaceAttachFn attach) {
+        recreate_surface_ = std::move(recreate);
+        attach_surface_ = std::move(attach);
+    }
     // Rebuilds the surface and / or swapchain when due (requested, stale
     // against `pixel_extent`, lost, or paused on a 0x0 surface), after a
     // bounded wait for the frames in flight. `paused` while the surface has
@@ -590,7 +599,7 @@ private:
 
     const engine::rhi::Device* device_ = nullptr;
     engine::rhi::GpuAllocator* allocator_ = nullptr;
-    engine::rhi::Swapchain*    swapchain_ = nullptr;
+    engine::rhi::PresentTarget* present_target_ = nullptr;
     VkFormat                   ldr_format_ = VK_FORMAT_UNDEFINED;
     bool                       editor_active_ = false;
     engine::renderer::RenderSettings settings_;
@@ -677,6 +686,7 @@ private:
     std::vector<VkSemaphore>                        render_finished_;
     SurfaceHealth                                   surface_health_;
     SurfaceRecreateFn                               recreate_surface_;
+    SurfaceAttachFn                                 attach_surface_;
     // What the format-dependent passes (tonemap, UI) are recreated with when
     // a swapchain rebuild changes format (frame_swapchain.cpp).
     engine::rhi::PipelineCache* pipeline_cache_ = nullptr;

@@ -16,8 +16,8 @@ struct PushConstants {
 }
 [[vk::push_constant]] PushConstants pc;
 
-[[vk::binding(0)]] Texture2D    g_texture; // font atlas (or any ImTextureID image)
-[[vk::binding(1)]] SamplerState g_sampler;
+Texture2D    g_texture; // font atlas (or any ImTextureID image)
+SamplerState g_sampler;
 
 struct VsIn {
     float2 pos : POSITION;

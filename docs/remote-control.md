@@ -492,7 +492,7 @@ values. Unknown fields are errors (they name the known fields).
 | `scene.query` | `{all?, any?, none?, name?, name_contains?, where?, near?, box?, sort?, cursor? \| offset?, limit?=100, fields?, components?}` — see [Entity queries](#entity-queries-a142) | `{total, scanned, next_cursor, next_offset, entities:[{id, name, world_position, distance?, components?, values?}], warnings?}` |
 | `scene.get` | `{entity}` | `{id, name, parent, children:[ids], world_bounds, local_bounds, components:{...}}` |
 | `scene.create` | `{name?, parent?, components?:{...}}` | `{id, name}` |
-| `scene.update` | `{entity, name?, components?:{...}}` | `{id}` |
+| `scene.update` | `{entity, name?, components?:{...}}` | `{id}`. A `transform` edit also moves the entity's (and its subtree's) rigid bodies and character controllers there whenever a physics world runs (play mode, physics demos), as Lua's `e:set_position` does; so do `world.place_on_ground` and `scene.set_parent {keep_world: false}` (#305) |
 | `scene.remove_components` | `{entity, components:[names]}` | `{removed:[names]}` |
 | `scene.destroy` | `{entity}` (recursive) | `{destroyed: n}` |
 | `scene.set_parent` | `{entity, parent, keep_world?=true}` | `{id}` |
@@ -527,6 +527,7 @@ values. Unknown fields are errors (they name the known fields).
 | `scatter.stroke` | `{entity, centre:[x,z] (world), op?: "add" \| "erase", radius?=2, density?=0.5, strength?=1, seed?}` (adds a `scatter_brush` when absent; the centre is stored relative to the entity) | `{entity, strokes, seed}` — see [`scatter.md`](scatter.md) |
 | `scatter.undo` | `{entity, count?=1}` | `{entity, removed, strokes}` |
 | `scatter.info` | `{entity}` | `{entity, instances, generation, from_scatter, after_brush, masks, strokes, recent_strokes?, warning?}` (the last frame's generation) |
+| `input.mouse` | `{release?: bool}` | `{captured, released}`: whether the window holds the mouse (the editor's right-drag fly look hides and captures it); `release` hands it back as releasing the button does (#305). `unavailable` without a window |
 | `input.actions` | `{action?}` | `{contexts:[{name, on_stack, exclusive, consume}], stack:[names], actions:[{name, type, context, trigger, bindings, value:[x,y], active, actuated, held_s}]}` — see [`input.md`](input.md) |
 | `input.inject` | `{action, value: bool \| number \| [x,y], frames?=1}` or `{action, clear:true}` | `{action, value, frames}`; the value replaces the bindings' for those frames and goes through the trigger |
 | `input.inject_device` | `{device: keyboard\|mouse\|gamepad, key? \| button? \| axis?, value?, frames?=1}` or `{clear:true, device?}` | `{device, key\|button\|axis, value, frames, active}` or `{cleared, active, device?}`; raw device input, see below |
@@ -538,6 +539,7 @@ values. Unknown fields are errors (they name the known fields).
 | `asset.list` | `{kind?: model\|animation\|texture\|hdri\|audio\|scene\|data\|shader\|script\|lut\|font\|text\|other\|any, under?, glob?, limit?=1000}` | `{assets:[{path, kind, bytes, animations?}], searched:[folders], truncated?, unchecked?}` |
 | `asset.list_models` | — | `{models:[project-relative paths of .gltf/.glb]}` (the models-only form of `asset.list`) |
 | `asset.spawn_model` | `{path, name?, parent?, components?}` | `{roots:[ids], animator?: id, clips?: [names]}` |
+| `asset.reload` | `{path}` (a `.gltf` / `.glb`, project-relative) | `{path, dropped}`: the model's cached meshes, textures, materials, skeletons and clips are forgotten, so the next spawn or scene load reads the file again. Loads already notice a file overwritten since its last load (size or modification time) and reload it on their own (#305); entities spawned earlier keep the old data until respawned |
 | `sim.play` / `sim.stop` | — | `{playing}` |
 | `scene.save` / `scene.load` | `{path}` (project-relative; `..` escapes refused) | `{path}`; `scene.load` adds `warnings:[string]` when the file names assets outside the project (`mesh.gltf` / `model_node.gltf` that climb out with `..`, are absolute elsewhere or reach out through a symlink): each names the entity and the field, and that entity loads without the mesh / model node (#363). A referenced glTF that fails to load (e.g. its own buffer or image URI leads out of the project) is reported the same way for each entity using it |
 | `nav.bake` | — | `{polygons}` |

@@ -25,48 +25,64 @@ namespace {
 
 constexpr VkShaderStageFlags kMaterialStages = VK_SHADER_STAGE_FRAGMENT_BIT;
 
-// Material (uniform params at 0, five textures at 1..5, sampler at 6), the
-// scene-colour mip chain at 7 + its sampler at 8 (glass transmission), the
-// IBL maps at 9..12 (environment reflection on glass), the volume
-// thickness texture at 13, the clustered lights at 14..17 and the frame's
-// participating media at 18..22 (R27.4). The media's IBL cube (22) is the
-// one the volumetrics lit the fog with, so it is a binding of its own: the
-// glass's IBL at 9 is this call's `ibl`, whatever the media hold. The
-// radiance cache (R15.2) is at 23..26: its constants and the irradiance,
-// visibility and probe-data images (lib/gi_lookup.slang's gi_surface).
-constexpr std::uint32_t kClusterBinding = 14;
-constexpr detail::MediaSlots kMediaSlots{18, 19, 20, 21, 22};
-constexpr detail::GiSlots kGiSlots{23, 24, 25, 26, detail::k_gi_unbound};
+// transparent.slang's resources, bound by name (slots from its reflection,
+// CLAUDE.md): the material (uniform params, five textures, sampler), the
+// scene-colour mip chain + its sampler (glass transmission), the IBL maps
+// (environment reflection on glass), the volume thickness texture, the
+// clustered lights, the frame's participating media (R27.4) and the radiance
+// cache (R15.2: constants, irradiance, visibility and probe-data images;
+// lib/gi_lookup.slang's gi_surface). The media's IBL cube is the one the
+// volumetrics lit the fog with, so it is a binding of its own: the glass's
+// IBL is this call's `ibl`, whatever the media hold.
+// `Slot` indexes slots_.
+enum Slot : std::size_t {
+    s_params, s_base_color, s_normal, s_metallic_roughness, s_emissive, s_occlusion, s_samp,
+    s_scene_color, s_scene_sampler, s_irradiance, s_prefiltered, s_brdf_lut, s_ibl_sampler,
+    s_thickness, s_cluster_params, s_lights, s_cluster_grid, s_cluster_indices, s_media,
+    s_media_ap, s_media_fog, s_media_transmittance, s_media_irradiance, s_gi_volume,
+    s_gi_irradiance, s_gi_visibility, s_gi_probe_data, s_count
+};
+constexpr std::array<rhi::BindingRequest, s_count> kResources{{
+    {"g_params", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+    {"g_base_color", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_normal", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_metallic_roughness", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_emissive", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_occlusion", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_samp", VK_DESCRIPTOR_TYPE_SAMPLER},
+    {"g_scene_color", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_scene_sampler", VK_DESCRIPTOR_TYPE_SAMPLER},
+    {"g_irradiance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_prefiltered", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_brdf_lut", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_ibl_sampler", VK_DESCRIPTOR_TYPE_SAMPLER},
+    {"g_thickness", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_cluster_params", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+    {"g_lights", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_cluster_grid", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_cluster_indices", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_media", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+    {"g_media_ap", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_media_fog", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_media_transmittance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_media_irradiance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_gi_volume", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+    {"g_gi_irradiance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_gi_visibility", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_gi_probe_data", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+}};
 
-[[nodiscard]] std::array<rhi::DescriptorBinding, 27> material_bindings() {
-    using rhi::DescriptorBinding;
-    const auto clusters = clustered_light_bindings(kClusterBinding, kMaterialStages);
-    return {{
-        {0, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kMaterialStages},
-        {0, 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
-        {0, 2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
-        {0, 3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
-        {0, 4, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
-        {0, 5, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
-        {0, 6, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kMaterialStages},
-        {0, 7, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
-        {0, 8, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kMaterialStages},
-        {0, 9, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
-        {0, 10, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
-        {0, 11, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
-        {0, 12, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kMaterialStages},
-        {0, 13, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
-        clusters[0], clusters[1], clusters[2], clusters[3],
-        {0, 18, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kMaterialStages},
-        {0, 19, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
-        {0, 20, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
-        {0, 21, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
-        {0, 22, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
-        {0, 23, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kMaterialStages},
-        {0, 24, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
-        {0, 25, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
-        {0, 26, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
-    }};
+// Where transparent.slang takes the media (MediaBinding writes them).
+[[nodiscard]] detail::MediaSlots
+media_slots_of(const std::array<std::uint32_t, s_count>& sl) {
+    return {sl[s_media], sl[s_media_ap], sl[s_media_fog], sl[s_media_transmittance],
+            sl[s_media_irradiance]};
+}
+
+// Where transparent.slang takes the radiance cache (GiBinding writes it).
+[[nodiscard]] detail::GiSlots gi_slots_of(const std::array<std::uint32_t, s_count>& sl) {
+    return {sl[s_gi_volume], sl[s_gi_irradiance], sl[s_gi_visibility], sl[s_gi_probe_data],
+            detail::k_gi_unbound};
 }
 
 // A single-mip, single-layer sync2 image barrier (colour aspect).
@@ -119,13 +135,15 @@ TransparentPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!gi) return std::unexpected(gi.error());
     out.gi_ = std::move(*gi);
 
-    const auto bindings = material_bindings();
-    auto layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, bindings);
-    if (!layout) return std::unexpected(layout.error());
-    out.material_layout_ = std::move(*layout);
-
     auto shader = cache.load(cooked_shader_dir + "/transparent.spv");
     if (!shader) return std::unexpected(shader.error());
+    auto bindings = rhi::reflected_bindings((*shader)->reflection, kResources, kMaterialStages);
+    if (!bindings) return fail("transparent pass: " + bindings.error().message);
+    static_assert(std::tuple_size_v<decltype(out.slots_)> == s_count);
+    for (std::size_t i = 0; i < s_count; ++i) out.slots_[i] = (*bindings)[i].binding;
+    auto layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, *bindings);
+    if (!layout) return std::unexpected(layout.error());
+    out.material_layout_ = std::move(*layout);
 
     const VkVertexInputBindingDescription vbind{0, sizeof(asset::Vertex),
                                                 VK_VERTEX_INPUT_RATE_VERTEX};
@@ -319,22 +337,29 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
 
         auto db = rhi::DescriptorBuffer::create(*device_, *allocator_, db_fns_, material_layout_);
         if (!db) return std::unexpected(db.error());
-        db->write_uniform_buffer(0, mat.param_address, sizeof(asset::PbrMaterialParams));
+        const auto& sl = slots_;
+        db->write_uniform_buffer(sl[s_params], mat.param_address,
+                                 sizeof(asset::PbrMaterialParams));
         constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        db->write_sampled_image(1, texture_view_or_fallback(mat.textures.base_color), ro);
-        db->write_sampled_image(2, texture_view_or_fallback(mat.textures.normal), ro);
-        db->write_sampled_image(3, texture_view_or_fallback(mat.textures.metallic_roughness), ro);
-        db->write_sampled_image(4, texture_view_or_fallback(mat.textures.emissive), ro);
-        db->write_sampled_image(5, texture_view_or_fallback(mat.textures.occlusion), ro);
-        db->write_sampler(6, sampler_.handle());
-        db->write_sampled_image(7, scene_color_view_.handle(), ro);
-        db->write_sampler(8, scene_sampler_.handle());
-        db->write_sampled_image(9, maps.irradiance, ro);
-        db->write_sampled_image(10, maps.prefiltered, ro);
-        db->write_sampled_image(11, maps.brdf_lut, ro);
-        db->write_sampler(12, maps.sampler);
-        db->write_sampled_image(13, texture_view_or_fallback(mat.textures.thickness), ro);
-        write_clustered_light_descriptors(*db, kClusterBinding, cluster_buffers);
+        const asset::MaterialTextures& tex = mat.textures;
+        db->write_sampled_image(sl[s_base_color], texture_view_or_fallback(tex.base_color), ro);
+        db->write_sampled_image(sl[s_normal], texture_view_or_fallback(tex.normal), ro);
+        db->write_sampled_image(sl[s_metallic_roughness],
+                                texture_view_or_fallback(tex.metallic_roughness), ro);
+        db->write_sampled_image(sl[s_emissive], texture_view_or_fallback(tex.emissive), ro);
+        db->write_sampled_image(sl[s_occlusion], texture_view_or_fallback(tex.occlusion), ro);
+        db->write_sampler(sl[s_samp], sampler_.handle());
+        db->write_sampled_image(sl[s_scene_color], scene_color_view_.handle(), ro);
+        db->write_sampler(sl[s_scene_sampler], scene_sampler_.handle());
+        db->write_sampled_image(sl[s_irradiance], maps.irradiance, ro);
+        db->write_sampled_image(sl[s_prefiltered], maps.prefiltered, ro);
+        db->write_sampled_image(sl[s_brdf_lut], maps.brdf_lut, ro);
+        db->write_sampler(sl[s_ibl_sampler], maps.sampler);
+        db->write_sampled_image(sl[s_thickness], texture_view_or_fallback(tex.thickness), ro);
+        write_clustered_light_descriptors(*db,
+                                          {sl[s_cluster_params], sl[s_lights], sl[s_cluster_grid],
+                                           sl[s_cluster_indices]},
+                                          cluster_buffers);
 
         FrameDraw fd;
         fd.vertex_buffer = d.skinned_vertices != VK_NULL_HANDLE ? d.skinned_vertices
@@ -370,7 +395,7 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
         if (!mf) return std::unexpected(mf.error());
         media_frame = *mf;
         for (rhi::DescriptorBuffer& d : frame_descriptors_) {
-            media_->write_static(d, kMediaSlots, media_frame);
+            media_->write_static(d, media_slots_of(slots_), media_frame);
         }
     }
 
@@ -467,13 +492,15 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
     // Cluster lists written by the cull compute pass, read per fragment.
     read_clustered_lights(pass, lights, rhi::ResourceUsage::buffer_read_fragment);
     if (with_media) detail::MediaBinding::declare(pass, media_frame, rhi::ResourceUsage::sampled);
-    detail::GiBinding::declare(pass, gi, kGiSlots, rhi::ResourceUsage::sampled);
+    detail::GiBinding::declare(pass, gi, gi_slots_of(slots_), rhi::ResourceUsage::sampled);
     pass.execute([this, hdr, depth, extent, push, with_media, media_frame,
                   gi](rhi::PassContext& ctx) {
         const VkCommandBuffer cmd = ctx.cmd();
         for (rhi::DescriptorBuffer& d : frame_descriptors_) {
-            if (with_media) detail::MediaBinding::write_volumes(d, kMediaSlots, media_frame, ctx);
-            gi_->write(d, kGiSlots, gi, ctx);
+            if (with_media) {
+                detail::MediaBinding::write_volumes(d, media_slots_of(slots_), media_frame, ctx);
+            }
+            gi_->write(d, gi_slots_of(slots_), gi, ctx);
         }
         const rhi::ResourceBinding color = ctx.resolve(hdr);
         const rhi::ResourceBinding depth_b = ctx.resolve(depth);

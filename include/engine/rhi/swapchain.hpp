@@ -8,6 +8,7 @@
 #include <vulkan/vulkan.h>
 
 #include "engine/core/error.hpp"
+#include "engine/rhi/present_target.hpp"
 
 namespace engine::rhi {
 
@@ -30,15 +31,6 @@ class Device;
     return requested.width != window_pixels.width || requested.height != window_pixels.height;
 }
 
-// What a swapchain (re)build produced.
-enum class SwapchainStatus : std::uint8_t {
-    ready,        // a swapchain exists at extent()
-    zero_extent,  // the surface is 0x0 (minimised, or mid-move between displays):
-                  // no swapchain; rebuild again once the extent is non-zero
-    surface_lost, // VK_ERROR_SURFACE_LOST_KHR: no swapchain; recreate the
-                  // surface (Device::recreate_surface), set_surface, rebuild
-};
-
 // True when a surface with capabilities `caps` and a window of `window_pixels`
 // has no area to present to: the surface reports a 0x0 current extent, or
 // leaves the size to the swapchain and the window has no pixels.
@@ -54,8 +46,8 @@ enum class SwapchainStatus : std::uint8_t {
 // VK_KHR_swapchain_mutable_format (Device::swapchain_mutable_format) an sRGB
 // swapchain is created mutable-format and each image also gets a view in its
 // UNORM twin format (unorm_image_views), through which the editor UI blends
-// in gamma space.
-class Swapchain {
+// in gamma space. The window implementation of PresentTarget.
+class Swapchain final : public PresentTarget {
 public:
     // Builds the first swapchain. A zero-extent surface is not an error: the
     // swapchain is returned without images (ready() false, format() set) and
@@ -65,7 +57,7 @@ public:
     create(const Device& device, VkSurfaceKHR surface, VkExtent2D window_extent);
 
     Swapchain() = default;
-    ~Swapchain();
+    ~Swapchain() override;
 
     Swapchain(Swapchain&& other) noexcept;
     Swapchain& operator=(Swapchain&& other) noexcept;
@@ -81,37 +73,50 @@ public:
     // cover queue submits only, and destroying a swapchain with a present in
     // flight is undefined (VUID-vkDestroySwapchainKHR-swapchain-01282).
     // Does not idle the device itself (#110, #184).
-    [[nodiscard]] std::expected<SwapchainStatus, core::Error> recreate(VkExtent2D window_extent);
+    [[nodiscard]] std::expected<SwapchainStatus, core::Error>
+    recreate(VkExtent2D window_extent) override;
     // Destroys the swapchain and its views, keeping the device and surface
     // references: a lost surface may only be destroyed once no swapchain
     // refers to it (VUID-vkDestroySurfaceKHR-surface-01266). Same
     // precondition as recreate().
-    void release() noexcept;
+    void release() noexcept override;
     // Points the next recreate() at `surface` (after Device::recreate_surface).
     // Call after release().
     void set_surface(VkSurfaceKHR surface) { surface_ = surface; }
     // Whether a swapchain exists (false while paused on a 0x0 surface, or
     // after release()).
-    [[nodiscard]] bool ready() const { return swapchain_ != VK_NULL_HANDLE; }
+    [[nodiscard]] bool ready() const override { return swapchain_ != VK_NULL_HANDLE; }
 
+    [[nodiscard]] PresentTargetKind kind() const override { return PresentTargetKind::window; }
     [[nodiscard]] VkSwapchainKHR handle() const { return swapchain_; }
-    [[nodiscard]] VkFormat format() const { return format_; }
-    [[nodiscard]] VkExtent2D extent() const { return extent_; }
+    [[nodiscard]] VkFormat format() const override { return format_; }
+    [[nodiscard]] VkExtent2D extent() const override { return extent_; }
     // The window pixel extent the swapchain was last built for (the argument
     // of create / recreate); differs from extent() when the surface dictates
     // its own size. A different window pixel size means the swapchain is stale.
-    [[nodiscard]] VkExtent2D requested_extent() const { return requested_extent_; }
-    [[nodiscard]] std::uint32_t image_count() const {
-        return static_cast<std::uint32_t>(images_.size());
+    [[nodiscard]] VkExtent2D requested_extent() const override { return requested_extent_; }
+    [[nodiscard]] std::span<const VkImage> images() const override { return images_; }
+    [[nodiscard]] std::span<const VkImageView> image_views() const override {
+        return image_views_;
     }
-    [[nodiscard]] std::span<const VkImage> images() const { return images_; }
-    [[nodiscard]] std::span<const VkImageView> image_views() const { return image_views_; }
     // One UNORM-format view per image (same order as images()) of a
     // mutable-format sRGB swapchain; empty otherwise (no extension, or the
     // surface format is not sRGB). Hand it to RenderGraph::set_unorm_view.
-    [[nodiscard]] std::span<const VkImageView> unorm_image_views() const {
+    [[nodiscard]] std::span<const VkImageView> unorm_image_views() const override {
         return unorm_image_views_;
     }
+
+    [[nodiscard]] VkImageLayout present_layout() const override {
+        return VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    }
+    // With VK_EXT_swapchain_maintenance1 (VkSwapchainPresentFenceInfoEXT).
+    [[nodiscard]] bool present_fences_supported() const override;
+    // vkAcquireNextImageKHR.
+    [[nodiscard]] VkResult acquire(std::uint64_t timeout_ns, VkSemaphore image_ready,
+                                   std::uint32_t& index) override;
+    // vkQueuePresentKHR on Device::present_queue().
+    [[nodiscard]] VkResult present(VkSemaphore render_done, std::uint32_t index,
+                                   VkFence present_fence) override;
 
 private:
     [[nodiscard]] std::expected<SwapchainStatus, core::Error> build(VkExtent2D window_extent,

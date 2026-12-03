@@ -5,6 +5,7 @@
 // Tests that run slangc skip when it is not installed.
 
 #include <algorithm>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -419,6 +420,79 @@ TEST(ShaderReflectionBindings, ParsesNamesAndResolvesRequestsInOrder) {
     EXPECT_ERR(reflected_bindings(*parsed, wrong_type, VK_SHADER_STAGE_COMPUTE_BIT));
     const BindingRequest other_set[] = {{"g_other", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER}};
     EXPECT_ERR(reflected_bindings(*parsed, other_set, VK_SHADER_STAGE_COMPUTE_BIT));
+}
+
+// A ParameterBlock is a descriptor set of its own (#435): its members are
+// flattened into the reflection as `block.member` (the SPIR-V's names) in
+// the set Slang gave the block, nested structs as `block.inner.member`, and
+// plain data as an implicit uniform buffer named after the block. This is
+// slangc 2025.12's shape for `ParameterBlock<Draw> g_draw` with
+// `struct Draw { float4 tint; StructuredBuffer<float4> frame;
+// Inner inner; Texture2D pages[4]; }` and `struct Inner { Texture2D tex;
+// SamplerState s; }`.
+TEST(ShaderReflectionJson, FlattensParameterBlocks) {
+    const auto r = parse_reflection_json(R"({"parameters": [
+        {"name": "g_draw", "binding": {"kind": "subElementRegisterSpace", "index": 1},
+         "type": {"kind": "parameterBlock",
+                  "elementType": {"kind": "struct", "name": "Draw", "fields": [
+                      {"name": "tint", "type": {"kind": "vector", "elementCount": 4},
+                       "binding": {"kind": "uniform", "offset": 0, "size": 16}},
+                      {"name": "frame", "type": {"kind": "resource",
+                                                 "baseShape": "structuredBuffer"},
+                       "binding": {"kind": "descriptorTableSlot", "index": 1}},
+                      {"name": "inner", "type": {"kind": "struct", "name": "Inner", "fields": [
+                           {"name": "tex", "type": {"kind": "resource", "baseShape": "texture2D"},
+                            "binding": {"kind": "descriptorTableSlot", "index": 0}},
+                           {"name": "s", "type": {"kind": "samplerState"},
+                            "binding": {"kind": "descriptorTableSlot", "index": 1}}]},
+                       "binding": {"kind": "descriptorTableSlot", "index": 2, "count": 2}},
+                      {"name": "pages", "type": {"kind": "array", "elementCount": 4,
+                                                 "elementType": {"kind": "resource",
+                                                                 "baseShape": "texture2D"}},
+                       "binding": {"kind": "descriptorTableSlot", "index": 4}}]},
+                  "containerVarLayout": {"bindings": [
+                      {"kind": "descriptorTableSlot", "index": 0},
+                      {"kind": "subElementRegisterSpace", "index": 0}]}}},
+        {"name": "g_out", "binding": {"kind": "descriptorTableSlot", "index": 0},
+         "type": {"kind": "resource", "baseShape": "structuredBuffer", "access": "readWrite"}}]})");
+    ASSERT_OK(r);
+    struct Want {
+        const char*      name;
+        std::uint32_t    set;
+        std::uint32_t    binding;
+        VkDescriptorType type;
+        std::uint32_t    count;
+    };
+    const Want want[] = {
+        {"g_draw", 1, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
+        {"g_draw.frame", 1, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1},
+        {"g_draw.inner.tex", 1, 2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1},
+        {"g_draw.inner.s", 1, 3, VK_DESCRIPTOR_TYPE_SAMPLER, 1},
+        {"g_draw.pages", 1, 4, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 4},
+        {"g_out", 0, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1},
+    };
+    EXPECT_EQ(r->descriptor_bindings.size(), std::size(want));
+    for (const Want& w : want) {
+        const DescriptorBinding* b = r->find_binding(w.name);
+        ASSERT_NE(b, nullptr) << w.name;
+        EXPECT_EQ(b->set, w.set) << w.name;
+        EXPECT_EQ(b->binding, w.binding) << w.name;
+        EXPECT_EQ(b->type, w.type) << w.name;
+        EXPECT_EQ(b->count, w.count) << w.name;
+    }
+
+    // A layout for the block's set, by member name.
+    const BindingRequest block[] = {{"g_draw.frame", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                                    {"g_draw.pages", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE}};
+    const auto bindings = reflected_bindings(*r, block, VK_SHADER_STAGE_VERTEX_BIT, 1);
+    ASSERT_OK(bindings);
+    EXPECT_EQ((*bindings)[0].binding, 1U);
+    EXPECT_EQ((*bindings)[1].binding, 4U);
+    EXPECT_EQ((*bindings)[1].count, 4U);
+    // The block is not in set 0, and g_out is not in set 1.
+    EXPECT_ERR(reflected_bindings(*r, block, VK_SHADER_STAGE_VERTEX_BIT));
+    const BindingRequest out[] = {{"g_out", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER}};
+    EXPECT_ERR(reflected_bindings(*r, out, VK_SHADER_STAGE_VERTEX_BIT, 1));
 }
 
 } // namespace
