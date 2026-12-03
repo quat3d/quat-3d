@@ -30,6 +30,7 @@ namespace {
 using mesh_pass_detail::k_draw_push_begin;
 using mesh_pass_detail::k_draw_push_end;
 using mesh_pass_detail::k_push_stages;
+using mesh_pass_detail::k_wind_push_offset;
 
 
 [[nodiscard]] std::unexpected<core::Error> fail(std::string what) {
@@ -290,6 +291,9 @@ MeshPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     auto culler = InstanceCuller::create(device, allocator, cache, cooked_shader_dir);
     if (!culler) return std::unexpected(culler.error());
     out.culler_ = std::move(*culler);
+    auto wind = FoliageWindPass::create(device, allocator, cache, cooked_shader_dir);
+    if (!wind) return std::unexpected(wind.error());
+    out.wind_pass_ = std::move(*wind);
     return out;
 }
 
@@ -400,6 +404,15 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
     if (auto r = culler_.add_to_graph(graph, list, cull); !r) return std::unexpected(r.error());
     frame_push_.visible = culler_.visible_address(0);
 
+    // R14.2: the wind at the bending instances' roots (before the GBuffer
+    // reads it in the vertex stage).
+    auto wind = wind_pass_.add_to_graph(graph, "gbuffer_wind", list, frame_instances_,
+                                        frame_motion_, wind_input_);
+    if (!wind) return std::unexpected(wind.error());
+    frame_wind_ = std::move(*wind);
+    frame_push_.wind = frame_wind_.wind;
+    frame_push_.wind_draws = frame_wind_.draws;
+
     // GBuffer targets. SAMPLED is added so the lighting pass (3.6) can read them;
     // TRANSFER_SRC lets tests and debug tooling read them back.
     const VkImageUsageFlags color_usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
@@ -478,6 +491,7 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
         fd.index_buffer = d.mesh->index_buffer.handle();
         fd.submeshes = d.mesh->submeshes;
         fd.prev_positions = d.prev_positions;
+        fd.wind_draw = frame_wind_.active() ? frame_wind_.index(draw_index) : foliage_wind_none;
         fd.first_instance = d.first_instance;
         fd.instance_count = d.instance_count;
         fd.descriptor_index = slot->second;
@@ -522,6 +536,7 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
     const GBufferTargets t = targets;
     auto pass = graph.add_pass("gbuffer", rhi::PassType::graphics);
     culler_.declare_reads(pass);
+    if (frame_wind_.active()) pass.reads(frame_wind_.buffer, rhi::ResourceUsage::buffer_read_vertex);
     pass.writes(t.albedo, rhi::ResourceUsage::color_attachment)
         .writes(t.normal, rhi::ResourceUsage::color_attachment)
         .writes(t.material, rhi::ResourceUsage::color_attachment)
@@ -590,9 +605,12 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
             const auto record = [&](const FrameDraw& fd, const rhi::ManagedPipeline* pipeline,
                                     CullHalf half) {
                 const bool draw_push_changed = fd.prev_positions != push.prev_positions;
+                const bool wind_push_changed = fd.wind_draw != push.wind_draw;
                 push.prev_positions = fd.prev_positions;
                 push.has_prev_positions = fd.prev_positions != 0 ? 1U : 0U;
-                if (pipeline != bound_pipeline) {
+                push.wind_draw = fd.wind_draw;
+                const bool program_changed = pipeline != bound_pipeline;
+                if (program_changed) {
                     bound_pipeline = pipeline;
                     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
                                       bound_pipeline->handle());
@@ -604,6 +622,11 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
                                        k_draw_push_begin, k_draw_push_end - k_draw_push_begin,
                                        reinterpret_cast<const std::byte*>(&push) +
                                            k_draw_push_begin);
+                }
+                if (!program_changed && wind_push_changed) {
+                    vkCmdPushConstants(cmd, bound_pipeline->layout(), k_push_stages,
+                                       k_wind_push_offset, sizeof(push.wind_draw),
+                                       &push.wind_draw);
                 }
                 if (fd.descriptor_index != bound_descriptor) {
                     frame_descriptors_[fd.descriptor_index].bind(

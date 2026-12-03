@@ -62,7 +62,11 @@ ComputePipeline::create(const Device& device, VkPipelineCache cache, const Creat
     pipeline_info.stage = stage;
     pipeline_info.layout = out.layout_;
     // Not set on the classic-sets fallback backend (plain descriptor sets).
-    if (!info.set_layouts.empty() && device.uses_descriptor_buffer()) {
+    // Set-less pipelines (buffer device addresses only) need it too: a
+    // descriptor buffer bound at the compute bind point by an earlier pass
+    // stays bound, and dispatching a pipeline without the flag over it is
+    // VUID-vkCmdDispatch-None-08117.
+    if (device.uses_descriptor_buffer()) {
         pipeline_info.flags = VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT;
     }
 

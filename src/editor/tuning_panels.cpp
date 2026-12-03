@@ -20,6 +20,7 @@
 #include "engine/core/utf8_path.hpp"
 #include "engine/renderer/render_settings.hpp"
 #include "engine/scene/components.hpp"
+#include "engine/asset/material_foliage.hpp"
 #include "engine/scene/material_override.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/scene/sun_source.hpp"
@@ -415,6 +416,8 @@ void draw_material_inspector(entt::registry& r, entt::entity e) {
     if (ui::begin_property_grid("fields")) {
         for (const scene::MaterialFieldInfo& f : scene::material_fields()) {
             if (primitive && f.primitive_owned) continue;
+            // R14.2: the foliage parameters appear once `foliage` is on.
+            if (f.foliage_only && !asset::material_is_foliage(*params)) continue;
             const auto* ov = r.try_get<scene::MaterialOverride>(e);
             const bool overridden = ov != nullptr && (ov->mask & f.bit) != 0;
             const std::string id(f.name);

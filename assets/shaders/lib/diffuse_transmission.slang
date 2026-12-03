@@ -49,3 +49,57 @@ public float3 diffuse_transmission(float3 N, float3 V, float3 L, float3 albedo, 
     const float exitance = lerp(1.0, forward, DT_FORWARD_SHARE);
     return t * albedo * (back * exitance / DT_PI);
 }
+
+// ---- Foliage back lighting (SHADING_MODEL_FOLIAGE, ROADMAP R14.2) ----------
+//
+// The two-sided foliage shading model (lib/shading_model.slang) keeps the
+// standard front lobes and replaces the lobe above with thin translucency
+// shaped for leaves and grass, the structure of Unreal Engine's
+// TwoSidedFoliage model:
+//
+//   * back-face irradiance with energy-conserving wrap (McAuley, "Energy-
+//     Conserving Wrapped Diffuse", 2011): saturate((dot(-N, L) + w) /
+//     (1 + w)^2). A leaf card's or a canopy shell's normal is a poor proxy
+//     for the many leaves behind it, so light grazing the back still gets
+//     through; w = 0 is the plain cosine above;
+//   * a Henyey–Greenstein forward-scatter lobe (Henyey & Greenstein 1941)
+//     around the light's direction of travel, independent of the normal:
+//     leaves scatter strongly forward, so a backlit canopy glows against a
+//     low sun. The lobe is normalised by its cosine-weighted integral over
+//     the exit hemisphere for light straight behind the surface (closed form
+//     below), so the transmitted exitance stays t times the back irradiance,
+//     as in the uniform lobe it reduces to at g = 0;
+//   * the transmitted colour is the albedo: measured leaf reflectance and
+//     transmittance spectra are close in the visible (the PROSPECT model,
+//     Jacquemoud & Baret 1990), and the GBuffer carries no separate colour.
+//
+// Sousa (GPU Gems 3, ch. 16) lights Crysis's leaves the same way: back-face
+// diffuse through a translucency term, on the shadowed side's visibility.
+
+// 4 x the cosine-weighted integral of the HG phase function over the
+// forward hemisphere (light along -N): 1 at g = 0.
+//   I(g) = (1 + g) / (2 g^2) [(1 - g + g^2) - (1 - g) sqrt(1 + g^2)]
+// Below g = 0.05 the bracket cancels in fp32; (1 + g)^2 is its expansion to
+// second order there (error < 1e-4).
+public float foliage_hg_norm(float g) {
+    if (g < 0.05) return (1.0 + g) * (1.0 + g);
+    const float bracket = (1.0 - g + g * g) - (1.0 - g) * sqrt(1.0 + g * g);
+    return 2.0 * (1.0 + g) * bracket / (g * g);
+}
+
+// The transmitted radiance factor for light from `L` seen from `V` through a
+// foliage surface with normal `N` (facing the viewer), transmission share
+// `t`, forward-scatter anisotropy `g` and wrap `wrap`: multiply by the
+// light's radiance and visibility (looked up on the lit side).
+public float3 foliage_transmission(float3 N, float3 V, float3 L, float3 albedo, float t, float g,
+                                   float wrap) {
+    if (t <= 0.0) return float3(0.0, 0.0, 0.0);
+    const float w1 = 1.0 + wrap;
+    const float back = saturate((dot(-N, L) + wrap) / (w1 * w1));
+    if (back <= 0.0) return float3(0.0, 0.0, 0.0);
+    const float mu = dot(V, -L); // 1: looking straight into the light through the leaf
+    const float g2 = g * g;
+    const float denom = max(1.0 + g2 - 2.0 * g * mu, 1.0e-6);
+    const float phase = (1.0 - g2) / (denom * sqrt(denom)); // 4 pi x HG(g, mu)
+    return t * albedo * (back * phase / (foliage_hg_norm(g) * DT_PI));
+}
