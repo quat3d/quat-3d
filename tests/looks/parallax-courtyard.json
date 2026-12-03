@@ -1,0 +1,20 @@
+{
+  "scene": "parallax-courtyard",
+  "reference": {
+    "run": "runs/pr-400/c530a215",
+    "sha256": "2f1496c757cc6d1d84b5c77d6a9b08f19e38fea037f0f6da054cf6250265c7fc",
+    "flip_mean": {"max": 0.03},
+    "flip_p99": {"max": 0.25}
+  },
+  "global": {
+    "mean_luma": {"value": 132.66, "tol": 6.63},
+    "median_luma": {"value": 122.69, "tol": 6.13},
+    "p5_luma": {"value": 58.88, "tol": 4.0},
+    "p95_luma": {"value": 225.49, "tol": 11.3},
+    "clipped": {"value": 0.0, "tol": 0.01},
+    "crushed": {"value": 0.0, "tol": 0.01},
+    "contrast": {"value": 0.2114, "tol": 0.0211},
+    "chroma": {"value": 21.37, "tol": 2.14},
+    "noise": {"value": 9.0592, "tol": 2.26}
+  }
+}
