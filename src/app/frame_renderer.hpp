@@ -71,6 +71,7 @@
 #include "engine/renderer/non_finite_counters.hpp"
 #include "engine/renderer/ocean_sim_pass.hpp"
 #include "engine/renderer/ocean_surface_pass.hpp"
+#include "engine/renderer/gi_spacing_advice.hpp"
 #include "engine/renderer/probe_volume.hpp"
 #include "engine/renderer/shadow_ao_settings.hpp"
 #include "engine/renderer/render_settings.hpp"
@@ -653,6 +654,7 @@ private:
     std::optional<engine::renderer::ProbeVolume>     gi_probes_;
     std::unique_ptr<engine::renderer::VoxelTracer>   gi_tracer_;
     bool                                             gi_reset_ = false; // camera cut
+    engine::renderer::GiSpacingMonitor               gi_spacing_; // warns once about coarse probes (#442)
     // R16.1: the FFT ocean's simulation (shared by both slots: its foam
     // carries over between frames) and the wave time it last ran at.
     std::optional<engine::renderer::OceanSimPass>    ocean_sim_;

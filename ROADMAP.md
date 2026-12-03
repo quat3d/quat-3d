@@ -564,6 +564,18 @@ JSON-RPC over loopback TCP to the engine.
     - [ ] **R15.2.3 Lighting at ray hits:** terrain albedo from the material
       layers, cloud shadows on the sun, sky visibility beyond the probes.
     - [ ] **R15.2.4 Real-GPU timings** and the budget work they call for.
+    - [ ] **R15.2.5 Probe spacing without per-scene tuning** (#442; options
+      3 and 4 of the issue; the owner chose per-scene spacing first, with the
+      rule of thumb and a warning, and this later). Adaptive spacing chosen
+      from the voxel scene (the free height around the camera), probes added
+      where the irradiance gradient is steep, or a lookup that accounts for
+      the falloff (occlusion of the bounce at voxel hits, or per-probe
+      irradiance gradients). **Done when** a room on the settings the engine
+      picks without per-scene tuning reads within the gi-room test's bounds
+      (0.75 to 1.33 of the path tracer) at
+      `GpuGiRoom.IndirectLightMatchesAPathTracedReference`'s points, with the
+      GI cost stated. #504 (moment filtering residual: lobe width, octahedral
+      bilinear, rays per frame, miss clamp) is parked behind it.
 - [ ] **R16 — Water.** FFT ocean (JONSWAP) with single-layer water shading and
   Jolt buoyancy from a deterministic CPU height reference; later heightfield /
   shallow-water local sims and rivers from R10.2 erosion flow. *(medium)*
