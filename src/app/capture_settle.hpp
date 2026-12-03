@@ -42,7 +42,7 @@ inline constexpr double k_default_settle_timeout_s = 120.0;
 // asynchronous job happened to land. Restarting the history from the settled
 // world and counting a fixed number of frames makes the shot a function of the
 // world alone.
-inline constexpr std::uint32_t k_capture_converge_frames = 0; // TEMP: fix off, to show the tests red
+inline constexpr std::uint32_t k_capture_converge_frames = 32;
 
 // QUAT_SETTLE_TIMEOUT_S: seconds in [0, 3600] (0 disables settling); null or
 // malformed (reported on stderr) gives the default.
