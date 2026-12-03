@@ -79,6 +79,7 @@ inline constexpr std::string_view loopback_address = "127.0.0.1";
 inline constexpr std::uint32_t    default_max_clients = 8;
 
 struct ServerConfig {
+    // 1-65535 (GameNetworkingSockets cannot listen on an OS-chosen port 0).
     std::uint16_t port = 0;
     // IPv4 address to listen on. Loopback (local play only) by default;
     // "0.0.0.0" listens on every interface and has to be asked for.
@@ -143,6 +144,10 @@ public:
     // A connection evicted for a newcomer (CloseReason::evicted) that had
     // finished its handshake is reported by poll() as a disconnected event.
     [[nodiscard]] std::size_t connection_count() const;
+
+    // The port the server listens on, read from the listen socket; 0 when
+    // invalid.
+    [[nodiscard]] std::uint16_t port() const;
 
     struct Impl; // PIMPL; public name so the .cpp's callback router can refer to it
 
