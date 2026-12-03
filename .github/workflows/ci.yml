@@ -883,6 +883,17 @@ jobs:
           QUAT_PIPELINE_CACHE_DIR: ${{ runner.temp }}/pipeline-cache
         run: scripts/ci-headless-check.sh build/release/game screenshots headless editor-inspector:editor noon
 
+      # Frame-sequence capture (ROADMAP S11.6, #455), end to end through
+      # Application on lavapipe: a headless QUAT_SCREENSHOT_SEQUENCE=0:3 run
+      # writes frames 0..3, and frame 3 is byte-identical to the
+      # QUAT_MAX_FRAMES=4 capture. Once per run (first shard).
+      - name: Frame-sequence check (headless, frame 3 = single capture)
+        id: sequence
+        if: ${{ !cancelled() && startsWith(matrix.shard, '1/') }}
+        env:
+          QUAT_PIPELINE_CACHE_DIR: ${{ runner.temp }}/pipeline-cache
+        run: scripts/ci-sequence-check.sh build/release/game sequence
+
       # The same build renders the same frame (#128): bounded runs advance by a
       # fixed 1/60 s (QUAT_MAX_FRAMES), so a second render of these scenes
       # must be bit-identical to the Screenshots step's. mountain-forest has
@@ -936,7 +947,7 @@ jobs:
           exit "$status"
 
       - name: Upload headless captures on failure
-        if: ${{ failure() && steps.headless.outcome == 'failure' }}
+        if: ${{ failure() && (steps.headless.outcome == 'failure' || steps.sequence.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-headless-${{ strategy.job-index }}
@@ -944,6 +955,7 @@ jobs:
             screenshots/editor-inspector.ppm
             screenshots/noon.ppm
             headless/
+            sequence/
           retention-days: 7
 
       - name: Upload determinism captures on failure
