@@ -161,6 +161,7 @@ TEST_F(ScriptBreakpoints, AStopDropsTheStepsQueuedBehindIt) {
 // script.eval (here while the game sits paused) is neither a stop nor a hit.
 TEST_F(ScriptBreakpoints, LinesRunOutsideAFrameAreNotHits) {
     ScriptRuntime& r = boot();
+    tick(); // the script starts (eval needs a running instance)
     ASSERT_TRUE(r.add_breakpoint("counter.lua", 9, "").has_value());
     clock.pause();
     (void)eval_ok("helper(self, 1)"); // runs line 9 of counter.lua

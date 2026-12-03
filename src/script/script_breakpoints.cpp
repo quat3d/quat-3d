@@ -157,7 +157,7 @@ void detail::Debugger::rebuild_lines() {
 void ScriptRuntime::Impl::on_line(lua_State* L, lua_Debug* ar, void* user) {
     auto& impl = *static_cast<Impl*>(user);
     detail::Debugger& d = impl.debugger;
-    if (d.evaluating || !d.in_frame || d.stop || impl.session == nullptr) return;
+    if (d.evaluating || d.stop || impl.session == nullptr) return;
     if (!std::binary_search(d.lines.begin(), d.lines.end(), ar->currentline)) return;
     if (lua_getinfo(L, "S", ar) == 0 || ar->source == nullptr || ar->source[0] != '@') return;
     const std::string_view path(ar->source + 1);
