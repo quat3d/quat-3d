@@ -71,7 +71,8 @@ on:
 # group), and merge-queue runs each have their own unique ref, so a queue
 # entry's result is never thrown away.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  # A tonemap comparison run (#367) has its own group, so the three operators run side by side.
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'workflow_dispatch' && inputs.tonemap != '' && format('{0}-tonemap-{1}', github.ref, inputs.tonemap)) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Least privilege: CI only reads the repository; publish-screenshots alone
