@@ -1847,7 +1847,8 @@ Fields: `enabled`; sea state `wind_from_weather` (true: the scene weather's
 (0..2), `seed`; grid `resolution` (64, 128, 256) and `cascade_m` (three
 decreasing patch sizes; each at most resolution / 12 times the next); look
 `absorption` / `scattering` ([r, g, b] per metre, 0..10), `subsurface`
-(0..4), `foam` (0..4), `foam_decay_s` (0.05..30), `roughness` (0..0.5);
+(0..4), `foam` (0..4), `foam_decay_s` (0.05..30), `wake_foam` (0..4: foam
+floating hulls churn up), `roughness` (0..0.5);
 physics `density_kg_m3` (1..5000) and `physics_cascades` (1..3: buoyancy
 samples the longest waves, by default leaving out the centimetre cascade).
 
@@ -1879,6 +1880,15 @@ slamming force: the force that would stop their share of the hull's
 momentum within the tick, relaxed by how fast the water they sweep changes
 against `slam_accel_max` (squared ramp); `slamming` multiplies it.
 `ocean.velocity` samples the water's velocity.
+
+**Hull foam (R16.3).** Floating hulls churn up foam as they move through the
+water (from 0.25 m/s, full at 2 m/s) or slam into it: each physics tick
+stamps their waterline into a world-space foam map around the camera
+(1024² texels of 0.25 m, recentred by whole texels), where it fades with
+the whitecaps' `foam_decay_s` at any frame rate. The map is a GPU compute
+pass checked against a CPU reference; `wake_foam` (0..4, default 1) scales
+it and 0 turns it off. A paused scene stops stamping, and the pass stops
+once the foam has faded.
 R16.1 scene files still load: without a `hull`, their `samples` / `drag`
 keys mark them as R16.1, so they float their `half_extents` box
 (`hull: "box"`) as before; `drag` is read as `linear_drag` and `samples`

@@ -1,6 +1,6 @@
 // The FFT ocean in the frame (ROADMAP R16.1): its simulation after the wind
-// field and its surface over the atmospherics composite. See
-// frame_renderer.hpp.
+// field, and its surface over the atmospherics composite with the foam
+// floating hulls leave (R16.3). See frame_renderer.hpp.
 
 #include <cmath>
 #include <cstdio>
@@ -8,6 +8,7 @@
 #include "app/frame_renderer.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/water/ocean_spectrum.hpp"
+#include "engine/water/wake_foam.hpp"
 
 namespace quat::app {
 
@@ -15,6 +16,7 @@ std::optional<engine::renderer::OceanSimOutput>
 FrameRenderer::add_ocean_simulation(engine::rhi::RenderGraph& graph, const FrameScene& fs) {
     if (!fs.ocean) {
         ocean_time_s_.reset();
+        ocean_dt_ = 0.0F;
         return std::nullopt;
     }
     if (!ocean_sim_) {
@@ -35,6 +37,7 @@ FrameRenderer::add_ocean_simulation(engine::rhi::RenderGraph& graph, const Frame
         dt = d > 0.0 ? static_cast<float>(std::min(d, 1.0)) : 0.0F;
     }
     ocean_time_s_ = o.time_s;
+    ocean_dt_ = dt;
     engine::renderer::OceanSimInputs in;
     in.surface = o.surface;
     in.time_s = o.time_s;
@@ -56,8 +59,31 @@ void FrameRenderer::add_ocean_surface(engine::rhi::RenderGraph& graph, DeferredF
                                       engine::rhi::ResourceHandle hdr, const engine::renderer::IblViewSet& ibl) {
     if (!fs.ocean || !fr.ocean.valid()) return;
     const engine::scene::OceanFrame& o = *fs.ocean;
+    // The white water floating hulls leave (R16.3): the interaction foam
+    // map, decaying on the same wave clock as the cascade foam.
+    std::optional<engine::renderer::OceanWakeOutput> wake;
+    if (!ocean_wake_ && !o.wake.empty()) {
+        auto pass = engine::renderer::OceanWakePass::create(*device_, *allocator_, *pipeline_cache_, shader_dir_);
+        if (pass) {
+            ocean_wake_.emplace(std::move(*pass));
+        } else {
+            std::fprintf(stderr, "[warn] ocean wake foam unavailable: %s\n", pass.error().message.c_str());
+        }
+    }
+    if (ocean_wake_) {
+        engine::renderer::OceanWakeInputs wi;
+        wi.stamps = &o.wake;
+        wi.camera_xz = glm::vec2(cam.position.x, cam.position.z);
+        wi.decay = engine::water::wake_foam_decay(ocean_dt_, o.look.foam_decay_s);
+        if (auto w = ocean_wake_->add_to_graph(graph, wi); !w) {
+            std::fprintf(stderr, "[warn] ocean wake foam: %s\n", w.error().message.c_str());
+        } else {
+            wake = *w;
+        }
+    }
     engine::renderer::OceanSurfaceInputs in;
     in.sim = &sim;
+    in.wake = wake ? &*wake : nullptr;
     in.eye = glm::dvec3(cam.position);
     in.sea_level = o.sea_level;
     // Crests rise about Hs above the mean; choppy crests move sideways as far.

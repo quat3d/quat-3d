@@ -91,6 +91,7 @@ add_library(engine_renderer STATIC
     ocean_lod.cpp
     ocean_sim_pass.cpp
     ocean_surface_pass.cpp
+    ocean_wake_pass.cpp
     cloud_shadow_pass.cpp
     cloud_noise.cpp
     cloud_noise_pass.cpp

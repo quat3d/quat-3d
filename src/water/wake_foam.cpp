@@ -48,9 +48,9 @@ void add_wake_body(WakeStamps& stamps, std::span<const WakeSegment> segments) {
     stamps.bodies.push_back(body);
 }
 
-glm::ivec2 wake_foam_origin(glm::vec2 camera_xz) {
+glm::ivec2 wake_foam_origin(glm::vec2 camera_xz, std::uint32_t resolution) {
     const glm::vec2 t = glm::floor(camera_xz / k_wake_foam_texel_m);
-    const auto half = static_cast<int>(k_wake_foam_resolution / 2);
+    const auto half = static_cast<int>(resolution / 2);
     // Clamped far inside int range (a camera 4000 km out keeps its map).
     const glm::vec2 c = glm::clamp(t, glm::vec2(-1.6e7F), glm::vec2(1.6e7F));
     return glm::ivec2(static_cast<int>(c.x), static_cast<int>(c.y)) - glm::ivec2(half);

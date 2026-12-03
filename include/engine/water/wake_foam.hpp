@@ -76,8 +76,9 @@ struct WakeStamps {
 void add_wake_body(WakeStamps& stamps, std::span<const WakeSegment> segments);
 
 // The window's lower-left texel for a camera at world `xz`: the camera's
-// texel, half the map to either side.
-[[nodiscard]] glm::ivec2 wake_foam_origin(glm::vec2 camera_xz);
+// texel, half of a `resolution`-texel map to either side.
+[[nodiscard]] glm::ivec2 wake_foam_origin(glm::vec2 camera_xz,
+                                          std::uint32_t resolution = k_wake_foam_resolution);
 
 // The strongest stamp at world point `p` (0 when none covers it).
 [[nodiscard]] float wake_stamp_at(const WakeStamps& stamps, glm::vec2 p);

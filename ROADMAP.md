@@ -511,7 +511,7 @@ JSON-RPC over loopback TCP to the engine.
     float at the right draft) and implicit linear / angular drag;
     `ocean.buoyancy` (remote, Lua, MCP), an inspector readout and an
     `ocean-buoyancy` screenshot row.
-  - [ ] **R16.3 Wave-relative hydrodynamics.** Drag against the waves'
+  - [x] **R16.3 Wave-relative hydrodynamics.** Drag against the waves'
     orbital velocity (the CPU reference differenced in time), Kerner's
     slamming force, and hull wakes and foam fed into the ocean simulation.
   - [ ] **R16.4 Local water simulation.** A heightfield / shallow-water sim
