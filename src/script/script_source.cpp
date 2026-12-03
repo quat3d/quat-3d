@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <fstream>
 #include <memory>
 #include <system_error>
 
@@ -71,22 +70,6 @@ std::expected<fs::path, core::Error> script_file(const fs::path& scripts_root,
         return std::unexpected(core::Error{"the script path resolves outside assets/scripts/"});
     }
     return file;
-}
-
-std::expected<std::string, core::Error> read_script(const fs::path& file) {
-    std::error_code ec;
-    const auto size = fs::file_size(file, ec);
-    if (ec) return std::unexpected(core::Error{"cannot read " + core::path_to_utf8(file.filename()) + ": " + ec.message()});
-    if (size > k_max_script_bytes) {
-        return std::unexpected(core::Error{core::path_to_utf8(file.filename()) + " is larger than " +
-                                           std::to_string(k_max_script_bytes) + " bytes"});
-    }
-    std::ifstream in(file, std::ios::binary);
-    if (!in) return std::unexpected(core::Error{"cannot open " + core::path_to_utf8(file.filename())});
-    std::string text(static_cast<std::size_t>(size), '\0');
-    in.read(text.data(), static_cast<std::streamsize>(text.size()));
-    text.resize(static_cast<std::size_t>(in.gcount()));
-    return text;
 }
 
 // The engine's scripts folder is <project>/assets/scripts: a base below the

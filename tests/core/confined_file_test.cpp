@@ -29,6 +29,7 @@
 #include <winioctl.h>
 #endif
 
+#include "core/confined_file_internal.hpp"
 #include "engine/core/confined_file.hpp"
 #include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
@@ -486,6 +487,34 @@ TEST(ConfinedFile, WriteCreatesAMissingBase) {
     auto wrote = write_confined(data, "units.json", bytes_of("{}"));
     ASSERT_TRUE(wrote.has_value()) << wrote.error().message;
     EXPECT_EQ(slurp(root.path() / "assets" / "data" / "units.json"), "{}");
+}
+
+// #479: where a Windows link's stored target leads decides whether the walk
+// may follow it; shares, devices and pipes are refused before any open. Pure
+// string logic, so it runs everywhere.
+TEST(ConfinedLinkTarget, ClassifiesStoredTargets) {
+    using engine::core::confined::classify_link_target;
+    using K = engine::core::confined::LinkTarget::Kind;
+    const auto kind_of_target = [](std::wstring_view s, bool relative) { return classify_link_target(s, relative).kind; };
+
+    EXPECT_EQ(kind_of_target(L"real\\sub", true), K::relative);
+    EXPECT_EQ(kind_of_target(L"..\\..", true), K::relative);
+    EXPECT_EQ(kind_of_target(L"\\\\??\\C:\\proj\\x", false), K::absolute);
+    EXPECT_EQ(classify_link_target(L"\\??\\c:\\proj\\x", false).path, L"c:\\proj\\x");
+    EXPECT_EQ(kind_of_target(L"\\\\?\\D:\\x", false), K::absolute);
+
+    EXPECT_EQ(kind_of_target(L"\\??\\UNC\\host\\share\\a", false), K::refused);
+    EXPECT_EQ(kind_of_target(L"\\??\\unc\\host\\share", false), K::refused);
+    EXPECT_EQ(kind_of_target(L"\\\\host\\share\\a", false), K::refused);
+    EXPECT_EQ(kind_of_target(L"\\??\\pipe\\name", false), K::refused);
+    EXPECT_EQ(kind_of_target(L"\\\\.\\pipe\\name", false), K::refused);
+    EXPECT_EQ(kind_of_target(L"\\??\\Volume{01234567-89ab-cdef-0123-456789abcdef}\\x", false), K::refused);
+    EXPECT_EQ(kind_of_target(L"\\Device\\HarddiskVolume3\\x", false), K::refused);
+    EXPECT_EQ(kind_of_target(L"\\??\\C:x", false), K::refused); // drive-relative
+    EXPECT_EQ(kind_of_target(L"\\x", true), K::refused);          // relative to the volume root
+    EXPECT_EQ(kind_of_target(L"C:x", true), K::refused);
+    EXPECT_EQ(kind_of_target(L"", true), K::refused);
+    EXPECT_FALSE(classify_link_target(L"\\??\\UNC\\h\\s", false).why.empty());
 }
 
 #if defined(_WIN32)

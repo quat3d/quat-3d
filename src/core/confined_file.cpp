@@ -1,7 +1,9 @@
 // Platform-independent part of core/confined_file.hpp: path validation and the
 // test hook. The walks are in confined_file_posix.cpp / confined_file_win32.cpp.
 
+#include <cstddef>
 #include <cwctype>
+#include <filesystem>
 #include <span>
 #include <string>
 #include <string_view>
@@ -60,13 +62,10 @@ read_confined(const ConfinedRoot& at, std::string_view relative, std::uint64_t m
 
 namespace confined {
 
-namespace {
-
 #if defined(_WIN32)
-// Win32 name rules a component must not trip (#434): `:` names an alternate
-// data stream (scene.json:x), DOS device names open a device in any folder
-// and with any extension (NUL, COM1.json, CONIN$), and Win32 strips a
-// trailing dot or space, so `data.` would name `data`.
+// `:` names an alternate data stream (scene.json:x), DOS device names open a
+// device in any folder and with any extension (NUL, COM1.json, CONIN$), and
+// Win32 strips a trailing dot or space, so `data.` would name `data`.
 [[nodiscard]] bool reserved_on_windows(const std::filesystem::path& part) {
     const std::wstring name = part.native();
     if (name.find(L':') != std::wstring::npos) return true;
@@ -87,7 +86,51 @@ namespace {
 }
 #endif
 
+
+namespace {
+[[nodiscard]] bool starts_with_nocase(std::wstring_view s, std::wstring_view prefix) {
+    if (s.size() < prefix.size()) return false;
+    for (std::size_t i = 0; i < prefix.size(); ++i) {
+        if (std::towupper(s[i]) != std::towupper(prefix[i])) return false;
+    }
+    return true;
+}
+[[nodiscard]] LinkTarget refuse(std::string why) {
+    LinkTarget t;
+    t.why = std::move(why);
+    return t;
+}
 } // namespace
+
+LinkTarget classify_link_target(std::wstring_view s, bool relative_flag) {
+    if (s.empty()) return refuse("an empty target");
+    const auto is_sep = [](wchar_t c) { return c == L'\\' || c == L'/'; };
+    const auto is_drive = [&](std::wstring_view v) {
+        return v.size() >= 2 && v[1] == L':' && ((v[0] >= L'a' && v[0] <= L'z') || (v[0] >= L'A' && v[0] <= L'Z'));
+    };
+    if (relative_flag) {
+        if (is_sep(s.front()) || (s.size() >= 2 && s[1] == L':')) {
+            return refuse("a path relative to a drive or the volume root");
+        }
+        return LinkTarget{LinkTarget::Kind::relative, std::wstring(s), {}};
+    }
+    // The NT form (\??\C:\x, \??\UNC\host\share) or its Win32 spelling.
+    if (starts_with_nocase(s, L"\\??\\") || starts_with_nocase(s, L"\\\\?\\")) {
+        s.remove_prefix(4);
+    } else if (starts_with_nocase(s, L"\\\\.\\")) {
+        return refuse("a device");
+    } else if (s.size() >= 2 && is_sep(s[0]) && is_sep(s[1])) {
+        return refuse("a network share");
+    } else if (is_sep(s[0])) {
+        return refuse("a device");
+    }
+    if (starts_with_nocase(s, L"UNC\\")) return refuse("a network share");
+    if (is_drive(s) && (s.size() == 2 || is_sep(s[2]))) {
+        return LinkTarget{LinkTarget::Kind::absolute, std::wstring(s), {}};
+    }
+    if (is_drive(s)) return refuse("a path relative to a drive");
+    return refuse("a device, volume or pipe");
+}
 
 void step(std::size_t index) {
     if (g_hook != nullptr) g_hook(g_hook_user, index);

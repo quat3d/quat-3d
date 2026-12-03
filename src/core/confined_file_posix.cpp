@@ -89,6 +89,12 @@ private:
     return true;
 }
 
+// `error`, marked as a failure in reaching the base.
+[[nodiscard]] std::unexpected<ConfinedError> in_base(ConfinedError error) {
+    error.base = true;
+    return std::unexpected(std::move(error));
+}
+
 // Where a walk ended: the directory holding the target (open) and the
 // target's name in it. The target was not a symlink when the walk looked (it
 // may not exist).
@@ -236,9 +242,9 @@ walk(const ConfinedRoot& at, std::string_view relative, bool create_dirs, bool f
         // Writes create a missing base (and folders above it) inside the walk.
         auto base = walk_from(std::move(again), at.root, at.base, create_dirs,
                               /*follow_leaf=*/false, /*allow_links=*/false);
-        if (!base) return std::unexpected(base.error());
+        if (!base) return in_base(base.error());
         if (create_dirs && ::mkdirat(base->dir(), base->leaf.c_str(), 0755) != 0 && errno != EEXIST) {
-            return fail(Kind::io, "cannot create '" + at.base + "': " + errno_text(errno));
+            return in_base(ConfinedError{Kind::io, "cannot create '" + at.base + "': " + errno_text(errno)});
         }
         confined::step(detail::k_step_before_dir_open);
         Fd dir(::openat(base->dir(), base->leaf.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
@@ -246,7 +252,7 @@ walk(const ConfinedRoot& at, std::string_view relative, bool create_dirs, bool f
             const int err = errno;
             // Became a link since the walk: walk again, which refuses it.
             if (met_a_link(base->dir(), base->leaf, err)) continue;
-            return fail(kind_of(err), "cannot open '" + at.base + "': " + errno_text(err));
+            return in_base(ConfinedError{kind_of(err), "cannot open '" + at.base + "': " + errno_text(err)});
         }
         return walk_from(std::move(dir), at.root / core::path_from_utf8(at.base), relative, create_dirs,
                          follow_leaf);
