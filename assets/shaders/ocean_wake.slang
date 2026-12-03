@@ -25,8 +25,8 @@ struct OceanWake {
 [[vk::push_constant]] ConstantBuffer<OceanWake> g_push;
 StructuredBuffer<WakeSegment> g_segments;
 StructuredBuffer<WakeBody>    g_bodies;
-RWTexture2D<float>            g_previous;
-RWTexture2D<float>            g_foam;
+[format("r32f")] RWTexture2D<float> g_previous;
+[format("r32f")] RWTexture2D<float> g_foam;
 
 float stamp_at(float2 p, uint bodies) {
     float best = 0.0;
