@@ -228,8 +228,8 @@ bool instance_in_clips(VoxelSceneConstants v, InstanceData inst) {
     // conversion.
     float3 fdims = float3(v.dims.xyz);
     float3 fbase = float3(v.base.xyz);
-    int3 a = int3(clamp(floor(bmin * v.voxel.y) - fbase - 1.0, -1.0, fdims));
-    int3 b = int3(clamp(floor(bmax * v.voxel.y) - fbase + 1.0, -1.0, fdims));
+    int3 a = int3(clamp(floor(bmin * v.voxel.y) - fbase, -1.0, fdims));
+    int3 b = int3(clamp(floor(bmax * v.voxel.y) - fbase, -1.0, fdims));
     for (int i = 0; i < min(v.clips.x, VOXEL_MAX_CLIPS); ++i) {
         if (all(max(a, v.clip_lo[i].xyz) <= min(b, v.clip_hi[i].xyz))) return true;
     }
