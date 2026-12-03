@@ -289,9 +289,9 @@ async fn prompts_and_resource_render() {
 
 #[tokio::test]
 async fn engine_not_running_is_a_tool_error() {
-    let probe = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = probe.local_addr().unwrap().to_string();
-    drop(probe);
+    // A port nothing listens on, held until the engine comes up there.
+    let (held, addr) = common::closed_port();
+    let addr = addr.to_string();
     let client = connect(&addr).await;
 
     let r = call(&client, "engine_info", json!({})).await;
@@ -299,6 +299,7 @@ async fn engine_not_running_is_a_tool_error() {
     assert!(text(&r).contains("cannot connect to the quat-3d engine"));
 
     // Bring the engine up: the next call connects.
+    drop(held);
     let _engine = MockEngine::start_on(&addr, None, scene_handler()).await;
     let r = call(&client, "engine_info", json!({})).await;
     assert_eq!(r.is_error, Some(false), "{}", text(&r));

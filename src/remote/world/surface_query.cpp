@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <vector>
 #include <unordered_set>
 
 #include <glm/gtc/quaternion.hpp>
@@ -25,7 +26,6 @@ namespace engine::remote::world {
 namespace {
 
 constexpr float k_ray_length = 100'000.0F;
-constexpr int   k_max_self_skips = 16;
 
 struct RayHit {
     float     t = 0.0F;
@@ -166,17 +166,17 @@ SurfaceSample sample_surfaces(const Context& ctx, const std::optional<TerrainRef
     const physics::PhysicsWorld* world =
         ctx.services.physics_world ? ctx.services.physics_world() : nullptr;
     if (world != nullptr) {
-        // The closest hit that is not the entity being placed (re-cast below it).
-        glm::vec3 from = origin;
-        for (int i = 0; i < k_max_self_skips; ++i) {
-            const auto hit = world->cast_ray(from, down, k_ray_length);
-            if (!hit) break;
+        // The closest hit that is not the entity being placed: its bodies are
+        // filtered out of the cast. (Re-casting from just below an ignored
+        // hit never got out of it — a ray starting inside a convex body hits
+        // it again at distance 0 — so a placed entity with a body found
+        // nothing to rest on in play.)
+        std::vector<std::uint32_t> ignored;
+        ignored.reserve(ignore.size());
+        for (const entt::entity e : ignore) ignored.push_back(static_cast<std::uint32_t>(entt::to_integral(e)));
+        if (const auto hit = world->cast_ray(origin, down, k_ray_length, false, ignored)) {
             const auto owner = static_cast<entt::entity>(hit->owner);
             const bool owned = hit->owner != physics::PhysicsWorld::no_owner;
-            if (owned && ignore.contains(owner)) {
-                from = hit->point - glm::vec3(0.0F, 1e-3F, 0.0F);
-                continue;
-            }
             const Surface s{hit->point.y, hit->normal,
                             hit->character != physics::PhysicsWorld::invalid_body ? "character"
                             : owned                                              ? "body"
@@ -187,7 +187,6 @@ SurfaceSample sample_surfaces(const Context& ctx, const std::optional<TerrainRef
             } else if (!out.ground || s.y > out.ground->y) {
                 out.ground = s;
             }
-            break;
         }
         return out;
     }

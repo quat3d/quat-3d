@@ -20,6 +20,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 
 #include <glm/glm.hpp>
 
@@ -141,17 +142,23 @@ struct VoxelVolume {
 };
 [[nodiscard]] VoxelVolume voxel_volume_for(const ProbeGrid& grid);
 
-// The voxel scene's GPU constants (std140, 96 bytes; mirrors
+// Boxes one voxelisation of a level rebuilds at most (VOXEL_MAX_CLIPS in
+// lib/gi_voxels.slang; voxel_regions.hpp).
+inline constexpr int k_voxel_clip_slots = 4;
+
+// The voxel scene's GPU constants (std140, 208 bytes; mirrors
 // VoxelSceneConstants in lib/gi_voxels.slang).
 struct GpuVoxelScene {
     glm::ivec4 base{0};  // xyz lattice voxel of the minimum corner, w voxel count
     glm::ivec4 dims{0};  // xyz voxels per axis, w the level's z offset in the images
     glm::vec4  voxel{0.0F}; // x voxel size m, y 1 / voxel size
     glm::vec4  terrain_albedo{0.0F}; // rgb the terrain's mean diffuse albedo
-    glm::ivec4 clip_lo{0}; // xyz first voxel this voxelisation rebuilds
-    glm::ivec4 clip_hi{0}; // xyz last voxel (inclusive)
+    glm::ivec4 clips{0}; // x the clip boxes this voxelisation rebuilds
+    // The boxes: first and last voxel (inclusive, volume indices).
+    std::array<glm::ivec4, k_voxel_clip_slots> clip_lo{};
+    std::array<glm::ivec4, k_voxel_clip_slots> clip_hi{};
 };
-static_assert(sizeof(GpuVoxelScene) == 96, "must match lib/gi_voxels.slang");
+static_assert(sizeof(GpuVoxelScene) == 208, "must match lib/gi_voxels.slang");
 
 // A box of voxels, inclusive, in volume indices.
 struct VoxelRegion {
@@ -170,18 +177,21 @@ struct VoxelRegion {
 // The smallest region holding both.
 [[nodiscard]] VoxelRegion region_union(const VoxelRegion& a, const VoxelRegion& b);
 
-// `z_offset`: the level's first z slice in the stacked volume images.
+// `clips`: the boxes this voxelisation rebuilds (at most k_voxel_clip_slots;
+// empty ones are dropped). `z_offset`: the level's first z slice in the
+// stacked volume images.
 [[nodiscard]] GpuVoxelScene make_gpu_voxel_scene(const VoxelVolume& volume,
                                                  const glm::vec3& terrain_albedo,
-                                                 const VoxelRegion& clip, int z_offset = 0);
+                                                 std::span<const VoxelRegion> clips,
+                                                 int z_offset = 0);
 
-// The voxel cascade's GPU constants (std140, 304 bytes; mirrors
+// The voxel cascade's GPU constants (std140, 640 bytes; mirrors
 // VoxelCascadeConstants in lib/gi_voxels.slang).
 struct GpuVoxelCascade {
     std::array<GpuVoxelScene, k_max_cascades> levels{};
     glm::ivec4 info{0}; // x levels
 };
-static_assert(sizeof(GpuVoxelCascade) == 304, "must match lib/gi_voxels.slang");
+static_assert(sizeof(GpuVoxelCascade) == 640, "must match lib/gi_voxels.slang");
 
 // One cascade level's GPU constants (std140, 48 bytes; mirrors ProbeLevel
 // in lib/probe_volume.slang).

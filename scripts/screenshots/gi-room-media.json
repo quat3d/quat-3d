@@ -1,0 +1,15 @@
+{
+  "order": 2770,
+  "frames": 40,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_SCENE": "@OUT@/gi_room_media.json"
+  },
+  "caption": "GI for the forward passes (R15.2): gi-room filled with fog, with a glass pane and a blended pane; the fog, the glass's reflection and the pane are lit by the room's bounced light, not by the sky outside",
+  "notes": [
+    "R15.2.1: gi_room.json plus a fog volume filling the room, a glass pane",
+    "and an orange blended pane (written to OUT_DIR by ci-screenshots.sh).",
+    "gi-room-media-off renders the same scene with GI off: there the fog",
+    "glows with the sky's ambient inside the closed room."
+  ]
+}

@@ -92,6 +92,7 @@ float heave_period(float added_mass) {
     b.skin_friction = 0.0F;
     b.linear_drag = 0.0F;
     b.angular_drag = 0.0F;
+    b.slamming = 0.0F; // water entry damps too (R16.3)
     b.added_mass = added_mass;
     std::vector<float> crossings;
     float prev = p.state(box).position.y;

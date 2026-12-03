@@ -520,8 +520,9 @@ demand (`workflow_dispatch`):
 |---|---|---|---|
 | `linux` (+ `linux-build`, `linux-tests`, `linux-noeditor`, `linux-shots`, `linux-screenshots`) | ubuntu-24.04 | `release` | CPU + GPU on Mesa lavapipe under the validation layer; `game` once more with `ENGINE_EDITOR=OFF` (sharing the dependency tree), whose build runs the GPU suite on classic descriptor sets; screenshots, capture checks, determinism render. Parallel jobs on the full tier; `linux` sums them up (below) |
 | `windows` (+ `windows-build`, `windows-gpu`) | windows-2022 | `windows-release` | CPU + GPU on Mesa lavapipe (a pinned `jakoch/rasterizers` build) under the SDK's validation layer; one build, the GPU suite in three GoogleTest shards on the full tier; `windows` sums them up |
-| `macos` | macos-15 (Apple Silicon) | `macos-release` | CPU; MSL check of every cooked shader with SPIRV-Cross at each supported MoltenVK / Vulkan SDK revision + `xcrun metal` (blocking); GPU on MoltenVK (Homebrew's, the latest release and 1.4.1) over the runner's paravirtual Metal device — informational (`continue-on-error`) until P1 makes it a gate, except the strict-float vista tests, which gate (#425): GPU vista tiles are exact, or the runtime guard sends vista to the CPU (MoltenVK today, #448) |
+| `macos` | macos-15 (Apple Silicon) | `macos-release` | CPU; MSL check of every cooked shader with SPIRV-Cross at each supported MoltenVK / Vulkan SDK revision + `xcrun metal` (blocking); GPU on MoltenVK (Homebrew's, the latest release and 1.4.1) over the runner's paravirtual Metal device — informational (`continue-on-error`) until P1 makes it a gate, except the strict-float vista tests, which gate (#425): GPU vista tiles are exact (MoltenVK included since #448), or the runtime guard sends vista to the CPU |
 | `rust` | ubuntu-24.04 | — | `tools/quat-mcp` fmt, clippy, tests |
+| `rust-platforms` | macos-15, windows-2022 | — | the same fmt, clippy and tests on macOS and Windows (#520); runs only when `rust` is true (quat-mcp affected, and on the full tier). Not a required check |
 
 ### What runs when
 
@@ -698,8 +699,10 @@ once and saves.
 - **`ci:full`:** a PR labelled `ci:full` runs the full tier. Adding the
   label is enough: `.github/workflows/ci-full-label.yml` re-runs this PR's
   CI run for the PR's current head, read from the API
-  (`scripts/ci-full-rerun.sh`). If that run's `changes` job is still
-  deciding, the script waits for it. If it already chose the full tier
+  (`scripts/ci-full-rerun.sh`). If that run has no `changes` job yet, or
+  the job is still queued for a runner, nothing happens: it reads the label
+  when it starts. If the job is running, the script waits for it (at most
+  2 minutes; it takes seconds). If it already chose the full tier
   (its `CI tier` check-run annotation, read through the API), or
   a newer push has moved the head (that push's run reads the label), nothing
   happens. If the run is still building, it is cancelled first. The
@@ -811,9 +814,11 @@ minute per retry. vcpkg's prefix `restore-keys` make that rare. The cooked
 models have no fallback key and are keyed on the quat-cook binary, so a
 cooker change is a genuine miss: that cache tries 3 times and reports a final
 miss as a notice, not a warning (`max-attempts: 3`, `miss-level: notice`).
-Caches whose miss only re-downloads a verified file (apt, Vulkan SDK, Slang,
-vcpkg's tools, showcase downloads) restore once: waiting would cost as much
-as the download. `tests/scripts/ci_cache_restore_retry_test.py`
+apt's downloads retry once (`max-attempts: 2`, a notice on a miss): a
+refused restore once cost a screenshot shard 472 s of downloading from a slow
+mirror, against at most 70 s of waiting. Caches whose miss only re-downloads a
+verified file (Vulkan SDK, Slang, vcpkg's tools, showcase downloads) restore
+once: waiting would cost as much as the download. `tests/scripts/ci_cache_restore_retry_test.py`
 checks the wrapper and where it must be used.
 
 apt can hang as well as fail: a mirror that keeps a connection open
@@ -823,7 +828,7 @@ without progress held `apt-get update` until a 75-min job timeout twice
 around the whole run (5 min for update, 10 min for install), so a hang
 becomes a failure and setup-build falls back to archive.ubuntu.com. The
 `dpkg --configure -a` repair before the fallback is bounded the same way
-(5 min). With both mirrors stalling, the step fails after about 38 min,
+(5 min). With both mirrors stalling, the step fails after about 40 min (the dpkg repair and the 2.5-min autoclean included),
 inside every job's timeout (#473). `tests/scripts/ci_apt_timeouts_test.py`
 checks every apt-get under `.github/`. It also runs the install step against
 a stub mirror that hangs.
@@ -1339,6 +1344,13 @@ Check a new row with `python3 scripts/screenshot_rows.py table` and
 (also run by CTest as `screenshot_rows`).
 
 ### Look targets
+
+**Editor rows are pinned (`QUAT_EDITOR_CAPTURE=1`).** The editor-* rows set
+it: fps and frame-time text shows a fixed 60 fps / 16.67 ms, and the Assets
+panel lists the fixture project `tests/fixtures/editor-capture` instead of the
+repository's `assets/` tree, so a PR that adds an asset folder or a run on a
+slower runner does not move them. Changing the fixture changes those
+captures; bless them like any look change.
 
 Every CI scene has a **look target**, `tests/looks/<scene>.json` (ROADMAP
 S10, #321): what the capture must look like, not just that it rendered.

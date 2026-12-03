@@ -147,6 +147,12 @@ void refresh_world(entt::registry& registry, entt::entity e) {
     propagate(registry, e, p == entt::null ? glm::mat4(1.0F) : world_matrix(registry, p), 0);
 }
 
+void teleport_subtree(const Context& ctx, entt::registry& registry, entt::entity e) {
+    physics::PhysicsWorld* w = ctx.services.physics_control ? ctx.services.physics_control() : nullptr;
+    if (w == nullptr || !registry.valid(e)) return;
+    for (const entt::entity moved : subtree(registry, e)) scene::teleport_physics(registry, *w, moved);
+}
+
 std::vector<entt::entity> subtree(const entt::registry& registry, entt::entity root) {
     std::vector<entt::entity> out;
     std::unordered_set<entt::entity> seen;

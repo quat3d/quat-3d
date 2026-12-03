@@ -218,6 +218,7 @@ void ParticleRuntime::add_to_graph(engine::rhi::RenderGraph& graph, const entt::
     targets.hdr = in.hdr;
     if (in.lights != nullptr) targets.lights = *in.lights;
     targets.media = in.media;
+    targets.gi = in.gi;
     if (auto out = pass_->add_to_graph(graph, in.slot, frame, targets); !out) {
         warn_once(out.error().message); // resets stay pending: retried next frame
         return;

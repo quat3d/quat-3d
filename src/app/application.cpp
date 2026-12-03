@@ -517,6 +517,17 @@ void Application::connect_remote() {
     remote_targets.material_overrides = &renderer_.material_overrides();
     remote_targets.dynamic_meshes = &renderer_.dynamic_meshes();
     remote_targets.reset_temporal = [this] { renderer_.reset_temporal(); };
+    remote_targets.mouse_captured = [this] { return camera_.looking(); };
+    remote_targets.release_mouse = [this] { // as the right button's release does (#235)
+        if (!camera_.looking()) return;
+        const auto anchor = camera_.look_anchor();
+        camera_.end_look(platform_.window, true);
+#ifdef ENGINE_EDITOR
+        editor_.set_mouse_look(false, anchor[0], anchor[1]);
+#else
+        (void)anchor;
+#endif
+    };
     remote_targets.input = &input_runtime_;
     remote_targets.viewing_game_camera = [this] {
 #ifdef ENGINE_EDITOR

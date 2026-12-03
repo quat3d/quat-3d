@@ -136,6 +136,13 @@ ppm_width() {
   printf '%s' "$w"
 }
 
+# The runner's CPU model: lavapipe's LLVM JIT picks code by CPU features, so
+# runs on different hosts can differ by a few levels. Recorded in host.txt
+# (uploaded with the shard) and the summary, to tell host noise from a real
+# nondeterminism.
+host_cpu="$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | sed 's/^[^:]*: *//')"
+[ -n "$host_cpu" ] || host_cpu="unknown CPU"
+printf '%s\n' "$host_cpu" >"$OUT/host.txt"
 results="$OUT/results.tsv"
 summary="$OUT/summary.md"
 : >"$results"
@@ -144,6 +151,8 @@ summary="$OUT/summary.md"
   echo "## Screenshots"
   echo
   echo "Rendered on lavapipe $mode_note (\`scripts/ci-screenshots.sh\`, ${TIMEOUT} s timeout per scene unless a scene sets more)."
+  echo
+  echo "Host: ${host_cpu} (lavapipe JIT code depends on the CPU; compare it when a row moves by a few levels with no render change)."
   echo
   echo "| Scene | Result | Time | Setup |"
   echo "|---|---|---|---|"
@@ -160,6 +169,31 @@ import json, sys
 scene = json.load(open(sys.argv[1]))
 scene["render_settings"]["gi"]["enabled"] = False
 json.dump(scene, open(sys.argv[2], "w"), indent=2)
+PY
+fi
+# gi-room-media(-off) (R15.2): gi_room.json with a fog volume filling the
+# room, a glass pane and a blended pane, with GI on and off: the forward
+# passes and the froxel fog take the radiance cache's light.
+if grep -qx -e gi-room-media -e gi-room-media-off <<<"$listed"; then
+  python3 - "$ROOT/assets/scenes/gi_room.json" "$OUT" <<'PY' || die "gi_room_media.json"
+import json, os, sys
+scene = json.load(open(sys.argv[1]))
+scene["entities"] += [
+    {"name": "room_fog", "parent": -1,
+     "transform": {"position": [0.0, 2.0, 0.0], "scale": [10.0, 4.0, 8.0]},
+     "fog_volume": {"shape": "box", "density": 0.12, "albedo": [0.9, 0.9, 0.9],
+                    "edge_fade": 0.05, "height_falloff": 0.0}},
+    {"name": "glass", "parent": -1,
+     "transform": {"position": [1.3, 1.0, 0.4], "scale": [1.6, 1.8, 0.04]},
+     "primitive": {"shape": "cube", "color": "#cfe3f0", "roughness": 0.05},
+     "material": {"transmission": 1.0}},
+    {"name": "blended_pane", "parent": -1,
+     "transform": {"position": [-1.0, 1.0, 0.9], "scale": [1.2, 1.4, 0.04]},
+     "primitive": {"shape": "cube", "color": "#e0a04099", "roughness": 0.6}},
+]
+json.dump(scene, open(os.path.join(sys.argv[2], "gi_room_media.json"), "w"), indent=2)
+scene["render_settings"]["gi"]["enabled"] = False
+json.dump(scene, open(os.path.join(sys.argv[2], "gi_room_media_off.json"), "w"), indent=2)
 PY
 fi
 

@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstring>
 #include <expected>
+#include <memory>
 #include <numbers>
 #include <vector>
 
@@ -36,6 +37,7 @@
 #include "engine/rhi/pipeline_cache.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "render/parallax_fixture.hpp"
+#include "render/parallax_probe.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
 #include "support/gpu_submit.hpp"
@@ -47,6 +49,7 @@ namespace r = engine::renderer;
 namespace rhi = engine::rhi;
 namespace asset = engine::asset;
 using engine::core::Error;
+using quat::test::parallax::run_probe_entry;
 
 // ---- The march: GPU vs CPU reference ------------------------------------------
 
@@ -55,70 +58,6 @@ struct ProbeRay {
     glm::vec2 duvdx, duvdy, uv;
     r::ParallaxParams params;
 };
-
-// Mirrors PushConstants in parallax_probe.slang.
-struct ProbePush {
-    VkDeviceAddress rays = 0;
-    VkDeviceAddress hits = 0;
-    std::uint32_t   count = 0;
-    std::uint32_t   pad = 0;
-};
-
-// Runs `entry` of parallax_probe.slang over `count` items read from `in`;
-// returns `out_per_item` float4 per item.
-[[nodiscard]] std::expected<std::vector<glm::vec4>, Error>
-run_probe_entry(quat::test::GpuContext& g, const char* entry, const std::vector<glm::vec4>& in,
-                std::size_t count, std::size_t out_per_item) {
-    auto shader = g.cache.load(g.shader_dir + "/parallax_probe.spv");
-    if (!shader) return std::unexpected(shader.error());
-    const VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ProbePush)};
-    rhi::ComputePipeline::CreateInfo info{};
-    info.shader = *shader;
-    info.entry = entry;
-    info.push_constants = {&range, 1};
-    auto pipeline = g.cache.create_compute_pipeline(info);
-    if (!pipeline) return std::unexpected(pipeline.error());
-    const auto buffer = [&](VkDeviceSize bytes) {
-        return g.allocator.create_buffer(
-            bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-            VMA_MEMORY_USAGE_AUTO,
-            VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT);
-    };
-    const VkDeviceSize in_bytes = in.size() * sizeof(glm::vec4);
-    const VkDeviceSize out_bytes = count * out_per_item * sizeof(glm::vec4);
-    auto in_buf = buffer(in_bytes);
-    auto out_buf = buffer(out_bytes);
-    if (!in_buf) return std::unexpected(in_buf.error());
-    if (!out_buf) return std::unexpected(out_buf.error());
-    std::memcpy(in_buf->mapped(), in.data(), in_bytes);
-    if (auto f = in_buf->flush(); !f) return std::unexpected(f.error());
-
-    const ProbePush push{rhi::buffer_device_address(g.device.handle(), *in_buf),
-                         rhi::buffer_device_address(g.device.handle(), *out_buf),
-                         static_cast<std::uint32_t>(count), 0};
-    auto done = quat::test::submit_and_wait(g.device, [&](VkCommandBuffer cmd) {
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->handle());
-        vkCmdPushConstants(cmd, pipeline->layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push),
-                           &push);
-        vkCmdDispatch(cmd, (push.count + 63) / 64, 1, 1);
-        VkMemoryBarrier2 b{};
-        b.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
-        b.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-        b.srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
-        b.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
-        b.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
-        VkDependencyInfo dep{};
-        dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-        dep.memoryBarrierCount = 1;
-        dep.pMemoryBarriers = &b;
-        vkCmdPipelineBarrier2(cmd, &dep);
-    });
-    if (!done) return std::unexpected(done.error());
-    if (auto inv = out_buf->invalidate_mapped(); !inv) return std::unexpected(inv.error());
-    std::vector<glm::vec4> out(count * out_per_item);
-    std::memcpy(out.data(), out_buf->mapped(), out_bytes);
-    return out;
-}
 
 [[nodiscard]] std::expected<std::vector<glm::vec4>, Error>
 run_probe(quat::test::GpuContext& g, const std::vector<ProbeRay>& rays) {
@@ -249,6 +188,8 @@ struct Frame {
     std::vector<float> depth;      // per pixel, row-major
     std::vector<glm::vec2> velocity;
     std::vector<glm::ivec4> material;
+    std::vector<int> albedo_a;     // the albedo's alpha: relief depth code
+    bool relief_pipelines = false; // the pass built its relief twins
 };
 
 [[nodiscard]] std::expected<Frame, Error>
@@ -308,12 +249,27 @@ render(quat::test::GpuContext& g, Rig& rig, float scale, bool with_height,
             vkCmdCopyImageToBuffer(ctx.cmd(), ctx.resolve(mat).image,
                                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, mat_dst, 1, &region);
         });
+    const rhi::ResourceHandle alb = targets->albedo;
+    auto alb_buf = quat::test::host_readback_buffer(g.allocator, n * 4);
+    if (!alb_buf) return std::unexpected(alb_buf.error());
+    const VkBuffer alb_dst = alb_buf->handle();
+    (void)graph.add_pass("test_albedo_readback", rhi::PassType::transfer)
+        .reads(alb, rhi::ResourceUsage::transfer_src)
+        .execute([=](rhi::PassContext& ctx) {
+            VkBufferImageCopy region{};
+            region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            region.imageExtent = {k_extent.width, k_extent.height, 1};
+            vkCmdCopyImageToBuffer(ctx.cmd(), ctx.resolve(alb).image,
+                                   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, alb_dst, 1, &region);
+        });
     auto vel = quat::test::render_to_host(g, graph, velocity, k_extent, 4);
     if (!vel) return std::unexpected(vel.error());
     if (auto inv = depth_buf->invalidate_mapped(); !inv) return std::unexpected(inv.error());
     if (auto inv = mat_buf->invalidate_mapped(); !inv) return std::unexpected(inv.error());
+    if (auto inv = alb_buf->invalidate_mapped(); !inv) return std::unexpected(inv.error());
 
     Frame out;
+    out.relief_pipelines = pass->relief_pipelines_ready();
     out.depth.resize(n);
     std::memcpy(out.depth.data(), depth_buf->mapped(), n * 4);
     out.velocity.resize(n);
@@ -328,6 +284,9 @@ render(quat::test::GpuContext& g, Rig& rig, float scale, bool with_height,
             out.material[i] = {m[i * 4], m[i * 4 + 1], m[i * 4 + 2], m[i * 4 + 3]};
         }
     }
+    out.albedo_a.resize(n);
+    const auto* a = static_cast<const std::uint8_t*>(alb_buf->mapped());
+    for (std::size_t i = 0; i < n; ++i) out.albedo_a[i] = a[i * 4 + 3];
     return out;
 }
 
@@ -427,6 +386,71 @@ TEST(GpuParallax, ReliefSettingOffDrawsFlat) {
     auto on = render(*g, rig, k_scale, true, glm::vec3(-1.0F, 0.0F, 0.25F), true);
     ASSERT_OK(on);
     EXPECT_NE(on->depth, plain->depth);
+}
+
+// The relief's depth rides in the albedo's alpha (#459, relief_depth_encode):
+// lighting weighs it against the cascade texel to fade the soft self-shadow.
+// Flat surfaces write code 255 (no relief); relief pixels a code in
+// 128..254 (coverage kept) decoding to the 10 cm relief, or a shallower one
+// (255 once gone) where it fades out with the mip level.
+TEST(GpuParallax, ReliefDepthRidesInTheAlbedoAlpha) {
+    QUAT_REQUIRE_GPU(g);
+    Rig rig;
+    make_rig(*g, rig);
+    ASSERT_OK(rig.quad);
+    const auto decode = [](int code) {
+        return 0.001F * std::exp2(static_cast<float>(code - 128) / 126.0F * std::log2(1000.0F));
+    };
+    auto plain = render(*g, rig, 0.0F, false);
+    ASSERT_OK(plain);
+    auto relief = render(*g, rig, k_scale, true);
+    ASSERT_OK(relief);
+    const float depth_m = k_scale * k_quad_m; // 10 cm
+    std::size_t covered = 0;
+    std::size_t full = 0;
+    for (std::size_t i = 0; i < plain->albedo_a.size(); ++i) {
+        if (plain->material[i].a != 0) ASSERT_EQ(plain->albedo_a[i], 255) << i;
+        if (relief->material[i].a == 0) continue;
+        ++covered;
+        const int code = relief->albedo_a[i];
+        ASSERT_GE(code, 128) << i;
+        if (code == 255) continue; // faded out with the mip level: no relief
+        ASSERT_LE(decode(code), depth_m * 1.03F) << i;
+        if (std::abs(decode(code) / depth_m - 1.0F) < 0.03F) ++full;
+    }
+    ASSERT_GT(covered, 0U);
+    EXPECT_GT(full, covered * 9 / 10) << "most of the quad marches the full 10 cm";
+}
+
+// A height map still loading (#459): the material draws flat, not relief
+// marched against the 1x1 white fallback (which would shift it by the
+// reference plane and swim until the map arrives), but its relief pipelines
+// are already built, so the frame the map arrives does not compile them.
+// Once the map has loaded, the same material draws its relief.
+TEST(GpuParallax, PendingHeightMapDrawsFlat) {
+    QUAT_REQUIRE_GPU(g);
+    Rig rig;
+    make_rig(*g, rig);
+    ASSERT_OK(rig.quad);
+    ASSERT_TRUE(rig.height.is_loaded());
+    auto plain = render(*g, rig, 0.0F, false);
+    ASSERT_OK(plain);
+    EXPECT_FALSE(plain->relief_pipelines); // no relief material: never built
+
+    const asset::AssetHandle<asset::TextureAsset> loaded = rig.height;
+    auto slot = std::make_shared<asset::AssetSlot<asset::TextureAsset>>();
+    slot->state.store(asset::AssetState::loading);
+    rig.height = asset::AssetHandle<asset::TextureAsset>(slot);
+    auto pending = render(*g, rig, k_scale, true);
+    ASSERT_OK(pending);
+    EXPECT_EQ(pending->depth, plain->depth);
+    EXPECT_EQ(pending->velocity, plain->velocity);
+    EXPECT_TRUE(pending->relief_pipelines);
+
+    rig.height = loaded;
+    auto relief = render(*g, rig, k_scale, true);
+    ASSERT_OK(relief);
+    EXPECT_NE(relief->depth, plain->depth);
 }
 
 // The self-shadow's alpha codec (lib/relief_shadow.slang): every shadow is

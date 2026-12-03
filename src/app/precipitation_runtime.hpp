@@ -88,6 +88,7 @@ struct PrecipitationDrawInputs {
     engine::rhi::ResourceHandle        hdr{};
     engine::renderer::ClusteredLights  lights{};
     engine::renderer::IblViewSet       ibl{};
+    engine::renderer::RadianceCacheView gi{}; // R15.2: the radiance cache (invalid: none)
 };
 
 class PrecipitationRuntime {

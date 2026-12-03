@@ -16,6 +16,8 @@
 import precipitation_common;
 import clustered_lights;
 import instancing; // instance_index(): Vulkan InstanceIndex (includes firstInstance)
+import probe_volume;
+import gi_lookup;
 
 ConstantBuffer<PrecipFrame>      g_frame;
 StructuredBuffer<PrecipParticle> g_particles;
@@ -28,6 +30,11 @@ ConstantBuffer<ClusterParams>    g_cluster_params;
 StructuredBuffer<GpuLight>       g_lights;
 StructuredBuffer<uint2>          g_cluster_grid;
 StructuredBuffer<uint>           g_cluster_indices;
+// R15.2: the radiance cache (zeroed constants without one: covers nothing).
+ConstantBuffer<ProbeVolumeConstants> g_gi_volume;
+Texture2D                        g_gi_irradiance;
+Texture2D                        g_gi_visibility;
+Texture2D                        g_gi_probe_data;
 
 // Mirrors engine::renderer PrecipitationDrawPush (16 bytes).
 struct PushConstants {
@@ -90,6 +97,21 @@ float3 sky_light(float3 n) {
         return g_irradiance.SampleLevel(g_sampler, n, 0.0).rgb;
     }
     return g_frame.ambient.rgb;
+}
+
+// R15.2: diffuse light for albedo 1 around `n` at world position `p`: the
+// radiance cache's indirect light where it covers `p` (drops, flakes and
+// splashes under a roof edge or beside a wall), else the sky's. A particle
+// has no viewer-facing surface, so no view bias.
+float3 sky_light_at(float3 p, float3 n) {
+    ProbeVolumeCache cache;
+    cache.c = g_gi_volume;
+    cache.irradiance_atlas = g_gi_irradiance;
+    cache.visibility_atlas = g_gi_visibility;
+    cache.probe_data = g_gi_probe_data;
+    cache.linear_clamp = g_sampler;
+    cache.history_only = false; // drawn after this frame's blend
+    return gi_surface(cache, p, n, float3(0.0, 0.0, 0.0), sky_light(n)).irradiance;
 }
 
 // Light from the clustered point / spot lights at a world position.
@@ -370,7 +392,8 @@ VsOut vertex_particles() {
         // A drop refracts a wide view of the environment and glints toward
         // the sun when backlit.
         float forward = pow(saturate(dot(view_dir, sun_dir)), 8.0);
-        rgb = sky_light(-view_dir) * 0.9 + sun * (0.03 + 0.6 * forward) + lights * 0.35;
+        rgb = sky_light_at(p.position, -view_dir) * 0.9 + sun * (0.03 + 0.6 * forward) +
+              lights * 0.35;
         o.kind = 0u;
     } else {
         // A tumbling disc, a little stretched by the shutter.
@@ -390,7 +413,7 @@ VsOut vertex_particles() {
         // Sub-pixel flakes keep their coverage linearly (not by area), so
         // the near snowfall reads at third-person distances.
         alpha = 0.9 * (size_m / size) * fade;
-        rgb = 0.92 * (sky_light(float3(0.0, 1.0, 0.0)) + (sun + lights) * INV_PI);
+        rgb = 0.92 * (sky_light_at(p.position, float3(0.0, 1.0, 0.0)) + (sun + lights) * INV_PI);
         o.kind = 1u;
         o.uv.z = size / px; // pixels across
     }
@@ -470,7 +493,8 @@ VsOut vertex_splash() {
     float3 world = surface + right * ((c.x * 2.0 - 1.0) * size) + float3(0.0, c.y * size * 1.2 - 0.01, 0.0);
     o.position = to_clip(world);
     o.uv = float4(c.x * 2.0 - 1.0, c.y, s.y, random);
-    float3 light = sky_light(float3(0.0, 1.0, 0.0)) + (g_frame.sun_color.rgb + clustered_radiance(surface)) * INV_PI;
+    float3 light = sky_light_at(surface, float3(0.0, 1.0, 0.0)) +
+                   (g_frame.sun_color.rgb + clustered_radiance(surface)) * INV_PI;
     o.color = float4(light * (puff ? 0.9 : 0.7), g_frame.look.z * fade);
     o.view_depth = view_depth_of(world);
     o.kind = puff ? 1u : 0u;
