@@ -8,6 +8,7 @@
 #include <memory>
 #include <system_error>
 
+#include "engine/core/confined_file.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/scene/script_component.hpp"
 #include "sol_config.hpp"
@@ -86,6 +87,45 @@ std::expected<std::string, core::Error> read_script(const fs::path& file) {
     in.read(text.data(), static_cast<std::streamsize>(text.size()));
     text.resize(static_cast<std::size_t>(in.gcount()));
     return text;
+}
+
+namespace {
+
+// The engine's scripts folder is <project>/assets/scripts: read it as a base
+// below the project root, reached without following links (#385, #434), so
+// swapping assets/scripts (or assets) for a link out of the project cannot
+// redirect script reads or the code Lua loads. Any other root is used as
+// given.
+[[nodiscard]] core::ConfinedRoot confined_scripts_root(const fs::path& scripts_root) {
+    const fs::path base = core::path_from_utf8(scene::k_scripts_dir);
+    const fs::path norm = scripts_root.lexically_normal();
+    fs::path       project = norm;
+    for (auto it = base.begin(); it != base.end(); ++it) project = project.parent_path();
+    if (!project.empty() && (project / base).lexically_normal() == norm) {
+        return core::ConfinedRoot{project, std::string(scene::k_scripts_dir)};
+    }
+    return core::ConfinedRoot{scripts_root, {}};
+}
+
+} // namespace
+
+std::expected<std::string, core::Error> read_script(const fs::path& scripts_root,
+                                                    std::string_view relative) {
+    if (auto ok = scene::validate_script_path(relative); !ok) return std::unexpected(ok.error());
+    auto bytes = core::read_confined(confined_scripts_root(scripts_root), relative, k_max_script_bytes);
+    if (!bytes) {
+        const std::string name(relative);
+        switch (bytes.error().kind) {
+        case core::ConfinedError::Kind::too_large:
+            return std::unexpected(core::Error{name + " is larger than " +
+                                               std::to_string(k_max_script_bytes) + " bytes"});
+        case core::ConfinedError::Kind::escapes:
+            return std::unexpected(core::Error{"the script path resolves outside assets/scripts/"});
+        default:
+            return std::unexpected(core::Error{"cannot read " + name + ": " + bytes.error().message});
+        }
+    }
+    return std::string(reinterpret_cast<const char*>(bytes->data()), bytes->size());
 }
 
 std::vector<std::string> list_scripts(const fs::path& scripts_root) {
