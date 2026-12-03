@@ -48,14 +48,16 @@ struct Cache {
 
 std::expected<r::RadianceCacheView, Error> add_cache(quat::test::GpuContext& g, rhi::RenderGraph& graph,
                                                      Cache& cache, std::optional<glm::vec3> a,
-                                                     const glm::vec3& centre, float intensity) {
+                                                     const glm::vec3& centre, float intensity,
+                                                     float spacing_m = 2.0F) {
     if (!a) return r::RadianceCacheView{};
     auto probes = r::ProbeVolume::create(g.device, g.allocator, g.cache, g.shader_dir, 1);
     if (!probes) return std::unexpected(probes.error());
     cache.probes.emplace(std::move(*probes));
     cache.tracer = std::make_unique<UploadTracer>(g, quat::test::gi::constant_light(*a));
     return quat::test::gi::add_synthetic_cache(graph, *cache.probes, *cache.tracer,
-                                               quat::test::gi::synthetic_gi(intensity), centre);
+                                               quat::test::gi::synthetic_gi(intensity, spacing_m),
+                                               centre);
 }
 
 // ---- froxel fog ----------------------------------------------------------------
@@ -179,7 +181,8 @@ std::expected<quat::test::HostImage, Error> ocean(quat::test::GpuContext& g, std
         graph.create_transient_image("velocity", r::velocity_format, k_ocean_extent, usage);
     const rhi::ResourceHandle depth = graph.create_transient_image(
         "depth", r::gbuffer_depth_format, k_ocean_extent,
-        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+            VK_IMAGE_USAGE_TRANSFER_DST_BIT);
     (void)graph.add_pass("clear", rhi::PassType::transfer)
         .writes(hdr, rhi::ResourceUsage::transfer_dst)
         .writes(velocity, rhi::ResourceUsage::transfer_dst)
@@ -235,7 +238,8 @@ TEST(GpuGiForwardMedia, NearWaterTakesTheCacheAndFarWaterTheSky) {
     auto same = ocean(*g, glm::vec3(0.2F, 0.3F, 0.4F));
     ASSERT_OK(same);
     // A dark cache darkens the water it covers (no sky light in the water
-    // column or on the foam, no sky in its reflection) and only that.
+    // column or on the foam, no sky in its reflection) and only that; the
+    // sun's glitter and the refracted background stay.
     auto dark = ocean(*g, glm::vec3(0.0F));
     ASSERT_OK(dark);
     const auto sum = [](const glm::vec4& c) { return c.r + c.g + c.b; };
@@ -258,7 +262,7 @@ TEST(GpuGiForwardMedia, NearWaterTakesTheCacheAndFarWaterTheSky) {
             }
         }
     }
-    EXPECT_LT(near_dark, 0.7F * near_off);
+    EXPECT_LT(near_dark, 0.85F * near_off);
 }
 
 // ---- precipitation ------------------------------------------------------------
@@ -309,8 +313,11 @@ std::expected<float, Error> rain(quat::test::GpuContext& g, std::optional<glm::v
             vkCmdClearDepthStencilImage(ctx.cmd(), ctx.resolve(depth).image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                         &far, 1, &dr);
         });
+    // A cache covering the near layer of drops (+-14 m around the camera
+    // across, +-9 m up and down) and much of the mid layer: probes 8 m
+    // apart, +-44 m across by +-20 m.
     Cache cache;
-    auto gi = add_cache(g, graph, cache, a, f.camera, 1.0F);
+    auto gi = add_cache(g, graph, cache, a, f.camera, 1.0F, 8.0F);
     if (!gi) return std::unexpected(gi.error());
     r::PrecipitationTargets t;
     t.hdr = hdr;
@@ -333,20 +340,25 @@ std::expected<float, Error> rain(quat::test::GpuContext& g, std::optional<glm::v
 TEST(GpuGiForwardMedia, RainTakesTheCachesLight) {
     QUAT_REQUIRE_GPU(g);
     // Without IBL the drops' sky light is the pass's flat ambient
-    // (0.08, 0.09, 0.1): a cache holding it changes nothing, a dark cache
-    // dims the near drops, a bright one lights them.
+    // (0.08, 0.09, 0.1). Most of the frame's light is the precipitation
+    // haze, a screen-wide term that stays on the sky (it integrates the view
+    // ray to the scene, far beyond the cache), so the drops are measured by
+    // differences: a cache holding the flat ambient changes nothing, and the
+    // cache's light enters each drop linearly (lerp(sky, cache, coverage)),
+    // so a cache 10x the flat ambient adds 9x what a dark cache removes,
+    // whatever the drops' coverage.
     auto off = rain(*g, std::nullopt);
     ASSERT_OK(off);
-    ASSERT_GT(*off, 0.0F);
     auto same = rain(*g, glm::vec3(0.08F, 0.09F, 0.1F));
     ASSERT_OK(same);
     auto dark = rain(*g, glm::vec3(0.0F));
     ASSERT_OK(dark);
     auto bright = rain(*g, glm::vec3(0.8F, 0.9F, 1.0F));
     ASSERT_OK(bright);
-    EXPECT_NEAR(*same, *off, 2e-3F * *off);
-    EXPECT_LT(*dark, 0.8F * *off);
-    EXPECT_GT(*bright, 2.0F * *off);
+    EXPECT_NEAR(*same, *off, 2e-4F * *off);
+    const float removed = *off - *dark;
+    EXPECT_GT(removed, 5e-3F * *off) << "the covered drops lose their sky light";
+    EXPECT_NEAR((*bright - *off) / removed, 9.0F, 0.45F);
 }
 
 } // namespace

@@ -19,7 +19,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <gtest/gtest.h>
 
-#include "engine/asset/hdr_image.hpp"
+#include "engine/asset/hdr_decode.hpp"
 #include "engine/asset/material_asset.hpp"
 #include "engine/asset/mesh_asset.hpp"
 #include "engine/renderer/fog_pass.hpp"
@@ -158,15 +158,20 @@ TEST(GpuGiForward, LitParticlesTakeTheCachesMeanRadiance) {
     ASSERT_OK(on);
     auto half = lit_particle(*g, near, a, 0.5F);
     ASSERT_OK(half);
+    // The centre pixel also carries the flipbook disc's coverage there, the
+    // same in every render: compare each with the render without the cache.
     for (int c = 0; c < 3; ++c) {
-        EXPECT_LT(relative_error((*off)[c], 0.5F * (0.03F + 1.0F / k_pi)), 0.01F) << c;
-        EXPECT_LT(relative_error((*on)[c], 0.5F * (a[c] + 1.0F / k_pi)), 0.01F) << c;
-        EXPECT_LT(relative_error((*half)[c], 0.5F * (0.5F * a[c] + 1.0F / k_pi)), 0.01F) << c;
+        const float lit_off = 0.03F + 1.0F / k_pi;
+        EXPECT_LT(relative_error((*on)[c] / (*off)[c], (a[c] + 1.0F / k_pi) / lit_off), 0.01F) << c;
+        EXPECT_LT(relative_error((*half)[c] / (*off)[c], (0.5F * a[c] + 1.0F / k_pi) / lit_off), 0.01F)
+            << c;
     }
     // Beyond the cache (22 m across around the camera) the flat ambient.
     auto far = lit_particle(*g, {0.0F, 0.0F, -40.0F}, a, 1.0F);
     ASSERT_OK(far);
-    EXPECT_LT(relative_error(far->r, 0.5F * (0.03F + 1.0F / k_pi)), 0.01F);
+    auto far_off = lit_particle(*g, {0.0F, 0.0F, -40.0F}, std::nullopt, 1.0F);
+    ASSERT_OK(far_off);
+    EXPECT_LT(relative_error(far->r, far_off->r), 0.01F);
 }
 
 // ---- transparents --------------------------------------------------------------

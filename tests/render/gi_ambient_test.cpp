@@ -32,11 +32,12 @@ using quat::test::gi::UploadTracer;
 // The bound on |GPU - CPU| for one channel. Both sum the rays in the same
 // order in fp32 and divide once, so they agree to a few fp32 ulps of the
 // largest value involved (the lerp's two formulations differ by at most
-// that: 2^-21 relative leaves 8 ulps); the GPU then rounds to fp16, which
-// rounds to nearest even within half an ulp of its 11-bit significand
-// (2^-11 relative), and fp16's smallest subnormal step is 2^-24.
+// that: 2^-21 relative leaves 8 ulps); the GPU then stores fp16, which
+// Vulkan lets an implementation round to nearest or toward zero (lavapipe
+// truncates), so within one ulp of its 11-bit significand (2^-10 relative),
+// and fp16's smallest subnormal step is 2^-24.
 float bound(float cpu, float largest) {
-    return std::ldexp(std::abs(cpu), -11) + std::ldexp(largest, -21) + std::ldexp(1.0F, -24);
+    return std::ldexp(std::abs(cpu), -10) + std::ldexp(largest, -21) + std::ldexp(1.0F, -24);
 }
 
 // A deterministic value in [0, 1) from three integers.

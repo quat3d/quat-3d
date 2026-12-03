@@ -4,6 +4,7 @@
 // tests/render/gi_forward_test.cpp.
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -109,8 +110,9 @@ TEST(ProbeAmbient, LookupIsTrilinearBetweenTheProbes) {
     const auto texels = fill(cascade, width, field, [](const glm::vec3&) { return 1.0F; });
     const r::ProbeAmbientImage image{texels, width};
     const glm::vec3 lo = cascade.finest().min_corner();
+    // The volume is 14 x 6 x 14 m with a 2 m fade band at its faces.
     for (const glm::vec3 offset : {glm::vec3(3.3F, 2.1F, 4.7F), glm::vec3(7.9F, 3.0F, 6.2F),
-                                   glm::vec3(5.0F, 4.4F, 9.1F)}) {
+                                   glm::vec3(5.0F, 3.9F, 9.1F)}) {
         const glm::vec3 p = lo + offset;
         const glm::vec4 v = r::probe_ambient(c, image, p);
         EXPECT_FLOAT_EQ(v.a, 1.0F) << "inside the volume, away from its fade band";
@@ -188,7 +190,13 @@ TEST(ProbeAmbient, AScrollLeavesTheLookupAtAFixedPointUnchanged) {
             const glm::vec4 b = r::probe_ambient(c1, image, p);
             ASSERT_FLOAT_EQ(a.a, 1.0F);
             ASSERT_FLOAT_EQ(b.a, 1.0F);
-            EXPECT_EQ(glm::vec3(a), glm::vec3(b)) << "at " << p.x << ", " << p.y << ", " << p.z;
+            // The same probes with the same weights; the weights differ only
+            // by the fp32 rounding of the position relative to a different
+            // volume corner (a few ulps of the interpolated value).
+            for (int c = 0; c < 3; ++c) {
+                EXPECT_NEAR(a[c], b[c], 4.0F * std::ldexp(std::abs(a[c]), -23))
+                    << "at " << p.x << ", " << p.y << ", " << p.z;
+            }
             ++checked;
         }
     }

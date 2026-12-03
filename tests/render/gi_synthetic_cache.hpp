@@ -118,15 +118,16 @@ private:
 };
 
 // Settings for a cache the tests fill by upload: one level of 12 x 6 x 12
-// probes 2 m apart (22 x 10 x 22 m around its centre, fully covered 2 m
-// inside its faces), every probe updated each frame, and neither relocation
-// nor classification (their rays are made up).
-[[nodiscard]] inline engine::renderer::GiSettings synthetic_gi(float intensity = 1.0F) {
+// probes 2 m apart (22 x 10 x 22 m around its centre, fully covered one
+// spacing inside its faces; `spacing_m` scales it), every probe updated each
+// frame, and neither relocation nor classification (their rays are made up).
+[[nodiscard]] inline engine::renderer::GiSettings synthetic_gi(float intensity = 1.0F,
+                                                               float spacing_m = 2.0F) {
     engine::renderer::GiSettings s;
     s.enabled = true;
     s.probes_xz = 12;
     s.probes_y = 6;
-    s.probe_spacing_m = 2.0F;
+    s.probe_spacing_m = spacing_m;
     s.rays_per_probe = 32;
     s.cascades = 1;
     s.update_period = 1;
