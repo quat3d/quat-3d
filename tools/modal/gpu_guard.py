@@ -111,6 +111,8 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     p.add_argument("--filter", default=DEFAULT_FILTER, help="gtest filter (default Gpu*)")
     p.add_argument("--no-validation", action="store_true",
                    help="run without the Khronos validation layer")
+    p.add_argument("--also-run-disabled", action="store_true",
+                   help="also run DISABLED_ tests the filter names (GPU timings)")
     p.add_argument("--dry-run", action="store_true",
                    help="check the budget and the bundle, launch nothing")
     p.add_argument("--spend", action="store_true",
@@ -139,6 +141,17 @@ def validate_args(args: argparse.Namespace) -> None:
                          "raising it is a code change in tools/modal/gpu_guard.py")
     if not re.fullmatch(r"[A-Za-z0-9_*?.:/\-]+", args.filter):
         raise GuardError(f"--filter {args.filter!r}: unexpected characters")
+
+
+def gtest_args(args: argparse.Namespace) -> list[str]:
+    """engine_tests' arguments after the binary, as the container runs it."""
+    out = [f"--gtest_filter={args.filter}", "--require-gpu"]
+    if not args.no_validation:
+        out.append("--validation")
+    # gtest skips DISABLED_ tests even when the filter names them.
+    if args.also_run_disabled:
+        out.append("--gtest_also_run_disabled_tests")
+    return out
 
 
 @dataclasses.dataclass(frozen=True)

@@ -47,8 +47,9 @@ RUNTIME_PACKAGES = (
 )
 
 
-def run_suite(gtest_filter: str, validation: bool, timeout_s: int) -> dict:
-    """Runs inside the Modal container. Self-contained (serialized by value)."""
+def run_suite(gtest_args: list[str], validation: bool, timeout_s: int) -> dict:
+    """Runs inside the Modal container. Self-contained (serialized by value).
+    `gtest_args` follow the binary (gpu_guard.gtest_args)."""
     import json as _json
     import os as _os
     import pathlib as _pathlib
@@ -91,9 +92,7 @@ def run_suite(gtest_filter: str, validation: bool, timeout_s: int) -> dict:
     ])
     # Leave time to return the output before Modal's own timeout fires.
     remaining = max(30, timeout_s - int(_time.monotonic() - started) - 45)
-    cmd = [str(tests), f"--gtest_filter={gtest_filter}", "--require-gpu"]
-    if validation:
-        cmd.append("--validation")
+    cmd = [str(tests), *gtest_args]
     run_started = _time.monotonic()
     timed_out = False
     try:
@@ -280,7 +279,7 @@ def launch(args, bundle: pathlib.Path) -> dict:
                       restrict_modal_access=True, block_network=True,
                       serialized=True, name="run_suite")(run_suite)
     with modal.enable_output(), app.run():
-        return fn.remote(args.filter, not args.no_validation, args.timeout)
+        return fn.remote(guard.gtest_args(args), not args.no_validation, args.timeout)
 
 
 def report(result: dict) -> int:
