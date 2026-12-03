@@ -173,7 +173,7 @@ TEST(GpuTerrainVista, TilesTrackTheCpuReferenceOnTheSameWorld) {
     const Stats sb = compare(gpu_base.heights, cpu_base.heights);
     std::printf("[vista] base GPU vs CPU: mean %.2e m, max %.2e m\n", sb.mean, sb.max);
     // Bit for bit (#392): an NVIDIA L4 was 2.2 cm off with the built-in
-    // sin / cos / pow and contraction, lavapipe 0.5 mm.
+    // sin / cos / pow and contraction, lavapipe 0.6 mm.
     std::size_t differing = 0;
     for (std::size_t i = 0; i < gpu_base.heights.size(); ++i) {
         if (gpu_base.heights[i] != cpu_base.heights[i]) ++differing;
