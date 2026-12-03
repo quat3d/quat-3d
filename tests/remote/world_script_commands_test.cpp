@@ -29,7 +29,7 @@ protected:
     void SetUp() override {
         fs::create_directories(root.path() / "assets" / "scripts");
         runtime.emplace(engine::script::ScriptRuntime::Options{
-            engine::script::project_scripts(root.path()), {}, false});
+            .scripts = engine::script::project_scripts(root.path())});
         services.project_root = [this] { return root.path(); };
         services.scripts = [this] { return &*runtime; };
         register_commands();

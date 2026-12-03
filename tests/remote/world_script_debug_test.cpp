@@ -35,7 +35,7 @@ protected:
                "function M.hurt(self, n) self.hp = self.hp - n return self.hp end\n"
                "return M\n";
         runtime.emplace(engine::script::ScriptRuntime::Options{
-            engine::script::project_scripts(root.path()), {}, false});
+            .scripts = engine::script::project_scripts(root.path())});
         services.scripts = [this] { return &*runtime; };
         register_commands();
         guard = scene.create_entity("guard");

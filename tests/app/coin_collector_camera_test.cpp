@@ -168,7 +168,7 @@ TEST(CoinCollectorCamera, HoldingUpKeepsTheFollowCameraAboveTheGround) {
     input.init(k_game, std::nullopt);
     engine::input::DeviceState device;
     engine::game::Services module_services{.physics = &*world, .project_root = k_game};
-    engine::script::ScriptRuntime::Options options{engine::script::project_scripts(k_game), {}, false};
+    engine::script::ScriptRuntime::Options options{.scripts = engine::script::project_scripts(k_game)};
     options.modules.assign(module_set->lua_modules().begin(), module_set->lua_modules().end());
     options.module_call = [&module_services](Scene& s, std::uint64_t frame,
                                              const engine::script::LuaFunction& fn,

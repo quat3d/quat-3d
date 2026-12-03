@@ -33,7 +33,7 @@ TEST_F(ScriptTest, GeometryWritesAreGameplayAndNotReported) {
     (void)scripted("geo", "geo.lua");
     engine::script::ScriptServices services;
     services.dynamic_meshes = &store;
-    runtime.emplace(engine::script::ScriptRuntime::Options{engine::core::ConfinedRoot{dir.path(), {}}, {}, false});
+    runtime.emplace(engine::script::ScriptRuntime::Options{.scripts = engine::core::ConfinedRoot{dir.path(), {}}});
     runtime->set_services(services);
 
     auto* log = change_log(scene.registry());

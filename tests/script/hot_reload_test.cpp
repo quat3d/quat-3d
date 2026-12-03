@@ -95,7 +95,7 @@ TEST_F(ScriptTest, LibraryEditsReloadTheScriptsUsingThem) {
 
 TEST_F(ScriptTest, EditModeReloadChecksSyntax) {
     write("draft.lua", "function on_start(self\nend");
-    runtime.emplace(engine::script::ScriptRuntime::Options{engine::core::ConfinedRoot{dir.path(), {}}, {}, false});
+    runtime.emplace(engine::script::ScriptRuntime::Options{.scripts = engine::core::ConfinedRoot{dir.path(), {}}});
     runtime->reload("draft.lua");
     const ScriptStatus* s = status("draft.lua");
     ASSERT_NE(s, nullptr);
@@ -106,7 +106,7 @@ TEST_F(ScriptTest, EditModeReloadChecksSyntax) {
 TEST_F(ScriptTest, FileWatcherTriggersTheReload) {
     write("watched.lua", "function on_update(self, dt) print('before') end");
     scripted("w", "watched.lua");
-    runtime.emplace(engine::script::ScriptRuntime::Options{engine::core::ConfinedRoot{dir.path(), {}}, {}, true});
+    runtime.emplace(engine::script::ScriptRuntime::Options{.scripts = engine::core::ConfinedRoot{dir.path(), {}}, .watch = true});
     ASSERT_OK(runtime->start(scene));
     frames();
     ASSERT_TRUE(has_line(script_log(), "before"));

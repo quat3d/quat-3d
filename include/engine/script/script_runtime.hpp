@@ -109,8 +109,8 @@ public:
         // The scripts folder every script is read from, confined to it:
         // script::project_scripts(<absolute project root>) in the engine
         // (assets/scripts/, reached without following links; #434).
-        core::ConfinedRoot    scripts;
-        ScriptLimits          limits;
+        core::ConfinedRoot    scripts{};
+        ScriptLimits          limits{};
         bool                  watch = false; // hot reload through a FileWatcher
         // Native Lua modules (G17.1): require("<name>") in every session.
         std::vector<LuaModuleDesc> modules{};
