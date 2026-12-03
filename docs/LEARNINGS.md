@@ -1274,3 +1274,24 @@ the queue is empty, or land them first and only then start the others' CI.
 - **Read step timestamps before naming the step that ate a job timeout** (#516/#531). "The cache restore hung" was really a 48-min sccache-rate-limited build. → Diagnose from the log's step start/end times, not from the last step printed.
 - **Check open and queued PRs for overlap before assigning** (#517 vs #531: both added an apt retry). → grep open PR diffs for the files and functions an assignment will touch, and sequence or merge the work.
 - **Check an issue's attribution before fixing it** (#504, from #536). "The tracer leaks under thin roofs" came from one probe read-back; driving the same shaders with known geometry showed no leak. → Reproduce with the real shaders and controlled inputs first (slangpy + lavapipe runs the engine's Slang without an engine build).
+- **A worker whose brief says "stop after X" refuses new work sent later by message** (#523, 2026-12-03), and one told "don't push" can have later pushes refused by its own session's permission check even after the orchestrator lifts it (#516). → Put every item a worker should do in its initial prompt; hand follow-ups to a fresh worker instead of relaying permission.
+- **A new CI job can pass on its own PR and then fail on every PR after it** (#527's macOS quat-mcp job: `closed_port` connects time out on macOS instead of being refused; fixed in #547). → Run a new OS job several times and on a second PR before queueing; keep new jobs out of the required set until they have a clean day.
+- **Wall-clock assertions flake on shared runners in every form** (#522 reopened: a 0.5 ms spin measured 6.8 ms on macOS). → Test timing arithmetic through an injected clock; keep at most one coarse wall-clock smoke check.
+- **Descriptor slots and sets come from reflection** (#439):
+  - Search for literal slots with `(\.|->)write_\w+\([0-9]`; `\.write_` alone missed 9 writes through `DescriptorBuffer*`.
+  - Slang's JSON reflection lists every global for every entry point. For what an entry point uses, read the SPIR-V 1.4+ `OpEntryPoint` interface.
+  - A shared `ParameterBlock` lands after the importing shader's own globals, so its set differs per shader (#524's forward decals: set 1). Take the set from reflection.
+  - Slang emits aliased SPIR-V variables (same name and slot) for a `ByteAddressBuffer` read at several widths; tools that walk descriptors must merge them.
+- **KTX-Software in a cloud vcpkg build** (#439, #367): reproducing GitHub's tarball with `git archive` fails the SHA (LFS content). A local `vcpkg_from_git` overlay portfile (FETCH_REF v4.4.2) builds it; afterwards turn `VCPKG_MANIFEST_INSTALL` off in the build cache and restore the portfile.
+- **Warn about a setting where the engine already has the measurement, once per value** (#542). A per-frame or camera-keyed log flaps between rooms.
+- **An override for comparisons must leave the default path byte-identical, and CI proves it** (#544). Make comparison renders with a dispatch input; the PR's own look checks show nothing moved.
+- **Net e2e lessons** (#516, #507):
+  - Advance clocks before a frame's events and judge deadlines after them.
+  - Open a connection only once the loop that answers it is running.
+  - A deadline must cover a slow client's first frames, not just the network.
+  - Log the quantity in question early: two speculative fixes cost two CI cycles where one log line settled it. Print an e2e's key timings on a pass too.
+- **Worker hygiene** (#516):
+  - Verify each step of a multi-step git command before the next: `git revert -q` printed usage, and the following `--amend` rewrote a commit.
+  - Send a status message after the action's result, never in parallel with it.
+  - After a class layout change, rebuild every includer; stale objects gave garbage values.
+  - With no `.clang-format` in the repo, never run clang-format.
