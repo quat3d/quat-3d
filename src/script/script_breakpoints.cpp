@@ -114,7 +114,7 @@ constexpr std::uint64_t k_eval_instructions = 100'000;
 // through the confined walk (read_script: core::read_confined below
 // assets/scripts/), so a symlink cannot lead it out of the folder; the
 // lexical checks first give the precise errors.
-[[nodiscard]] std::expected<int, core::Error> script_lines(const std::filesystem::path& root,
+[[nodiscard]] std::expected<int, core::Error> script_lines(const core::ConfinedRoot& root,
                                                            std::string_view path) {
     if (!core::is_valid_utf8(path)) return fail("file: not valid UTF-8");
     const std::filesystem::path rel = core::path_from_utf8(path);
@@ -320,7 +320,7 @@ ScriptRuntime::add_breakpoint(std::string_view path, int line, std::string_view 
     if (d.breakpoints.size() >= k_max_breakpoints) {
         return fail(std::format("at most {} breakpoints (remove some)", k_max_breakpoints));
     }
-    auto counted = script_lines(impl_->options.scripts_root, path);
+    auto counted = script_lines(impl_->options.scripts, path);
     if (!counted) return std::unexpected(counted.error());
     const int lines = *counted;
     if (line < 1 || line > lines) {
