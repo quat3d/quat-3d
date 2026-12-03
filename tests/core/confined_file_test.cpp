@@ -120,6 +120,23 @@ TEST(ConfinedFile, FollowsLinksOnlyInsideTheRoot) {
     EXPECT_FALSE(fs::exists(outside.path() / "w.txt"));
 }
 
+// #434: a read that names a directory is classified from what was opened.
+// A directory inside the root is "not a regular file"; one reached through
+// a link out of the root is an escape, whatever it holds.
+TEST(ConfinedFile, DirectoryReadsAreClassifiedByWhereTheyLead) {
+    quat::test::TempProject root("quat_confined_dirkind");
+    quat::test::TempProject outside("quat_confined_dirkind_out");
+    fs::create_directories(root.path() / "inner");
+    EXPECT_EQ(kind(read_confined(root.path(), "inner", k_limit)), Kind::not_regular);
+    std::error_code ec;
+    fs::create_directory_symlink(outside.path(), root.path() / "away", ec);
+    if (ec) GTEST_SKIP() << "no directory symlinks here: " << ec.message();
+    EXPECT_EQ(kind(read_confined(root.path(), "away", k_limit)), Kind::escapes);
+    fs::create_directory_symlink("inner", root.path() / "near", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    EXPECT_EQ(kind(read_confined(root.path(), "near", k_limit)), Kind::not_regular);
+}
+
 // The #385 race: `assets` is a real directory when the path is checked and a
 // symlink out of the project by the time it is opened.
 struct Swap {

@@ -338,12 +338,25 @@ std::expected<ConfinedFile, ConfinedError> open_confined(const ConfinedRoot& at,
     if (!file.valid()) {
         const DWORD err = GetLastError();
         if (kind_of(err) == Kind::not_found) return fail(Kind::not_found, "no such file");
-        // A directory cannot be opened without FILE_FLAG_BACKUP_SEMANTICS:
-        // report it as what it is.
-        if (const DWORD attrs = GetFileAttributesW(file_path.c_str());
-            err == ERROR_ACCESS_DENIED && attrs != INVALID_FILE_ATTRIBUTES &&
-            (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-            return fail(Kind::not_regular, "not a regular file");
+        // A directory cannot be opened without FILE_FLAG_BACKUP_SEMANTICS.
+        // Classify it from a handle, checked against the boundary like the
+        // file would have been, not by a second lookup of the path (#434):
+        // a directory outside the root reads as an escape, never as
+        // "not a regular file".
+        if (err == ERROR_ACCESS_DENIED) {
+            const Handle probe(CreateFileW(file_path.c_str(), FILE_READ_ATTRIBUTES,
+                                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                           nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS,
+                                           nullptr));
+            BY_HANDLE_FILE_INFORMATION probed{};
+            if (probe.valid() && GetFileInformationByHandle(probe.get(), &probed) != 0 &&
+                (probed.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+                if (!inside(*canon_root, final_path(probe.get()), /*allow_equal=*/true)) {
+                    return fail(Kind::escapes,
+                                "the path escapes the project root (it resolves outside it)");
+                }
+                return fail(Kind::not_regular, "not a regular file");
+            }
         }
         return fail(Kind::io, "cannot open: " + win_error(err));
     }
@@ -439,6 +452,11 @@ std::expected<void, ConfinedError> write_confined(const ConfinedRoot& at, std::s
     if (const NTSTATUS renamed = rename_at(tmp.get(), pinned->dir(), pinned->leaf); !nt_ok(renamed)) {
         return give_up("cannot replace the file: " + nt_error(renamed));
     }
+    // The rename itself, as MOVEFILE_WRITE_THROUGH did for the by-path write
+    // (#434): flushing the renamed file's handle commits its new directory
+    // entry. Best effort, like the POSIX directory fsync: the data is
+    // complete either way.
+    (void)FlushFileBuffers(tmp.get());
     return {};
 }
 
