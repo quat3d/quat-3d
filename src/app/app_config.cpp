@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <string_view>
 
+#include "app/capture_settle.hpp"
 #include "engine/core/env.hpp"
 #include "engine/core/utf8_path.hpp"
 
@@ -44,6 +45,12 @@ AppConfig app_config_from_environment() {
                          env);
         }
     }
+    // A capture waits for the asynchronous work it would show (terrain tiles,
+    // the vista, texture sets, flipbooks): capture_settle.hpp. Only bounded
+    // runs capture, so others never wait.
+    config.settle_timeout_s = config.max_frames != 0
+                                  ? settle_timeout_from_env(std::getenv("QUAT_SETTLE_TIMEOUT_S"))
+                                  : 0.0;
     // QUAT_SCREENSHOT, combined with QUAT_MAX_FRAMES, writes the final presented
     // frame to the given path as binary PPM — headless visual verification.
     // Read as a path (UTF-16 environment on Windows), not via std::getenv.

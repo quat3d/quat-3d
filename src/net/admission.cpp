@@ -19,6 +19,15 @@ namespace {
 
 } // namespace
 
+std::optional<std::uint32_t> ipv4_of_peer(std::span<const std::uint8_t, 16> b) {
+    for (std::size_t i = 0; i < 10; ++i) {
+        if (b[i] != 0) return std::nullopt;
+    }
+    if (b[10] != 0xFFU || b[11] != 0xFFU) return std::nullopt;
+    return (std::uint32_t{b[12]} << 24U) | (std::uint32_t{b[13]} << 16U) |
+           (std::uint32_t{b[14]} << 8U) | std::uint32_t{b[15]};
+}
+
 ConnectionAdmission::ConnectionAdmission(const ServerConfig& config) : config_(config) {}
 
 bool ConnectionAdmission::limited(std::uint32_t address) const {
@@ -61,7 +70,11 @@ ConnectionAdmission::Decision ConnectionAdmission::request(ConnectionKey key,
         auto victim = connections_.end();
         for (auto it = connections_.begin(); it != connections_.end(); ++it) {
             const Connection& c = it->second;
-            if (c.authenticated || now - c.since < static_cast<double>(config_.eviction_grace)) {
+            // previous_poll_ - since >= grace: a whole poll ran after the
+            // grace expired (admission.hpp). `now` alone would count time
+            // the host spent stalled with the peer's hello unread.
+            if (c.authenticated ||
+                previous_poll_ - c.since < static_cast<double>(config_.eviction_grace)) {
                 continue;
             }
             if (victim == connections_.end() || c.since < victim->second.since ||
@@ -93,8 +106,19 @@ void ConnectionAdmission::closed(ConnectionKey key, CloseReason reason, double n
     if (it == connections_.end()) return;
     const std::uint32_t address = it->second.address;
     connections_.erase(it);
-    if (!backoff_reason(reason) || !(config_.failure_backoff > 0.0F) || !limited(address)) return;
+    if (backoff_reason(reason)) back_off(address, now);
+}
 
+void ConnectionAdmission::closed_by_peer(ConnectionKey key, double now) {
+    const auto it = connections_.find(key);
+    if (it == connections_.end()) return;
+    const Connection c = it->second;
+    connections_.erase(it);
+    if (!c.authenticated) back_off(c.address, now);
+}
+
+void ConnectionAdmission::back_off(std::uint32_t address, double now) {
+    if (!(config_.failure_backoff > 0.0F) || !limited(address)) return;
     prune_backoff(now);
     if (!backoff_until_.contains(address) && backoff_until_.size() >= max_backoff_entries) {
         // Bounded: forget the entry closest to expiring.

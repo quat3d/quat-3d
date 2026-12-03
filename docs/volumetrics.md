@@ -354,8 +354,10 @@ froxel.
 ## Tests
 
 - `tests/renderer/cloud_noise_test.cpp`, `cloud_reference_test.cpp` (CPU):
-  noise tiling and ranges, GPU bake = CPU bake (the detail's mips: each
-  level the box mean of the device's level above), exact step integration,
+  noise tiling and ranges, GPU bake = CPU bake (a differing texel may only
+  round towards a nearby half step, within a bound derived from Vulkan's
+  precision table; the detail's mips: each level exactly the integer box
+  mean of the device's level above, ties up), exact step integration,
   normalised phase functions, the two-stream term's energy bounds and its
   closed form (the form of Stephens' eq. 15.20b with the Eddington gamma1), a lit slab against its
   closed form, the layer the frame builds.

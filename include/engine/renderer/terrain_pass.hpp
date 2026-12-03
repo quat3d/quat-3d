@@ -162,6 +162,15 @@ public:
         if (gpu_tiles_) gpu_tiles_->abandon();
     }
 
+    // Asynchronous work whose result the next frames will show: GPU tiles or
+    // vista being synthesised, texture sets loading. Capture runs settle on
+    // it (src/app/capture_settle.hpp).
+    [[nodiscard]] bool async_busy() const {
+        return (gpu_tiles_ && gpu_tiles_->busy()) || (textures_ && textures_->pending());
+    }
+    // A streamed tile is still fading in or out (terrain_fade_seconds).
+    [[nodiscard]] bool fading() const;
+
     // Tiles to draw, or GPU tiles being synthesised (add_to_graph drives them).
     [[nodiscard]] bool has_tiles() const {
         return !tiles_.empty() || (gpu_tiles_ && gpu_tiles_->busy());

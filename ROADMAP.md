@@ -561,6 +561,23 @@ JSON-RPC over loopback TCP to the engine.
 - [ ] **R16 — Water.** FFT ocean (JONSWAP) with single-layer water shading and
   Jolt buoyancy from a deterministic CPU height reference; later heightfield /
   shallow-water local sims and rivers from R10.2 erosion flow. *(medium)*
+  - [x] **R16.1 FFT ocean.** JONSWAP cascades simulated and shaded on the
+    GPU, a deterministic CPU reference of the same waves (bit-identical on
+    every platform), box-cell buoyancy; remote, Lua and MCP control (#282).
+  - [x] **R16.2 Hull buoyancy.** Kerner's (2015) per-triangle model on the
+    CPU reference: hulls from the collider (or a box) clipped at the
+    per-vertex waterline, the exact hydrostatic integral per submerged
+    triangle with its centre of pressure, pressure / suction drag and ITTC
+    1957 skin friction, added mass carried by the solver (loads on deck
+    float at the right draft) and implicit linear / angular drag;
+    `ocean.buoyancy` (remote, Lua, MCP), an inspector readout and an
+    `ocean-buoyancy` screenshot row.
+  - [ ] **R16.3 Wave-relative hydrodynamics.** Drag against the waves'
+    orbital velocity (the CPU reference differenced in time), Kerner's
+    slamming force, and hull wakes and foam fed into the ocean simulation.
+  - [ ] **R16.4 Local water simulation.** A heightfield / shallow-water sim
+    around the camera with two-way coupling to floating bodies.
+  - [ ] **R16.5 Rivers and lakes** from R10.2's erosion flow.
 - [x] **R17 — Asset cooker formats.** KTX2 + Basis Universal textures,
   meshoptimizer codecs and quantisation. *(quick win)* Simplified mesh LODs
   were cut from R17 (no consumer yet) and moved to R17.1.

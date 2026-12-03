@@ -22,6 +22,8 @@ set(GAME_WORLD_SOURCES
     module_runtime.cpp
     world_terrain_edits.cpp
     world_terrain_far.cpp
+    world_pending_work.cpp
+    capture_settle.cpp
     demo_scenes.cpp
     env_weather.cpp
     demo_season_env.cpp

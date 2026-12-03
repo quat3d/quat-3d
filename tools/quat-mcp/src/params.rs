@@ -40,6 +40,7 @@ param_groups! {
     query,
     scatter,
     script,
+    script_debug,
     season,
     shader,
     snapshot,

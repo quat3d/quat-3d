@@ -2,8 +2,10 @@
 // share bit-identical edges (the seam guarantee).
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -36,6 +38,31 @@ TEST(TerrainStreaming, BlockingUpdateFillsTheWindow) {
     EXPECT_EQ(streamer.maps().size(), 9U) << "expected a 3x3 window";
     EXPECT_EQ(events.ready.size(), 9U);
     EXPECT_TRUE(events.removed.empty());
+}
+
+// busy() is what a capture settles on (capture_settle.hpp, #419): it stays
+// true from the moment a tile is wanted until update() has put it into
+// maps(), not only while the worker runs, so a capture never lands between
+// a finished tile and its arrival in the window.
+TEST(TerrainStreaming, BusyUntilTheMainThreadHasCollectedEveryTile) {
+    TerrainStreamer streamer(small_tiles(), 1);
+    EXPECT_FALSE(streamer.busy());
+    (void)streamer.update(glm::vec2(0.0F)); // starts the first tile
+    EXPECT_TRUE(streamer.busy());
+    EXPECT_TRUE(streamer.maps().empty());
+    // However long the worker has had, nothing is collected without update().
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    EXPECT_TRUE(streamer.busy());
+    EXPECT_TRUE(streamer.maps().empty());
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (streamer.busy() && std::chrono::steady_clock::now() < deadline) {
+        (void)streamer.update(glm::vec2(0.0F));
+        // Never idle with the window incomplete.
+        if (!streamer.busy()) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_FALSE(streamer.busy());
+    EXPECT_EQ(streamer.maps().size(), 9U) << "idle before the window was complete";
 }
 
 TEST(TerrainStreaming, AdjacentTilesShareBitIdenticalEdges) {

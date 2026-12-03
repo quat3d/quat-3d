@@ -1,5 +1,5 @@
 // R16.1: the Lua `ocean.get` / `ocean.set` / `ocean.height` bindings (the
-// same surface as the remote ocean.* commands).
+// same surface as the remote ocean.* commands); R16.2: `ocean.buoyancy`.
 
 #include "engine/scene/ocean.hpp"
 #include "script/script_fixture.hpp"
@@ -33,6 +33,27 @@ TEST_F(ScriptTest, OceanFromLua) {
     const entt::entity e = find_ocean(scene.registry());
     ASSERT_NE(e, entt::entity{entt::null});
     EXPECT_EQ(scene.registry().get<Ocean>(e).resolution, 64U);
+}
+
+TEST_F(ScriptTest, OceanBuoyancyFromLua) {
+    write("float.lua", R"(
+        function on_start(self)
+            ocean.set({ amplitude = 0, resolution = 64, cascade_m = { 200, 40, 8 } })
+            local b = ocean.buoyancy(self.entity)
+            print("before", b.simulated)
+            local ok, err = pcall(ocean.buoyancy, scene.find("plain"))
+            print("plain", ok, err)
+        end
+    )");
+    const entt::entity crate = scripted("crate", "float.lua");
+    auto& r = scene.registry();
+    r.emplace<Buoyancy>(crate);
+    (void)scene.create_entity("plain");
+    start();
+    frames();
+    const auto log = script_log();
+    EXPECT_TRUE(has_line(log, "before\tfalse")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(has_line(log, "plain\tfalse\tocean.buoyancy: the entity has no buoyancy component"));
 }
 
 } // namespace
