@@ -340,7 +340,7 @@ void NetSession::client_update(entt::registry& registry, physics::PhysicsWorld* 
         if (decode_character_state(ev.payload, acked, server)) {
             if (!latest || acked > latest->first) latest.emplace(acked, server);
         } else {
-            (void)ev; // MUTATION (#507, revert next): replication snapshots ignored
+            receiver_.receive(registry, ev.payload);
         }
     }
     // A hello the transport refused is retried every frame until it goes out
