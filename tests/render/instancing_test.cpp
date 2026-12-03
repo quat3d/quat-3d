@@ -215,7 +215,7 @@ TEST(GpuInstancing, RendersEveryInstanceOfOneInstancedDraw) {
     const rhi::ResourceHandle ldr = graph.create_transient_image(
         "instancing_ldr", ldr_format, kExtent,
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-    ASSERT_OK(tonemap->add_to_graph(graph, *hdr, ldr, kExtent));
+    ASSERT_OK(tonemap->add_to_graph(graph, *hdr, ldr, kExtent, 0, {}, engine::renderer::TonemapLook{.op = engine::renderer::TonemapOperator::aces}));
     ASSERT_OK(graph.compile());
     ASSERT_OK(execute_and_read(g->device, graph, graph.binding(ldr).image, readback->handle()));
 

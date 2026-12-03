@@ -196,6 +196,7 @@ private:
         "ldr", k_ldr_format, k_extent,
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     r::TonemapLook look;
+    look.op = r::TonemapOperator::aces; // the bands below were calibrated on ACES
     look.pre_exposure = pre;
     look.film.vignette_natural = 0.0F; // measure the exposure, not the lens
     look.film.vignette_intensity = 0.0F;

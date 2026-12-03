@@ -62,7 +62,9 @@ public struct AgxTonemapper : ITonemapper {
     }
 }
 
-// Khronos PBR Neutral (2024).
+// Khronos PBR Neutral Tone Mapper (Khronos 3D Commerce, 2024),
+// https://github.com/KhronosGroup/ToneMapping/tree/main/PBR_Neutral. The
+// engine's default operator (#367).
 public struct PbrNeutralTonemapper : ITonemapper {
     public float3 map(float3 color) {
         const float start_compression = 0.8 - 0.04;

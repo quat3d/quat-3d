@@ -1297,6 +1297,14 @@ Check a new row with `python3 scripts/screenshot_rows.py table` and
 
 ### Look targets
 
+**Tonemapper (#367).** The default operator is Khronos PBR Neutral
+(`k_default_tonemap_operator`); a scene's `render_settings.tonemap.operator`
+overrides it, and `QUAT_TONEMAP=aces|agx|neutral` forces one for a whole run
+(comparison captures). Switching the default from ACES moved every look
+target; comparison sheets (ACES, AgX, Neutral per row) are on `scratch/367-tonemap-sheet`.
+Neutral has no filmic toe, so tests that calibrate against the ACES curve pin
+`TonemapLook::op = aces` explicitly.
+
 Every CI scene has a **look target**, `tests/looks/<scene>.json` (ROADMAP
 S10, #321): what the capture must look like, not just that it rendered.
 `linux-screenshots` checks each merged capture against it with

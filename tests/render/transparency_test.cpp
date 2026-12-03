@@ -114,7 +114,7 @@ run_transparent_self_test(const engine::rhi::Device& device, engine::rhi::GpuAll
     const rhi::ResourceHandle ldr = graph.create_transient_image(
         "t_ldr", ldr_format, extent,
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-    if (auto r = tonemap->add_to_graph(graph, *hdr, ldr, extent); !r) {
+    if (auto r = tonemap->add_to_graph(graph, *hdr, ldr, extent, 0, {}, engine::renderer::TonemapLook{.op = engine::renderer::TonemapOperator::aces}); !r) {
         return std::unexpected(r.error());
     }
     if (auto c = graph.compile(); !c) return std::unexpected(c.error());
@@ -269,7 +269,7 @@ run_glass_self_test(const engine::rhi::Device& device, engine::rhi::GpuAllocator
     const rhi::ResourceHandle ldr = graph.create_transient_image(
         "g_ldr", ldr_format, extent,
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-    if (auto r = tonemap->add_to_graph(graph, *hdr, ldr, extent); !r) {
+    if (auto r = tonemap->add_to_graph(graph, *hdr, ldr, extent, 0, {}, engine::renderer::TonemapLook{.op = engine::renderer::TonemapOperator::aces}); !r) {
         return std::unexpected(r.error());
     }
     if (auto c = graph.compile(); !c) return std::unexpected(c.error());
