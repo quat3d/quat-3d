@@ -80,6 +80,7 @@ struct MaterialData {
     std::size_t emissive_image           = no_texture;
     std::size_t occlusion_image          = no_texture;
     std::size_t thickness_image          = no_texture; // KHR_materials_volume
+    std::size_t height_image             = no_texture; // parallax (R28, extras)
 };
 
 class GltfLoader {

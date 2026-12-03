@@ -53,6 +53,14 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - Alpha-cut materials (glTF `MASK`: leaves, grass cards, fences) cut holes in
   the surface and in its shadow, and keep their shape at a distance
   (coverage-preserving mipmaps); double-sided leaves are lit on both sides
+- Parallax occlusion mapping: a material with a height map (brick walls,
+  cobblestones) draws real-looking relief: recessed parts are hidden behind
+  the raised ones, shade themselves toward the sun, and meet other objects,
+  shadows and motion blur at their apparent depth. Authored in the glTF
+  material's `extras` (`quat_parallax`) and tuned per object
+  (`height_scale`, `height_reference`) in the scene file, the editor or MCP;
+  the `parallax.enabled` render setting turns it off everywhere (low-end GPUs,
+  A/B comparisons)
 - Physically based sky with a moving sun and volumetric clouds (Horizon Zero
   Dawn-style: cumulus, stratocumulus, stratus and cirrus driven by the
   weather, lit by the sun and the moon, rendered at quarter resolution and
