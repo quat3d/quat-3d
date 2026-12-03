@@ -196,12 +196,11 @@ tile edges too.
   rest of the session, logged once (`GpuTerrainVistaGuard`). The verdict
   holds for the shape it probed: a request with another shape (any input
   of `vista_shape` or of its world, e.g. gullies switched on) is probed
-  again before its tiles are used. CI's macOS
-  runner (MoltenVK 1.4.2 on a paravirtual Metal device) is such a device
-  today: its base tile is up to 170 m off, which no rounding difference
-  explains (#448), so vista runs on the CPU there. The macOS gate asserts the
-  contract (exact GPU tiles, or CPU tiles through the guard); the tests that
-  drive `TerrainVistaSynth` past the guard measure and skip on MoltenVK only.
+  again before its tiles are used. CI's macOS runner (MoltenVK 1.4.2 on a
+  paravirtual Metal device) was such a device until #448: its base tile was
+  up to 170 m off. It is exact now, and the macOS gate requires it: the guard
+  releases GPU tiles there, and the tests that drive `TerrainVistaSynth` past
+  the guard match the CPU bit for bit.
   `GpuDetFloat.MatchesTheCpuBitForBit` compares `det_float.slang` with
   `det_float.cpp` on 65 536 inputs, with a one-ULP negative control.
   `GpuVistaProbe` does the same for the refinement's two stages, the ridged

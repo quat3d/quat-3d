@@ -9,8 +9,9 @@
 // gullies on (MoltenVK, #448) can go wrong either in that gradient or in the
 // gully filter itself; these probes say which (on CI's MoltenVK device: the
 // gully filter, #490), and gully_point checks its integer part (cell index ->
-// hash -> jittered point) on its own. They are required everywhere but
-// MoltenVK, where they print their counts and skip while #448 is open.
+// hash -> jittered point) on its own. With the filter in scalar lanes they are
+// required on every device, MoltenVK included. Only the reproduction of the
+// Metal fault (mode 4, the former float2 gully_point) prints and skips there.
 
 #include <algorithm>
 #include <array>
@@ -169,7 +170,9 @@ struct ProbePush {
     return n;
 }
 
-void check_stage(std::uint32_t mode, const char* name) {
+// known_to_differ_on_moltenvk: a reproduction of the Metal fault, which reports
+// and skips there instead of failing.
+void check_stage(std::uint32_t mode, const char* name, bool known_to_differ_on_moltenvk = false) {
     QUAT_REQUIRE_GPU(g);
     const rhi::DescriptorBufferFunctions fns = rhi::DescriptorBufferFunctions::load(g->device.handle());
     ASSERT_TRUE(fns.valid());
@@ -273,8 +276,8 @@ void check_stage(std::uint32_t mode, const char* name) {
     EXPECT_GT(differing_words(gpu, cpu_outputs(mode, nudged)), gpu.size() / 4)
         << "a one-ULP input change went unnoticed";
 
-    if (texels != 0 && rhi::query_driver_info(g->device.physical_device()).driver_id ==
-                           VK_DRIVER_ID_MOLTENVK) {
+    if (texels != 0 && known_to_differ_on_moltenvk &&
+        rhi::query_driver_info(g->device.physical_device()).driver_id == VK_DRIVER_ID_MOLTENVK) {
         GTEST_SKIP() << name << ": " << texels << " of " << k_count
                      << " inputs differ from vista_synth.cpp on MoltenVK (#448)";
     }
@@ -296,7 +299,7 @@ TEST(GpuVistaProbe, GullyPointStepsMatchTheCpuBitForBit) { check_stage(3, "gully
 // gully_point's former float2 form, alone in its kernel: the reproduction of
 // #448, where MoltenVK lost the point's z lane (off by about its cell index x
 // the wavelength) and vista_gullies differed by up to 220 m. Exact elsewhere;
-// on MoltenVK it reports and skips like the stages above.
+// on MoltenVK, where it still fails, it reports and skips (the only probe that may).
 TEST(GpuVistaProbe, FormerVectorGullyPointMatchesTheCpuBitForBit) {
-    check_stage(4, "gully_point (former float2 form)");
+    check_stage(4, "gully_point (former float2 form)", true);
 }
