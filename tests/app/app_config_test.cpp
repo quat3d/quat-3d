@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include "app/app_config.hpp"
+#include "engine/renderer/post_settings.hpp"
 #include "support/scoped_env.hpp"
 
 namespace {
@@ -122,3 +123,31 @@ TEST(AppConfigPipelineCache, ARelativeDirectoryIsRefusedAndNothingIsPersisted) {
 }
 
 } // namespace
+
+TEST(AppConfigTonemap, ParsesOperatorNamesCaseInsensitively) {
+    using quat::app::parse_tonemap_override;
+    using engine::renderer::TonemapOperator;
+    EXPECT_EQ(parse_tonemap_override("aces"), static_cast<int>(TonemapOperator::aces));
+    EXPECT_EQ(parse_tonemap_override("AgX"), static_cast<int>(TonemapOperator::agx));
+    EXPECT_EQ(parse_tonemap_override("neutral"), static_cast<int>(TonemapOperator::pbr_neutral));
+    EXPECT_EQ(parse_tonemap_override("PBR_Neutral"), static_cast<int>(TonemapOperator::pbr_neutral));
+    EXPECT_FALSE(parse_tonemap_override("").has_value());
+    EXPECT_FALSE(parse_tonemap_override("reinhard").has_value());
+    EXPECT_FALSE(parse_tonemap_override(nullptr).has_value());
+}
+
+TEST(AppConfigTonemap, EnvironmentSetsTheOverrideAndMalformedIsIgnored) {
+    {
+        const ScopedEnv tm("QUAT_TONEMAP", nullptr);
+        EXPECT_FALSE(app_config_from_environment().tonemap_override.has_value());
+    }
+    {
+        const ScopedEnv tm("QUAT_TONEMAP", "agx");
+        EXPECT_EQ(app_config_from_environment().tonemap_override,
+                  static_cast<int>(engine::renderer::TonemapOperator::agx));
+    }
+    {
+        const ScopedEnv tm("QUAT_TONEMAP", "bogus");
+        EXPECT_FALSE(app_config_from_environment().tonemap_override.has_value());
+    }
+}
