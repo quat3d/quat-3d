@@ -260,6 +260,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `character_move` | `character.move` | Walk a character controller at a velocity or to a point, jump |
 | `weather_get` / `weather_set` | `weather.get` / `weather.set` | The scene's weather: wind, cloud cover, rain / snow, wetness, snow cover, temperature; wind velocity at points |
 | `script_list` / `script_get` | `script.list` / `script.get` | Lua scripts with their status (errors with file:line); read one |
+| `script_inspect` / `script_call` / `script_eval` | `script.inspect` / `script.call` / `script.eval` | A running script's `self`; call its functions; run sandboxed Lua in the play session (call and eval ask the user first) |
 | `script_create` / `script_update` | `script.create` / `script.update` | Write a script (compiled first, syntax errors name the line); updates hot-reload while playing |
 | `script_delete` / `script_check` | `script.delete` / `script.check` | Delete a script; compile a draft without saving |
 | `shader_list` | `shader.list` | Material shaders (built-in + authored) and their compile state |

@@ -1334,6 +1334,37 @@ session runs scripts.
 - `script.delete` does not detach the file from entities; running instances
   keep their loaded code until the session ends.
 
+## Script debugging (A14.2)
+
+Issue #327. Running gameplay scripts, inspected and driven in play mode.
+The sandbox and the threat model are in
+[scripting.md](scripting.md#debugging-scripts). Outside play mode each method
+fails with `failed` ("scripts run in play mode"); without a script runtime,
+`unavailable`.
+
+| Method | Params | Result |
+|---|---|---|
+| `script.inspect` | `{entity, path? ("a.b" or ["a", "b"]), depth?=3 (1..8), max_entries?=200 (1..2000)}` | `{entity, script, failed, value, truncated}` |
+| `script.call` | `{entity, fn, args?: [values] (at most 16)}` | `{results, truncated}` |
+| `script.eval` | `{code (at most 16 KiB), entity?, instructions?=1000000}` | `{values, output: [lines], truncated}` |
+
+- **Conversions:** `value`, `results` and `values` are JSON. `vec3` values
+  become `[x, y, z]`, quaternions `{quat: [x, y, z, w]}` and entities
+  `{entity: id}`. Functions show as `"<function>"`, cycles as `"<cycle>"`
+  and tables past `depth` as `"<table>"`; `truncated` says something was
+  cut. `args` convert the other way, so `[x, y, z]` arrays become `vec3`.
+- **Bounds:** strings are cut at 1 KiB, and one reply carries at most 1 MiB
+  of strings and keys. `results` and `values` hold at most 64 return values
+  and 200 entries in all (inspect: `max_entries`).
+- **`script.call` rules:** `fn` must be an identifier naming a Lua function
+  in the script's `self` or module table, read raw. Anything else fails, and
+  so does a function erroring or hitting a limit, which also disables the
+  instance.
+- **`script.eval` limits:** `instructions` is capped at the callback
+  budget. The snippet's `print` lines come back in `output` (at most 200
+  lines and 16 KiB); compile errors and limits fail with `failed` and the
+  message.
+
 ## Profiling (ROADMAP R4)
 
 The built-in frame profiler (`engine/core/frame_profiler.hpp`, see
