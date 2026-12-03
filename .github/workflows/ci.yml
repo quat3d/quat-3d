@@ -1166,6 +1166,12 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: windows-2022
     timeout-minutes: 100   # p95 56 min with the GPU suite; cold vcpkg measured 57 min
+    # The artifact the GPU shards download, named for the attempt that
+    # uploaded it, or empty when nothing was uploaded. A partial re-run
+    # ("re-run failed jobs") re-runs a shard but not this job, and reads this
+    # output from the attempt that ran it (#446's pattern for linux-game).
+    outputs:
+      tests: ${{ steps.upload-tests.outcome == 'success' && format('windows-gpu-tests-{0}', github.run_attempt) || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1239,25 +1245,29 @@ jobs:
         if: always() && steps.build.outcome == 'success'
         run: ctest --test-dir build/windows-release -L sdk --output-on-failure
 
-      # Full tier: what the GPU shards run. engine_tests reads the checkout
-      # and cooked/ through absolute paths compiled into it (the shards check
-      # out the same commit at the same workspace path), loads its vcpkg DLLs
-      # from its own directory (applocal) or vcpkg's bin/, and ctest needs
-      # the build tree's CTestTestfile.cmake files. Named per attempt: a
-      # re-run builds and uploads again.
+      # Full tier: what the GPU shards run, uploaded once the build passed
+      # (also when a CPU or SDK test failed: the GPU results still count).
+      # engine_tests reads the checkout and cooked/ through absolute paths
+      # compiled into it (the shards check out the same commit at the same
+      # workspace path), loads its vcpkg DLLs from its own directory
+      # (applocal) or vcpkg's bin/, and ctest needs the build tree's
+      # CTestTestfile.cmake files. The PDB, if any, lets the watchdog's
+      # thread dump (#361) name functions. Kept three days for re-runs.
       - name: Upload engine_tests for the GPU shards
-        if: steps.build.outcome == 'success' && needs.changes.outputs.full != 'false'
+        id: upload-tests
+        if: always() && steps.build.outcome == 'success' && needs.changes.outputs.full != 'false'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-gpu-tests-${{ github.run_attempt }}
           path: |
             build/windows-release/tests/*.exe
             build/windows-release/tests/*.dll
+            build/windows-release/tests/*.pdb
             build/windows-release/vcpkg_installed/x64-windows/bin/*.dll
             build/windows-release/**/CTestTestfile.cmake
             cooked/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 3
           compression-level: 1
 
       - name: Upload logs on failure
@@ -1276,9 +1286,12 @@ jobs:
     needs: [changes, windows-build]
     # Full tier only (merge queue, master, ci:full): pull requests run the
     # GPU smoke subset on Linux's lavapipe.
+    # Runs whenever windows-build uploaded the tests, even if one of its CPU
+    # or SDK tests failed; a failed build uploads nothing, and the aggregate
+    # reports the build.
     if: >-
       ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
-      needs.changes.outputs.full != 'false' && needs.windows-build.result == 'success' }}
+      needs.changes.outputs.full != 'false' && needs.windows-build.outputs.tests != '' }}
     runs-on: windows-2022
     timeout-minutes: 45   # setup ~3 min + one shard (1500 s ctest limit)
     permissions:
@@ -1301,10 +1314,13 @@ jobs:
           toolchain: "false"
           slang: "true"
 
+      # The name windows-build output (an empty name would download every
+      # artifact of the run).
       - name: Download engine_tests
+        if: needs.windows-build.outputs.tests != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: windows-gpu-tests-${{ github.run_attempt }}
+          name: ${{ needs.windows-build.outputs.tests }}
           path: .
 
       # Under the SDK's validation layer (registered by setup-build),
@@ -1318,7 +1334,9 @@ jobs:
         # GoogleTest runs every SHARDS-th test of the Gpu* filter from
         # SHARD - 1; ctest passes the variables through. A shard's whole run
         # has 1500 s, about 2.5x a third of the slowest unsharded run, and
-        # its duration is logged as a notice.
+        # its duration is logged as a notice. --no-tests=error: a bundle
+        # without the ctest files must fail the shard, not pass it with
+        # nothing run (ctest's default exits 0).
         env:
           GTEST_BRIEF: 1
           QUAT_TEST_PROGRESS: 1
@@ -1332,7 +1350,7 @@ jobs:
           $env:GTEST_SHARD_INDEX = [int]$env:SHARD - 1
           vulkaninfoSDK --summary
           $clock = [Diagnostics.Stopwatch]::StartNew()
-          ctest --test-dir build/windows-release -R '^engine_tests_gpu$' -V --timeout 1500
+          ctest --test-dir build/windows-release -R '^engine_tests_gpu$' -V --timeout 1500 --no-tests=error
           $code = $LASTEXITCODE
           $seconds = [int]$clock.Elapsed.TotalSeconds
           Write-Output "::notice title=Windows GPU shard ${env:SHARD}/${env:SHARDS}::${seconds} s (ctest exit ${code})"

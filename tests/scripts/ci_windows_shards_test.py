@@ -95,7 +95,14 @@ class WindowsJobs(unittest.TestCase):
         self.assertNotIn("Tests (GPU on lavapipe, validation layer)", self.build_steps)
         upload = self.build_steps["Upload engine_tests for the GPU shards"]
         self.assertIn(FULL, upload["if"])
+        # Also after a failed CPU or SDK test: the GPU results still count.
+        self.assertTrue(upload["if"].startswith("always() && steps.build.outcome == 'success'"))
         self.assertEqual(upload["with"]["name"], "windows-gpu-tests-${{ github.run_attempt }}")
+        # The job output names what this attempt uploaded, or nothing.
+        self.assertEqual(upload["id"], "upload-tests")
+        self.assertEqual(self.build["outputs"]["tests"],
+                         "${{ steps.upload-tests.outcome == 'success' && "
+                         "format('windows-gpu-tests-{0}', github.run_attempt) || '' }}")
         paths = upload["with"]["path"]
         for part in ("tests/*.exe", "tests/*.dll", "CTestTestfile.cmake", "cooked/"):
             self.assertIn(part, paths)
@@ -104,15 +111,22 @@ class WindowsJobs(unittest.TestCase):
     def test_shards_run_on_the_full_tier_from_the_uploaded_build(self):
         self.assertIn("windows-build", self.gpu["needs"])
         self.assertIn(FULL, self.gpu["if"])
-        self.assertIn("needs.windows-build.result == 'success'", self.gpu["if"])
+        # Gated on what the build uploaded, not on its result: a failed CPU
+        # test still runs the GPU suite.
+        self.assertIn("needs.windows-build.outputs.tests != ''", self.gpu["if"])
         strategy = self.gpu["strategy"]
         self.assertIs(strategy["fail-fast"], False)
         self.assertEqual(strategy["matrix"]["shard"], [1, 2, 3])
         self.assertIn("matrix.shard", self.gpu["name"])
         self.assertIn("strategy.job-total", self.gpu["name"])
+        # A partial re-run ("re-run failed jobs") re-runs a shard, not the
+        # build: the shard must download the name the build's attempt
+        # output, never the current attempt (#446), and never an empty name
+        # (which downloads every artifact of the run).
         download = self.gpu_steps["Download engine_tests"]
-        upload = self.build_steps["Upload engine_tests for the GPU shards"]
-        self.assertEqual(download["with"]["name"], upload["with"]["name"])
+        self.assertEqual(download["with"]["name"], "${{ needs.windows-build.outputs.tests }}")
+        self.assertNotIn("run_attempt", download["with"]["name"])
+        self.assertEqual(download["if"], "needs.windows-build.outputs.tests != ''")
         # No compiler or vcpkg in a shard: the runtime and slangc only.
         setup = self.gpu_steps["Set up the test runtime"]["with"]
         self.assertEqual(setup["toolchain"], "false")
@@ -134,6 +148,8 @@ class WindowsJobs(unittest.TestCase):
         self.assertGreater(timeout, int(env["QUAT_TEST_TIMEOUT"]))
         self.assertLess(timeout, self.gpu["timeout-minutes"] * 60)
         self.assertIn("::notice title=Windows GPU shard", gpu["run"])
+        # A bundle without the ctest files must fail, not run nothing.
+        self.assertIn("--no-tests=error", gpu["run"])
         self.assertIn("exit $code", gpu["run"])
 
     def test_setup_build_can_install_slang_without_the_toolchain(self):
