@@ -183,9 +183,7 @@ RpcResult scene_update(Context& ctx, const Json& params) {
         // characters' old poses back over the edit (#305).
         if (components->is_object() && components->contains("transform")) {
             refresh_world(r, *e);
-            if (physics::PhysicsWorld* w = ctx.services.physics_control ? ctx.services.physics_control() : nullptr) {
-                for (const entt::entity moved : subtree(r, *e)) scene::teleport_physics(r, *w, moved);
-            }
+            teleport_subtree(ctx, r, *e);
         }
     }
     if (rename) r.emplace_or_replace<scene::Name>(*e, name);
@@ -254,6 +252,8 @@ RpcResult scene_set_parent(Context& ctx, const Json& params) {
         }
     }
     refresh_world(r, *e);
+    // Keeping its local transform under a new parent moves it in the world.
+    if (!keep_world) teleport_subtree(ctx, r, *e);
     return Json{{"id", entity_json(*e)}};
 }
 

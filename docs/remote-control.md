@@ -491,7 +491,7 @@ values. Unknown fields are errors (they name the known fields).
 | `scene.query` | `{all?, any?, none?, name?, name_contains?, where?, near?, box?, sort?, cursor? \| offset?, limit?=100, fields?, components?}` — see [Entity queries](#entity-queries-a142) | `{total, scanned, next_cursor, next_offset, entities:[{id, name, world_position, distance?, components?, values?}], warnings?}` |
 | `scene.get` | `{entity}` | `{id, name, parent, children:[ids], world_bounds, local_bounds, components:{...}}` |
 | `scene.create` | `{name?, parent?, components?:{...}}` | `{id, name}` |
-| `scene.update` | `{entity, name?, components?:{...}}` | `{id}`. A `transform` edit during play also moves the entity's (and its subtree's) rigid bodies and character controllers there, as Lua's `e:set_position` does (#305) |
+| `scene.update` | `{entity, name?, components?:{...}}` | `{id}`. A `transform` edit also moves the entity's (and its subtree's) rigid bodies and character controllers there whenever a physics world runs (play mode, physics demos), as Lua's `e:set_position` does; so do `world.place_on_ground` and `scene.set_parent {keep_world: false}` (#305) |
 | `scene.remove_components` | `{entity, components:[names]}` | `{removed:[names]}` |
 | `scene.destroy` | `{entity}` (recursive) | `{destroyed: n}` |
 | `scene.set_parent` | `{entity, parent, keep_world?=true}` | `{id}` |

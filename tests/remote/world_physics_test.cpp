@@ -514,6 +514,32 @@ TEST_F(BodyCommands, ATransformUpdateTeleportsBodiesAndCharacters) {
     EXPECT_GT(at[1].get<float>(), 7.5F) << at.dump();
 }
 
+// The other remote edits that move an entity in the world take its body
+// along too (#305 review): world.place_on_ground and scene.set_parent
+// {keep_world: false}.
+TEST_F(BodyCommands, PlacingAndReparentingTeleportBodies) {
+    services.physics_world = [this]() -> const PhysicsWorld* { return physics ? &*physics : nullptr; };
+    register_commands();
+    spawn("Floor", {{"transform", {{"position", {0, -1, 0}}}},
+                    {"collider", {{"shape", "box"}, {"half_extents", {20, 1, 20}}}},
+                    {"rigidbody", {{"motion", "static"}}}});
+    spawn("Crate", {{"transform", {{"position", {3, 8, 0}}}},
+                    {"primitive", {{"shape", "cube"}}},
+                    {"collider", {{"shape", "box"}, {"half_extents", {0.5, 0.5, 0.5}}}},
+                    {"rigidbody", {{"motion", "dynamic"}, {"mass", 2}}}});
+    simulate(2);
+    ok("world.place_on_ground", {{"entity", "Crate"}});
+    simulate(1);
+    Json at = ok("physics.get", {{"entity", "Crate"}})["position"];
+    EXPECT_NEAR(at[1].get<float>(), 0.5F, 0.1F) << "the body rests where it was placed: " << at.dump();
+
+    ok("scene.create", {{"name", "Base"}, {"components", {{"transform", {{"position", {-10, 0, 0}}}}}}});
+    ok("scene.set_parent", {{"entity", "Crate"}, {"parent", "Base"}, {"keep_world", false}});
+    simulate(1);
+    at = ok("physics.get", {{"entity", "Crate"}})["position"];
+    EXPECT_NEAR(at[0].get<float>(), -7.0F, 0.1F) << "its local x 3 under the base at -10: " << at.dump();
+}
+
 TEST_F(BodyCommands, CharacterMoveIsValidated) {
     ok("scene.create", {{"name", "Hero"}, {"components", {{"character", {{"speed", 4}}}}}});
     ok("scene.create", {{"name", "Npc"},

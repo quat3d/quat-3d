@@ -4,6 +4,7 @@
 #include <expected>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -161,7 +162,10 @@ TEST_F(AssetManagerCache, InvalidateForgetsAFileAndItsSubAssetsOnly) {
 }
 
 TEST_F(AssetManagerCache, RefreshSourceInvalidatesOnlyWhenTheFileChanged) {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "quat_refresh_source_test";
+    // Unique per run: concurrent test processes must not share it.
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() /
+        ("quat_refresh_source_test_" + std::to_string(std::random_device{}()));
     std::filesystem::create_directories(dir);
     const std::filesystem::path file = dir / "hero.glb";
     const auto write = [&](const std::string& bytes) {

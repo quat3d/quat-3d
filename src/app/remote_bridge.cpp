@@ -2,7 +2,6 @@
 
 #include "app/remote_bridge.hpp"
 
-
 #include "app/game_camera.hpp"
 #include "app/input_runtime.hpp"
 

@@ -177,7 +177,6 @@ public:
     void end_look(SDL_Window* window, bool restore_cursor);
 
 private:
-
     engine::scene::ClipRange auto_clip_{};
     float move_speed_ = 3.0F;
     bool  looking_ = false; // right mouse button held -> mouse-look active
