@@ -67,6 +67,7 @@ SKIP = 77
 PLAYER_TOLERANCE_M = 0.02
 REPLICA_TOLERANCE_M = 0.001
 MOVE_DISTANCE_M = 1.0
+HOLD_FRAMES = 36000  # input.inject_device's limit; released once the host moved
 REPLICA_OFFSET_M = 2.0
 REPLICA_NAME = "point_warm"  # a named light: replicated, moved by nothing else
 STARTUP_S = 180.0  # lavapipe compiles every pipeline on first use
@@ -284,6 +285,11 @@ def run(args, workdir):
         except (Failure, RpcError) as e:
             print(f"PHASE {name}: FAIL: {e}", file=sys.stderr)
             failures.append(name)
+        except (KeyError, TypeError, ValueError, OSError) as e:
+            # A reply without the expected shape, or a dropped connection:
+            # this phase fails, the next ones still run.
+            print(f"PHASE {name}: FAIL: {type(e).__name__}: {e}", file=sys.stderr)
+            failures.append(name)
 
     try:
         net_token = secrets.token_hex(8)
@@ -304,7 +310,7 @@ def run(args, workdir):
         def prediction():
             start, _ = host.position("player")
             client.call("input.inject_device",
-                        {"device": "keyboard", "key": "w", "value": True, "frames": 100000})
+                        {"device": "keyboard", "key": "w", "value": True, "frames": HOLD_FRAMES})
             try:
                 poll(f"the host's player to move {MOVE_DISTANCE_M} m", PHASE_S,
                      lambda: distance(host.position("player")[0], start) >= MOVE_DISTANCE_M)
@@ -325,10 +331,10 @@ def run(args, workdir):
         # position on the host, then the client's copy must follow.
         def replication():
             before, entity = host.position(REPLICA_NAME)
-            local = host.call("scene.get", {"entity": entity})["components"]["Transform"]["position"]
+            local = host.call("scene.get", {"entity": entity})["components"]["transform"]["position"]
             raised = [local[0], local[1] + REPLICA_OFFSET_M, local[2]]
             host.call("scene.update", {"entity": entity,
-                                       "components": {"Transform": {"position": raised}}})
+                                       "components": {"transform": {"position": raised}}})
             moved_to = poll(f"the host's {REPLICA_NAME} to move", PHASE_S,
                             lambda: (lambda p: p if distance(p, before) >= REPLICA_OFFSET_M / 2
                                      else None)(host.position(REPLICA_NAME)[0]))
