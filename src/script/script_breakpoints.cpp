@@ -25,6 +25,7 @@
 
 #include "engine/core/log.hpp"
 #include "engine/core/sim_clock.hpp"
+#include "engine/core/utf8_path.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/scene/scene_changes.hpp"
 #include "lua_snapshot.hpp"
@@ -112,7 +113,8 @@ constexpr std::uint64_t k_eval_instructions = 100'000;
 // A script path as script.list shows it, confined to the scripts folder.
 [[nodiscard]] std::expected<std::filesystem::path, core::Error>
 script_file(const std::filesystem::path& root, std::string_view path) {
-    const std::filesystem::path rel(path);
+    if (!core::is_valid_utf8(path)) return fail("file: not valid UTF-8");
+    const std::filesystem::path rel = core::path_from_utf8(path);
     if (path.empty() || rel.is_absolute() || rel.has_root_name() ||
         std::ranges::any_of(rel, [](const std::filesystem::path& part) { return part == ".."; })) {
         return fail("file: a script path relative to assets/scripts/ (as script.list shows it)");
@@ -329,7 +331,7 @@ ScriptRuntime::add_breakpoint(std::string_view path, int line, std::string_view 
     }
     ScriptBreakpoint bp;
     bp.id = d.next_id++;
-    bp.path = std::filesystem::path(path).generic_string();
+    bp.path = core::path_to_generic_utf8(core::path_from_utf8(path));
     bp.line = line;
     bp.condition = std::string(condition);
     d.breakpoints.push_back(bp);

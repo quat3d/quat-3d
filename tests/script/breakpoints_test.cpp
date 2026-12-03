@@ -137,6 +137,7 @@ TEST_F(ScriptBreakpoints, BreakpointsAreValidatedWhenSet) {
     EXPECT_FALSE(r.add_breakpoint("/etc/passwd", 3, "").has_value());
     EXPECT_FALSE(r.add_breakpoint("missing.lua", 3, "").has_value());
     EXPECT_FALSE(r.add_breakpoint("counter.txt", 3, "").has_value());
+    EXPECT_FALSE(r.add_breakpoint("bad\xff.lua", 3, "").has_value());
     EXPECT_FALSE(r.add_breakpoint("counter.lua", 0, "").has_value());
     EXPECT_FALSE(r.add_breakpoint("counter.lua", 12, "").has_value());
     auto bad = r.add_breakpoint("counter.lua", 3, "self.n ==");
