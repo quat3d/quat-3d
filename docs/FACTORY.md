@@ -53,6 +53,10 @@ Code review can't see what the engine draws. Visual QA looks at real renders.
   and PR. Fetch with `git fetch origin ci-screenshots`.
 - Each run: inspect the newest renders for `master` and every open PR, and
   compare each scene against the previous run of the same scene (regressions).
+  A baseline ("previous run", "master's latest") is always the newest run
+  **without `incomplete.txt`**: a run directory holding that file stopped
+  before every scene had a result (a cancelled build or shard). Review an
+  incomplete run only for the scenes it rendered, never as a baseline.
 - Looks for: wrong or missing materials (black/unlit/NaN pixels, missing
   emission), lighting/shadow defects (acne, peter-panning, cascade seams,
   light leaks, missing contact shadows/AO), objects floating or buried,
@@ -72,8 +76,10 @@ Code review can't see what the engine draws. Visual QA looks at real renders.
 - Created by the orchestrator when a PR opens; reviews the full diff against
   CLAUDE.md, ROADMAP.md scope and docs/LEARNINGS.md.
 - Also checks the PR's renders on the `ci-screenshots` branch
-  (`runs/pr-<N>/<sha>/`) against `master`'s latest; a visual regression is
-  a blocking finding.
+  (`runs/pr-<N>/<sha>/`) against `master`'s latest complete run (the newest
+  `runs/master/<sha>/` without `incomplete.txt`); a visual regression is a
+  blocking finding. A PR run with `incomplete.txt` is reviewed only for the
+  scenes it rendered.
 - Posts one review on the PR: inline comments for concrete defects (with a
   failure scenario and a suggested fix), a summary comment with an overall
   verdict. Severity on every comment: **blocking** (bug, rule violation, missing
@@ -213,10 +219,10 @@ de-duplicated issues of severity medium or higher (low ones go into the area's
 
 ```text
 Visual QA (every 4 hours): fetch the ci-screenshots branch, review the newest
-renders for master and every open PR against their previous runs, open at most
-2 de-duplicated [visual] issues of severity medium or higher with pinned image
-links (minor looks go into [papercuts] visual), and end with your 3-line
-summary.
+renders for master and every open PR against their previous complete runs
+(newest without incomplete.txt), open at most 2 de-duplicated [visual] issues
+of severity medium or higher with pinned image links (minor looks go into
+[papercuts] visual), and end with your 3-line summary.
 ```
 
 Workers also set one-shot reminders ("re-check PR #N CI") in their own

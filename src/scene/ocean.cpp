@@ -1,21 +1,21 @@
 // The ocean's scene systems (ROADMAP R16.1): its clock, the resolved sea
-// state the renderer draws, and buoyancy on the CPU reference. See
+// state the renderer draws, and the per-tick surface buoyancy floats on
+// (the hulls themselves: ocean_buoyancy.cpp, R16.2). See
 // include/engine/scene/ocean.hpp.
 
 #include "engine/scene/ocean.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 #include <vector>
 
 #include <entt/entity/registry.hpp>
-#include <glm/gtc/quaternion.hpp>
 
 #include "engine/physics/physics_world.hpp"
 #include "geometry/det_math.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/weather/weather_state.hpp"
+#include "ocean_buoyancy.hpp"
 
 namespace engine::scene {
 
@@ -187,54 +187,8 @@ void ocean_buoyancy_step(entt::registry& r, physics::PhysicsWorld& world, float 
         const int cascades = std::clamp(ocean.physics_cascades, 1, water::k_ocean_cascades);
         if (!rt.prefetch) rt.prefetch = std::make_shared<water::OceanPrefetcher>();
         water::OceanSnapshot& snap = rt.prefetch->acquire(ref, rt.time_s, cascades);
-        const float level = sea_level(r, e);
-        const glm::vec3 gravity = world.gravity();
-        const float density = std::max(ocean.density_kg_m3, 0.0F);
         std::vector<water::OceanPrefetcher::Region> regions;
-        for (auto [be, b, rb] : bodies.each()) {
-            if (rb.body == physics::PhysicsWorld::invalid_body || !world.is_dynamic(rb.body)) continue;
-            const std::optional<physics::PhysicsWorld::BodyState> st = world.body_state(rb.body);
-            if (!st) continue;
-            const int n = std::clamp(b.samples, 1, 8);
-            constexpr int ny = 2;
-            const glm::vec3 half = glm::max(b.half_extents, glm::vec3(1e-3F));
-            const glm::vec3 cell = 2.0F * half / glm::vec3(static_cast<float>(n), ny, static_cast<float>(n));
-            const float cells = static_cast<float>(n * n * ny);
-            const float cell_volume = 8.0F * half.x * half.y * half.z / cells * std::max(b.volume_scale, 0.0F);
-            const glm::mat3 rot = glm::mat3_cast(st->rotation);
-            // The cell's vertical half-extent once rotated.
-            const float ey = 0.5F * (std::abs(rot[0].y) * cell.x + std::abs(rot[1].y) * cell.y +
-                                     std::abs(rot[2].y) * cell.z);
-            const float cell_mass = st->mass / cells;
-            glm::vec3 force(0.0F);
-            glm::vec3 torque(0.0F);
-            for (int ix = 0; ix < n; ++ix) {
-                for (int iy = 0; iy < ny; ++iy) {
-                    for (int iz = 0; iz < n; ++iz) {
-                        const glm::vec3 local = -half + (glm::vec3(ix, iy, iz) + 0.5F) * cell;
-                        const glm::vec3 arm = rot * local;
-                        const glm::vec3 p = st->position + arm;
-                        const float surface = level + snap.height(glm::vec2(p.x, p.z));
-                        const float frac = std::clamp((surface - (p.y - ey)) / (2.0F * ey), 0.0F, 1.0F);
-                        if (frac <= 0.0F) continue;
-                        // Archimedes: the displaced water's weight, against gravity.
-                        glm::vec3 f = -gravity * (density * cell_volume * frac);
-                        // Drag of the cell's motion through still water.
-                        const glm::vec3 v = st->linear_velocity + glm::cross(st->angular_velocity, arm);
-                        f -= v * (std::max(b.drag, 0.0F) * cell_mass * frac);
-                        force += f;
-                        torque += glm::cross(arm, f);
-                    }
-                }
-            }
-            if (force != glm::vec3(0.0F)) world.add_force(rb.body, force, step_dt);
-            if (torque != glm::vec3(0.0F)) world.add_torque(rb.body, torque, step_dt);
-            // Next tick samples around here: the body moves a little in one tick.
-            const glm::vec3 reach = glm::abs(rot[0]) * half.x + glm::abs(rot[1]) * half.y + glm::abs(rot[2]) * half.z;
-            const float moved = glm::length(st->linear_velocity) * step_dt;
-            regions.push_back({glm::vec2(st->position.x, st->position.z),
-                               std::max(reach.x, reach.z) + moved});
-        }
+        float_bodies(r, world, ocean, rt, snap, sea_level(r, e), step_dt, regions);
         // Prepare the next tick's surface while this tick steps. The rows the
         // choppy displacement can reach: crests move sideways by about the
         // significant wave height times the choppiness.
