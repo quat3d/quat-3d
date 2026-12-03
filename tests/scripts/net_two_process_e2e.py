@@ -25,6 +25,11 @@ host's simulation -> snapshots -> the client's correction.
      authenticated peer, the same player owner, the first client still in
      session).
 
+Steps 3-4 (`prediction`), 5 (`replication`) and 6 (`wrong_token`) are
+independent phases after the join: a failure is reported as
+"PHASE <name>: FAIL" and the next phase still runs, so one run shows every
+broken behaviour.
+
 No sleeps-as-sync: every wait polls an endpoint until a condition holds or a
 wall-clock deadline passes. No fixed ports: each is probed free and a game
 that cannot bind it is restarted on another (#484). Exit 77 (a ctest skip)
@@ -267,74 +272,97 @@ def start_client(name, args, workdir, games, port, net_token):
 
 def run(args, workdir):
     games = []
+    failures = []
+
+    def phase(name, body):
+        """Runs one check; a failure is recorded and the next phase still
+        runs, so one run shows every broken behaviour (each mutation of #507
+        fails its own phase)."""
+        try:
+            body()
+            print(f"PHASE {name}: pass")
+        except (Failure, RpcError) as e:
+            print(f"PHASE {name}: FAIL: {e}", file=sys.stderr)
+            failures.append(name)
+
     try:
         net_token = secrets.token_hex(8)
         host, port = start_host(args, workdir, games, net_token)
         client = start_client("client", args, workdir, games, port, net_token)
 
-        # 2. The join.
+        # 2. The join. Nothing else can run without it.
         def joined():
             c, h = client.status(), host.status()
             return (c, h) if c["in_session"] and h["authenticated"] == 1 \
                 and h["player_owner"] is not None else None
         c, h = poll("the client to join and own the player", PHASE_S, joined)
         owner = h["player_owner"]
-        print(f"joined: host {h}, client {c}")
+        print(f"PHASE join: pass (host {h}, client {c})")
 
-        # 3. Input on the client moves the host's player.
-        start, _ = host.position("player")
-        client.call("input.inject_device",
-                    {"device": "keyboard", "key": "w", "value": True, "frames": 100000})
-        try:
-            poll(f"the host's player to move {MOVE_DISTANCE_M} m", PHASE_S,
-                 lambda: distance(host.position("player")[0], start) >= MOVE_DISTANCE_M)
-        finally:
-            client.call("input.inject_device", {"clear": True, "device": "keyboard"})
-        moved = distance(host.position("player")[0], start)
-        print(f"host player moved {moved:.2f} m on the client's input")
+        # 3 + 4. Input on the client moves the host's player; at rest, the
+        # client's prediction matches the host.
+        def prediction():
+            start, _ = host.position("player")
+            client.call("input.inject_device",
+                        {"device": "keyboard", "key": "w", "value": True, "frames": 100000})
+            try:
+                poll(f"the host's player to move {MOVE_DISTANCE_M} m", PHASE_S,
+                     lambda: distance(host.position("player")[0], start) >= MOVE_DISTANCE_M)
+            finally:
+                client.call("input.inject_device", {"clear": True, "device": "keyboard"})
+            print(f"host player moved {distance(host.position('player')[0], start):.2f} m "
+                  "on the client's input")
 
-        # 4. Both at rest, the prediction matches the host.
-        def converged():
-            hp, cp = host.position("player")[0], client.position("player")[0]
-            return distance(hp, cp) <= PLAYER_TOLERANCE_M and (hp, cp)
-        hp, cp = poll(f"the client's player within {PLAYER_TOLERANCE_M} m of the host's",
-                      PHASE_S, converged)
-        print(f"player: host {hp}, client {cp}")
+            def converged():
+                hp, cp = host.position("player")[0], client.position("player")[0]
+                return distance(hp, cp) <= PLAYER_TOLERANCE_M and (hp, cp)
+            hp, cp = poll(f"the client's player within {PLAYER_TOLERANCE_M} m of the host's",
+                          PHASE_S, converged)
+            print(f"player: host {hp}, client {cp}")
+        phase("prediction", prediction)
 
         # 5. Replication of a host-side change: raise the entity's local
         # position on the host, then the client's copy must follow.
-        before, entity = host.position(REPLICA_NAME)
-        local = host.call("scene.get", {"entity": entity})["components"]["Transform"]["position"]
-        raised = [local[0], local[1] + REPLICA_OFFSET_M, local[2]]
-        host.call("scene.update", {"entity": entity,
-                                   "components": {"Transform": {"position": raised}}})
-        moved_to = poll(f"the host's {REPLICA_NAME} to move", PHASE_S,
-                        lambda: (lambda p: p if distance(p, before) >= REPLICA_OFFSET_M / 2
-                                 else None)(host.position(REPLICA_NAME)[0]))
-        poll(f"the client's {REPLICA_NAME} to follow the host's", PHASE_S,
-             lambda: distance(client.position(REPLICA_NAME)[0], moved_to) <= REPLICA_TOLERANCE_M)
-        print(f"{REPLICA_NAME} replicated to {moved_to}")
+        def replication():
+            before, entity = host.position(REPLICA_NAME)
+            local = host.call("scene.get", {"entity": entity})["components"]["Transform"]["position"]
+            raised = [local[0], local[1] + REPLICA_OFFSET_M, local[2]]
+            host.call("scene.update", {"entity": entity,
+                                       "components": {"Transform": {"position": raised}}})
+            moved_to = poll(f"the host's {REPLICA_NAME} to move", PHASE_S,
+                            lambda: (lambda p: p if distance(p, before) >= REPLICA_OFFSET_M / 2
+                                     else None)(host.position(REPLICA_NAME)[0]))
+            poll(f"the client's {REPLICA_NAME} to follow the host's", PHASE_S,
+                 lambda: distance(client.position(REPLICA_NAME)[0], moved_to)
+                 <= REPLICA_TOLERANCE_M)
+            print(f"{REPLICA_NAME} replicated to {moved_to}")
+        phase("replication", replication)
 
         # 6. A client with the wrong token is refused; the host is unaffected.
-        intruder = start_client("intruder", args, workdir, games, port, "not-" + net_token)
-        refused = poll("the wrong-token client to be refused", PHASE_S,
-                       lambda: (lambda s: s if s["end_reason"] != 0 else None)(intruder.status()))
-        if refused["in_session"] or refused["end_reason_name"] != "authentication failed":
-            raise Failure(f"wrong-token client was not refused for its token: {refused}")
-        h, c = host.status(), client.status()
-        if h["authenticated"] != 1 or h["player_owner"] != owner or not c["in_session"]:
-            raise Failure(f"the refused join disturbed the session: host {h}, client {c}")
-        print(f"wrong token refused: {refused['end_reason_name']}")
-        return 0
+        def wrong_token():
+            intruder = start_client("intruder", args, workdir, games, port, "not-" + net_token)
+            refused = poll("the wrong-token client to be refused", PHASE_S,
+                           lambda: (lambda s: s if s["end_reason"] != 0 else None)(
+                               intruder.status()))
+            if refused["in_session"] or refused["end_reason_name"] != "authentication failed":
+                raise Failure(f"wrong-token client was not refused for its token: {refused}")
+            h2, c2 = host.status(), client.status()
+            if h2["authenticated"] != 1 or h2["player_owner"] != owner or not c2["in_session"]:
+                raise Failure(f"the refused join disturbed the session: host {h2}, client {c2}")
+            print(f"wrong token refused: {refused['end_reason_name']}")
+        phase("wrong_token", wrong_token)
     except (Failure, RpcError) as e:
-        print(f"FAIL: {e}", file=sys.stderr)
-        for g in games:
-            print(f"---- {g.name} log ({g.log_path}) ----", file=sys.stderr)
-            print("\n".join(g.log_text().splitlines()[-200:]), file=sys.stderr)
-        return 1
+        print(f"FAIL (setup or join): {e}", file=sys.stderr)
+        failures.append("join")
     finally:
+        if failures:
+            print(f"FAILED PHASES: {', '.join(failures)}", file=sys.stderr)
+            for g in games:
+                print(f"---- {g.name} log ({g.log_path}) ----", file=sys.stderr)
+                print("\n".join(g.log_text().splitlines()[-200:]), file=sys.stderr)
         for g in games:
             g.stop()
+    return 1 if failures else 0
 
 
 def under_display(argv):
