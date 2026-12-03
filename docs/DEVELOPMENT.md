@@ -72,7 +72,8 @@ the game finds `assets/` + `cooked/shaders/` next to its executable or in
 Targets: the engine libraries (`engine_core`, `engine_rhi`, `engine_renderer`,
 `engine_scene`, `engine_physics`, `engine_animation`, `engine_terrain`,
 `engine_nav`, `engine_net`, `engine_remote`, `engine_audio`, `engine_project`,
-`engine_editor`), the `game` executable (the editor when `ENGINE_EDITOR` is
+`engine_sim` (the deterministic fixed-point simulation core, G21; no float in
+its sources, see `tests/sim/sim_rules_test.cpp`), `engine_editor`), the `game` executable (the editor when `ENGINE_EDITOR` is
 on), `quat-player` (the runtime player games ship with — always without the
 editor) and `quat-player-shipping` (the same with remote control compiled out,
 `QUAT_SHIPPING`; what shipping packages contain), the game packager
@@ -812,9 +813,26 @@ Gates and policies:
   scripts use 1/15 s, the span their frame counts were tuned for), and its
   auto exposure settles every frame (`QUAT_SETTLE_EXPOSURE`). The
   simulation, wind, weather, water, clouds, the material clock and TAA
-  history follow that frame clock. Not yet: async asset loads and particle
-  flipbook decoding finish when their worker thread does, so a scene that
-  depends on them can differ between runs (#215). The `Determinism check`
+  history follow that frame clock. Asynchronous work finishes in wall-clock
+  time instead (terrain tiles, the vista, the far field, terrain texture
+  sets, particle flipbooks), so a capture **settles** first
+  (`src/app/capture_settle.hpp`, #408 / #409 / #215). When the next frame
+  would be the captured one and that work is still pending, the app keeps
+  rendering it with simulation and render time frozen. Only terrain tile
+  fades and the render-frame index advance; the index drives TAA jitter and
+  the sampling seeds, so the temporal history keeps converging on the static
+  view. The captured frame therefore shows the same world however long the
+  wait. `QUAT_SETTLE_TIMEOUT_S` bounds the wait (default 120 s, 0 disables;
+  `ci-screenshots.sh` sets a third of the row's timeout, at most 120 s, so a
+  timed-out settle still reports before the row is killed). On a timeout the
+  capture is taken anyway and
+  marked: the run logs `[capture] settle timed out ...; still pending: ...`
+  and writes `<screenshot>.settle.tsv` (`waited_s`, `held_frames`,
+  `timed_out`, `pending`; also written when it settled), which
+  `scripts/ci-screenshots.sh` reads. Before settling, the frame count raced
+  the async work, and lavapipe's seconds-long frames hid it: an NVIDIA L4
+  rendered the vista scene in 2 s and captured its placeholder. The
+  `Determinism check`
   step renders `mountain-forest` and `showcase` a second time, in the
   screenshot shard that rendered them, with the same binary, and requires
   the PPM to be bit-identical to the Screenshots step's

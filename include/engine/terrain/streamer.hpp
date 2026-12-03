@@ -82,6 +82,8 @@ public:
     // Resizes the window: the next update() drops tiles outside it and
     // generates the missing ones; tiles inside stay loaded.
     void set_radius(int radius) { radius_ = glm::max(radius, 0); }
+    // A tile is being generated (capture runs settle on it).
+    [[nodiscard]] bool busy() const { return job_active_; }
 
     // World-space minimum corner of a tile, given the anchor's world position.
     [[nodiscard]] glm::vec3 tile_origin(const glm::ivec2& coord, const glm::vec3& anchor) const {

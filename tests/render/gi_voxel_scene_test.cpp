@@ -482,38 +482,44 @@ TEST(GpuGiProbeVolume, UniformSkyAtlasesStayFiniteAndBounded) {
     EXPECT_GT(wall.x, 0.0F) << summary;
 }
 
-// A probe touching a surface is switched off (lib/gi_voxels.slang,
-// VOXEL_PLANE_EPSILON). The underside of a slab sits 2 / 255 of a voxel
-// above a row of probe lattice points (y = 1.5 m, level 0): inside the
-// probes' own voxel, in front of the stored plane by more than its storage
-// error (~1.5 / 255 here) but less than the epsilon. Without the on-surface
-// rule these probes read as in front of a surface millimetres away and stay
-// active, seeing the slab's back half; with it they are inside and off. On
-// lavapipe the exactly-on-surface case already rounded to inside, so this
-// offset is what makes the rule observable there (#389).
-TEST(GpuGiProbeVolume, AProbeTouchingASurfaceIsSwitchedOff) {
-    QUAT_REQUIRE_GPU(g);
+// Probes touching a surface (lib/gi_voxels.slang, VOXEL_PLANE_EPSILON). The
+// underside of a slab sits 2 / 255 of a voxel above a row of probe lattice
+// points (y = 1.5 m, level 0), its top 0.7 m higher so the probes' voxel
+// holds the underside alone (a coherent plane): inside that voxel, in front of the
+// stored plane by more than its storage error (~1.5 / 255 here) but less
+// than the epsilon. Counts the probes of that row still touching the slab:
+// active and not relocated at least a tenth of a spacing below it.
+struct TouchCount {
+    int         under = 0;
+    int         touching = 0;
+    std::string where;
+};
+std::expected<TouchCount, Error> probes_touching_a_slab(quat::test::GpuContext& gc,
+                                                        bool relocation) {
+    auto* g = &gc;
     const occ::Camera cam = occ::look_at({0.0F, 0.5F, 4.0F}, {0.0F, 0.5F, 0.0F});
-    const r::GiSettings gi = test_gi();
+    r::GiSettings gi = test_gi();
+    gi.relocation = relocation;
     const float voxel = gi.probe_spacing_m / 3.0F; // voxel_volume_for: spacing / 3
     const float lattice_y = gi.probe_spacing_m;     // a probe row at y = 1.5 m
     const float gap = 2.0F / 255.0F * voxel;
     auto scene = make_scene(*g,
-                            {{{-9.0F, lattice_y + gap, -9.0F}, {9.0F, lattice_y + 0.5F, 9.0F}, 0}},
+                            {{{-9.0F, lattice_y + gap, -9.0F}, {9.0F, lattice_y + 0.7F, 9.0F}, 0}},
                             {glm::vec3(0.5F)}, cam);
-    ASSERT_OK(scene);
+    if (!scene) return std::unexpected(scene.error());
     auto passes = make_passes(*g);
-    ASSERT_OK(passes);
+    if (!passes) return std::unexpected(passes.error());
     r::DirectionalLightParams light;
     light.color = {1.0F, 1.0F, 1.0F, 0.0F};
     light.ambient = {1.0F, 1.0F, 1.0F, 0.0F};
-    ASSERT_OK(render(*g, *passes, *scene, light, gi, 4));
-    ASSERT_NEAR(passes->tracer->volume(0).voxel_size, voxel, 1e-6F)
-        << "the test assumes level-0 voxels of a third of the probe spacing";
+    if (auto rr = render(*g, *passes, *scene, light, gi, 4); !rr) return std::unexpected(rr.error());
+    if (std::abs(passes->tracer->volume(0).voxel_size - voxel) > 1e-6F) {
+        return std::unexpected(Error{"the test assumes level-0 voxels of a third of the spacing"});
+    }
     const rhi::GpuImage* image = passes->probes.probe_data_atlas();
-    ASSERT_NE(image, nullptr);
+    if (image == nullptr) return std::unexpected(Error{"no probe data atlas"});
     auto data = quat::test::read_rgba16f_volume(*g, image->handle(), image->extent());
-    ASSERT_OK(data);
+    if (!data) return std::unexpected(data.error());
     const r::ProbeCascade& cascade = passes->probes.cascade();
     const r::ProbeGrid& grid = cascade.finest();
     const glm::ivec3 n = grid.counts;
@@ -534,16 +540,44 @@ TEST(GpuGiProbeVolume, AProbeTouchingASurfaceIsSwitchedOff) {
                 const std::size_t texel = static_cast<std::size_t>(slot.z) * image->extent().width +
                                           static_cast<std::size_t>(slot.x + n.x * slot.y);
                 ++under;
-                if ((*data)[texel].w < 0.5F) {
+                const glm::vec4 d = (*data)[texel];
+                // Still touching the slab: active and not moved clearly below it.
+                const float drop = -d.y * grid.spacing;
+                if (d.w < 0.5F && drop < 0.1F * grid.spacing) {
                     ++active;
-                    if (where.size() < 200) where += std::format(" ({:g},{:g},{:g})", w.x, w.y, w.z);
+                    if (where.size() < 200) {
+                        where += std::format(" ({:g},{:g},{:g}) moved {:.2f} m", w.x, w.y, w.z, -drop);
+                    }
                 }
             }
         }
     }
-    ASSERT_GT(under, 0);
-    EXPECT_EQ(active, 0) << active << " of " << under
-                         << " probes touching the slab stayed active:" << where;
+    if (under == 0) return std::unexpected(Error{"no probe under the slab"});
+    return TouchCount{under, active, where};
+}
+
+// Without relocation the on-surface rule alone decides: the touching probes
+// read as inside and are switched off. Without the rule they read as in
+// front of a surface millimetres away and stay on, seeing the slab's back
+// half (72 of 72; lavapipe already rounded the exactly-on-surface case to
+// inside, so the offset makes the rule observable there; #389).
+TEST(GpuGiProbeVolume, AProbeTouchingASurfaceIsSwitchedOff) {
+    QUAT_REQUIRE_GPU(g);
+    auto c = probes_touching_a_slab(*g, false);
+    ASSERT_OK(c);
+    EXPECT_EQ(c->touching, 0) << c->touching << " of " << c->under
+                              << " probes touching the slab stayed on:" << c->where;
+}
+
+// With relocation (the default) every touching probe ends up switched off or
+// moved off the surface: a move past the offset limit is clamped, not
+// dropped (#413), so none stays buried.
+TEST(GpuGiProbeVolume, AProbeTouchingASurfaceIsMovedOffOrSwitchedOff) {
+    QUAT_REQUIRE_GPU(g);
+    auto c = probes_touching_a_slab(*g, true);
+    ASSERT_OK(c);
+    EXPECT_EQ(c->touching, 0) << c->touching << " of " << c->under
+                              << " probes still touch the slab:" << c->where;
 }
 
 } // namespace

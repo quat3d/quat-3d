@@ -16,6 +16,7 @@ file(GLOB_RECURSE ENGINE_TEST_SOURCES CONFIGURE_DEPENDS
 add_executable(engine_tests
     test_main.cpp
     support/alloc_probe.cpp
+    support/box_path_tracer.cpp # CPU ground truth of the GI tests (#413)
     support/fbx_writer.cpp # ASCII FBX fixtures (#338)
     support/gpu_context.cpp
     support/test_watchdog.cpp      # per-test watchdog (#361)
@@ -34,7 +35,7 @@ target_link_libraries(engine_tests PRIVATE SDL3::SDL3)
 target_link_libraries(engine_tests PRIVATE
     engine_flags engine_editor_build engine_core engine_input engine_rhi engine_asset engine_scene
     engine_renderer engine_physics engine_animation engine_terrain engine_nav engine_net
-    engine_remote engine_remote_world engine_audio engine_weather engine_water engine_geometry engine_script engine_cook
+    engine_remote engine_remote_world engine_audio engine_weather engine_water engine_geometry engine_sim engine_script engine_cook
     engine_gltf_io game_world # gltf_io.hpp internals (fastgltf)
     engine_project engine_pack engine_game
     quat_asset_gen
