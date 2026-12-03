@@ -28,6 +28,7 @@
 
 #include "app/app_config.hpp"
 #include "app/capture_settle.hpp"
+#include "app/debug_overlays.hpp"
 #include "app/fly_camera.hpp"
 #include "app/frame_renderer.hpp"
 #include "app/input_runtime.hpp"
@@ -156,6 +157,7 @@ private:
 #endif
     float                       view_yaw_ = 0.0F; // last frame's view heading (camera_relative)
     PlayMode                    play_mode_; // Play/Stop (editor and non-editor game)
+    DebugOverlayRuntime         debug_overlays_; // overlay toggles + this frame's lines (#277)
     std::optional<RemoteBridge> remote_;
 
     // The scene Camera entity the view renders through (null: the fly

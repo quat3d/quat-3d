@@ -62,11 +62,12 @@ struct CookedImages {
 // Encodes every sampled PNG/JPEG image to KTX2 (decoded through the runtime's
 // guarded decoder and limits); other images (KTX2 already) are kept.
 [[nodiscard]] std::expected<CookedImages, core::Error>
-cook_images(const fastgltf::Asset& asset, const TextureCookOptions& o, CookStats& stats) {
+cook_images(const fastgltf::Asset& asset, const gltf::GltfExtras& extras,
+            const TextureCookOptions& o, CookStats& stats) {
     CookedImages out{std::vector<std::optional<std::vector<std::byte>>>(asset.images.size()),
                      std::vector<bool>(asset.images.size(), false)};
     if (!o.enabled) return out;
-    const std::vector<gltf::ImageUsage> uses = gltf::image_usages(asset);
+    const std::vector<gltf::ImageUsage> uses = gltf::image_usages(asset, &extras);
     asset::DecodeBudget budget(asset::TextureLimits{}.max_total_decoded_bytes);
     for (std::size_t i = 0; i < asset.images.size(); ++i) {
         if (!uses[i].sampled) continue;
@@ -324,7 +325,7 @@ std::expected<CookStats, core::Error> cook_gltf(const fs::path& input, const fs:
     }
 
     rewrite_materials(asset, options.materials);
-    auto images = cook_images(asset, options.textures, stats);
+    auto images = cook_images(asset, extras.source, options.textures, stats);
     if (!images) return std::unexpected(images.error());
     auto geo = detail::cook_meshes(asset, options.meshes);
     if (!geo) return std::unexpected(geo.error());

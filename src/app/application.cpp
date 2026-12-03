@@ -396,6 +396,7 @@ bool Application::init_subsystems() {
                   .world = &world_,
                   .camera = &camera_,
                   .play_mode = &play_mode_,
+                  .debug_overlays = &debug_overlays_.overlays(),
                   .shader_reload = shader_reload_.get(),
                   .render_settings = &renderer_.render_settings(),
                   .reset_temporal = [this] { renderer_.reset_temporal(); },
@@ -406,6 +407,15 @@ bool Application::init_subsystems() {
                   .remote = &*remote_,
                   .game = config_.game ? &*config_.game : nullptr,
                   .build_job = &build_job_});
+    // The editor shows colliders, the navmesh and patrol routes by default,
+    // as it did before they moved to the renderer (#277); a game without the
+    // editor UI starts with every overlay off.
+    if (editor_.active()) {
+        engine::scene::DebugOverlays& overlays = debug_overlays_.overlays();
+        overlays.colliders = true;
+        overlays.navmesh = true;
+        overlays.routes = true;
+    }
 #endif
     return true;
 }
@@ -525,6 +535,7 @@ void Application::connect_remote() {
     remote_targets.allow_endpoint = config_.remote_allowed;
     remote_targets.game = config_.game ? &*config_.game : nullptr;
     remote_targets.build_job = &build_job_;
+    remote_targets.debug_overlays = &debug_overlays_.overlays(); // debug.overlays (#277)
     remote_.emplace(std::move(remote_targets), k_frames_in_flight);
 }
 
@@ -704,9 +715,13 @@ bool Application::run_frame() {
     // #41); terrain streaming, audio and the editor UI stay with the user's view.
 #if defined(QUAT_SHIPPING)
     const engine::scene::CameraMatrices& view = cam; // no remote screenshots
+    const std::optional<engine::scene::DebugOverlays> shot_overlays;
 #else
     const std::optional<engine::remote::CameraPose> shot = remote_->screenshot_view();
     const engine::scene::CameraMatrices view = shot ? shot_view(*shot, aspect) : cam;
+    // A screenshot that names its overlays draws those this frame (#277).
+    const std::optional<engine::scene::DebugOverlays> shot_overlays =
+        remote_->screenshot_overlays();
 #endif
     // A camera cut (a remote teleport, or a screenshot's own camera and the
     // frame returning from it): the temporal history restarts instead of
@@ -738,6 +753,8 @@ bool Application::run_frame() {
     // rendered from a screenshot's own camera.
     if (!shot) frame_inputs.pick = remote_->pick_query();
 #endif
+    frame_inputs.debug_lines =
+        debug_overlays_.collect(scene_.registry(), &world_.navmesh().mesh, shot_overlays);
     frame_inputs.grass = world_.grass();
     frame_inputs.particles = world_.particles();
     if (PrecipitationRuntime* precipitation = world_.precipitation()) {

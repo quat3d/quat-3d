@@ -1,5 +1,5 @@
 //! The ocean tools (`ocean_get`, `ocean_set`, `ocean_height`,
-//! `ocean_buoyancy`), end to end
+//! `ocean_velocity`, `ocean_buoyancy`), end to end
 //! against the mock engine.
 
 mod common;
@@ -20,7 +20,7 @@ fn ocean() -> Value {
 }
 
 /// A mock engine implementing ocean.get / ocean.set / ocean.height /
-/// ocean.buoyancy (docs/remote-control.md).
+/// ocean.velocity / ocean.buoyancy (docs/remote-control.md).
 fn ocean_handler(method: &str, params: &Value) -> Action {
     match method {
         "ocean.get" => Action::Reply(ocean()),
@@ -35,6 +35,13 @@ fn ocean_handler(method: &str, params: &Value) -> Action {
                 Action::Reply(json!({"heights": [0.5, -0.25]}))
             } else {
                 Action::Reply(json!({"height": 0.5}))
+            }
+        }
+        "ocean.velocity" => {
+            if params.get("points").is_some() {
+                Action::Reply(json!({"velocities": [[0.5, 0.1, -0.2], [0.0, -0.3, 0.1]]}))
+            } else {
+                Action::Reply(json!({"velocity": [0.5, 0.1, -0.2]}))
             }
         }
         "ocean.buoyancy" => {
@@ -98,7 +105,13 @@ async fn ocean_tools_are_listed_with_their_fields() {
     let engine = MockEngine::start(None, ocean_handler).await;
     let client = connect(&engine.addr_string()).await;
     let tools = client.list_all_tools().await.unwrap();
-    for name in ["ocean_get", "ocean_set", "ocean_height", "ocean_buoyancy"] {
+    for name in [
+        "ocean_get",
+        "ocean_set",
+        "ocean_height",
+        "ocean_velocity",
+        "ocean_buoyancy",
+    ] {
         let tool = tools
             .iter()
             .find(|t| t.name == name)
@@ -162,6 +175,22 @@ async fn ocean_tools_forward_to_the_engine() {
     assert_eq!(r.is_error, Some(false), "{}", text(&r));
     assert!(text(&r).contains("heights"), "{}", text(&r));
 
+    let r = call(&client, "ocean_velocity", json!({"x": 1, "z": 2})).await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert!(text(&r).contains("velocity"), "{}", text(&r));
+    assert_eq!(
+        engine.last_params("ocean.velocity"),
+        Some(json!({"x": 1.0, "z": 2.0}))
+    );
+    let r = call(
+        &client,
+        "ocean_velocity",
+        json!({"points": [[0, 0], [5, 5]]}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert!(text(&r).contains("velocities"), "{}", text(&r));
+
     let r = call(&client, "ocean_buoyancy", json!({"entity": "Crate"})).await;
     assert_eq!(r.is_error, Some(false), "{}", text(&r));
     assert!(text(&r).contains("submerged_fraction"), "{}", text(&r));
@@ -191,6 +220,9 @@ async fn ocean_errors_reach_the_model() {
     assert!(text(&r).contains("both"), "{}", text(&r));
     assert!(rejected(&client, "ocean_set", json!({"tide": 1})).await);
     assert!(rejected(&client, "ocean_buoyancy", json!({})).await);
+    let r = call(&client, "ocean_velocity", json!({"z": 1})).await;
+    assert_eq!(r.is_error, Some(true));
+    assert!(text(&r).contains("both"), "{}", text(&r));
     assert!(rejected(&client, "ocean_set", json!({"cascade_m": [1, 2]})).await);
     assert_eq!(engine.methods().len(), before);
     let r = call(&client, "ocean_buoyancy", json!({"entity": "Lamp"})).await;

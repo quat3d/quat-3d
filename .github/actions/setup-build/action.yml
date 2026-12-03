@@ -157,9 +157,13 @@ runs:
         # instead of failing the job. Acquire::*::Timeout: a connection that
         # stalls for 30 s counts as failed (and is retried) instead of
         # hanging. `timeout`: a bound on each whole apt-get run, 5 min for
-        # update and 20 min for install (a cold cache downloads ~300 MB), so
-        # a mirror that keeps a connection alive without progress cannot
-        # hold the job until its own timeout (#470).
+        # update and 10 min for install (from the cache it takes ~20 s; a
+        # cold cache downloads ~300 MB), so a mirror that keeps a connection
+        # alive without progress cannot hold the job until its own timeout
+        # (#470). Worst case, both mirrors stalling: 2 x (5.5 + 10.5) min
+        # plus the 5.5-min dpkg repair, about 38 min, inside every job's
+        # timeout (#473). --kill-after: apt blocks some signals while dpkg
+        # runs, so SIGTERM alone may not end it.
         sudo find /etc/apt/sources.list.d -maxdepth 1 -name 'microsoft*' -delete
         # apt keeps its .debs in the restored cache directory itself, not in
         # /var/cache/apt/archives (a docker-clean style hook empties that one).
@@ -179,12 +183,13 @@ runs:
         }
         update_install() {
           # shellcheck disable=SC2086 # PACKAGES is a word list
-          apt_get 300 update && apt_get 1200 install -y --no-install-recommends $PACKAGES
+          apt_get 300 update && apt_get 600 install -y --no-install-recommends $PACKAGES
         }
         if ! update_install; then
           echo "::warning title=apt::update/install failed or timed out on the runner's mirror; retrying once on archive.ubuntu.com"
-          # A timed-out install may have stopped dpkg midway.
-          sudo dpkg --configure -a || true
+          # A timed-out install may have stopped dpkg midway. The repair runs
+          # maintainer scripts, which can hang too.
+          sudo timeout --kill-after=30 300 dpkg --configure -a || true
           if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
             sudo sed -i -E 's#^URIs:.*#URIs: http://archive.ubuntu.com/ubuntu/#' /etc/apt/sources.list.d/ubuntu.sources
           fi

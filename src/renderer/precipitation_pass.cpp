@@ -34,7 +34,7 @@ constexpr std::array<rhi::BindingRequest, 5> kSimResources{{
     {"g_sampler", VK_DESCRIPTOR_TYPE_SAMPLER},
 }};
 
-constexpr std::array<rhi::BindingRequest, 11> kDrawResources{{
+constexpr std::array<rhi::BindingRequest, 15> kDrawResources{{
     {"g_frame", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
     {"g_particles", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_bolt", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
@@ -46,6 +46,10 @@ constexpr std::array<rhi::BindingRequest, 11> kDrawResources{{
     {"g_lights", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_cluster_grid", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_cluster_indices", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_gi_volume", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+    {"g_gi_irradiance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_gi_visibility", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_gi_probe_data", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
 }};
 
 constexpr VkDeviceSize kParticleBytes =

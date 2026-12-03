@@ -29,6 +29,7 @@
 #include <string_view>
 #include <utility>
 
+#include "engine/core/confined_file.hpp"
 #include "engine/core/error.hpp"
 #include "sol_config.hpp"
 
@@ -47,7 +48,7 @@ using LineHook = void (*)(lua_State* L, lua_Debug* ar, void* user);
 // Shared with the C callbacks (the allocator's user data).
 struct VmState {
     VmLimits              limits;
-    std::filesystem::path scripts_root;
+    core::ConfinedRoot    scripts; // where require() reads from (#434)
     std::size_t           bytes = 0;
     std::size_t           call_start_bytes = 0;
     std::uint64_t         instructions = 0;
@@ -75,7 +76,7 @@ class LuaVm {
 
 public:
     [[nodiscard]] static std::expected<std::unique_ptr<LuaVm>, core::Error>
-    create(const std::filesystem::path& scripts_root, const VmLimits& limits);
+    create(const core::ConfinedRoot& scripts, const VmLimits& limits);
 
     explicit LuaVm(Token /*token*/) {}
 

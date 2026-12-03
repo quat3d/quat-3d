@@ -246,11 +246,11 @@ int sandbox_require(lua_State* L) {
     bool compiled = false;
     {
         const std::string rel(chunk);
-        auto file = script_file(vm_of(L)->scripts_root, rel);
+        auto file = script_file(scripts_dir(vm_of(L)->scripts), rel);
         if (!file) {
             std::snprintf(error, sizeof(error), "require '%s': %s", name,
                           file.error().message.c_str());
-        } else if (auto source = read_script(vm_of(L)->scripts_root, rel); !source) {
+        } else if (auto source = read_script(vm_of(L)->scripts, rel); !source) {
             std::snprintf(error, sizeof(error), "require '%s': %s", name,
                           source.error().message.c_str());
         } else {
@@ -296,12 +296,12 @@ bool native_leave(lua_State* L) {
 
 const char* abort_message(lua_State* L) { return vm_of(L)->abort_message; }
 
-std::expected<std::unique_ptr<LuaVm>, core::Error> LuaVm::create(const std::filesystem::path& scripts_root,
+std::expected<std::unique_ptr<LuaVm>, core::Error> LuaVm::create(const core::ConfinedRoot& scripts,
                                                                  const VmLimits& limits) {
     auto vm = std::make_unique<LuaVm>(Token{});
     vm->vm_ = std::make_unique<VmState>();
     vm->vm_->limits = limits;
-    vm->vm_->scripts_root = scripts_root;
+    vm->vm_->scripts = scripts;
     vm->lua_ = std::make_unique<sol::state>(&vm_panic, &vm_alloc, vm->vm_.get());
     if (vm->lua_->lua_state() == nullptr) {
         return std::unexpected(core::Error{"cannot create a Lua state"});

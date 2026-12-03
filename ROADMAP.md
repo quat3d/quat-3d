@@ -552,6 +552,18 @@ JSON-RPC over loopback TCP to the engine.
     estimate for ray hits beyond every cascade level's probes (their bounce
     is the open sky today). Real-GPU timings (desktop, Apple silicon) and
     any budget work they call for.
+    - [ ] **R15.2.1 GI for the forward passes.** Transparents, the ocean and
+      precipitation read the cache's irradiance and normalise their
+      environment specular through one shared lookup (`lib/gi_lookup.slang`);
+      froxel fog and lit particles read each probe's mean radiance (L0,
+      `blend_ambient`), interpolated between the lattice probes and weighted
+      by DDGI's Chebyshev visibility from the point (so probes beyond a wall
+      do not light the medium).
+    - [ ] **R15.2.2 Toroidal voxel scrolling** (#344), terrain tiles
+      re-voxelised by footprint, instances culled to the rebuilt region.
+    - [ ] **R15.2.3 Lighting at ray hits:** terrain albedo from the material
+      layers, cloud shadows on the sun, sky visibility beyond the probes.
+    - [ ] **R15.2.4 Real-GPU timings** and the budget work they call for.
 - [ ] **R16 — Water.** FFT ocean (JONSWAP) with single-layer water shading and
   Jolt buoyancy from a deterministic CPU height reference; later heightfield /
   shallow-water local sims and rivers from R10.2 erosion flow. *(medium)*
@@ -567,8 +579,11 @@ JSON-RPC over loopback TCP to the engine.
     `ocean.buoyancy` (remote, Lua, MCP), an inspector readout and an
     `ocean-buoyancy` screenshot row.
   - [ ] **R16.3 Wave-relative hydrodynamics.** Drag against the waves'
-    orbital velocity (the CPU reference differenced in time), Kerner's
-    slamming force, and hull wakes and foam fed into the ocean simulation.
+    orbital velocity (the analytic time derivative of the CPU reference's
+    spectrum, Airy-decayed with depth), Kerner's slamming force, and hull
+    wakes and foam fed into the ocean rendering. Split in two: R16.3a (the
+    CPU hydrodynamics, #482) and R16.3b (the GPU interaction foam map,
+    #483), which completes the item.
   - [ ] **R16.4 Local water simulation.** A heightfield / shallow-water sim
     around the camera with two-way coupling to floating bodies.
   - [ ] **R16.5 Rivers and lakes** from R10.2's erosion flow.
@@ -958,25 +973,33 @@ JSON-RPC over loopback TCP to the engine.
     Muijden, *GPU-based procedural placement in Horizon Zero Dawn*;
     Cordonnier et al. 2017), feeding R9.2 scatter on the GPU; octahedral
     impostors (R14) so whole forests render to the horizon.
-- [ ] **R28 — Parallax occlusion mapping** *(owner request 2026-12-02:
+- [x] **R28 — Parallax occlusion mapping** *(owner request 2026-12-02:
   "parallax makes normal mapping look better on surfaces like brick
-  walls")*. Height-field relief on materials. Design:
-  - Per-pixel ray march of a height map (Tatarchuk, GDC 2006, *Practical
-    parallax occlusion mapping*), refined with a final secant or
-    interpolation step. Steps scale with view angle and screen footprint,
-    and fade out with distance or mip level.
-  - **Pixel depth offset**: the depth, shadow and velocity passes write the
-    displaced depth, so relief meets other geometry and casts and receives
-    shadows at its apparent depth.
-  - Soft self-shadowing toward the main light.
-  - A material height channel: a glTF material `extras` key and the engine
-    material JSON, with height scale and reference plane. The cooker packs
-    it, and Lua, MCP and the editor can set it (MCP parity).
-  - A Slang interface variant, not `#ifdef`s.
-  - Terrain layers reuse their existing texture heights.
-  - Tests: a GPU test against a CPU reference march, and a CI screenshot
-    scene (brick and cobble at grazing angles). Timed on the Modal A10G
-    (S11) once headless profiling exists.
+  walls")*. Height-field relief on materials (#400).
+  - [x] **R28.1 The march, pixel depth offset, self-shadow, material data.**
+    Per-pixel ray march of a height map (Tatarchuk, GDC 2006, *Practical
+    parallax occlusion mapping*) with a secant refinement. Steps scale with
+    view angle and are capped by the texels crossed, and the relief fades
+    out with the mip level. The tangent frame comes from screen derivatives
+    (Schüler 2006). The GBuffer, shadow and velocity passes write the
+    displaced depth (conservative), and soft self-shadowing toward the sun
+    is applied. Slang interfaces (`IRelief`, `ITextureLookup`), no
+    `#ifdef`s. The height channel comes from glTF `extras.quat_parallax`,
+    with height scale and reference plane, and the cooker packs it. Scene
+    JSON, the remote API, MCP and the editor can set it (`height_scale`,
+    `height_reference`). Lua has no material API.
+  - [x] **R28.2 CI scene.** `parallax-courtyard`: brick and cobble (CC0
+    Poly Haven) at grazing angles.
+  - [x] **R28.3 Quality switch and before/after.** The `parallax.enabled`
+    render setting (GBuffer and casters together; MCP parity). The rows
+    `parallax-courtyard-off`, `parallax-closeup` and
+    `parallax-closeup-off`, with their look targets.
+  - [x] **R28.4 Review fixes.** The self-shadow sits on whole 8-bit codes,
+    so it never ties at the coverage threshold. GPU tests cover the relief
+    shadow casters.
+  - Moved out of scope: terrain relief (its hex-tiled triplanar layer
+    blend needs its own march) is #399. Timing on the Modal A10G waits for
+    headless profiling (S11).
 
 ## P — Platforms & shipping
 
@@ -1264,6 +1287,15 @@ the engine.
     `SimId` storage, the sim RNG, commands and their scheduler, `sim_state`
     serialisation, a per-tick state hash, record and replay, a cross-OS
     golden-hash test, `units.spawn`/`units.query`, and `sim.*` MCP and Lua.
+    - [x] **G21.0.1** `Fix32` / `Angle16` fixed-point math, the sim RNG, the
+      sim-rules lint and cross-OS math golden hashes (#456).
+    - [x] **G21.0.2** `SimId` storage, commands and their scheduler, the
+      fixed-tick scheduler, `sim_state` serialisation and the per-tick hash
+      (#461).
+    - [ ] **G21.0.3** Record and verified replay, and the cross-OS golden
+      skirmish hash test (#462).
+    - [ ] **G21.0.4** The `sim_world` component and the session in Play,
+      `units.spawn` / `units.query`, `sim.*` remote / MCP / Lua (#463).
   - [ ] **G21.0b Map bake** (M, after G21.0). An `*.rtsmap` holding the
     movement grid, sectors and portals, baked from terrain, colliders and the
     navmesh, with a stale check and `rts.map.bake`.

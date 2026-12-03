@@ -460,7 +460,8 @@ shading, `stream_radius` resizes the streaming window keeping loaded tiles,
 below: `hull` collider/box, `half_extents` (the box hull), `resolution_m`
 0.02..50, `volume_scale` 0..4, `pressure_drag` / `suction_drag` /
 `skin_friction` 0..10, `added_mass` 0..2, `linear_drag` / `angular_drag`
-0..50 /s),
+0..50 /s, `wave_relative` (drag through the waves' moving water), `slamming`
+0..4 and `slam_accel_max` 1..10000 m/s²),
 `audio_source` (`clip`: a project-relative file — absolute paths, `..`
 escapes, symlinks leading out of the project and non-regular files are
 refused, and clips decoded into memory (sfx/ui) are capped at 64 MiB;
@@ -533,7 +534,7 @@ values. Unknown fields are errors (they name the known fields).
 | `input.context` | `{push: name}` or `{pop: name}` | `{contexts, stack}` |
 | `editor.selection.get` | — | `{entity: id \| null, name?}`: what the person has selected in the editor (editor builds only; elsewhere `unavailable` "unavailable in this build") |
 | `editor.select` | `{entity: id \| name \| null, frame?=false}` | `{entity, name?, camera?}`: selects it (null deselects); `frame` moves the viewport camera as `camera.frame` does and returns it; a camera that cannot move fails the call and keeps the old selection (editor builds only) |
-| `render.screenshot` *(deferred)* | `{max_size?=1024, camera?:{position?, look_at? \| yaw_deg?/pitch_deg?, frame?, fov_deg?, near?, far?}}` | `{mime:"image/png", width, height, data:<base64>}` |
+| `render.screenshot` *(deferred)* | `{max_size?=1024, camera?:{position?, look_at? \| yaw_deg?/pitch_deg?, frame?, fov_deg?, near?, far?}, overlays?:[colliders \| navmesh \| joints \| routes]}` | `{mime:"image/png", width, height, data:<base64>}` |
 | `asset.list` | `{kind?: model\|animation\|texture\|hdri\|audio\|scene\|data\|shader\|script\|lut\|font\|text\|other\|any, under?, glob?, limit?=1000}` | `{assets:[{path, kind, bytes, animations?}], searched:[folders], truncated?, unchecked?}` |
 | `asset.list_models` | — | `{models:[project-relative paths of .gltf/.glb]}` (the models-only form of `asset.list`) |
 | `asset.spawn_model` | `{path, name?, parent?, components?}` | `{roots:[ids], animator?: id, clips?: [names]}` |
@@ -876,6 +877,49 @@ quat-mcp exposes them as `scene_snapshot`, `scene_snapshots` and
   sets `truncated`; the detail is then a prefix of the full diff. `counts`
   always covers everything.
 
+### Debug overlays (A14.1, #277)
+
+The renderer draws debug overlays over the frame: collider wireframes, the
+baked navmesh, skeleton bones and patrol routes. They are drawn after
+tonemapping, into the image the editor viewport shows and
+`render.screenshot` captures, so they appear in screenshots and in games
+without the editor alike. quat-mcp exposes them as `debug_overlays`,
+`debug_shapes` and the `overlays` list of `screenshot`.
+
+| Method | Params | Result |
+|---|---|---|
+| `debug.overlays` | `{colliders?, static_bodies?, dynamic_bodies?, sensors?, navmesh?, joints?, routes?}` (booleans; omitted keep their value) | every toggle |
+| `debug.shapes` | `{entity?, kinds?:[colliders \| navmesh \| joints \| routes] (default all), max?=1000}` (max 1..20000) | `{segments:[{a, b, kind, color, entity?}], count, truncated}` |
+
+- **What is drawn:**
+  - colliders as their shapes' wireframes (box: 12 edges, sphere: three
+    24-segment rings, capsule: two spheres joined by four lines), coloured
+    static green `#5ADC5AC8`, dynamic or kinematic blue `#50AAFFC8`, sensors
+    yellow `#FFDC28C8`;
+  - navmesh edges 5 cm above the surface in cyan `#3CDCDCC8`;
+  - skeleton bones (parent to child joint) in amber `#FFC420DC`, with a
+    white cross at each joint;
+  - patrol routes 15 cm above their points in magenta `#E650E6DC`, with a
+    cross at each point.
+- **Occlusion:** each line fragment compares its view depth with the scene
+  depth; hidden parts are drawn at 30 % opacity, so colliders inside meshes
+  stay readable. The comparison is in linear view depth with a small
+  relative bias, so a line lying on a surface does not flicker.
+- **The toggles:** one set, shared by the editor (viewport overlay menu,
+  Physics and Animation panels) and `debug.overlays`. The editor starts
+  with colliders, the navmesh and routes on; a game without the editor UI
+  starts with every overlay off.
+- **Screenshots:** `render.screenshot {overlays}` draws exactly the listed
+  overlays (with every collider kind) on the captured frame instead of the
+  toggles; `[]` captures without any. Like a screenshot camera, the
+  viewport shows that one frame too.
+- **`debug.shapes`** returns the geometry whatever the toggles say. `color`
+  is the overlay colour as `#RRGGBBAA`; `entity` is the owner (absent for
+  navmesh edges). `entity` limits the result to one entity (the navmesh is
+  then left out); `max` caps the segments and sets `truncated`.
+- **Cost:** with every overlay off, nothing is collected or drawn. Otherwise
+  the segments are collected on the CPU each frame (at most 262144 drawn).
+
 ## Look tuning (ROADMAP A8)
 
 Every tunable renderer parameter, and the PBR factors an entity is drawn
@@ -905,8 +949,9 @@ Settings groups (the renderer implements exactly these):
 | `lod` | instance levels of detail (ROADMAP R9.4.2; meshes cooked with `quat-cook --lods`): `enabled` (off: full detail everywhere), `screen_threshold_1` / `_2` / `_3` [0, 4] (screen size — bounding diameter over screen height — below which LOD 1 / 2 / 3 is drawn; kept descending), `hysteresis` [0, 0.5] (relative band a size must cross past a threshold to change level), `crossfade_frames` integer [0, 64] (frames a camera-view level change dithers over; 0 = switch at once; shadow views always switch at once). Per model: `instanced_mesh.lod_bias` |
 | `ao` | GTAO: `enabled`, `radius` [0.05, 10] m, `strength` [0.5, 5], `falloff_range` [0, 1], `sample_distribution_power` [1, 4], `thin_occluder_compensation` [0, 0.7], `depth_mip_offset` [0, 8], `slices` integer [1, 9], `steps_per_slice` integer [1, 8], `denoise_passes` integer [0, 3], `denoise_blur_beta` [0.1, 10], `bent_normals`, `specular_occlusion`, `multi_bounce` |
 | `contact_shadows` | `enabled`, `length` [0.01, 4] m, `steps` integer [2, 64], `thickness` [0.01, 4] m, `intensity` [0, 1] |
+| `parallax` | `enabled` (default on): parallax occlusion relief (R28) of materials with a height map and `height_scale` > 0, in the GBuffer, the shadow cascades and the relief self-shadow; off draws them flat (their normal map only), a quality switch and an A/B comparison |
 | `ibl` | `intensity` [0, 4] — scales image-based ambient light and reflections |
-| `gi` | diffuse global illumination (ROADMAP R15.1: a DDGI-style probe volume around the camera, traced through a voxel scene; specular stays with `ibl` / `ssr`): `enabled` (default off), `probe_spacing_m` [0.25, 8] m, `probes_xz` integer [4, 32] and `probes_y` integer [2, 16] (the volume is counts × spacing, centred on the camera; outside it the IBL / flat ambient lights), `cascades` integer [1, 3] (each further volume doubles the spacing and the extent: 24, 48 and 96 m across at the defaults; the finest covering a point lights it), `rays_per_probe` integer [32, 256] (cost grows with probes × rays × cascades), `hysteresis` [0.5, 0.995] (history kept per frame), `update_period` integer [1, 8] (default 4: each frame traces and blends 1/N of the probes, round robin, with hysteresis^N per update so the light follows changes as fast; probes scrolling in update at once), `intensity` [0, 4], `normal_bias` / `view_bias` [0, 1] probe spacings (DDGI's surface bias: more = less leaking through thin walls, less contact), `relocation` (move probes out of walls), `classification` (switch off probes inside geometry or with nothing near). Where it covers a point, its indirect light replaces the IBL / flat ambient's diffuse irradiance, and the environment's specular reflection is scaled by the cache's irradiance over the IBL's (environment-map normalisation, at most 1: rooms do not reflect the open sky; screen-space reflections are unaffected); GTAO still darkens contact detail below the probe spacing. Per-pass GPU times: `profile_capture` zones `gi_voxelize`, `gi_voxel_resolve`, `gi_probe_trace`, `gi_probe_relocate`, `gi_probe_blend_irradiance`, `gi_probe_blend_visibility` (the cache lookup itself is part of `lighting`) |
+| `gi` | diffuse global illumination (ROADMAP R15.1: a DDGI-style probe volume around the camera, traced through a voxel scene; specular stays with `ibl` / `ssr`): `enabled` (default off), `probe_spacing_m` [0.25, 8] m, `probes_xz` integer [4, 32] and `probes_y` integer [2, 16] (the volume is counts × spacing, centred on the camera; outside it the IBL / flat ambient lights), `cascades` integer [1, 3] (each further volume doubles the spacing and the extent: 24, 48 and 96 m across at the defaults; the finest covering a point lights it), `rays_per_probe` integer [32, 256] (cost grows with probes × rays × cascades), `hysteresis` [0.5, 0.995] (history kept per frame), `update_period` integer [1, 8] (default 4: each frame traces and blends 1/N of the probes, round robin, with hysteresis^N per update so the light follows changes as fast; probes scrolling in update at once), `intensity` [0, 4], `normal_bias` / `view_bias` [0, 1] probe spacings (DDGI's surface bias: more = less leaking through thin walls, less contact), `relocation` (move probes out of walls), `classification` (switch off probes inside geometry or with nothing near). Where it covers a point, its indirect light replaces the IBL / flat ambient's diffuse irradiance, and the environment's specular reflection is scaled by the cache's irradiance over the IBL's (environment-map normalisation, at most 1: rooms do not reflect the open sky; screen-space reflections are unaffected); GTAO still darkens contact detail below the probe spacing. The transparents, the ocean and precipitation read the cache the same way; the froxel fog and lit particles read each probe's mean radiance as their ambient, each probe weighted by its visibility from the point as the surfaces weight it (R15.2). Per-pass GPU times: `profile_capture` zones `gi_voxelize`, `gi_voxel_resolve`, `gi_probe_trace`, `gi_probe_relocate`, `gi_probe_blend_irradiance`, `gi_probe_blend_visibility`, `gi_probe_blend_ambient` (the cache lookups themselves are part of `lighting` and the passes that read it) |
 | `clouds` | as `environment.*`: `enabled`, `coverage` [0, 1], `density` [0, 128] /km, `bottom_km` [0.2, 15], `thickness_km` [0.2, 10], `size_km` [1, 80], `detail` [0, 1], `wind_speed` [0, 100] m/s, `wind_dir_deg` [-180, 180], `shadows` (with weather: clouds shadow the sun on the ground). While the scene has a weather, its `cloud_cover` replaces `coverage` and its wind drives the drift |
 | `ocean` | how the scene's FFT ocean is drawn (R16.1; its sea state is the `ocean` component): `enabled`, `reflections` (screen-space reflections of the scene on the water; off = sky only), `view_distance_m` [500, 100000] (the farthest water drawn), `grid_m` [0.05, 4] (finest vertex spacing near the camera) |
 | `night_sky` | `stars` (the bright star catalogue over the world clock's sky; needs an enabled world clock and the atmosphere sky), `scintillation` [0, 4] (twinkle strength, growing toward the horizon; 0 = steady) |
@@ -933,7 +978,11 @@ scene data: `environment.*`. Field types in the schema: `boolean`, `number`,
   [0, 1e6] or `"#rrggbb"`; replaced `emissive` in R22.2.1), `metallic`, `roughness`, `occlusion_strength`,
   `alpha_cutoff`, `transmission`, `clearcoat`, `clearcoat_roughness` [0, 1],
   `normal_scale` [0, 4], `ior` [1, 3], `attenuation_color` [0, 1] RGB,
-  `attenuation_distance` and `thickness` [0, 10000]. On a primitive,
+  `attenuation_distance` and `thickness` [0, 10000], `diffuse_transmission`
+  [0, 1], and parallax occlusion (R28) `height_scale` [0, 0.25] (relief depth
+  in texture units; 0 = off; drawn only when the material has a height map,
+  listed as `"height"` in `textures`) and `height_reference` [0, 1] (the
+  height-map value on the surface). On a primitive,
   `base_color`, `metallic`, `roughness` and `emissive_nits` write the `primitive`
   component itself (and drop a `material` override of that field); every
   other field — and every field of a glTF / code-created material — is stored
@@ -1983,6 +2032,17 @@ and rolls ~22 % slower: per-axis added mass is #457), and implicit
 `linear_drag` / `angular_drag` (1/s at full submersion, scaled by the
 submerged fraction; default 1). Everything runs on the CPU reference in a
 fixed order, so runs are deterministic. `ocean.buoyancy` reports the result.
+**Wave-relative hydrodynamics (R16.3).** The CPU reference also evaluates
+the waves' orbital velocity, the analytic time derivative of the same
+spectrum (decaying below the surface as Airy's e^{k z}, per cascade). With
+`wave_relative` (the default), the drag terms act on the hull's velocity
+relative to that moving water. Faces hitting the water get Kerner's
+slamming force: the force that would stop their share of the hull's
+momentum within the tick, relaxed by how fast the water they sweep changes
+against `slam_accel_max` (squared ramp); `slamming` multiplies it. A hull's
+first tick (after spawning, play start or a shape change) only records what
+its faces sweep, so a body placed afloat in moving water does not slam.
+`ocean.velocity` samples the water's velocity.
 R16.1 scene files still load: without a `hull`, their `samples` / `drag`
 keys mark them as R16.1, so they float their `half_extents` box
 (`hull: "box"`) as before; `drag` is read as `linear_drag` and `samples`
@@ -1993,7 +2053,8 @@ keys mark them as R16.1, so they float their `half_extents` box
 | `ocean.get` | `{}` | ocean fields + `in_scene`, `entity`, `sea_level`, `time_s` (the wave clock; repeats every 256 s), `effective_wind_speed`, `effective_wind_dir_deg`, `significant_height_m`, `peak_period_s` |
 | `ocean.set` | any ocean field, plus `sea_level` (world y) | `ocean.get` result; creates the ocean; all or nothing |
 | `ocean.height` | `{x, z}` or `{points: [[x, z], ...]}` (at most 1024) | `{height}` or `{heights: [...]}`: the surface's world y from the CPU reference (every cascade) |
-| `ocean.buoyancy` | `{entity}` (id or unique name) | the last physics tick of its `buoyancy` body: `entity`, `simulated` (false, with `hull` null, before one), `step`, `hull` `{triangles, vertices, volume_m3, area_m2, length_m}`, `submerged_volume_m3`, `submerged_fraction`, `wetted_area_m2`, `centre_of_buoyancy`, `hydrostatic_force`, `drag_force`, `added_mass_kg`, and the `force` / `torque` the water applied (N, N m, world). Fails without a `buoyancy` component |
+| `ocean.velocity` | `{x, z}` or `{points: [[x, z], ...]}` (at most 1024) | `{velocity: [x, y, z]}` or `{velocities: [...]}`: the water's orbital velocity (m/s, world) at the surface, from the CPU reference (every cascade) |
+| `ocean.buoyancy` | `{entity}` (id or unique name) | the last physics tick of its `buoyancy` body: `entity`, `simulated` (false, with `hull` null, before one), `step`, `hull` `{triangles, vertices, volume_m3, area_m2, length_m}`, `submerged_volume_m3`, `submerged_fraction`, `wetted_area_m2`, `centre_of_buoyancy`, `hydrostatic_force`, `drag_force` (with `slamming_force`, its water-entry part), `water_velocity` (mean over the wetted hull), `added_mass_kg`, and the `force` / `torque` the water applied (N, N m, world). Fails without a `buoyancy` component |
 
 ## Crash reports (ROADMAP A14.2)
 

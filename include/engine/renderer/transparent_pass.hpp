@@ -38,6 +38,7 @@
 #include "engine/renderer/light_cull_pass.hpp"
 #include "engine/renderer/lighting_pass.hpp"
 #include "engine/renderer/media_frame.hpp"
+#include "engine/renderer/radiance_cache.hpp"
 #include "engine/renderer/mesh_pass.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/managed_pipeline.hpp"
@@ -51,6 +52,7 @@ class PipelineCache;
 
 namespace engine::renderer::detail {
 class MediaBinding;
+class GiBinding;
 }
 
 namespace engine::renderer {
@@ -103,7 +105,8 @@ public:
                  VkExtent2D extent, const glm::mat4& view_proj, const DirectionalLightParams& light,
                  const glm::vec3& camera_pos, const InstancedDrawList& list,
                  IblViewSet ibl = {}, const ClusteredLights& lights = {},
-                 float ibl_intensity = 1.0F, const FrameMedia& media = {});
+                 float ibl_intensity = 1.0F, const FrameMedia& media = {},
+                 const RadianceCacheView& gi = {});
 
     // Convenience: draws `draws` (supplied back-to-front) one object per draw,
     // preserving their order (unbatched_draws()).
@@ -112,7 +115,8 @@ public:
                  VkExtent2D extent, const glm::mat4& view_proj, const DirectionalLightParams& light,
                  const glm::vec3& camera_pos, std::span<const DrawItem> draws,
                  IblViewSet ibl = {}, const ClusteredLights& lights = {},
-                 float ibl_intensity = 1.0F, const FrameMedia& media = {});
+                 float ibl_intensity = 1.0F, const FrameMedia& media = {},
+                 const RadianceCacheView& gi = {});
 
     // Texture LOD bias of the material sampler, as MeshPass::set_texture_lod_bias
     // (R11: negative below display resolution). Call between frames of this
@@ -164,6 +168,7 @@ private:
     // R27.4: the aerial perspective and fog in front of what this pass draws
     // (shared_ptr: the type is renderer-internal).
     std::shared_ptr<detail::MediaBinding> media_;
+    std::shared_ptr<detail::GiBinding>    gi_; // R15.2: the radiance cache
 
     // Persistent scene-colour snapshot with a blurred mip chain (rough glass).
     rhi::GpuImage  scene_color_;

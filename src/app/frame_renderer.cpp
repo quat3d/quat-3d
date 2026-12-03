@@ -117,6 +117,16 @@ bool FrameRenderer::create_passes(const engine::rhi::Device& device,
                                                          shader_dir);
         auto expo = engine::renderer::ExposurePass::create(device, allocator, pipeline_cache,
                                                            shader_dir, exposure_state_);
+        // Debug overlay lines (#277), drawn into the same LDR image.
+        auto lines = engine::renderer::DebugLinePass::create(device, allocator, pipeline_cache,
+                                                             shader_dir, ldr_format);
+        if (!lines) {
+            frames_ok = false;
+            std::fprintf(stderr, "[fatal] debug line pass creation failed: %s\n",
+                         lines.error().message.c_str());
+            break;
+        }
+        f.debug_lines = std::move(*lines);
 #ifdef ENGINE_EDITOR
         if (with_ui) {
             auto ui = engine::renderer::ImGuiPass::create(device, allocator, pipeline_cache,

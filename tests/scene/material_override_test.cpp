@@ -182,3 +182,38 @@ TEST(MaterialOverride, MeshMaterialsAreOverriddenPerEntity) {
 }
 
 } // namespace
+
+namespace {
+
+// R28: parallax occlusion's height scale and reference plane are material
+// fields like the others (scene JSON, remote, MCP, the editor's table).
+TEST(MaterialOverride, ParallaxFieldsDecodeClampAndApply) {
+    s::MaterialOverride o;
+    ASSERT_OK(s::decode_material_override(
+        json{{"height_scale", 0.02}, {"height_reference", 0.5}}, o, true));
+    EXPECT_EQ(o.mask, field("height_scale").bit | field("height_reference").bit);
+    asset::PbrMaterialParams base;
+    base.flags = asset::material_has_height;
+    const asset::PbrMaterialParams p = s::apply_material_override(base, o);
+    EXPECT_FLOAT_EQ(p.parallax.x, 0.02F);
+    EXPECT_FLOAT_EQ(p.parallax.y, 0.5F);
+    // The texture flag comes from the material, never from a field.
+    EXPECT_EQ(p.flags, asset::material_has_height);
+    EXPECT_EQ(s::encode_material_override(o)["height_scale"], json(0.02F));
+
+    // Strict: out of range names the range; lenient clamps.
+    auto e = s::decode_material_override(json{{"height_scale", 0.5}}, o, true);
+    ASSERT_FALSE(e);
+    EXPECT_TRUE(contains(e.error().message, "material.height_scale: expected a number in [0, 0.25]"))
+        << e.error().message;
+    ASSERT_OK(s::decode_material_override(json{{"height_scale", 3}, {"height_reference", -1}}, o,
+                                          false));
+    EXPECT_FLOAT_EQ(o.values.parallax.x, 0.25F);
+    EXPECT_FLOAT_EQ(o.values.parallax.y, 0.0F);
+    EXPECT_FALSE(s::decode_material_override(json{{"height_scale", "deep"}}, o, false));
+    // 0 turns the relief off.
+    ASSERT_OK(s::decode_material_override(json{{"height_scale", 0}}, o, true));
+    EXPECT_FLOAT_EQ(s::apply_material_override(base, o).parallax.x, 0.0F);
+}
+
+} // namespace

@@ -12,6 +12,7 @@
 
 #include "engine/core/sim_clock.hpp"
 #include "engine/script/script_runtime.hpp"
+#include "engine/script/script_source.hpp"
 #include "remote/world_fixture.hpp"
 #include "support/temp_dir.hpp"
 
@@ -38,7 +39,7 @@ protected:
                "function M.hurt(self, n) self.hp = self.hp - n return self.hp end\n"
                "return M\n";
         runtime.emplace(engine::script::ScriptRuntime::Options{
-            root.path() / "assets" / "scripts", {}, false});
+            .scripts = engine::script::project_scripts(root.path())});
         engine::script::ScriptServices script_services;
         script_services.sim_clock = &clock;
         runtime->set_services(script_services);

@@ -25,6 +25,10 @@
 # resolves the module's imports against the -I paths seen so far (#136).
 
 find_program(SLANGC_EXECUTABLE slangc REQUIRED)
+# Every cook command depends on the compiler's fingerprint, so a different
+# slangc (or libslang) cooks everything again (#213); spirv-val likewise
+# re-validates.
+include(${CMAKE_CURRENT_LIST_DIR}/QuatToolStamp.cmake)
 
 # ENGINE_VALIDATE_SHADERS (top-level CMakeLists.txt, issue #136): each cooked
 # .spv is checked by `spirv-val --target-env vulkan1.3` in the same build step
@@ -53,6 +57,22 @@ if(ENGINE_VALIDATE_SHADERS)
     set(QUAT_SPIRV_VAL_COMMAND ${SPIRV_VAL_EXECUTABLE} --target-env vulkan1.3)
 endif()
 
+# Sets <out_var> to the tool stamps every cook command depends on (slangc's,
+# and spirv-val's when shaders are validated), and <out_var>_TARGETS to the
+# targets that write them.
+function(quat_shader_tool_stamps out_var)
+    quat_slangc_stamp(slangc_stamp "${SLANGC_EXECUTABLE}")
+    set(stamps ${slangc_stamp})
+    set(targets ${slangc_stamp_TARGET})
+    if(QUAT_SPIRV_VAL_COMMAND)
+        quat_tool_stamp(spirv_val_stamp spirv_val "${SPIRV_VAL_EXECUTABLE}" VERSION_ARGS --version)
+        list(APPEND stamps ${spirv_val_stamp})
+        list(APPEND targets ${spirv_val_stamp_TARGET})
+    endif()
+    set(${out_var} ${stamps} PARENT_SCOPE)
+    set(${out_var}_TARGETS ${targets} PARENT_SCOPE)
+endfunction()
+
 # Sets <out_var> to the extra custom-command step that validates <spv>, or to
 # nothing when ENGINE_VALIDATE_SHADERS is off.
 function(quat_spirv_validate_command out_var spv)
@@ -76,6 +96,7 @@ function(add_shader_compilation TARGET_NAME)
 
     set(outputs)
     set(module_outputs)
+    quat_shader_tool_stamps(tool_stamps)
 
     # Library modules: syntax-validated and serialized; no SPIR-V.
     foreach(src ${shader_modules})
@@ -85,7 +106,7 @@ function(add_shader_compilation TARGET_NAME)
             OUTPUT ${mod}
             COMMAND ${CMAKE_COMMAND} -E make_directory ${shader_out_dir}
             COMMAND ${SLANGC_EXECUTABLE} -I ${shader_lib_dir} ${src} -o ${mod}
-            DEPENDS ${src}
+            DEPENDS ${src} ${tool_stamps}
             COMMENT "slangc module ${name}.slang -> .slang-module"
             VERBATIM)
         list(APPEND outputs ${mod})
@@ -105,7 +126,7 @@ function(add_shader_compilation TARGET_NAME)
                     -target spirv -emit-spirv-directly -fvk-use-entrypoint-name
                     -o ${spv} -reflection-json ${json}
             ${validate}
-            DEPENDS ${src} ${module_outputs}
+            DEPENDS ${src} ${module_outputs} ${tool_stamps}
             COMMENT "slangc ${name}.slang -> SPIR-V + reflection"
             VERBATIM)
         list(APPEND outputs ${spv} ${json})
@@ -128,7 +149,7 @@ function(add_shader_compilation TARGET_NAME)
                         -target spirv -emit-spirv-directly -fvk-use-entrypoint-name
                         -o ${spv} -reflection-json ${json}
                 ${validate}
-                DEPENDS ${src} ${module_outputs}
+                DEPENDS ${src} ${module_outputs} ${tool_stamps}
                 COMMENT "slangc material ${name}.slang (${variant}) -> SPIR-V + reflection"
                 VERBATIM)
             list(APPEND outputs ${spv} ${json})
@@ -136,4 +157,5 @@ function(add_shader_compilation TARGET_NAME)
     endforeach()
 
     add_custom_target(${TARGET_NAME} ALL DEPENDS ${outputs})
+    add_dependencies(${TARGET_NAME} ${tool_stamps_TARGETS})
 endfunction()
