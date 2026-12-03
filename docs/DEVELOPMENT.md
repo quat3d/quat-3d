@@ -1483,7 +1483,13 @@ python3 tools/modal/gpu_tests.py --spend                     # this billing mont
 python3 tools/modal/gpu_tests.py --branch feat/x --dry-run   # pick the bundle, check the budget
 python3 tools/modal/gpu_tests.py --branch feat/x             # run Gpu* on an L4
 python3 tools/modal/gpu_tests.py --run-id <id> --filter 'GpuGi*' --timeout 300
+python3 tools/modal/gpu_tests.py --run-id <id> --gpu A10G --no-validation \
+    --also-run-disabled --filter 'GpuGiTiming.*'                 # GI timings (disabled in CI)
 ```
+
+Timing tests are `DISABLED_` so lavapipe CI skips them, and gtest skips a
+disabled test even when the filter names it: `--also-run-disabled` passes
+`--gtest_also_run_disabled_tests`. Time without the validation layer.
 
 **Which GPU.** Tests run on the default L4, the cheapest GPU that runs
 the suite. Profiling and timing runs (`profile_capture`, GI timings) use
