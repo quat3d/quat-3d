@@ -10,14 +10,17 @@
 // 2i + 1 = (grad x, grad z, -, -).
 // Output i: (height, grad x, grad z, drainage).
 // Mode 2, gully_point: input 2i = (cell x, cell z, octave, wavelength m).
-// Output i: (point x, point z, -, -).
+// Output i: (point x, point z, jitter x, jitter z).
+// Mode 3, gully_point's vector steps on the same input: output i =
+// (c + 0.1, c + 0.1 + 0.8 jitter), each 2 lanes (#448: on MoltenVK the
+// point's z lane alone is off by about its cell index x the wavelength).
 
 import terrain_noise;
 import terrain_vista_common;
 
 struct ProbePush {
     uint count;
-    uint mode; // 0 detail, 1 gullies, 2 gully_point
+    uint mode; // 0 detail, 1 gullies, 2 gully_point, 3 its vector steps
     uint pad0;
     uint pad1;
 }
@@ -49,8 +52,17 @@ void compute_main(uint3 id : SV_DispatchThreadID) {
         BufferPermutation perm;
         VistaTexelGpu t = vista_detail(perm, k, w, b.zw);
         g_out[id.x] = float4(t.height, t.grad, t.drainage);
-    } else if (pc.mode == 2u) {
-        g_out[id.x] = float4(gully_point(a.xy, uint(a.z), a.w), 0.0, 0.0);
+    } else if (pc.mode == 2u || pc.mode == 3u) {
+        float2 c = a.xy;
+        uint h0 = hash_u32(uint(int(c.x)) * 73856093u ^ uint(int(c.y)) * 19349663u ^
+                           uint(a.z) * 83492791u);
+        float2 jitter = float2(hash_unit(h0), hash_unit(hash_u32(h0)));
+        if (pc.mode == 2u) {
+            g_out[id.x] = float4(gully_point(c, uint(a.z), a.w), jitter);
+        } else {
+            float2 s = c + 0.1;
+            g_out[id.x] = float4(s, s + 0.8 * jitter);
+        }
     } else {
         float height = a.z;
         float2 grad = b.xy;

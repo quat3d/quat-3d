@@ -49,7 +49,7 @@ constexpr std::uint32_t k_count = 1U << 16U;
 
 struct ProbePush {
     std::uint32_t count = 0;
-    std::uint32_t mode = 0; // 0 detail, 1 gullies, 2 gully_point
+    std::uint32_t mode = 0; // 0 detail, 1 gullies, 2 gully_point, 3 its vector steps
     std::uint32_t pad[2] = {};
 };
 
@@ -83,7 +83,7 @@ struct ProbePush {
             // Tile-lattice indices on both sides of 0, whole and fractional.
             v[6] = std::floor(1600.0F * unit() - 800.0F) + (i % 4U == 0U ? 0.5F : 0.0F);
             v[7] = std::floor(1600.0F * unit() - 800.0F);
-        } else if (mode == 2) {
+        } else if (mode >= 2) {
             // Whole cell indices on both sides of 0, the three octaves at
             // their wavelengths.
             v[0] = std::floor(80.0F * unit() - 40.0F);
@@ -124,13 +124,29 @@ struct ProbePush {
             o[1] = r.grad.x;
             o[2] = r.grad.y;
             o[3] = r.drainage;
-        } else if (mode == 2) {
-            const glm::vec2 pt = t::detail::gully_point(glm::vec2(v[0], v[1]),
-                                                        static_cast<std::uint32_t>(v[2]), v[3]);
-            o[0] = pt.x;
-            o[1] = pt.y;
-            o[2] = 0.0F;
-            o[3] = 0.0F;
+        } else if (mode >= 2) {
+            const glm::vec2 c(v[0], v[1]);
+            const auto octave = static_cast<std::uint32_t>(v[2]);
+            const std::uint32_t h0 =
+                t::detail::hash_u32(static_cast<std::uint32_t>(static_cast<std::int32_t>(c.x)) * 73856093U ^
+                                    static_cast<std::uint32_t>(static_cast<std::int32_t>(c.y)) * 19349663U ^
+                                    octave * 83492791U);
+            const glm::vec2 jitter(t::detail::hash_unit(h0),
+                                   t::detail::hash_unit(t::detail::hash_u32(h0)));
+            if (mode == 2) {
+                const glm::vec2 pt = t::detail::gully_point(c, octave, v[3]);
+                o[0] = pt.x;
+                o[1] = pt.y;
+                o[2] = jitter.x;
+                o[3] = jitter.y;
+            } else {
+                const glm::vec2 s = c + 0.1F;
+                const glm::vec2 u = s + 0.8F * jitter;
+                o[0] = s.x;
+                o[1] = s.y;
+                o[2] = u.x;
+                o[3] = u.y;
+            }
         } else {
             float height = v[2];
             glm::vec2 grad(v[4], v[5]);
@@ -230,24 +246,27 @@ void check_stage(std::uint32_t mode, const char* name) {
 
     const std::vector<float> cpu = cpu_outputs(mode, in);
     const std::size_t differ = differing_words(gpu, cpu);
+    // The outputs compared: height + grad for the stages (the 4th is the
+    // drainage, or 0), all four lanes for gully_point and its steps.
+    const std::size_t lanes = mode >= 2 ? 4 : 3;
     std::size_t texels = 0;
-    std::array<double, 3> worst{}; // largest |GPU - CPU| of each of the first 3 outputs
+    std::array<double, 4> worst{}; // largest |GPU - CPU| of each output lane
     for (std::size_t i = 0; i < gpu.size(); i += 4) {
-        if (std::memcmp(&gpu[i], &cpu[i], 3 * sizeof(float)) != 0) ++texels;
-        for (std::size_t c = 0; c < 3; ++c) {
+        if (std::memcmp(&gpu[i], &cpu[i], lanes * sizeof(float)) != 0) ++texels;
+        for (std::size_t c = 0; c < 4; ++c) {
             worst[c] = std::max(worst[c], std::abs(static_cast<double>(gpu[i + c]) - cpu[i + c]));
         }
     }
     // The size says rounding (ULPs) from a wrong branch or cell (metres).
     std::printf("[vista probe] %s: %zu of %u inputs differ (%zu output words); largest "
-                "difference %.3g, %.3g, %.3g\n",
-                name, texels, k_count, differ, worst[0], worst[1], worst[2]);
+                "difference per lane %.3g, %.3g, %.3g, %.3g\n",
+                name, texels, k_count, differ, worst[0], worst[1], worst[2], worst[3]);
 
     // Negative control: the comparison sees a one-ULP change of the inputs
     // (gully_point's cell indices and octave stay whole: its wavelength moves).
     std::vector<float> nudged = in;
     for (std::size_t i = 0; i < nudged.size(); ++i) {
-        if (mode == 2 && i % 8 != 3) continue;
+        if (mode >= 2 && i % 8 != (mode == 2 ? 3U : 1U)) continue;
         nudged[i] = std::nextafter(nudged[i], 2.0F * nudged[i] + 1.0F);
     }
     EXPECT_GT(differing_words(gpu, cpu_outputs(mode, nudged)), gpu.size() / 4)
@@ -269,3 +288,7 @@ TEST(GpuVistaProbe, GulliesMatchTheCpuBitForBit) { check_stage(1, "vista_gullies
 
 // The gully filter's integer part: cell index -> hash -> jittered point.
 TEST(GpuVistaProbe, GullyPointsMatchTheCpuBitForBit) { check_stage(2, "gully_point"); }
+
+// gully_point's vector steps: c + 0.1, then + 0.8 jitter (#448: on MoltenVK
+// the point's z lane alone was off by about its cell index x the wavelength).
+TEST(GpuVistaProbe, GullyPointStepsMatchTheCpuBitForBit) { check_stage(3, "gully_point steps"); }
