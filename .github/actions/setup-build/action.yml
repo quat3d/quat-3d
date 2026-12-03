@@ -134,11 +134,19 @@ runs:
         # download unsandboxed as root. The runner owns it for the restore.
         sudo install -d -o "$(id -u)" /var/cache/apt/quat-archives
 
+    # Retried once on a miss (#473): a rate-limited restore reads as a miss,
+    # and a cold install from a slow mirror took 472 s (run 47053770655),
+    # against a 600 s limit, where a retry waits at most 70 s. A notice, not a
+    # warning: the install still works, only slower.
     - name: Restore apt downloads (Linux)
       id: apt-cache
       if: runner.os == 'Linux'
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: ./.github/actions/cache-restore-retry
       with:
+        label: apt downloads
+        miss-cost: every package is downloaded from the Ubuntu mirror (up to about 8 min)
+        miss-level: notice
+        max-attempts: 2
         path: /var/cache/apt/quat-archives
         key: ${{ steps.apt.outputs.key }}-${{ github.run_id }}
         restore-keys: ${{ steps.apt.outputs.key }}-

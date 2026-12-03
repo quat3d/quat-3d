@@ -811,9 +811,11 @@ minute per retry. vcpkg's prefix `restore-keys` make that rare. The cooked
 models have no fallback key and are keyed on the quat-cook binary, so a
 cooker change is a genuine miss: that cache tries 3 times and reports a final
 miss as a notice, not a warning (`max-attempts: 3`, `miss-level: notice`).
-Caches whose miss only re-downloads a verified file (apt, Vulkan SDK, Slang,
-vcpkg's tools, showcase downloads) restore once: waiting would cost as much
-as the download. `tests/scripts/ci_cache_restore_retry_test.py`
+apt's downloads retry once (`max-attempts: 2`, a notice on a miss): a
+refused restore once cost a screenshot shard 472 s of downloading from a slow
+mirror, against at most 70 s of waiting. Caches whose miss only re-downloads a
+verified file (Vulkan SDK, Slang, vcpkg's tools, showcase downloads) restore
+once: waiting would cost as much as the download. `tests/scripts/ci_cache_restore_retry_test.py`
 checks the wrapper and where it must be used.
 
 apt can hang as well as fail: a mirror that keeps a connection open
