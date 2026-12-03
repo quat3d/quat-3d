@@ -24,8 +24,8 @@ orchestrator's docs PR.
   - **Debug:** no eval or inspect, no predicate queries, no diffs, no replay,
     no crash reports.
   - **Editing:** no undo, no atomic transactions, no prefabs, and no
-    authoring path for animation state machines, audio buses, input maps or
-    `game.json`.
+    authoring path for input maps or `game.json`. (Animation state machines
+    and the audio bus mix have one since #336.)
 
 ## Inventory (by area)
 
@@ -84,6 +84,6 @@ orchestrator's docs PR.
 | A14.3 | Atomic `scene.batch` with rollback | #334 | M |
 | A14.3 | Prefabs (E3) | ROADMAP E3 | L |
 | A14.3 | Input-map definition, `game.json` editing, confined data-file writes, `project.build` for a chosen folder | #335 | S–M |
-| A14.3 | Animation state machines and the audio bus mix | #336 | L |
+| A14.3 | Animation state machines and the audio bus mix (done: `anim_state_machine` codec, `animation.params` / `set_params`, `audio.mix` / `set_mix`, Lua) | #336 | L |
 | A14.3 | Quality presets | #287 | S |
 | A14.4 | RTS: `scene.instantiate_many`, orders, game-side selection, crowd and fog-of-war views, replay | #337 (with G21; design [`rts.md`](design/rts.md)) | M–L |

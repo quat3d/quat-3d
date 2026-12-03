@@ -22,6 +22,7 @@
 #include "app/remote_bridge.hpp"
 #include "engine/core/event_ring.hpp"
 #include "engine/core/sim_clock.hpp"
+#include "engine/scene/anim_state_machine.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
 #include "engine/scene/dynamic_mesh.hpp"
@@ -336,6 +337,13 @@ void WorldRuntime::simulate(engine::scene::Scene& scene, std::uint64_t frame_num
     if (run_modules && !simulates) { // no physics this frame: once, on the frame's time
         modules_.run(Phase::pre_physics, scene, physics, frame_number, sim_dt);
         modules_.run(Phase::post_physics, scene, physics, frame_number, sim_dt);
+    }
+    // Animation state machines (A14.3) are gameplay: in play, after scripts
+    // and modules set this frame's parameters, before the scene tick samples
+    // the clips they switch to.
+    if (play != nullptr) {
+        QUAT_ZONE_C("anim_state_machine_system", engine::core::ProfileCategory::system);
+        engine::scene::anim_state_machine_system(scene.registry(), sim_dt);
     }
     // Advances any Animators by simulated time; modules' post_transform and
     // pre_render phases run inside it. Splines (G18): world-space curves and

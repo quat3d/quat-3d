@@ -25,6 +25,7 @@
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/gltf_loader.hpp"
+#include "engine/scene/audio_mix.hpp"
 #include "engine/scene/physics_settings.hpp"
 #include "engine/scene/render_settings_json.hpp"
 #include "engine/scene/scene.hpp"
@@ -163,6 +164,11 @@ std::expected<void, core::Error> save_scene(const Scene& scene, const std::files
         block["version"] = k_physics_settings_version;
         root["physics_settings"] = std::move(block);
     }
+    if (const auto* mix = r.ctx().find<AudioMix>(); mix != nullptr) { // A14.3: only once set
+        json block = encode_audio_mix(*mix);
+        block["version"] = k_audio_mix_version;
+        root["audio_mix"] = std::move(block);
+    }
     if (environment != nullptr && !environment->hdri.empty()) {
         root["environment"] = {{"hdri", environment->hdri}};
     }
@@ -276,6 +282,26 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
         }
     }
 
+    // Audio mix (A14.3): optional, versioned, decoded leniently.
+    std::optional<AudioMix> mix;
+    if (const auto it = root.find("audio_mix"); it != root.end() && !it->is_null()) {
+        int version = 1;
+        if (it->is_object()) {
+            if (const auto v = it->find("version"); v != it->end() && v->is_number_integer()) {
+                version = v->get<int>();
+            }
+        }
+        if (version > k_audio_mix_version) {
+            return fail("load_scene: '" + core::path_to_utf8(path) + "': audio_mix version " +
+                        std::to_string(version) + " is newer than this build reads (" +
+                        std::to_string(k_audio_mix_version) + ")");
+        }
+        mix.emplace();
+        if (auto ok = apply_audio_mix_json(*mix, *it, /*strict=*/false); !ok) {
+            return fail("load_scene: '" + core::path_to_utf8(path) + "': " + ok.error().message);
+        }
+    }
+
     // Every glTF the file names must lie in the project (the file is
     // untrusted): a reference that does not loses its entity's mesh / model
     // node, with a warning naming the entity and the field.
@@ -341,6 +367,7 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
     Scene staging;
     entt::registry& r = staging.registry();
     physics_settings_mut(r) = physics;
+    if (mix) audio_mix_mut(r) = *mix;
     std::vector<entt::entity> created;
     created.reserve(file_entities->size());
     for (std::size_t i = 0; i < file_entities->size(); ++i) {
