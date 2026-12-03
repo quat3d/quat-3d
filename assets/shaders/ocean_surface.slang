@@ -36,7 +36,7 @@ import ocean_common;
 import probe_volume;
 import gi_lookup;
 
-// Mirrors engine::renderer::OceanSurfaceFrameGpu (std140, 400 bytes).
+// Mirrors engine::renderer::OceanSurfaceFrameGpu (std140, 416 bytes).
 struct OceanSurfaceFrame {
     float4x4 view_proj;      // jittered, eye-relative
     float4x4 inv_view_proj;  // its inverse: depth -> eye-relative position
@@ -50,8 +50,9 @@ struct OceanSurfaceFrame {
     float4   absorption;    // rgb /m, w subsurface strength
     float4   scattering;    // rgb /m, w foam coverage
     float4   screen;        // xy 1 / extent, zw extent
-    float4   flags;         // x screen-space reflections, y IBL valid, zw unused
+    float4   flags;         // x screen-space reflections, y IBL valid, z interaction foam, w unused
     float4   jitter;        // xy this frame's jitter (NDC)
+    float4   wake;          // xy interaction foam map corner (eye-relative m), z 1 / its size m, w gain
 }
 
 ConstantBuffer<OceanSurfaceFrame> g_frame;
@@ -76,6 +77,7 @@ ConstantBuffer<ProbeVolumeConstants> g_gi_volume;
 Texture2D                        g_gi_irradiance;
 Texture2D                        g_gi_visibility;
 Texture2D                        g_gi_probe_data;
+Texture2D<float>                 g_wake_foam;     // interaction foam (R16.3)
 
 // The cache's indirect light around `n` at `p` over `fallback` (E / pi).
 GiSample gi_at(float3 p, float3 n, float3 view_dir, float3 fallback) {
@@ -322,6 +324,15 @@ FsOut fragment_main(VsOut input) {
     // depth right behind the surface), broken up the same way.
     float shore = saturate(1.0 - thickness / 1.2) * saturate(f.scattering.w);
     coverage = max(coverage, shore * shore * (0.3 + 0.7 * breakup));
+    // White water floating hulls leave (R16.3): the world-space interaction
+    // foam map at the displaced surface point, broken up the same way.
+    if (f.flags.z > 0.5) {
+        float2 wake_uv = (input.p_rel.xz - f.wake.xy) * f.wake.z;
+        if (all(wake_uv >= 0.0) && all(wake_uv <= 1.0)) {
+            float wake = g_wake_foam.SampleLevel(g_screen_sampler, wake_uv, 0.0);
+            coverage = max(coverage, saturate(wake * f.wake.w * (0.55 + 0.9 * breakup)));
+        }
+    }
     float3 foam_light = (sun * ndotl + gi_n.irradiance * pre * OCEAN_PI) * (0.9 / OCEAN_PI);
     color = lerp(color, foam_light, coverage);
 

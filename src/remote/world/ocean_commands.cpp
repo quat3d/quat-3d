@@ -60,7 +60,7 @@ void register_ocean_commands(RpcServer& server, const ContextPtr& ctx) {
     server.add_method("ocean.set",
                       "Set any ocean field (wind_from_weather, wind_speed, wind_dir_deg, fetch_km, "
                       "depth_m, peak_enhancement, swell, amplitude, choppiness, seed, resolution, "
-                      "cascade_m, absorption, scattering, subsurface, foam, foam_decay_s, roughness, "
+                      "cascade_m, absorption, scattering, subsurface, foam, foam_decay_s, wake_foam, roughness, "
                       "density_kg_m3, physics_cascades, enabled) and sea_level; creates the ocean "
                       "when the scene has none. Returns ocean.get.",
                       [ctx](const Json& p) { return ocean_set(*ctx, p); });
