@@ -406,6 +406,7 @@ bool Application::init_subsystems() {
     }
     display_watch_.reset(query_window_display(platform_.window));
     renderer_.set_settle_exposure(config_.settle_exposure);
+    renderer_.set_tonemap_override(config_.tonemap_override);
 
     frame_timer_.skip(SDL_GetTicksNS()); // setup time is not frame time
     init_scripts();
