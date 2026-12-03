@@ -59,7 +59,7 @@ TEST(ScriptDemo, CoinCollectorPlays) {
     auto world = engine::physics::PhysicsWorld::create();
     ASSERT_OK(world);
     engine::script::ScriptRuntime runtime(
-        engine::script::ScriptRuntime::Options{k_root / "assets" / "scripts", {}, false});
+        engine::script::ScriptRuntime::Options{engine::script::project_scripts(k_root), {}, false});
     engine::script::ScriptInput input;
     engine::script::ScriptServices services;
     services.physics = &*world;

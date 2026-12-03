@@ -31,6 +31,7 @@
 #include "engine/scene/scene.hpp"
 #include "engine/scene/spline.hpp"
 #include "engine/scene/view_clip.hpp"
+#include "engine/script/script_source.hpp"
 #include "engine/terrain/budget.hpp"
 
 namespace quat::app {
@@ -206,7 +207,7 @@ void WorldRuntime::init_audio(const std::filesystem::path& asset_root) {
 void WorldRuntime::init_scripts(const std::filesystem::path& project_root,
                                 engine::script::ScriptServices services) {
     engine::script::ScriptRuntime::Options options;
-    options.scripts_root = project_root / "assets" / "scripts";
+    options.scripts = engine::script::project_scripts(project_root);
 #ifdef ENGINE_EDITOR
     options.watch = true;
 #endif

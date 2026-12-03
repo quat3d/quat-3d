@@ -43,6 +43,7 @@
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/script/script_runtime.hpp"
+#include "engine/script/script_source.hpp"
 #include "support/expect_ok.hpp"
 
 namespace quat::test {
@@ -167,7 +168,7 @@ TEST(CoinCollectorCamera, HoldingUpKeepsTheFollowCameraAboveTheGround) {
     input.init(k_game, std::nullopt);
     engine::input::DeviceState device;
     engine::game::Services module_services{.physics = &*world, .project_root = k_game};
-    engine::script::ScriptRuntime::Options options{k_game / "assets" / "scripts", {}, false};
+    engine::script::ScriptRuntime::Options options{engine::script::project_scripts(k_game), {}, false};
     options.modules.assign(module_set->lua_modules().begin(), module_set->lua_modules().end());
     options.module_call = [&module_services](Scene& s, std::uint64_t frame,
                                              const engine::script::LuaFunction& fn,

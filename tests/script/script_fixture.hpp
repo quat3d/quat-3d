@@ -36,7 +36,7 @@ protected:
     }
 
     engine::script::ScriptRuntime& start(engine::script::ScriptLimits limits = {}) {
-        runtime.emplace(engine::script::ScriptRuntime::Options{dir.path(), limits, false});
+        runtime.emplace(engine::script::ScriptRuntime::Options{engine::core::ConfinedRoot{dir.path(), {}}, limits, false});
         EXPECT_OK(runtime->start(scene));
         return *runtime;
     }

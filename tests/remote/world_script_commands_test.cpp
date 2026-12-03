@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 
 #include "engine/script/script_runtime.hpp"
+#include "engine/script/script_source.hpp"
 #include "remote/world_fixture.hpp"
 #include "support/temp_dir.hpp"
 
@@ -28,7 +29,7 @@ protected:
     void SetUp() override {
         fs::create_directories(root.path() / "assets" / "scripts");
         runtime.emplace(engine::script::ScriptRuntime::Options{
-            root.path() / "assets" / "scripts", {}, false});
+            engine::script::project_scripts(root.path()), {}, false});
         services.project_root = [this] { return root.path(); };
         services.scripts = [this] { return &*runtime; };
         register_commands();

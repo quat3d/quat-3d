@@ -142,7 +142,7 @@ TEST_F(ScriptTest, OnCameraErrorDisablesOnlyTheHook) {
 TEST_F(ScriptTest, CameraHookWithoutASessionOrCallbackIsANoOp) {
     write("cam.lua", "return {}");
     const HookedRig h = follow_scene(scene);
-    engine::script::ScriptRuntime idle(engine::script::ScriptRuntime::Options{dir.path(), {}, false});
+    engine::script::ScriptRuntime idle(engine::script::ScriptRuntime::Options{engine::core::ConfinedRoot{dir.path(), {}}, {}, false});
     FollowPose pose;
     pose.distance = 4.0F;
     EXPECT_FALSE(idle.camera_hook(h.camera, 0.1F, pose));

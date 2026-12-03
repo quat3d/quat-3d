@@ -41,6 +41,7 @@
 
 #include <entt/entity/entity.hpp>
 
+#include "engine/core/confined_file.hpp"
 #include "engine/core/error.hpp"
 #include "engine/script/module_bind.hpp"
 #include "engine/scene/components.hpp"
@@ -102,7 +103,10 @@ struct ScriptServices {
 class ScriptRuntime {
 public:
     struct Options {
-        std::filesystem::path scripts_root; // absolute path of assets/scripts/
+        // The scripts folder every script is read from, confined to it:
+        // script::project_scripts(<absolute project root>) in the engine
+        // (assets/scripts/, reached without following links; #434).
+        core::ConfinedRoot    scripts;
         ScriptLimits          limits;
         bool                  watch = false; // hot reload through a FileWatcher
         // Native Lua modules (G17.1): require("<name>") in every session.
@@ -164,7 +168,8 @@ public:
     [[nodiscard]] std::expected<std::vector<scene::ScriptProperty>, core::Error>
     declared_properties(std::string_view path);
 
-    [[nodiscard]] const std::filesystem::path& scripts_root() const;
+    // The scripts folder (for listings; reads go through options.scripts).
+    [[nodiscard]] std::filesystem::path scripts_root() const;
 
 private:
     struct Impl;
