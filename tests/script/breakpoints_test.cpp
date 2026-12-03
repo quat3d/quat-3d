@@ -161,15 +161,17 @@ TEST_F(ScriptBreakpoints, AStopDropsTheStepsQueuedBehindIt) {
 // script.eval (here while the game sits paused) is neither a stop nor a hit.
 TEST_F(ScriptBreakpoints, LinesRunOutsideAFrameAreNotHits) {
     ScriptRuntime& r = boot();
-    tick(); // the script starts (eval needs a running instance)
-    ASSERT_TRUE(r.add_breakpoint("counter.lua", 9, "").has_value());
+    tick(); // the script starts (a call needs a running instance)
+    ASSERT_TRUE(r.add_breakpoint("counter.lua", 3, "").has_value());
     clock.pause();
-    (void)eval_ok("helper(self, 1)"); // runs line 9 of counter.lua
+    // script.call runs the module's on_update: line 3, outside any frame.
+    auto called = r.call(guard, "on_update", Json::array({0.016}));
+    ASSERT_TRUE(called.has_value()) << called.error().message;
     EXPECT_EQ(r.breakpoints()[0].hits, 0U);
     EXPECT_FALSE(r.stopped().has_value());
     clock.resume();
     tick();
-    EXPECT_TRUE(r.stopped().has_value()) << "the frame's own line 9 still stops";
+    EXPECT_TRUE(r.stopped().has_value()) << "the frame's own line 3 still stops";
     EXPECT_EQ(r.breakpoints()[0].hits, 1U);
 }
 
