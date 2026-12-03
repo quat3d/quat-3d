@@ -237,6 +237,11 @@ struct WorldServices {
     std::function<std::expected<void, core::Error>(std::optional<entt::entity> camera, std::optional<bool> view)>
         choose_game_camera;
     std::function<GameCameraState()> game_camera_state;
+    // Mouse capture (#305): whether the window holds the mouse now (the
+    // editor's right-drag fly look hides and captures it), and handing it
+    // back to the UI (input.mouse). Unset without a window.
+    std::function<bool()> mouse_captured;
+    std::function<void()> release_mouse;
     // Fails (camera.set / camera.frame answer `unavailable` with the message)
     // when the view cannot be moved: a packaged game owns its camera.
     std::function<std::expected<void, core::Error>(const CameraPose& pose)> camera_set;
@@ -261,6 +266,10 @@ struct WorldServices {
     std::function<std::expected<std::vector<entt::entity>, core::Error>(
         const std::filesystem::path& absolute)>
         spawn_model;
+    // Forget the cached assets of a glTF/GLB (absolute, confined), so the
+    // next spawn or scene load reads the file again (asset.reload, #305).
+    // Returns how many cached assets were dropped.
+    std::function<std::size_t(const std::filesystem::path& absolute)> reload_model;
 
     // Capture the next rendered frame (from request.camera when given),
     // downscaled so its longer side is at most request.max_size, and reply

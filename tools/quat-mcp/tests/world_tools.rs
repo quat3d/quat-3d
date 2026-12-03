@@ -151,3 +151,33 @@ async fn terrain_status_reports_generation() {
     assert_eq!(v["tiles_wanted"], 9);
     client.cancel().await.unwrap();
 }
+
+// #305: playtesting helpers forward their parameters as given.
+#[tokio::test]
+async fn asset_reload_and_input_mouse_forward_their_parameters() {
+    let engine = echo_engine().await;
+    let client = connect(&engine.addr_string()).await;
+
+    let r = call(
+        &client,
+        "asset_reload",
+        json!({"path": "assets/models/hero.glb"}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(
+        engine.last_params("asset.reload"),
+        Some(json!({"path": "assets/models/hero.glb"}))
+    );
+
+    let r = call(&client, "input_mouse", json!({"release": true})).await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(
+        engine.last_params("input.mouse"),
+        Some(json!({"release": true}))
+    );
+    let r = call(&client, "input_mouse", json!({})).await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(engine.last_params("input.mouse"), Some(json!({})));
+    client.cancel().await.unwrap();
+}

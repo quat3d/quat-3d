@@ -171,10 +171,12 @@ public:
     std::optional<float> far_override;
     float     speed_scale = 1.0F; // editor toolbar's camera speed multiplier
 
-private:
-    // Leaves relative mouse mode; with `restore_cursor`, warps the cursor
-    // back to look_anchor_.
+    // Ends a look: leaves relative mouse mode; with `restore_cursor`, warps
+    // the cursor back to look_anchor_. The right button's release does it,
+    // and so does the remote input.mouse {release} (#305).
     void end_look(SDL_Window* window, bool restore_cursor);
+
+private:
 
     engine::scene::ClipRange auto_clip_{};
     float move_speed_ = 3.0F;

@@ -28,6 +28,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtx/matrix_decompose.hpp>
 
+#include "engine/core/log.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/animation/clip.hpp"
 #include "engine/animation/skeleton.hpp"
@@ -171,6 +172,12 @@ GltfLoader::instantiate(const std::filesystem::path& file, const std::string& ke
                         const std::filesystem::path& uri_root, rhi::GpuAllocator& allocator,
                         const rhi::TransferContext& transfer, asset::AssetManager& assets,
                         Scene& scene) {
+    // A file overwritten since it was last instantiated: its cached meshes,
+    // textures and clips are forgotten so this load shows it as it is now.
+    if (const std::size_t n = assets.refresh_source(key, file); n > 0) {
+        core::log(core::LogLevel::info, "gltf", "{} changed on disk: reloaded ({} cached assets dropped)",
+                  core::path_to_utf8(file), n);
+    }
     auto data = read_gltf_file(file, uri_root);
     if (!data) return std::unexpected(data.error());
     GltfExtras extras;

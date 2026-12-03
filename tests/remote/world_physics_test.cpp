@@ -490,6 +490,30 @@ TEST_F(BodyCommands, CharacterMoveDrivesTheController) {
     EXPECT_FALSE(cc.has_move_target);
 }
 
+// #305: scene.update on a transform moves the physics presence with it,
+// as Lua's set_position does, instead of the next step writing it back.
+TEST_F(BodyCommands, ATransformUpdateTeleportsBodiesAndCharacters) {
+    spawn("Floor", {{"transform", {{"position", {0, -1, 0}}}},
+                    {"collider", {{"shape", "box"}, {"half_extents", {20, 1, 20}}}},
+                    {"rigidbody", {{"motion", "static"}}}});
+    ok("scene.create", {{"name", "Hero"},
+                        {"components", {{"transform", {{"position", {0, 1, 0}}}}, {"character", Json::object()}}}});
+    for (int i = 0; i < 30; ++i) engine::scene::character_system(reg(), *physics, 1.0F / 60.0F);
+    ok("scene.update", {{"entity", "Hero"}, {"components", {{"transform", {{"position", {5, 1, -2}}}}}}});
+    for (int i = 0; i < 2; ++i) engine::scene::character_system(reg(), *physics, 1.0F / 60.0F);
+    Json at = ok("physics.get", {{"entity", "Hero"}})["position"];
+    EXPECT_NEAR(at[0].get<float>(), 5.0F, 0.05F) << at.dump();
+    EXPECT_NEAR(at[2].get<float>(), -2.0F, 0.05F) << at.dump();
+
+    crate();
+    simulate(5);
+    ok("scene.update", {{"entity", "Crate"}, {"components", {{"transform", {{"position", {3, 8, 0}}}}}}});
+    simulate(1);
+    at = ok("physics.get", {{"entity", "Crate"}})["position"];
+    EXPECT_NEAR(at[0].get<float>(), 3.0F, 0.05F) << at.dump();
+    EXPECT_GT(at[1].get<float>(), 7.5F) << at.dump();
+}
+
 TEST_F(BodyCommands, CharacterMoveIsValidated) {
     ok("scene.create", {{"name", "Hero"}, {"components", {{"character", {{"speed", 4}}}}}});
     ok("scene.create", {{"name", "Npc"},

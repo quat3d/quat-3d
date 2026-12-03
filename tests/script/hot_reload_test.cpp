@@ -93,6 +93,23 @@ TEST_F(ScriptTest, LibraryEditsReloadTheScriptsUsingThem) {
     EXPECT_TRUE(has_line(log, "word\tgoodbye"));
 }
 
+// #305: a script edited on disk while stopped (no watcher, no
+// script.update) runs as edited at the next Play: every session reads its
+// files afresh.
+TEST_F(ScriptTest, EditsMadeWhileStoppedRunAtTheNextPlay) {
+    write("hero.lua", "function on_start(self) print('version one') end");
+    (void)scripted("hero", "hero.lua");
+    engine::script::ScriptRuntime& rt = start();
+    frames();
+    rt.stop();
+    write("hero.lua", "function on_start(self) print('version two') end");
+    ASSERT_TRUE(rt.start(scene).has_value());
+    frames();
+    const auto log = script_log();
+    EXPECT_TRUE(has_line(log, "version one")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(has_line(log, "version two")) << ::testing::PrintToString(log);
+}
+
 TEST_F(ScriptTest, EditModeReloadChecksSyntax) {
     write("draft.lua", "function on_start(self\nend");
     runtime.emplace(engine::script::ScriptRuntime::Options{dir.path(), {}, false});
