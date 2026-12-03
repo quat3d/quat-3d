@@ -219,7 +219,23 @@ struct Pinned {
         const NTSTATUS status =
             open_at(out.dir(), (*parts)[i].wstring(), k_dir_access, k_share_no_delete,
                     create ? FILE_OPEN_IF : FILE_OPEN, FILE_DIRECTORY_FILE, h);
-        if (status == k_not_a_directory) return fail(Kind::not_found, "a file is in the way of a directory");
+        if (status == k_not_a_directory) {
+            // A file symlink (fs::create_symlink, mklink without /d) to a
+            // directory is not a directory to NtCreateFile when its reparse
+            // point is opened: report it as the link it is, so a missing
+            // base is never mistaken for a missing file below it (#434).
+            Handle probe(INVALID_HANDLE_VALUE);
+            BY_HANDLE_FILE_INFORMATION probed{};
+            if (nt_ok(open_at(out.dir(), (*parts)[i].wstring(), FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN, 0,
+                              probe)) &&
+                GetFileInformationByHandle(probe.get(), &probed) != 0 &&
+                (probed.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+                return fail(Kind::escapes, "the path escapes the project root (a directory on it is a "
+                                           "link, which writes do not follow)");
+            }
+            return fail(Kind::not_found, "a file is in the way of a directory");
+        }
         if (status == k_name_not_found || status == k_path_not_found) {
             return fail(Kind::not_found, "no such file or directory");
         }

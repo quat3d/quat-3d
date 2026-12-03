@@ -364,6 +364,23 @@ TEST(ConfinedFile, BaseThatIsALinkIsRefused) {
     EXPECT_EQ(slurp(root.path() / "assets" / "scenes" / "level.json"), "scene");
 }
 
+// #434: the same with a link made by fs::create_symlink, which on Windows is
+// a *file* symlink even when it points at a directory. Walking through it
+// is still a link on the way (an escape), never "not found": a caller that
+// treats a missing file as "use the defaults" must not read that instead.
+TEST(ConfinedFile, BaseThatIsAFileStyleLinkIsRefused) {
+    quat::test::TempProject root("quat_confined_base_filelink");
+    put(root.path() / "assets" / "scenes" / "level.json", "scene");
+    std::error_code ec;
+    fs::create_symlink(root.path() / "assets" / "scenes", root.path() / "assets" / "data", ec);
+    if (ec) GTEST_SKIP() << "no symlinks here: " << ec.message();
+    const engine::core::ConfinedRoot data{root.path(), "assets/data"};
+    EXPECT_EQ(kind(read_confined(data, "level.json", k_limit)), Kind::escapes);
+    EXPECT_EQ(kind(read_confined(data, "missing.json", k_limit)), Kind::escapes);
+    EXPECT_EQ(kind(write_confined(data, "level.json", bytes_of("pwned"))), Kind::escapes);
+    EXPECT_EQ(slurp(root.path() / "assets" / "scenes" / "level.json"), "scene");
+}
+
 // A write creates a missing base (asset.write_text into a project without
 // assets/data yet); a read of a missing base is simply not found.
 TEST(ConfinedFile, WriteCreatesAMissingBase) {
