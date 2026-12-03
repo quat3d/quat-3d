@@ -29,6 +29,7 @@ add_library(engine_renderer STATIC
     voxel_regions.cpp
     voxel_scene.cpp
     voxel_scene_changes.cpp
+    voxel_scene_terrain.cpp
     voxel_tracer.cpp
     light_clusters.cpp
     light_cull_pass.cpp

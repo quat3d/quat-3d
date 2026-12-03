@@ -1,6 +1,7 @@
 // VoxelTracer's voxel scene (R15.1): creation, placement and the
 // voxelisation passes (gi_voxelize, gi_voxelize_terrain, gi_voxel_resolve).
-// The probe rays are in voxel_tracer.cpp.
+// The probe rays are in voxel_tracer.cpp, the terrain dispatches in
+// voxel_scene_terrain.cpp and the change tracking in voxel_scene_changes.cpp.
 
 #include <algorithm>
 #include <array>
@@ -16,6 +17,7 @@
 #include "engine/core/profile.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
+#include "voxel_scene_terrain.hpp"
 #include "voxel_tracer_impl.hpp"
 
 namespace engine::renderer {
@@ -32,7 +34,7 @@ using detail::groups_of;
 constexpr VkImageLayout k_ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 constexpr VkImageLayout k_general = VK_IMAGE_LAYOUT_GENERAL;
 constexpr std::uint32_t k_accum_stride_bytes = gi_voxel_accum_words * 4;
-constexpr std::uint32_t k_terrain_slots = gi_terrain_tiles;
+using detail::k_terrain_slots;
 constexpr std::uint32_t k_no_texture = 0xffffffffU;
 
 enum VoxelizeSlot : std::uint8_t { v_voxels, v_accum, v_textures, v_sampler };
@@ -77,35 +79,17 @@ struct VoxelizePush {
 };
 static_assert(sizeof(VoxelizePush) == 80, "must match gi_voxelize.slang VoxelizePush");
 
-// Mirrors TerrainVoxelizePush in gi_voxelize_terrain.slang (48 bytes).
-struct TerrainVoxelizePush {
-    glm::vec2     origin_xz{0.0F};
-    float         size_m = 0.0F;
-    float         base_y = 0.0F;
-    glm::ivec2    first{0};
-    glm::uvec2    count{0};
-    std::uint32_t tile = 0;
-    std::uint32_t level = 0; // the voxel cascade level this dispatch fills
-    std::uint32_t clip = 0;  // the clip box this dispatch builds
-    std::uint32_t pad = 0;
-};
-
 // Mirrors ResolvePush in gi_voxel_resolve.slang.
 struct ResolvePush {
     std::uint32_t level = 0;
     std::uint32_t clip = 0; // the clip box this dispatch covers
     std::uint32_t pad[2]{};
 };
-static_assert(sizeof(TerrainVoxelizePush) == 48, "must match gi_voxelize_terrain.slang");
 
 struct MeshDispatch {
     VoxelizePush  push;
     std::uint32_t instance_count = 0;
     std::uint32_t level_mask = 0; // levels whose rebuilt region it touches
-};
-
-struct TerrainDispatch {
-    TerrainVoxelizePush push;
 };
 
 // FNV-1a over the bytes of `v`.
@@ -200,7 +184,7 @@ VoxelTracer::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (auto r = build(s.voxelize, "gi_voxelize", k_voxelize, sizeof(VoxelizePush)); !r) {
         return std::unexpected(r.error());
     }
-    if (auto r = build(s.terrain, "gi_voxelize_terrain", k_terrain, sizeof(TerrainVoxelizePush));
+    if (auto r = build(s.terrain, "gi_voxelize_terrain", k_terrain, sizeof(detail::TerrainVoxelizePush));
         !r) {
         return std::unexpected(r.error());
     }
@@ -376,6 +360,9 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
             const VoxelRegion region = region_in(vol, detail::dirty_box(changed, vol, covered));
             if (!region.empty()) boxes.push_back(region);
         }
+        // Compacted once: the GPU's boxes and the dispatches index this list
+        // by position (clip_boxes).
+        boxes = clip_boxes(std::move(boxes), vol);
         lv.volume = vol;
         lv.signature = whole;
         lv.voxelised = true;
@@ -460,50 +447,16 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
         }
     }
     // Terrain tiles, each dispatched per level and clip box over the
-    // columns of the box that the tile covers.
-    std::vector<TerrainDispatch> tiles;
-    std::vector<VkImageView>     tile_views;
-    for (const TerrainHeightTile& t : in.terrain) {
-        if (t.view == VK_NULL_HANDLE || !(t.size_m > 0.0F) || t.resolution == 0) continue;
-        bool used = false;
-        bool full = false;
-        for (int l = 0; l < s.levels && !full; ++l) {
-            const auto i = static_cast<std::size_t>(l);
-            const VoxelVolume& vol = s.level[i].volume;
-            const glm::vec3 lo = vol.min_corner();
-            const float vs = vol.voxel_size;
-            if (t.base_y + t.max_height < lo.y ||
-                t.base_y + t.min_height > lo.y + static_cast<float>(vol.dims.y) * vs) {
-                continue;
-            }
-            for (std::size_t c = 0; c < clips[i].size(); ++c) {
-                const VoxelRegion& clip = clips[i][c];
-                const glm::ivec2 c0 =
-                    glm::max(glm::ivec2(glm::floor((t.origin_xz - glm::vec2(lo.x, lo.z)) / vs)),
-                             glm::ivec2(clip.lo.x, clip.lo.z));
-                const glm::ivec2 c1 = glm::min(
-                    glm::ivec2(glm::ceil((t.origin_xz + t.size_m - glm::vec2(lo.x, lo.z)) / vs)),
-                    glm::ivec2(clip.hi.x + 1, clip.hi.z + 1));
-                if (c0.x >= c1.x || c0.y >= c1.y) continue;
-                if (!used && tile_views.size() >= k_terrain_slots) { // a vast terrain: open issue
-                    full = true;
-                    break;
-                }
-                used = true;
-                TerrainDispatch td;
-                td.push.origin_xz = t.origin_xz;
-                td.push.size_m = t.size_m;
-                td.push.base_y = t.base_y;
-                td.push.first = c0;
-                td.push.count = glm::uvec2(c1 - c0);
-                td.push.tile = static_cast<std::uint32_t>(tile_views.size());
-                td.push.level = static_cast<std::uint32_t>(l);
-                td.push.clip = static_cast<std::uint32_t>(c);
-                tiles.push_back(td);
-            }
-        }
-        if (used) tile_views.push_back(t.view);
+    // columns of the box that the tile covers (voxel_scene_terrain.cpp).
+    std::array<VoxelVolume, k_max_cascades> volumes{};
+    for (int l = 0; l < s.levels; ++l) {
+        volumes[static_cast<std::size_t>(l)] = s.level[static_cast<std::size_t>(l)].volume;
     }
+    const detail::TerrainDispatches terrain = detail::build_terrain_dispatches(
+        in.terrain, std::span(volumes).first(static_cast<std::size_t>(s.levels)),
+        std::span(clips).first(static_cast<std::size_t>(s.levels)));
+    const std::vector<detail::TerrainDispatch>& tiles = terrain.tiles;
+    const std::vector<VkImageView>&             tile_views = terrain.views;
 
     const rhi::ResourceHandle accum = graph.import_buffer(
         "gi_voxel_accum", s.accum.handle(), s.accum_bytes, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
@@ -577,7 +530,7 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
                         d.write_sampled_image(k[h_heights], tile_views[i], k_ro,
                                               static_cast<std::uint32_t>(i));
                     }
-                    for (const TerrainDispatch& t : tiles) {
+                    for (const detail::TerrainDispatch& t : tiles) {
                         if (t.push.level != level) continue;
                         impl->terrain.dispatch(cmd, d, &t.push, groups_of(t.push.count.x),
                                                groups_of(t.push.count.y), 1);

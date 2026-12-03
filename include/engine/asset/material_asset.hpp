@@ -17,6 +17,7 @@
 
 #include "engine/asset/asset_manager.hpp"
 #include "engine/asset/material_params.hpp"
+#include "engine/core/generation.hpp"
 #include "engine/asset/texture_asset.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 
@@ -39,6 +40,8 @@ struct MaterialTextures {
 // Move-only: owns the parameter uniform buffer. Texture handles are ref-counted
 // (cheap to copy) and may be null.
 struct MaterialAsset {
+    // Identifies this content (see MeshAsset::generation).
+    std::uint64_t     generation = core::next_generation();
     rhi::GpuBuffer    param_buffer;          // uniform buffer holding `params`
     VkDeviceAddress   param_address = 0;     // device address of param_buffer
     PbrMaterialParams params{};

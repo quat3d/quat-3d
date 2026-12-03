@@ -37,6 +37,35 @@ bool contains(const r::VoxelRegion& reg, const glm::ivec3& p) {
     return glm::all(glm::lessThanEqual(reg.lo, p)) && glm::all(glm::lessThanEqual(p, reg.hi));
 }
 
+// #501: the GPU's clip boxes are indexed by position, so the list the
+// dispatches use must hold no empty box and fit the constants' slots.
+TEST(VoxelRegions, ClipBoxesAreCompactedOnceForTheCpuAndTheGpu) {
+    const r::VoxelVolume v = volume({0, 0, 0});
+    const r::VoxelRegion a{{0, 0, 0}, {1, 1, 1}};
+    const r::VoxelRegion b{{3, 0, 0}, {5, 3, 4}};
+    const r::VoxelRegion none; // empty
+    const std::vector<r::VoxelRegion> kept = r::clip_boxes({none, a, none, b}, v);
+    ASSERT_EQ(kept.size(), 2U);
+    EXPECT_EQ(kept[0].lo, a.lo);
+    EXPECT_EQ(kept[1].hi, b.hi);
+    // What make_gpu_voxel_scene writes, slot by slot, is exactly this list.
+    const r::GpuVoxelScene gpu = r::make_gpu_voxel_scene(v, glm::vec3(0.0F), kept, 0);
+    ASSERT_EQ(gpu.clips.x, 2);
+    EXPECT_EQ(glm::ivec3(gpu.clip_lo[1]), b.lo);
+    EXPECT_EQ(glm::ivec3(gpu.clip_hi[1]), b.hi);
+    // More boxes than slots: the whole volume, one box.
+    std::vector<r::VoxelRegion> many(static_cast<std::size_t>(r::k_voxel_clip_slots) + 1, a);
+    const std::vector<r::VoxelRegion> all = r::clip_boxes(many, v);
+    ASSERT_EQ(all.size(), 1U);
+    EXPECT_EQ(all[0].lo, glm::ivec3(0));
+    EXPECT_EQ(all[0].hi, v.dims - 1);
+    // Exactly the slots is kept as is, and nothing at all stays nothing.
+    EXPECT_EQ(r::clip_boxes(std::vector<r::VoxelRegion>(static_cast<std::size_t>(r::k_voxel_clip_slots), a), v)
+                  .size(),
+              static_cast<std::size_t>(r::k_voxel_clip_slots));
+    EXPECT_TRUE(r::clip_boxes({none}, v).empty());
+}
+
 TEST(VoxelRegions, ScrollSlabsHoldExactlyTheVoxelsThatEntered) {
     // Every shift up to one volume and a little more along each axis, in
     // both directions, checked voxel by voxel against the definition.
