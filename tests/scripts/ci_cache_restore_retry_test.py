@@ -105,12 +105,19 @@ class Wrapper(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch:
             stubs = pathlib.Path(scratch)
             delays = set()
-            for now in ("00", "01", "07", "34", "54", "59"):
-                (stubs / "date").write_text(f"#!/usr/bin/env bash\necho {now}\n")
+            # Every second of the minute: "08" and "09" are invalid octal
+            # unless the script forces base 10 (`10#`), and `date` must be
+            # asked for exactly the seconds, in UTC (the stub fails on any
+            # other arguments, such as `+%M` or `+%s`).
+            for now in (f"{n:02d}" for n in range(60)):
+                (stubs / "date").write_text(
+                    '#!/usr/bin/env bash\n'
+                    '[ "$*" = "-u +%S" ] || { echo "unexpected date arguments: $*" >&2; exit 1; }\n'
+                    f"echo {now}\n")
                 (stubs / "sleep").write_text(f'#!/usr/bin/env bash\necho "$1" > "{stubs}/slept"\n')
                 for stub in ("date", "sleep"):
                     (stubs / stub).chmod(0o755)
-                for _ in range(20):  # RANDOM jitter
+                for _ in range(3):  # RANDOM jitter
                     result = run_bash(self.waits[0]["run"], {"LABEL": "vcpkg binary cache", "MISSED": "1",
                                                              "MAX": "5"}, stubs)
                     self.assertEqual(result.returncode, 0, result.stderr)

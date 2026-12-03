@@ -243,6 +243,10 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME ci_windows_shards
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci_windows_shards_test.py)
     set_tests_properties(ci_windows_shards PROPERTIES SKIP_RETURN_CODE 77) # no PyYAML off CI
+    # ci.yml's quat-mcp job off Linux (#520): macOS and Windows, gated on `rust`.
+    add_test(NAME ci_rust_platforms
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci_rust_platforms_test.py)
+    set_tests_properties(ci_rust_platforms PROPERTIES SKIP_RETURN_CODE 77) # no PyYAML off CI
     # Expensive cache restores go through the retrying wrapper (#465): a
     # rate-limited restore reads as a miss.
     add_test(NAME ci_cache_restore_retry

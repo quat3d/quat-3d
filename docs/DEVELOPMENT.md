@@ -522,6 +522,7 @@ demand (`workflow_dispatch`):
 | `windows` (+ `windows-build`, `windows-gpu`) | windows-2022 | `windows-release` | CPU + GPU on Mesa lavapipe (a pinned `jakoch/rasterizers` build) under the SDK's validation layer; one build, the GPU suite in three GoogleTest shards on the full tier; `windows` sums them up |
 | `macos` | macos-15 (Apple Silicon) | `macos-release` | CPU; MSL check of every cooked shader with SPIRV-Cross at each supported MoltenVK / Vulkan SDK revision + `xcrun metal` (blocking); GPU on MoltenVK (Homebrew's, the latest release and 1.4.1) over the runner's paravirtual Metal device — informational (`continue-on-error`) until P1 makes it a gate, except the strict-float vista tests, which gate (#425): GPU vista tiles are exact (MoltenVK included since #448), or the runtime guard sends vista to the CPU |
 | `rust` | ubuntu-24.04 | — | `tools/quat-mcp` fmt, clippy, tests |
+| `rust-platforms` | macos-15, windows-2022 | — | the same fmt, clippy and tests on macOS and Windows (#520); runs only when `rust` is true (quat-mcp affected, and on the full tier). Not a required check |
 
 ### What runs when
 
@@ -698,8 +699,10 @@ once and saves.
 - **`ci:full`:** a PR labelled `ci:full` runs the full tier. Adding the
   label is enough: `.github/workflows/ci-full-label.yml` re-runs this PR's
   CI run for the PR's current head, read from the API
-  (`scripts/ci-full-rerun.sh`). If that run's `changes` job is still
-  deciding, the script waits for it. If it already chose the full tier
+  (`scripts/ci-full-rerun.sh`). If that run has no `changes` job yet, or
+  the job is still queued for a runner, nothing happens: it reads the label
+  when it starts. If the job is running, the script waits for it (at most
+  2 minutes; it takes seconds). If it already chose the full tier
   (its `CI tier` check-run annotation, read through the API), or
   a newer push has moved the head (that push's run reads the label), nothing
   happens. If the run is still building, it is cancelled first. The
@@ -836,8 +839,7 @@ without progress held `apt-get update` until a 75-min job timeout twice
 around the whole run (5 min for update, 10 min for install), so a hang
 becomes a failure and setup-build falls back to archive.ubuntu.com. The
 `dpkg --configure -a` repair before the fallback is bounded the same way
-(5 min). With both mirrors stalling, the step fails after about 40 min (the `apt-get autoclean` after the
-fallback included),
+(5 min). With both mirrors stalling, the step fails after about 40 min (the dpkg repair and the 2.5-min autoclean included),
 inside every job's timeout (#473). `tests/scripts/ci_apt_timeouts_test.py`
 checks every apt-get under `.github/`. It also runs the install step against
 a stub mirror that hangs.
