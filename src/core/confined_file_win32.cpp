@@ -348,22 +348,29 @@ std::expected<ConfinedFile, ConfinedError> open_confined(const ConfinedRoot& at,
     }
 
     confined::step(0);
+    // Reads open by path and check the final path afterwards, so the open
+    // itself may follow a link to a named pipe (\\.\pipe\x) or a share.
+    // Identification-level security quality of service keeps a pipe server
+    // from impersonating this process (#479). Walking reads by handle, as
+    // writes do, is the full fix; #479 tracks it.
+    constexpr DWORD k_no_impersonation = SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION;
     Handle file(CreateFileW(file_path.c_str(), GENERIC_READ,
                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | k_no_impersonation, nullptr));
     if (!file.valid()) {
         const DWORD err = GetLastError();
         if (kind_of(err) == Kind::not_found) return fail(Kind::not_found, "no such file");
         // A directory cannot be opened without FILE_FLAG_BACKUP_SEMANTICS.
-        // Classify it from a handle, checked against the boundary like the
-        // file would have been, not by a second lookup of the path (#434):
-        // a directory outside the root reads as an escape, never as
-        // "not a regular file".
+        // Open the path a second time with it (by path, like the read above)
+        // and decide from that handle (#434): its final path is checked
+        // against the boundary, so a directory outside the root reads as an
+        // escape, never as "not a regular file". It only classifies; nothing
+        // is read through it.
         if (err == ERROR_ACCESS_DENIED) {
             const Handle probe(CreateFileW(file_path.c_str(), FILE_READ_ATTRIBUTES,
                                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                           nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS,
-                                           nullptr));
+                                           nullptr, OPEN_EXISTING,
+                                           FILE_FLAG_BACKUP_SEMANTICS | k_no_impersonation, nullptr));
             BY_HANDLE_FILE_INFORMATION probed{};
             if (probe.valid() && GetFileInformationByHandle(probe.get(), &probed) != 0 &&
                 (probed.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {

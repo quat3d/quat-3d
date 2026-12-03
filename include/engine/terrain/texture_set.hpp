@@ -114,10 +114,11 @@ struct TextureSetSources {
 // ARM map is present (unless terrain_set.json names them).
 [[nodiscard]] std::expected<TextureSetSources, core::Error>
 find_texture_set_sources(const std::filesystem::path& folder, std::string_view label);
-// The same for the set at `set` (its folder is `set.base` under `set.root`,
-// reached without following links). terrain_set.json is read through the
-// confined walk (core/confined_file.hpp): use this overload for folders an
-// untrusted request names (#434).
+// The same for the set at `set` (its folder is `set.base` under `set.root`).
+// terrain_set.json is read through the confined walk (core/confined_file.hpp),
+// which reaches the folder without following links: use this overload for
+// folders an untrusted request names (#434). The image listing goes by path
+// (#431); the images themselves are read by the cook or through the walk.
 [[nodiscard]] std::expected<TextureSetSources, core::Error>
 find_texture_set_sources(const core::ConfinedRoot& set, std::string_view label);
 
@@ -148,9 +149,12 @@ enum class TextureSetState : std::uint8_t {
 // images are not checked in, terrain_set.json or not) is cooked when all
 // three cooked files exist. Reads no image.
 [[nodiscard]] TextureSetState texture_set_state(const std::filesystem::path& folder);
-// The same for the set at `set`; terrain_set.json and the cook-stamp are read
-// through the confined walk (#434). The folder listings still go by path:
-// they open nothing (#431).
+// The same for the set at `set`. terrain_set.json and the cook-stamp are read
+// through the confined walk (#434); the folder checks (does it exist, are
+// the cooked files there, which images does it hold) still go by path
+// (#431). So the state is advisory: a set whose folder is a link out of the
+// project can read `cooked` here and then fail where its files are read,
+// which is through the walk.
 [[nodiscard]] TextureSetState texture_set_state(const core::ConfinedRoot& set);
 
 // Project sets under <project_root>/assets: folders holding a

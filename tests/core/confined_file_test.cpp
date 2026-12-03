@@ -124,6 +124,7 @@ TEST(ConfinedFile, FollowsLinksOnlyInsideTheRoot) {
 // #434: a read that names a directory is classified from what was opened.
 // A directory inside the root is "not a regular file"; one reached through
 // a link out of the root is an escape, whatever it holds.
+// Discriminates on Windows only: POSIX gave the same kinds before #434.
 TEST(ConfinedFile, DirectoryReadsAreClassifiedByWhereTheyLead) {
     quat::test::TempProject root("quat_confined_dirkind");
     quat::test::TempProject outside("quat_confined_dirkind_out");
@@ -370,6 +371,7 @@ TEST(ConfinedFile, BaseThatIsALinkIsRefused) {
 // a *file* symlink even when it points at a directory. Walking through it
 // is still a link on the way (an escape), never "not found": a caller that
 // treats a missing file as "use the defaults" must not read that instead.
+// Discriminates on Windows only (file symlinks): POSIX passed before #434.
 TEST(ConfinedFile, BaseThatIsAFileStyleLinkIsRefused) {
     quat::test::TempProject root("quat_confined_base_filelink");
     put(root.path() / "assets" / "scenes" / "level.json", "scene");
