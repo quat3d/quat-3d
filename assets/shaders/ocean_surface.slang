@@ -296,6 +296,11 @@ FsOut fragment_main(VsOut input) {
     float path = 1.0 + mu_v / mu_s;
     float3 column = sigma_s / (sigma_t * path) * (1.0 - exp(-sigma_t * thickness * path));
     float3 in_sun = column * sun * sun_in * (1.0 / (4.0 * OCEAN_PI));
+    // Open water: `up` is the sample's normal at the wave's surface point, so
+    // the cache's normal bias lifts the lookup by its spacing.y above the
+    // water. Under a pier deck that lift may land inside the deck, and the
+    // lookup then reads the deck's probes (#495 item 6; to check once a real
+    // harbour scene exists, with the deck's underside shading as the symptom).
     float3 down_sky = gi_at(world, up, -V, f.flags.y > 0.5
         ? decode_ibl(g_irradiance.SampleLevel(g_ibl_sampler, up, 0.0)) * f.sun_color.w
         : f.ambient.rgb).irradiance;
