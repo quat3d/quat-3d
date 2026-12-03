@@ -190,9 +190,11 @@ HullForces hull_forces(const HullMesh& mesh, const HullBody& body, const HullWat
 
     // Slamming (R16.3): Kerner's water-entry force, which relaxes a
     // perfectly stiff response by the collision's intensity.
+    // The states follow every tick they are given, slamming or not.
     const std::size_t triangles = mesh.indices.size() / 3;
-    const bool slamming = slam.size() == triangles && k.slamming > 0.0F && body.mass > 0.0F && dt > 0.0F &&
-                          mesh.area > 0.0F && k.slam_accel_max > 0.0F;
+    const bool tracking = slam.size() == triangles;
+    const bool slamming = tracking && k.slamming > 0.0F && body.mass > 0.0F && dt > 0.0F && mesh.area > 0.0F &&
+                          k.slam_accel_max > 0.0F;
 
     Sums s;
     scratch.waterline.clear();
@@ -219,11 +221,13 @@ HullForces hull_forces(const HullMesh& mesh, const HullBody& body, const HullWat
             scratch.waterline.push_back(entry);
             scratch.waterline.push_back(exit);
         }
-        if (!slamming) continue;
+        if (!tracking) continue;
         HullSlamState& state = slam[i / 3];
         const glm::vec3 previous = state.swept;
+        const bool primed = state.primed;
         state.swept = swept.area_velocity; // A_sub v: water swept per second
-        if (!(swept.area > 0.0F)) continue;
+        state.primed = true;
+        if (!slamming || !primed || !(swept.area > 0.0F)) continue;
         const glm::vec3 a = 0.5F * glm::cross(tri[1].q - tri[0].q, tri[2].q - tri[0].q);
         const float tri_area = glm::length(a);
         if (!(tri_area > 0.0F)) continue;

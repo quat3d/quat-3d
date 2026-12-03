@@ -287,7 +287,10 @@ TEST(HullForces, DragActsOnTheVelocityRelativeToTheWater) {
 // the water hard, relaxed by the entry's intensity.
 TEST(HullForces, SlammingStopsAHardWaterEntryOnly) {
     const w::HullMesh box = w::hull_box(glm::vec3(1.0F, 0.5F, 1.0F), 0.5F); // S = 16 m^2
-    std::vector<w::HullSlamState> slam(box.indices.size() / 3);
+    // Every face dry at the last tick (states fresh from a build only record
+    // their first tick; see SlamStateIsSeededAndFollowsEveryTick).
+    const w::HullSlamState dry{glm::vec3(0.0F), true};
+    std::vector<w::HullSlamState> slam(box.indices.size() / 3, dry);
     w::HullScratch scratch;
     w::HullBody b = at(glm::vec3(0.0F, 0.45F, 0.0F)); // bottom 5 cm under
     b.mass = 1000.0F;
@@ -312,12 +315,12 @@ TEST(HullForces, SlammingStopsAHardWaterEntryOnly) {
     const w::HullForces steady = entry();
     EXPECT_LT(glm::length(steady.slamming_force), 1.0F);
     // Rising out of the water: no slam.
-    std::fill(slam.begin(), slam.end(), w::HullSlamState{});
+    std::fill(slam.begin(), slam.end(), dry);
     b.linear_velocity = glm::vec3(0.0F, 3.0F, 0.0F);
     EXPECT_EQ(entry().slamming_force, glm::vec3(0.0F));
     // A gentle entry is barely felt: intensity 0.3 / dt = 36 m/s^2 of 100,
     // so (0.36)^2 of the stop.
-    std::fill(slam.begin(), slam.end(), w::HullSlamState{});
+    std::fill(slam.begin(), slam.end(), dry);
     b.linear_velocity = glm::vec3(0.0F, -0.3F, 0.0F);
     const float gentle_stop = 1000.0F * 0.3F * 0.5F / dt;
     EXPECT_NEAR(entry().slamming_force.y, 0.36F * 0.36F * gentle_stop, 0.01F * gentle_stop);
@@ -327,7 +330,7 @@ TEST(HullForces, SlammingStopsAHardWaterEntryOnly) {
     for (std::size_t i = 0; i < box.vertices.size(); ++i) scratch.depth[i] = -(b.position.y + scratch.offsets[i].y);
     EXPECT_EQ(w::hull_forces(box, b, w::HullWater{}, {}, dt, scratch).slamming_force, glm::vec3(0.0F));
     // A light hull: the slam (with the drag) at most stops it in one tick.
-    std::fill(slam.begin(), slam.end(), w::HullSlamState{});
+    std::fill(slam.begin(), slam.end(), dry);
     b.mass = 5.0F;
     const w::HullForces light = entry();
     const glm::vec3 v_after = b.linear_velocity + light.drag_force * (dt / b.mass);
