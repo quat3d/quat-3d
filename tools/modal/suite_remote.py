@@ -223,6 +223,156 @@ def run_screenshots(timeout_s: int, scenes: str = "", determinism: str = "") -> 
     }
 
 
+
+# One scene as a frame sequence (#455's wind video): the engine writes every
+# frame of a range (QUAT_SCREENSHOT_SEQUENCE, #546) and the container encodes
+# them, so only an MP4 and a small strip leave it.
+SEQUENCE_MAX_FRAMES = 3600  # the engine's own limit on one range
+SEQUENCE_MAX_MP4_BYTES = 64 << 20
+SEQUENCE_PATTERN = "frame_%05d.ppm"
+
+
+def sequence_env(row: str, frames_dir: str, first: int, last: int, fps: int,
+                 window_size: str = "") -> dict[str, str]:
+    """The game's environment for one sequence run of the scene a
+    screenshot_rows.py `rows` line describes (name|frames|timeout|editor|
+    checks|env|assets|caption): its own env words, then headless present
+    mode (S11.3), a fixed step of 1/fps and the frame range. Raises
+    ValueError for a row it can't run that way."""
+    fields = row.rstrip("\n").split("|")
+    if len(fields) < 8 or not fields[0]:
+        raise ValueError(f"not a screenshot row: {row!r}")
+    if fields[3] == "1":
+        raise ValueError(f"{fields[0]} is an editor row: sequences render game scenes only")
+    if not 0 <= first <= last or last - first + 1 > SEQUENCE_MAX_FRAMES:
+        raise ValueError(f"range {first}:{last}: 0 <= first <= last, at most "
+                         f"{SEQUENCE_MAX_FRAMES} frames")
+    if not 1 <= fps <= 120:
+        raise ValueError(f"fps {fps}: must be 1-120")
+    env: dict[str, str] = {}
+    for word in fields[5].replace("@OUT@", frames_dir).split():
+        name, sep, value = word.partition("=")
+        if not sep or not name.startswith("QUAT_"):
+            raise ValueError(f"{fields[0]}: unexpected env word {word!r}")
+        env[name] = value
+    env.update(QUAT_HEADLESS="1", QUAT_NO_AUDIO="1", QUAT_NO_VSYNC="1",
+               QUAT_NON_FINITE_CHECK="1", QUAT_FIXED_DT=f"{1.0 / fps:.7f}",
+               QUAT_SCREENSHOT_SEQUENCE=f"{first}:{last}",
+               QUAT_SCREENSHOT=f"{frames_dir}/{SEQUENCE_PATTERN}")
+    env.pop("QUAT_MAX_FRAMES", None)  # the range bounds the run (#546)
+    if window_size:
+        env["QUAT_WINDOW_SIZE"] = window_size
+    return env
+
+
+def encode_sequence(frames_dir: str, first: int, last: int, fps: int, out_dir: str,
+                    timeout_s: int) -> dict:
+    """Encodes frames_dir/frame_NNNNN.ppm (first..last) as H.264 and a
+    4-frame strip with ffmpeg. Returns `mp4` and `strip_png` bytes, or
+    `error`, plus the frame counts."""
+    import pathlib as _pathlib
+    import subprocess as _subprocess
+
+    frames = _pathlib.Path(frames_dir)
+    present = [k for k in range(first, last + 1)
+               if (frames / (SEQUENCE_PATTERN % k)).is_file()]
+    out: dict = {"frames_expected": last - first + 1, "frames_written": len(present)}
+    if len(present) != last - first + 1:
+        missing = [k for k in range(first, last + 1) if k not in set(present)]
+        out["error"] = (f"{len(missing)} of {last - first + 1} frames missing "
+                        f"(first: {missing[:5]})")
+        return out
+    mp4 = _pathlib.Path(out_dir) / "sequence.mp4"
+    strip = _pathlib.Path(out_dir) / "strip.png"
+    picks = [first + round(i * (last - first) / 3) for i in range(4)]
+    cmds = [
+        ["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-framerate", str(fps),
+         "-start_number", str(first), "-i", str(frames / SEQUENCE_PATTERN),
+         "-frames:v", str(last - first + 1), "-c:v", "libx264", "-crf", "18",
+         "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(mp4)],
+        ["ffmpeg", "-nostdin", "-y", "-loglevel", "error",
+         *[a for k in picks for a in ("-i", str(frames / (SEQUENCE_PATTERN % k)))],
+         "-filter_complex", "[0][1][2][3]hstack=inputs=4,scale=1920:-2", str(strip)],
+    ]
+    for cmd in cmds:
+        try:
+            r = _subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                                timeout=max(10, timeout_s), check=False)
+        except (OSError, _subprocess.TimeoutExpired) as e:
+            out["error"] = f"ffmpeg: {e}"
+            return out
+        if r.returncode != 0:
+            out["error"] = f"ffmpeg exited {r.returncode}: {r.stderr.strip()[-500:]}"
+            return out
+    if mp4.stat().st_size > SEQUENCE_MAX_MP4_BYTES:
+        out["error"] = (f"the MP4 is {mp4.stat().st_size} bytes, over "
+                        f"{SEQUENCE_MAX_MP4_BYTES}: use a smaller window or range")
+        return out
+    out.update(mp4=mp4.read_bytes(), strip_png=strip.read_bytes(), strip_frames=picks)
+    return out
+
+
+def run_sequence(timeout_s: int, scene: str, first: int, last: int, fps: int,
+                 window_size: str = "") -> dict:
+    """Renders `scene` (a screenshot row) headless on the container's GPU
+    for frames first..last at 1/fps and returns the encoded MP4 and strip
+    (encode_sequence); the frames themselves stay in the container."""
+    import json as _json
+    import os as _os
+    import pathlib as _pathlib
+    import subprocess as _subprocess
+    import tarfile as _tarfile
+    import time as _time
+
+    started = _time.monotonic()
+    with _tarfile.open(BUNDLE, "r:") as tf:
+        member = tf.extractfile("gpu-tests-bundle.json")
+        if member is None:
+            return {"error": "bundle has no gpu-tests-bundle.json"}
+        manifest = _json.load(member)
+        if not manifest.get("game"):
+            return {"error": "the bundle has no game binary (scripts/pack-screenshot-bundle.sh)"}
+        root = _pathlib.Path(manifest["root"])
+        root.mkdir(parents=True, exist_ok=True)
+        tf.extractall(root, filter="data")
+    rows = _subprocess.run(["python3", str(root / "scripts" / "screenshot_rows.py"), "rows",
+                            "--scenes", scene], cwd=root, capture_output=True, text=True,
+                           check=False)
+    lines = [ln for ln in rows.stdout.splitlines() if ln.split("|", 1)[0] == scene]
+    if rows.returncode != 0 or len(lines) != 1:
+        return {"error": f"no screenshot row {scene!r}: {rows.stderr.strip()[-300:]}"}
+    frames_dir = root / "sequence"
+    frames_dir.mkdir(parents=True, exist_ok=True)  # the engine does not create it
+    try:
+        scene_env = sequence_env(lines[0], str(frames_dir), first, last, fps, window_size)
+    except ValueError as e:
+        return {"error": str(e)}
+    env = {k: v for k, v in _os.environ.items()
+           if not k.startswith("MODAL_") and k not in ("DISPLAY", "SDL_VIDEO_DRIVER")}
+    env.update(scene_env, VK_ICD_FILENAMES="/etc/vulkan/icd.d/nvidia_icd.json")
+    # Leave a minute to encode and return before Modal's own timeout.
+    remaining = max(30, timeout_s - int(_time.monotonic() - started) - 60)
+    run_started = _time.monotonic()
+    timed_out = False
+    try:
+        r = _subprocess.run([str(root / manifest["game"])], cwd=root, env=env,
+                            capture_output=True, timeout=remaining, check=False)
+        log, code = (r.stdout + r.stderr).decode(errors="replace"), r.returncode
+    except _subprocess.TimeoutExpired as e:
+        log = ((e.stdout or b"") + (e.stderr or b"")).decode(errors="replace")
+        code, timed_out = None, True
+    render_seconds = round(_time.monotonic() - run_started, 1)
+    result = {"sha": manifest.get("sha"), "scene": scene, "range": f"{first}:{last}",
+              "fps": fps, "returncode": code, "timed_out": timed_out,
+              "log_tail": "\n".join(ln for ln in log.splitlines()[-60:]
+                                    if "__unw_add_dynamic_fde" not in ln),
+              "render_seconds": render_seconds}
+    if not timed_out:
+        left = max(10, timeout_s - int(_time.monotonic() - started) - 15)
+        result.update(encode_sequence(str(frames_dir), first, last, fps, str(root), left))
+    result["container_seconds"] = round(_time.monotonic() - started, 1)
+    return result
+
 # Results leave the container as a generator of chunks. A spawned (async)
 # call is returned inline only up to 8 KiB and a synchronous one up to
 # 2 MiB; anything larger goes through Modal's blob store, which
@@ -289,8 +439,9 @@ def decode_result(items) -> dict:
 
 
 def stream(name: str, *args):
-    """Runs run_suite or run_screenshots and streams its result."""
-    funcs = {"run_suite": run_suite, "run_screenshots": run_screenshots}
+    """Runs run_suite, run_screenshots or run_sequence and streams its result."""
+    funcs = {"run_suite": run_suite, "run_screenshots": run_screenshots,
+             "run_sequence": run_sequence}
     if name not in funcs:
         raise ValueError(f"unknown remote function {name!r}")
     yield from encode_result(funcs[name](*args))

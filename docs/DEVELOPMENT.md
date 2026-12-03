@@ -1618,6 +1618,26 @@ takes 18 s of container time (15 s of tests, 14 s for the 30-frame capture).
 Remote control (`profile_capture` over `QUAT_REMOTE`) works headless too; a
 runner mode that drives it on Modal is a follow-up.
 
+**A short video of one scene** (`tools/modal/frame_sequence.py`, #455):
+renders a CI screenshot row headless on the GPU for a frame range at a fixed
+step, using the engine's frame-sequence capture (`QUAT_SCREENSHOT_SEQUENCE`,
+#546). The container encodes the frames with ffmpeg (installed in an image
+layer that only sequence runs use; the function still runs with
+`block_network`) and returns only `sequence.mp4` and `strip.png` (four frames
+across the range). `sequence.json` records the run. The bundle is
+`scripts/pack-screenshot-bundle.sh`'s, built from a checkout whose game has
+both features. The run goes through the same cost guard and launch path as
+the test and screenshot runs:
+
+```sh
+python3 tools/modal/frame_sequence.py --bundle shots-bundle.tar --assets-from . \
+  --scene mountain-forest --range 30:209 --fps 30 --out modal-video
+```
+
+`--range 30:209` at 30 fps is 6 s of game time, starting a second in so that
+animation (wind) is already running. `--window-size WxH` overrides the
+scene's size. Without `--timeout` it reserves 360 s, about $0.16 at L4 rates.
+
 **Cost guard: lease admission** (`tools/modal/admission.py`, pricing in
 `tools/modal/gpu_guard.py`). The owner's Modal plan includes a **$30 monthly
 allowance** that resets on the 1st. Modal's own app list is the shared lease
