@@ -70,10 +70,9 @@ TEST(NetStatusOf, ReportsBothEndsOfAJoinAndARefusal) {
     net::HostConfig config;
     config.access.join_token = "letmein";
     config.access.auth_timeout = 60.0F;
-    auto hosted = quat::test::on_free_port([&](std::uint16_t port) {
-        config.server.port = port;
-        return net::NetSession::host(host.registry, config);
-    });
+    // TODO(#484): quat::test::on_free_port once #485 is on master.
+    config.server.port = quat::test::next_loopback_port();
+    auto hosted = net::NetSession::host(host.registry, config);
     ASSERT_TRUE(hosted.has_value()) << hosted.error().message;
     host.session.emplace(std::move(*hosted));
 
