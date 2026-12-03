@@ -185,8 +185,14 @@ TEST(GpuGiAmbient, StayingProbesKeepTheirLightWhenTheVolumeScrolls) {
     // light before and after the scroll: no pop when the volume recentres.
     const r::GpuProbeVolume k0 = r::make_gpu_probe_volume(cascade0, cascade0, false, s, 0);
     const r::GpuProbeVolume k1 = r::make_gpu_probe_volume(cascade1, cascade0, false, s, 1);
-    const r::ProbeAmbientImage i0{*before, width};
-    const r::ProbeAmbientImage i1{*after, width};
+    // Relocation is off and every ray misses: every probe sits at its
+    // lattice point and sees past any point in its cell (moments 64 m).
+    const std::vector<glm::vec4> data(before->size(), glm::vec4(0.0F));
+    const glm::ivec2 atlas = r::probe_atlas_extent(n, k0.atlas.y, 1);
+    const std::vector<glm::vec2> far(static_cast<std::size_t>(atlas.x * atlas.y),
+                                     glm::vec2(64.0F, 64.0F * 64.0F));
+    const r::ProbeMediaImages i0{{*before, width}, {data, width}, {far, atlas.x, atlas.y}};
+    const r::ProbeMediaImages i1{{*after, width}, {data, width}, {far, atlas.x, atlas.y}};
     const glm::vec3 lo = glm::max(cascade0.finest().min_corner(), grid.min_corner()) + 2.5F;
     const glm::vec3 hi = glm::min(cascade0.finest().min_corner() + cascade0.finest().extent(),
                                   grid.min_corner() + grid.extent()) - 2.5F;

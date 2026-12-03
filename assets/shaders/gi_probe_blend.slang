@@ -51,15 +51,16 @@ float blend_hysteresis(ProbeVolumeConstants c, float3 previous, float3 result) {
 groupshared float4 gs_tile[16 * 16];
 
 // The interior texel `t` (1..n) value of probe `p` for direction
-// `dir`: irradiance (rgb) or distance moments (rg).
+// `dir`: irradiance (rgb) or distance moments (rg), from the rays from
+// `first_ray` on (PROBE_FIXED_RAYS: the rotated set; 0: the fixed set too).
 float4 integrate<let DISTANCE : int>(ProbeVolumeConstants c, ProbeRef p, float3 dir,
-                                     out float weight) {
+                                     uint first_ray, out float weight) {
     float4 sum = float4(0.0, 0.0, 0.0, 0.0);
     weight = 0.0;
     float max_distance = c.levels[p.level].spacing.x * 1.7320508 * 1.5;
     uint columns = probe_ray_columns(c);
     uint index = probe_linear(c, p);
-    for (uint ray = uint(PROBE_FIXED_RAYS); ray < columns; ++ray) {
+    for (uint ray = first_ray; ray < columns; ++ray) {
         float4 r = g_rays.Load(int3(probe_ray_texel(c, index, ray), 0));
         if (r.a <= 0.5 * PROBE_UNTRACED) continue; // skipped while inactive
         float cosine = dot(dir, probe_ray_direction(c, ray));
@@ -105,10 +106,16 @@ void blend_tile<let DISTANCE : int>(uint3 group, uint3 thread, int n) {
             previous = g_irradiance[texel];
         }
         float4 value = previous;
-        if (active || restart) {
+        // An inactive probe traces its fixed rays only; surfaces skip it,
+        // but media read its distance moments (lib/gi_lookup.slang), so its
+        // visibility follows those rays (32 directions: the cos^50 lobes of
+        // the moments still overlap between them).
+        bool fixed_only = DISTANCE != 0 && !active && !restart;
+        if (active || restart || fixed_only) {
             float2 uv = (float2(t - 1) + 0.5) / float(n) * 2.0 - 1.0;
             float weight;
-            float4 result = integrate<DISTANCE>(c, probe, probe_oct_decode(uv), weight);
+            uint first = fixed_only ? 0u : uint(PROBE_FIXED_RAYS);
+            float4 result = integrate<DISTANCE>(c, probe, probe_oct_decode(uv), first, weight);
             if (weight <= 1e-5 && !restart) result = previous;
             float h = restart ? 0.0 : c.blend.x;
             if (DISTANCE == 0 && !restart) h = blend_hysteresis(c, previous.rgb, result.rgb);

@@ -98,6 +98,58 @@ std::vector<glm::vec4> fill(const r::ProbeCascade& cascade, int& width, Field fi
     return texels;
 }
 
+// The media lookup's other inputs: every probe at its lattice point (no
+// relocation offset), active, with distance moments `moments(lattice)` in
+// every direction of its tile (default: hits 64 m away, so every probe is
+// visible from every point the tests read).
+struct MediaInputs {
+    std::vector<glm::vec4> data;
+    std::vector<glm::vec2> moments;
+    int                    data_width = 0;
+    glm::ivec2             atlas{0};
+    std::vector<glm::vec4> ambient;
+    int                    ambient_width = 0;
+
+    [[nodiscard]] r::ProbeMediaImages images() const {
+        return {{ambient, ambient_width}, {data, data_width}, {moments, atlas.x, atlas.y}};
+    }
+};
+
+template <typename Moments>
+MediaInputs media(const r::ProbeCascade& cascade, const r::GpuProbeVolume& c,
+                  std::vector<glm::vec4> ambient, int width, Moments moments) {
+    MediaInputs m;
+    m.ambient = std::move(ambient);
+    m.ambient_width = width;
+    m.data_width = width;
+    m.data.assign(m.ambient.size(), glm::vec4(0.0F));
+    const glm::ivec3 counts = cascade.finest().counts;
+    const int n = c.atlas.y;
+    m.atlas = r::probe_atlas_extent(counts, n, cascade.count);
+    m.moments.assign(static_cast<std::size_t>(m.atlas.x * m.atlas.y), glm::vec2(0.0F));
+    for (int l = 0; l < cascade.count; ++l) {
+        const r::ProbeGrid& lv = cascade.levels[static_cast<std::size_t>(l)];
+        for (int z = 0; z < counts.z; ++z) {
+            for (int y = 0; y < counts.y; ++y) {
+                for (int x = 0; x < counts.x; ++x) {
+                    const glm::ivec3 local{x, y, z};
+                    const glm::ivec2 t = r::probe_tile(counts, r::probe_storage(lv, local), l);
+                    const glm::vec2 v = moments(r::probe_position(lv, local));
+                    for (int j = 0; j < n + 2; ++j) {
+                        for (int i = 0; i < n + 2; ++i) {
+                            const glm::ivec2 at = t * (n + 2) + glm::ivec2(i, j);
+                            m.moments[static_cast<std::size_t>(at.y * m.atlas.x + at.x)] = v;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return m;
+}
+
+glm::vec2 far_hits(const glm::vec3&) { return {64.0F, 64.0F * 64.0F}; }
+
 TEST(ProbeAmbient, LookupIsTrilinearBetweenTheProbes) {
     const r::GiSettings s = settings();
     const r::ProbeCascade cascade = r::probe_cascade_around(s, {0.3F, 1.1F, -0.7F});
@@ -108,7 +160,8 @@ TEST(ProbeAmbient, LookupIsTrilinearBetweenTheProbes) {
         return glm::vec3(1.0F + 0.1F * p.x, 2.0F + 0.05F * p.y, 3.0F - 0.02F * p.z);
     };
     const auto texels = fill(cascade, width, field, [](const glm::vec3&) { return 1.0F; });
-    const r::ProbeAmbientImage image{texels, width};
+    const MediaInputs in = media(cascade, c, texels, width, far_hits);
+    const r::ProbeMediaImages image = in.images();
     const glm::vec3 lo = cascade.finest().min_corner();
     // The volume is 14 x 6 x 14 m with a 2 m fade band at its faces.
     for (const glm::vec3 offset : {glm::vec3(3.3F, 2.1F, 4.7F), glm::vec3(7.9F, 3.0F, 6.2F),
@@ -136,7 +189,8 @@ TEST(ProbeAmbient, BuriedProbesDoNotDarkenTheLookup) {
         cascade, width,
         [&](const glm::vec3& p) { return p.y < floor_y ? glm::vec3(0.0F) : glm::vec3(1.0F); },
         [&](const glm::vec3& p) { return p.y < floor_y ? 0.0F : 1.0F; });
-    const r::ProbeAmbientImage image{texels, width};
+    const MediaInputs in = media(cascade, c, texels, width, far_hits);
+    const r::ProbeMediaImages image = in.images();
     const glm::vec4 v = r::probe_ambient(c, image, lo + glm::vec3(7.0F, 3.5F, 7.0F));
     EXPECT_NEAR(v.r, 1.0F, 1e-6F);
     // Where every probe around is buried the level holds no light, and
@@ -174,9 +228,12 @@ TEST(ProbeAmbient, AScrollLeavesTheLookupAtAFixedPointUnchanged) {
             }
         }
     }
-    const r::ProbeAmbientImage image{texels, width};
     const r::GpuProbeVolume c0 = constants(s, before);
     const r::GpuProbeVolume c1 = constants(s, after);
+    // The moments of every slot are far hits (the same tiles whichever
+    // probe holds a slot).
+    const MediaInputs in = media(before, c0, texels, width, far_hits);
+    const r::ProbeMediaImages image = in.images();
     // Points inside both volumes, a fade band (one spacing) away from both
     // edges.
     const glm::vec3 lo = glm::max(before.finest().min_corner(), after.finest().min_corner());
@@ -219,7 +276,8 @@ TEST(ProbeAmbient, LevelsBlendAcrossTheFadeBand) {
     for (std::size_t i = static_cast<std::size_t>(width * g.counts.z); i < texels.size(); ++i) {
         texels[i] = {1.0F, 1.0F, 1.0F, 1.0F};
     }
-    const r::ProbeAmbientImage image{texels, width};
+    const MediaInputs in = media(cascade, c, texels, width, far_hits);
+    const r::ProbeMediaImages image = in.images();
     const glm::vec3 lo = g.min_corner();
     const glm::vec3 mid = lo + g.extent() * 0.5F;
     // Half a spacing inside the fine level's minimum x edge: coverage 0.5.
@@ -229,6 +287,71 @@ TEST(ProbeAmbient, LevelsBlendAcrossTheFadeBand) {
     const glm::vec4 v = r::probe_ambient(c, image, p);
     EXPECT_NEAR(v.a, 1.0F, 1e-6F);
     EXPECT_NEAR(v.r, 1.0F - coverage, 1e-5F);
+}
+
+// A thin wall between two lattice planes: the probes beyond it see the
+// sky (radiance 1), those on this side see a dark room (0). A point in the
+// room near the wall interpolates between both planes; the far probes'
+// rays toward it hit the wall 0.25 m out, so their Chebyshev visibility,
+// crushed, leaves the room dark. Without the moments (far hits) the far
+// probes would light it by their trilinear weight (#486 review).
+TEST(ProbeAmbient, ProbesBeyondAThinWallDoNotLightTheMedium) {
+    const r::GiSettings s = settings();
+    const r::ProbeCascade cascade = r::probe_cascade_around(s, {0.0F, 2.0F, 0.0F});
+    const r::GpuProbeVolume c = constants(s, cascade);
+    const glm::vec3 lo = cascade.finest().min_corner();
+    // The wall at x = lo.x + 7.75 m, between the planes at 6 and 8 m.
+    const float wall = lo.x + 7.75F;
+    int width = 0;
+    const auto texels = fill(
+        cascade, width, [&](const glm::vec3& p) { return glm::vec3(p.x > wall ? 1.0F : 0.0F); },
+        [](const glm::vec3&) { return 1.0F; });
+    const auto behind_wall = [&](const glm::vec3& p) {
+        return p.x > wall ? glm::vec2(0.25F, 0.0625F) : far_hits(p);
+    };
+    const MediaInputs walled = media(cascade, c, texels, width, behind_wall);
+    const MediaInputs open = media(cascade, c, texels, width, far_hits);
+    // 0.5 m inside the room: 5/8 of the trilinear weight is beyond the wall.
+    const glm::vec3 p = lo + glm::vec3(7.25F, 3.0F, 7.0F);
+    const glm::vec4 leak = r::probe_ambient(c, open.images(), p);
+    ASSERT_GT(leak.r, 0.5F) << "without visibility the far plane lights the point";
+    const glm::vec4 v = r::probe_ambient(c, walled.images(), p);
+    EXPECT_FLOAT_EQ(v.a, 1.0F);
+    EXPECT_LT(v.r, 0.01F);
+}
+
+// The distance a probe's moments are tested against is from its relocated
+// position: a probe moved 0.75 m toward the point sees it inside its
+// nearest hits (1.0 m) and counts in full; at its lattice point the same
+// moments would reject it.
+TEST(ProbeAmbient, VisibilityIsFromTheRelocatedProbe) {
+    const r::GiSettings s = settings();
+    const r::ProbeCascade cascade = r::probe_cascade_around(s, {0.0F, 2.0F, 0.0F});
+    const r::GpuProbeVolume c = constants(s, cascade);
+    const glm::vec3 lo = cascade.finest().min_corner();
+    int width = 0;
+    // One probe (lattice lo + (6, 2, 6)) holds radiance 1, the rest 0.
+    const glm::vec3 lit = lo + glm::vec3(6.0F, 2.0F, 6.0F);
+    const auto is_lit = [&](const glm::vec3& q) { return glm::length(q - lit) < 1e-3F; };
+    const auto texels = fill(
+        cascade, width, [&](const glm::vec3& q) { return glm::vec3(is_lit(q) ? 1.0F : 0.0F); },
+        [](const glm::vec3&) { return 1.0F; });
+    MediaInputs in = media(cascade, c, texels, width, [&](const glm::vec3& q) {
+        return is_lit(q) ? glm::vec2(1.0F, 1.0F) : far_hits(q);
+    });
+    // The point 1.5 m from the lit probe along +x (its trilinear share 1/4).
+    const glm::vec3 p = lit + glm::vec3(1.5F, 0.0F, 0.0F);
+    const float rejected = r::probe_ambient(c, in.images(), p).r;
+    // Relocate the lit probe 0.75 m (0.375 spacings) toward the point.
+    const glm::ivec3 local = glm::ivec3(glm::round((lit - lo) / s.probe_spacing_m));
+    const glm::ivec2 t =
+        r::probe_tile(cascade.finest().counts, r::probe_storage(cascade.finest(), local), 0);
+    in.data[static_cast<std::size_t>(t.y * width + t.x)] = {0.375F, 0.0F, 0.0F, 0.0F};
+    const float moved = r::probe_ambient(c, in.images(), p).r;
+    EXPECT_LT(rejected, 0.05F);
+    // Its trilinear share, less the 0.001 floor of the weights of the
+    // probes off the point's lattice row and column (0.2 %).
+    EXPECT_NEAR(moved, 0.25F, 1e-3F);
 }
 
 } // namespace

@@ -27,7 +27,7 @@ class Device;
 namespace engine::renderer::detail {
 
 // Where a shader takes the cache: binding indices (or reflected slots).
-// k_gi_unbound skips one (media read only the constants and the ambient).
+// k_gi_unbound skips one (media read no irradiance atlas).
 inline constexpr std::uint32_t k_gi_unbound = 0xffffffffU;
 struct GiSlots {
     std::uint32_t volume = k_gi_unbound;     // ConstantBuffer<ProbeVolumeConstants>

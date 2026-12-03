@@ -51,6 +51,8 @@ TextureCube                   g_media_irradiance;
 // mean radiance, the ambient of a lit particle where the cache covers it.
 ConstantBuffer<ProbeVolumeConstants> g_gi_volume;
 Texture2D                     g_gi_ambient;
+Texture2D                     g_gi_visibility;
+Texture2D                     g_gi_probe_data;
 
 // Mirrors engine::renderer ParticlePush (particle_pass.cpp).
 struct PushConstants {
@@ -142,7 +144,13 @@ VsOut vertex_main() {
         float3 light = g_frame.sun_color.rgb + clustered_radiance(world_pos);
         // A small isotropic volume scatters the mean incident radiance:
         // the cache's where it covers the particle (lib/gi_lookup.slang).
-        float3 ambient = gi_media(g_gi_volume, g_gi_ambient, world_pos, g_frame.ambient.rgb);
+        ProbeMediaCache gi;
+        gi.c = g_gi_volume;
+        gi.ambient = g_gi_ambient;
+        gi.visibility_atlas = g_gi_visibility;
+        gi.probe_data = g_gi_probe_data;
+        gi.linear_clamp = g_sampler; // clamp to edge; sampled at level 0
+        float3 ambient = gi_media(gi, world_pos, g_frame.ambient.rgb);
         rgb *= ambient + light * INV_PI;
     } else {
         rgb *= e.render.y;

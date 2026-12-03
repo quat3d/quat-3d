@@ -22,7 +22,8 @@ enum DrawSlot : std::uint8_t { d_frame, d_emitters, d_particles, d_alive, d_coun
                                d_texture,
                                d_sampler, d_cluster_params, d_lights, d_grid, d_indices,
                                d_media, d_media_ap, d_media_fog, d_media_transmittance,
-                               d_media_irradiance, d_gi_volume, d_gi_ambient };
+                               d_media_irradiance, d_gi_volume, d_gi_ambient, d_gi_visibility,
+                               d_gi_probe_data };
 enum CompositeSlot : std::uint8_t { c_accum, c_reveal };
 
 constexpr VkShaderStageFlags kDrawStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -115,7 +116,7 @@ declare_particle_draws(ParticlePass::State& s, ParticleSlot& slot, rhi::RenderGr
         slot.gi = std::move(*gi);
     }
     const detail::GiSlots gi_slots{b[d_gi_volume].binding, detail::k_gi_unbound,
-                                   detail::k_gi_unbound, detail::k_gi_unbound,
+                                   b[d_gi_visibility].binding, b[d_gi_probe_data].binding,
                                    b[d_gi_ambient].binding};
     const detail::MediaSlots media_slots{b[d_media].binding, b[d_media_ap].binding,
                                          b[d_media_fog].binding, b[d_media_transmittance].binding,

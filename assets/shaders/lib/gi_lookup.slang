@@ -18,15 +18,18 @@
 // low-order data cannot resolve). gi_media() reads each probe's mean
 // incident radiance over the sphere, the L0 term of its radiance (the blend
 // pass's blend_ambient), interpolated trilinearly between the eight lattice
-// probes around the point and weighted by the share of each probe's rays
-// that did not start inside geometry. This is the probe-volume ambient of
-// unified volumetric rendering (Hillaire 2015, "Physically Based and Unified
+// probes around the point. This is the probe-volume ambient of unified
+// volumetric rendering (Hillaire 2015, "Physically Based and Unified
 // Volumetric Rendering in Frostbite", SIGGRAPH Advances; Hooker 2016,
-// "Volumetric Global Illumination at Treyarch", SIGGRAPH Advances): one
-// lookup per froxel instead of eight octahedral fetches with visibility per
-// level. The interpolation is done by hand from Load()s, so the result does
-// not depend on a GPU's bilinear weight precision and has a CPU mirror
-// (engine/renderer/probe_ambient.hpp).
+// "Volumetric Global Illumination at Treyarch", SIGGRAPH Advances). Each
+// probe is weighted as the surfaces' lookup weights it, less what needs a
+// normal (the wrap term, the normal and view bias): by DDGI's Chebyshev
+// visibility of the relocated probe from the point, its distance moments
+// read toward the point, then the weight crush, so a probe beyond a wall
+// does not light the medium on this side; and by the share of its rays that
+// did not start inside geometry. The ambient term and the probe states are
+// read with Load(); the moments with the bilinear sampler, as the surfaces
+// read them. CPU mirror: engine/renderer/probe_ambient.hpp.
 //
 // Both blend over the caller's fallback by coverage and fold in the cache's
 // intensity (ProbeVolumeConstants.params.y); constants with blend.y = 0 (GI
@@ -57,16 +60,28 @@ public GiSample gi_surface(ProbeVolumeCache cache, float3 position, float3 norma
     return s;
 }
 
+// What media read the cache through: its constants, the probes' ambient
+// term, distance moments and states, and a bilinear clamp sampler.
+public struct ProbeMediaCache {
+    public ProbeVolumeConstants c;
+    public Texture2D            ambient;          // rgb mean radiance, a open share
+    public Texture2D            visibility_atlas; // rg mean, mean^2 distance
+    public Texture2D            probe_data;       // xyz offset (spacings), a state
+    public SamplerState         linear_clamp;
+}
+
 // One level's mean radiance at `position` (rgb) and the sum of the weights
 // that produced it (a; 0 where every probe around started inside geometry).
 // Mirrors probe_ambient_level in probe_ambient.hpp.
-public float4 probe_ambient_level(ProbeVolumeConstants c, Texture2D ambient, int level,
-                                  float3 position) {
+public float4 probe_ambient_level(ProbeMediaCache m, int level, float3 position) {
+    ProbeVolumeConstants c = m.c;
     ProbeLevel lv = c.levels[level];
     float3 lo = probe_lattice_position(c, level, int3(0, 0, 0));
     float3 rel = (position - lo) / lv.spacing.x;
     int3 base = clamp(int3(floor(rel)), int3(0, 0, 0), c.counts.xyz - 1);
     float3 alpha = saturate(rel - float3(base));
+    float2 vis_size;
+    m.visibility_atlas.GetDimensions(vis_size.x, vis_size.y);
     float3 sum = float3(0.0, 0.0, 0.0);
     float weights = 0.0;
     for (int i = 0; i < 8; ++i) {
@@ -75,9 +90,19 @@ public float4 probe_ambient_level(ProbeVolumeConstants c, Texture2D ambient, int
         ProbeRef p;
         p.level = level;
         p.slot = probe_slot_of_local(c, level, local);
-        float4 v = ambient.Load(int3(probe_tile(c, p), 0));
-        float3 t = lerp(1.0 - alpha, alpha, float3(offset));
-        float w = t.x * t.y * t.z * v.a;
+        int2 tile = probe_tile(c, p);
+        float4 v = m.ambient.Load(int3(tile, 0));
+        float4 data = m.probe_data.Load(int3(tile, 0));
+        // Inactive probes count: their moments follow their fixed rays
+        // (gi_probe_blend.slang), and open air is what switches them off.
+        float3 to_point = position - probe_position(c, level, local, data);
+        float dist = length(to_point);
+        float3 dir = dist > 1e-4 ? to_point / dist : float3(0.0, 1.0, 0.0);
+        float2 vis_uv = probe_atlas_uv(c, p, dir, c.atlas.y, vis_size);
+        float2 moments = m.visibility_atlas.SampleLevel(m.linear_clamp, vis_uv, 0.0).rg;
+        float w = probe_crush(max(1e-6, max(0.05, probe_chebyshev(c, level, dist, moments))));
+        float3 t = max(0.001, lerp(1.0 - alpha, alpha, float3(offset)));
+        w *= t.x * t.y * t.z * v.a;
         sum += w * v.rgb;
         weights += w;
     }
@@ -87,13 +112,14 @@ public float4 probe_ambient_level(ProbeVolumeConstants c, Texture2D ambient, int
 // The cache's mean incident radiance at `position` (rgb, not premultiplied)
 // and its coverage there (a), the finest covering level blended into the
 // next across its fade band, as ProbeVolumeCache.irradiance() does.
-public float4 probe_ambient(ProbeVolumeConstants c, Texture2D ambient, float3 position) {
+public float4 probe_ambient(ProbeMediaCache m, float3 position) {
+    ProbeVolumeConstants c = m.c;
     float3 sum = float3(0.0, 0.0, 0.0);
     float remaining = 1.0;
     for (int l = 0; l < c.info.x && remaining > 1e-3; ++l) {
         float coverage = probe_level_coverage(c, l, position);
         if (coverage <= 0.0) continue;
-        sum += remaining * coverage * probe_ambient_level(c, ambient, l, position).rgb;
+        sum += remaining * coverage * probe_ambient_level(m, l, position).rgb;
         remaining *= 1.0 - coverage;
     }
     float covered = 1.0 - remaining;
@@ -103,9 +129,8 @@ public float4 probe_ambient(ProbeVolumeConstants c, Texture2D ambient, float3 po
 // The isotropic ambient radiance a medium at `position` scatters: the
 // cache's (times its intensity) blended over `fallback` (the sky's) by the
 // cache's coverage.
-public float3 gi_media(ProbeVolumeConstants c, Texture2D ambient, float3 position,
-                       float3 fallback) {
-    if (c.blend.y < 0.5) return fallback;
-    float4 gi = probe_ambient(c, ambient, position);
-    return lerp(fallback, gi.rgb * c.params.y, gi.a);
+public float3 gi_media(ProbeMediaCache m, float3 position, float3 fallback) {
+    if (m.c.blend.y < 0.5) return fallback;
+    float4 gi = probe_ambient(m, position);
+    return lerp(fallback, gi.rgb * m.c.params.y, gi.a);
 }

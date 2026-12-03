@@ -556,7 +556,9 @@ JSON-RPC over loopback TCP to the engine.
       precipitation read the cache's irradiance and normalise their
       environment specular through one shared lookup (`lib/gi_lookup.slang`);
       froxel fog and lit particles read each probe's mean radiance (L0,
-      `blend_ambient`), interpolated between the lattice probes.
+      `blend_ambient`), interpolated between the lattice probes and weighted
+      by DDGI's Chebyshev visibility from the point (so probes beyond a wall
+      do not light the medium).
     - [ ] **R15.2.2 Toroidal voxel scrolling** (#344), terrain tiles
       re-voxelised by footprint, instances culled to the rebuilt region.
     - [ ] **R15.2.3 Lighting at ray hits:** terrain albedo from the material

@@ -1,0 +1,419 @@
+// R15.2: the media lookup of lib/gi_lookup.slang (probe_ambient, what the
+// froxel fog and the particles read) run on the GPU through
+// gi_media_probe.slang: against its CPU mirror (probe_ambient.hpp) on a
+// cache that is not uniform — a linear field, a buried probe, probes walled
+// in by near hits, inactive probes, a scrolled volume whose slots are not
+// its local coordinates — and on a real voxel-traced room, whose roof must
+// keep the sky above it out of the medium under it (#486 review).
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <expected>
+#include <span>
+#include <vector>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/packing.hpp>
+#include <gtest/gtest.h>
+#include <vulkan/vulkan.h>
+
+#include "engine/renderer/probe_ambient.hpp"
+#include "engine/renderer/probe_grid.hpp"
+#include "engine/renderer/probe_volume.hpp"
+#include "engine/rhi/descriptor_buffer.hpp"
+#include "engine/rhi/gpu_allocator.hpp"
+#include "engine/rhi/render_graph.hpp"
+#include "render/gi_fixtures.hpp"
+#include "render/gi_synthetic_cache.hpp"
+#include "renderer/compute_kernel.hpp"
+#include "support/expect_ok.hpp"
+#include "support/gpu_context.hpp"
+#include "support/gpu_submit.hpp"
+#include "support/volume_readback.hpp"
+
+namespace {
+
+namespace r = engine::renderer;
+namespace rhi = engine::rhi;
+namespace rd = engine::renderer::detail;
+using engine::core::Error;
+using quat::test::gi::UploadTracer;
+
+struct ProbePush {
+    std::uint32_t count = 0;
+    std::uint32_t pad[3] = {};
+};
+
+// The cache's images as the CPU mirror reads them.
+struct CacheImages {
+    std::vector<glm::vec4> ambient;
+    std::vector<glm::vec4> data;
+    std::vector<glm::vec2> moments;
+    int                    width = 0; // per-probe images
+    glm::ivec2             atlas{0};  // the moment atlas
+
+    [[nodiscard]] r::ProbeMediaImages media() const {
+        return {{ambient, width}, {data, width}, {moments, atlas.x, atlas.y}};
+    }
+};
+
+std::expected<CacheImages, Error> read_cache(quat::test::GpuContext& g, const r::ProbeVolume& p) {
+    CacheImages out;
+    auto ambient = quat::test::read_rgba16f_volume(g, p.ambient_atlas()->handle(),
+                                                   p.ambient_atlas()->extent());
+    if (!ambient) return std::unexpected(ambient.error());
+    auto data = quat::test::read_rgba16f_volume(g, p.probe_data_atlas()->handle(),
+                                                p.probe_data_atlas()->extent());
+    if (!data) return std::unexpected(data.error());
+    const VkExtent3D vis = p.visibility_atlas()->extent();
+    auto bytes = quat::test::read_image_bytes(g, p.visibility_atlas()->handle(), vis, 4);
+    if (!bytes) return std::unexpected(bytes.error());
+    out.moments.resize(bytes->size() / 4);
+    for (std::size_t i = 0; i < out.moments.size(); ++i) {
+        std::uint16_t h[2];
+        std::memcpy(h, bytes->data() + i * 4, 4);
+        out.moments[i] = {glm::unpackHalf1x16(h[0]), glm::unpackHalf1x16(h[1])};
+    }
+    out.ambient = std::move(*ambient);
+    out.data = std::move(*data);
+    out.width = static_cast<int>(p.ambient_atlas()->extent().width);
+    out.atlas = {static_cast<int>(vis.width), static_cast<int>(vis.height)};
+    return out;
+}
+
+// probe_ambient at `points` on the GPU (gi_media_probe.slang), reading the
+// cache's atlases as they are after its last update, with constants `c`.
+std::expected<std::vector<glm::vec4>, Error> gpu_media(quat::test::GpuContext& g,
+                                                       const r::ProbeVolume& probes,
+                                                       const r::GpuProbeVolume& c,
+                                                       std::span<const glm::vec3> points) {
+    const VkDevice vk = g.device.handle();
+    const rhi::DescriptorBufferFunctions fns = rhi::DescriptorBufferFunctions::load(vk);
+    const std::array<rhi::BindingRequest, 7> bindings{{
+        {"g_volume", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+        {"g_ambient", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+        {"g_visibility", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+        {"g_probe_data", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+        {"g_linear", VK_DESCRIPTOR_TYPE_SAMPLER},
+        {"g_in", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+        {"g_out", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    }};
+    auto kernel = rd::build_compute_kernel(g.device, fns, g.cache, g.shader_dir, "gi_media_probe",
+                                           bindings, sizeof(ProbePush), "gi media probe");
+    if (!kernel) return std::unexpected(kernel.error());
+    auto set = rd::make_descriptor(g.device, g.allocator, fns, *kernel);
+    if (!set) return std::unexpected(set.error());
+    const auto host_buffer = [&](VkDeviceSize bytes, VkBufferUsageFlags usage) {
+        return g.allocator.create_buffer(
+            bytes, usage | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, VMA_MEMORY_USAGE_AUTO,
+            VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT);
+    };
+    auto constants = host_buffer(sizeof(c), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+    if (!constants) return std::unexpected(constants.error());
+    std::memcpy(constants->mapped(), &c, sizeof(c));
+    if (auto f = constants->flush(); !f) return std::unexpected(f.error());
+    std::vector<glm::vec4> in;
+    for (const glm::vec3& p : points) in.emplace_back(p, 0.0F);
+    const VkDeviceSize bytes = in.size() * sizeof(glm::vec4);
+    auto in_buf = host_buffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    if (!in_buf) return std::unexpected(in_buf.error());
+    auto out_buf = host_buffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    if (!out_buf) return std::unexpected(out_buf.error());
+    std::memcpy(in_buf->mapped(), in.data(), bytes);
+    if (auto f = in_buf->flush(); !f) return std::unexpected(f.error());
+
+    const auto view_of = [&](const rhi::GpuImage* img, VkFormat format) {
+        return rhi::create_image_view(vk, img->handle(), format);
+    };
+    auto ambient = view_of(probes.ambient_atlas(), r::gi_ambient_format);
+    if (!ambient) return std::unexpected(ambient.error());
+    auto visibility = view_of(probes.visibility_atlas(), r::gi_visibility_format);
+    if (!visibility) return std::unexpected(visibility.error());
+    auto data = view_of(probes.probe_data_atlas(), r::gi_probe_data_format);
+    if (!data) return std::unexpected(data.error());
+    auto sampler = rhi::create_sampler(vk, rhi::SamplerAddress::clamp_to_edge);
+    if (!sampler) return std::unexpected(sampler.error());
+
+    constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    const auto& k = kernel->slots;
+    set->write_uniform_buffer(k[0], rhi::buffer_device_address(vk, *constants), sizeof(c));
+    set->write_sampled_image(k[1], ambient->handle(), ro);
+    set->write_sampled_image(k[2], visibility->handle(), ro);
+    set->write_sampled_image(k[3], data->handle(), ro);
+    set->write_sampler(k[4], sampler->handle());
+    set->write_storage_buffer(k[5], rhi::buffer_device_address(vk, *in_buf), bytes);
+    set->write_storage_buffer(k[6], rhi::buffer_device_address(vk, *out_buf), bytes);
+    ProbePush push;
+    push.count = static_cast<std::uint32_t>(in.size());
+    auto done = quat::test::submit_and_wait(g.device, [&](VkCommandBuffer cmd) {
+        kernel->dispatch(cmd, *set, &push, rd::groups_of(push.count, 64), 1, 1);
+        VkMemoryBarrier2 to_host{};
+        to_host.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+        to_host.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        to_host.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        to_host.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+        to_host.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+        VkDependencyInfo dep{};
+        dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        dep.memoryBarrierCount = 1;
+        dep.pMemoryBarriers = &to_host;
+        vkCmdPipelineBarrier2(cmd, &dep);
+    });
+    if (!done) return std::unexpected(done.error());
+    if (auto inv = out_buf->invalidate_mapped(); !inv) return std::unexpected(inv.error());
+    std::vector<glm::vec4> out(in.size());
+    std::memcpy(out.data(), out_buf->mapped(), bytes);
+    return out;
+}
+
+std::expected<void, Error> run_frame(quat::test::GpuContext& g, r::ProbeVolume& probes,
+                                     UploadTracer& tracer, const r::GiSettings& s,
+                                     const glm::vec3& centre, std::uint32_t frame) {
+    rhi::TransientImagePool pool(g.device, g.allocator);
+    rhi::RenderGraph graph(pool);
+    auto view = quat::test::gi::add_synthetic_cache(graph, probes, tracer, s, centre, frame);
+    if (!view) return std::unexpected(view.error());
+    if (auto c = graph.compile(); !c) return std::unexpected(c.error());
+    return quat::test::submit_and_wait(g.device, [&](VkCommandBuffer cmd) { graph.execute(cmd); });
+}
+
+// The shader and the CPU mirror read the same fp16 images and do the same
+// fp32 arithmetic, bar the order the compiler picks (contraction into fused
+// multiply-adds): about 40 operations per probe, each within an ulp, the
+// Chebyshev term and the crush cubing their inputs' error. 2^-14 of the
+// largest value covers that with room; a wrong slot, weight or visibility
+// is off by tenths. The moments are constant across every probe's tile
+// (each probe's rays share one hit distance, a power of two where it
+// matters: the weighted means are exact), so the GPU's bilinear weight
+// precision drops out.
+float bound(float largest) { return std::ldexp(largest, -14) + std::ldexp(1.0F, -20); }
+
+TEST(GpuGiMediaLookup, ShaderMatchesItsCpuMirrorOnANonUniformCache) {
+    QUAT_REQUIRE_GPU(g);
+    r::GiSettings s = quat::test::gi::synthetic_gi();
+    s.probes_xz = 6;
+    s.probes_y = 4;
+    s.classification = true; // the buried probe switches off
+    s.relocation = true;     // the walled probes move off their floor
+    const auto field = [](const glm::vec3& p) {
+        return glm::vec3(1.0F + 0.1F * p.x, 2.0F + 0.05F * p.y, 3.0F - 0.08F * p.z);
+    };
+    const auto lattice = [&s](const glm::vec3& p) {
+        return glm::ivec3(glm::round(p / s.probe_spacing_m));
+    };
+    // In lattice coordinates: the plane x = 1 is walled in (every ray hits
+    // 0.5 m out, a bright surface; the fixed rays relocation reads find a
+    // floor 0.25 m below and open sky above, so the probes move up), one
+    // probe is
+    // buried (every ray a back face 10 m in: stored as -2, so its moments
+    // do not reject it), the rest see the field from far away.
+    const glm::ivec3 buried{0, 0, -1};
+    UploadTracer tracer(*g, [&](const glm::vec3& p, int, std::uint32_t ray) {
+        const glm::ivec3 l = lattice(p);
+        if (l == buried) return glm::vec4(0.0F, 0.0F, 0.0F, -2.0F);
+        if (l.x == 1) {
+            const float up = ray < 32U ? r::spherical_fibonacci(ray, 32U).y : 0.0F;
+            const float hit = up < -0.7F ? 0.25F : up > 0.7F ? quat::test::gi::k_miss : 0.5F;
+            return glm::vec4(field(p) + 4.0F, hit);
+        }
+        return glm::vec4(field(p), quat::test::gi::k_miss);
+    });
+    auto probes = r::ProbeVolume::create(g->device, g->allocator, g->cache, g->shader_dir, 1);
+    ASSERT_OK(probes);
+    // Scroll between frames so that slots are not local coordinates.
+    const glm::vec3 c0{0.3F, 1.0F, -0.4F};
+    const glm::vec3 c1 = c0 + glm::vec3(2.0F * 2.6F, 0.0F, -2.0F * 1.7F);
+    ASSERT_OK(run_frame(*g, *probes, tracer, s, c0, 0));
+    const r::ProbeCascade before = probes->cascade();
+    for (std::uint32_t frame = 1; frame < 4; ++frame) ASSERT_OK(run_frame(*g, *probes, tracer, s, c1, frame));
+    const r::ProbeCascade cascade = probes->cascade();
+    ASSERT_NE(before.finest().base, cascade.finest().base);
+    ASSERT_NE(cascade.finest().base % cascade.finest().counts, glm::ivec3(0))
+        << "the slots must not be the local coordinates";
+    const r::GpuProbeVolume c = r::make_gpu_probe_volume(cascade, cascade, false, s, 3);
+    const glm::ivec3 buried_local = buried - cascade.finest().base;
+    ASSERT_TRUE(glm::all(glm::greaterThanEqual(buried_local, glm::ivec3(0))) &&
+                glm::all(glm::lessThan(buried_local, cascade.finest().counts)))
+        << "the buried probe is in the volume";
+    ASSERT_GE(1 - cascade.finest().base.x, 0) << "so is the walled plane";
+
+    // Points over the volume and a spacing beyond it (coverage fading out),
+    // denser around the buried probe and the walled plane.
+    const r::ProbeGrid& grid = cascade.finest();
+    const glm::vec3 lo = grid.min_corner() - 1.0F;
+    const glm::vec3 hi = grid.min_corner() + grid.extent() + 1.0F;
+    std::vector<glm::vec3> points;
+    std::uint32_t state = 2026U;
+    const auto unit = [&] {
+        state = state * 1664525U + 1013904223U;
+        return static_cast<float>(state >> 8U) * (1.0F / 16777216.0F);
+    };
+    for (int i = 0; i < 192; ++i) points.push_back(glm::mix(lo, hi, glm::vec3(unit(), unit(), unit())));
+    for (const glm::ivec3 centre : {buried, glm::ivec3(1, 0, 0), glm::ivec3(1, 1, -1)}) {
+        for (int i = 0; i < 32; ++i) {
+            points.push_back(glm::vec3(centre) * s.probe_spacing_m +
+                             (glm::vec3(unit(), unit(), unit()) - 0.5F) * 2.0F * s.probe_spacing_m);
+        }
+    }
+
+    auto images = read_cache(*g, *probes);
+    ASSERT_OK(images);
+    // Points 0.4 m above every relocated probe: inside its 0.5 m hits from
+    // where it stands, beyond them from its lattice point when it moved up
+    // more than 0.1 m (the lookup must measure from the moved probe).
+    float largest_move = 0.0F;
+    for (int z = 0; z < grid.counts.z; ++z) {
+        for (int y = 0; y < grid.counts.y; ++y) {
+            for (int x = 0; x < grid.counts.x; ++x) {
+                const glm::ivec3 local{x, y, z};
+                const glm::ivec2 t = r::probe_tile(grid.counts, r::probe_storage(grid, local), 0);
+                const glm::vec4 d = images->data[static_cast<std::size_t>(t.y * images->width + t.x)];
+                if (glm::length(glm::vec3(d)) < 0.01F) continue;
+                const glm::vec3 moved = r::probe_position(grid, local) + glm::vec3(d) * grid.spacing;
+                points.push_back(moved + glm::vec3(0.05F, 0.4F, -0.03F));
+                largest_move = std::max(largest_move, glm::length(glm::vec3(d)) * grid.spacing);
+            }
+        }
+    }
+    ASSERT_GT(largest_move, 0.1F) << "relocation moved the walled probes off their floor";
+    auto gpu = gpu_media(*g, *probes, c, points);
+    ASSERT_OK(gpu);
+    const r::ProbeMediaImages media = images->media();
+    int compared = 0;
+    int rejected = 0; // points where a walled probe's visibility mattered
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const glm::vec4 cpu = r::probe_ambient(c, media, points[i]);
+        const glm::vec4 got = (*gpu)[i];
+        const float largest = std::max({std::abs(cpu.r), std::abs(cpu.g), std::abs(cpu.b), 1.0F});
+        for (int ch = 0; ch < 4; ++ch) {
+            ASSERT_NEAR(got[ch], cpu[ch], bound(largest))
+                << "channel " << ch << " at " << points[i].x << ", " << points[i].y << ", "
+                << points[i].z;
+        }
+        ++compared;
+        if (cpu.a > 0.5F && cpu.r < field(points[i]).r + 0.5F &&
+            glm::abs(points[i].x - s.probe_spacing_m) < s.probe_spacing_m) {
+            ++rejected;
+        }
+    }
+    EXPECT_EQ(compared, static_cast<int>(points.size()));
+    // The test reaches the cases it is for.
+    EXPECT_GT(rejected, 10) << "points beside the walled plane that its probes do not light";
+    const glm::ivec2 t = r::probe_tile(grid.counts, r::probe_storage(grid, buried - grid.base), 0);
+    const glm::vec4 b = images->ambient[static_cast<std::size_t>(t.y * images->width + t.x)];
+    EXPECT_EQ(b.a, 0.0F) << "the buried probe has no open ray";
+    const glm::vec4 st = images->data[static_cast<std::size_t>(t.y * images->width + t.x)];
+    EXPECT_GT(st.a, 0.5F) << "classification switched the buried probe off";
+}
+
+// An inactive probe (here buried: classification switches it off) traces
+// its fixed rays only, and surfaces skip it, but media read its distance
+// moments: they follow those rays. The probe's rays move from 10 m back
+// faces (stored -2) to 2.5 m ones (-0.5); its tile's moments follow
+// within the hysteresis (the settings' least, 0.5: 14 frames leave 0.5^14
+// of the old value). (Before the #486 review an inactive probe's moments
+// kept their value from when it was last active.)
+TEST(GpuGiMediaLookup, InactiveProbesMomentsFollowTheirFixedRays) {
+    QUAT_REQUIRE_GPU(g);
+    r::GiSettings s = quat::test::gi::synthetic_gi();
+    s.probes_xz = 4;
+    s.probes_y = 2;
+    s.classification = true;
+    s.hysteresis = 0.0F; // sanitised up to its least
+    const glm::ivec3 buried{0, 0, 0};
+    float back = -2.0F;
+    UploadTracer tracer(*g, [&](const glm::vec3& p, int, std::uint32_t) {
+        if (glm::ivec3(glm::round(p / s.probe_spacing_m)) == buried) {
+            return glm::vec4(0.0F, 0.0F, 0.0F, back);
+        }
+        return glm::vec4(1.0F, 1.0F, 1.0F, quat::test::gi::k_miss);
+    });
+    auto probes = r::ProbeVolume::create(g->device, g->allocator, g->cache, g->shader_dir, 1);
+    ASSERT_OK(probes);
+    const glm::vec3 centre{0.5F, 0.5F, 0.5F};
+    const auto tile_moments = [&]() -> std::expected<std::vector<glm::vec2>, Error> {
+        auto images = read_cache(*g, *probes);
+        if (!images) return std::unexpected(images.error());
+        const r::ProbeGrid& grid = probes->cascade().finest();
+        const glm::ivec2 t = r::probe_tile(grid.counts, r::probe_storage(grid, buried - grid.base), 0);
+        const glm::vec4 d = images->data[static_cast<std::size_t>(t.y * images->width + t.x)];
+        if (d.a < 0.5F) return std::unexpected(Error{"the buried probe is active"});
+        std::vector<glm::vec2> out;
+        const glm::ivec2 extent = images->atlas;
+        const int interior = static_cast<int>(extent.x / (grid.counts.x * grid.counts.y)) - 2;
+        for (int j = 1; j <= interior; ++j) {
+            for (int i = 1; i <= interior; ++i) {
+                const glm::ivec2 at = t * (interior + 2) + glm::ivec2(i, j);
+                out.push_back(images->moments[static_cast<std::size_t>(at.y * extent.x + at.x)]);
+            }
+        }
+        return out;
+    };
+    for (std::uint32_t frame = 0; frame < 3; ++frame) {
+        ASSERT_OK(run_frame(*g, *probes, tracer, s, centre, frame));
+    }
+    auto before = tile_moments();
+    ASSERT_OK(before);
+    for (const glm::vec2& m : *before) ASSERT_NEAR(m.x, 2.0F, 1e-3F);
+    back = -0.5F;
+    for (std::uint32_t frame = 3; frame < 17; ++frame) {
+        ASSERT_OK(run_frame(*g, *probes, tracer, s, centre, frame));
+    }
+    auto after = tile_moments();
+    ASSERT_OK(after);
+    for (const glm::vec2& m : *after) {
+        EXPECT_NEAR(m.x, 0.5F, 1e-3F);
+        EXPECT_NEAR(m.y, 0.25F, 1e-3F);
+    }
+}
+
+// A closed room under a sunlit roof 0.4 m thick: the probe plane above the
+// roof sees sky and sun, the one inside the room nothing. A medium just
+// under the roof, between the two planes, must stay dark: the probes above
+// see the roof's top 0.6 m below them, nearer than the point, and their
+// Chebyshev visibility rejects them. (Before the #486 review the lookup
+// weighted them by trilinear weight alone: 35 to 45 % of the sky's light
+// here.) What remains is the tracer's own leak: the roof is thinner than a
+// voxel (0.67 m at this spacing), and one probe's rays toward the point at
+// y 2.9 pass it (mean hit 2.2 m where the roof is 1.3 m away), which reads
+// 6 % of the sky there; the surfaces' lookup sees the same moments.
+TEST(GpuGiMediaLookup, AClosedRoomsMediumSeesNoSkyThroughTheRoof) {
+    QUAT_REQUIRE_GPU(g);
+    namespace gi = quat::test::gi;
+    const quat::test::occlusion::Camera cam =
+        quat::test::occlusion::look_at({0.0F, 2.0F, 0.0F}, {0.0F, 1.0F, -3.0F});
+    auto scene = gi::make_scene(*g, gi::box_room(false), {glm::vec3(0.7F)}, cam);
+    ASSERT_OK(scene);
+    auto passes = gi::make_passes(*g);
+    ASSERT_OK(passes);
+    r::GiSettings s = gi::test_gi();
+    s.cascades = 1;
+    s.probe_spacing_m = 2.0F; // lattice planes y = 2 (in the room) and 4 (above the roof)
+    r::DirectionalLightParams light;
+    light.direction = {0.3F, 1.0F, 0.2F, 0.0F};
+    light.color = {1.0F, 1.0F, 1.0F, 3.0F};
+    light.ambient = {0.5F, 0.5F, 0.5F, 0.0F};
+    ASSERT_OK(gi::render(*g, *passes, *scene, light, s, 12));
+    const r::ProbeCascade& cascade = passes->probes.cascade();
+    const r::GpuProbeVolume c = r::make_gpu_probe_volume(cascade, cascade, false, s, 11,
+                                                         passes->tracer->hit_distance_error());
+    // Under the roof (3.0 m) in the room's middle, and above the roof.
+    const std::vector<glm::vec3> points{{0.3F, 2.8F, -0.2F}, {-0.6F, 2.9F, 0.5F},
+                                        {0.4F, 2.7F, 0.9F},  {0.3F, 5.0F, -0.2F}};
+    auto got = gpu_media(*g, passes->probes, c, points);
+    ASSERT_OK(got);
+    const float sky = gi::luminance(glm::vec3((*got)[3]));
+    ASSERT_GT(sky, 0.3F) << "above the roof the medium sees the sky";
+    for (std::size_t i = 0; i < 3; ++i) {
+        const float under = gi::luminance(glm::vec3((*got)[i]));
+        std::printf("[ GI ] medium under the roof at y %.1f: %.4f (above: %.4f)\n", points[i].y,
+                    under, sky);
+        EXPECT_LT(under, 0.1F * sky) << "point " << i;
+    }
+}
+
+} // namespace

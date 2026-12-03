@@ -32,7 +32,7 @@ namespace {
 enum ScatterSlot : std::uint8_t {
     s_fog, s_volumes, s_volume_grid, s_volume_indices, s_shadow_map, s_shadow_cmp, s_cascades, s_cloud_shadow, s_linear,
     s_cluster_params, s_lights, s_cluster_grid, s_cluster_indices, s_irradiance, s_history,
-    s_out, s_transmittance, s_gi_volume, s_gi_ambient, s_count
+    s_out, s_transmittance, s_gi_volume, s_gi_ambient, s_gi_visibility, s_gi_probe_data, s_count
 };
 constexpr std::array<rhi::BindingRequest, s_count> k_scatter_bindings{{
     {"g_fog", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
@@ -54,6 +54,8 @@ constexpr std::array<rhi::BindingRequest, s_count> k_scatter_bindings{{
     {"g_transmittance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_gi_volume", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
     {"g_gi_ambient", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_gi_visibility", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_gi_probe_data", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
 }};
 
 enum IntegrateSlot : std::uint8_t { i_scatter, i_integrated, i_count };
@@ -444,8 +446,8 @@ std::expected<rhi::ResourceHandle, core::Error> FogPass::add_to_graph(rhi::Rende
     if (has_shadow) pass.reads(in.shadows->cascades, rhi::ResourceUsage::buffer_read_compute);
     if (has_lights) read_clustered_lights(pass, *in.lights, rhi::ResourceUsage::buffer_read_compute);
     const detail::GiSlots gi_slots{scatter_slots_[s_gi_volume], detail::k_gi_unbound,
-                                   detail::k_gi_unbound, detail::k_gi_unbound,
-                                   scatter_slots_[s_gi_ambient]};
+                                   scatter_slots_[s_gi_visibility],
+                                   scatter_slots_[s_gi_probe_data], scatter_slots_[s_gi_ambient]};
     detail::GiBinding::declare(pass, in.gi, gi_slots, rhi::ResourceUsage::sampled_compute);
     pass.execute([this, shadow_map, cloud_map, prev_h, out_h, gi = in.gi,
                   gi_slots](rhi::PassContext& ctx) {

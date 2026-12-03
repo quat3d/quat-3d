@@ -45,6 +45,8 @@ Texture2D                           g_transmittance; // atmosphere LUT (atmosphe
 // probe's mean radiance.
 ConstantBuffer<ProbeVolumeConstants> g_gi_volume;
 Texture2D                           g_gi_ambient;
+Texture2D                           g_gi_visibility;
+Texture2D                           g_gi_probe_data;
 Texture3D                           g_history;
 [format("rgba16f")] RWTexture3D<float4> g_out;
 
@@ -111,7 +113,13 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     }
 
     // Light toward the camera.
-    float3 radiance = gi_media(g_gi_volume, g_gi_ambient, p,
+    ProbeMediaCache gi;
+    gi.c = g_gi_volume;
+    gi.ambient = g_gi_ambient;
+    gi.visibility_atlas = g_gi_visibility;
+    gi.probe_data = g_gi_probe_data;
+    gi.linear_clamp = g_linear;
+    float3 radiance = gi_media(gi, p,
                                fog_ambient(g_irradiance, g_linear, g_fog.ambient.rgb,
                                            g_fog.jitter.w));
     float g = g_fog.height_fog.w;
