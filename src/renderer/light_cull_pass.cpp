@@ -55,23 +55,13 @@ device_buffer(rhi::GpuAllocator& allocator, VkDeviceSize size, VkBufferUsageFlag
 
 } // namespace
 
-std::array<rhi::DescriptorBinding, 4> clustered_light_bindings(std::uint32_t first_binding,
-                                                               VkShaderStageFlags stages) {
-    return {{
-        {0, first_binding + 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, stages},
-        {0, first_binding + 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages},
-        {0, first_binding + 2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages},
-        {0, first_binding + 3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages},
-    }};
-}
-
 void write_clustered_light_descriptors(rhi::DescriptorBuffer& descriptor,
-                                       std::uint32_t first_binding,
+                                       const ClusteredLightSlots& slots,
                                        const ClusteredLightBuffers& buffers) {
-    descriptor.write_uniform_buffer(first_binding + 0, buffers.params, buffers.params_size);
-    descriptor.write_storage_buffer(first_binding + 1, buffers.lights, buffers.lights_size);
-    descriptor.write_storage_buffer(first_binding + 2, buffers.grid, buffers.grid_size);
-    descriptor.write_storage_buffer(first_binding + 3, buffers.indices, buffers.indices_size);
+    descriptor.write_uniform_buffer(slots.params, buffers.params, buffers.params_size);
+    descriptor.write_storage_buffer(slots.lights, buffers.lights, buffers.lights_size);
+    descriptor.write_storage_buffer(slots.grid, buffers.grid, buffers.grid_size);
+    descriptor.write_storage_buffer(slots.indices, buffers.indices, buffers.indices_size);
 }
 
 void read_clustered_lights(rhi::RenderGraph::PassBuilder& pass, const ClusteredLights& lights,

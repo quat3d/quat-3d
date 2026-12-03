@@ -12,7 +12,7 @@
 #include "app/frame_renderer.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
-#include "engine/rhi/swapchain.hpp"
+#include "engine/rhi/present_target.hpp"
 
 namespace quat::app {
 
@@ -28,10 +28,12 @@ std::optional<PickAnswer> FrameRenderer::take_pick(std::uint32_t slot) {
 }
 
 bool FrameRenderer::record_screenshot_copy(VkCommandBuffer cmd) {
-    // Screenshot capture on the final frame: the graph leaves the swapchain
-    // image in PRESENT_SRC — round-trip it through TRANSFER_SRC and copy to
-    // a host-visible buffer, written out as PPM after the queue idles.
-    const VkExtent2D present_extent = swapchain_->extent();
+    // Screenshot capture on the final frame: the graph leaves the present
+    // image in the target's present layout (PRESENT_SRC for a window,
+    // TRANSFER_SRC offscreen) — round-trip it through TRANSFER_SRC and copy
+    // to a host-visible buffer, written out as PPM after the queue idles.
+    const VkExtent2D present_extent = present_target_->extent();
+    const VkImageLayout present_layout = present_target_->present_layout();
     const VkDeviceSize shot_bytes =
         static_cast<VkDeviceSize>(present_extent.width) * present_extent.height * 4;
     if (screenshot_buffer_.handle() == VK_NULL_HANDLE) {
@@ -43,14 +45,14 @@ bool FrameRenderer::record_screenshot_copy(VkCommandBuffer cmd) {
     }
     if (screenshot_buffer_.handle() == VK_NULL_HANDLE) return false;
 
-    const VkImage shot_image = swapchain_->images()[image_index_];
+    const VkImage shot_image = present_target_->images()[image_index_];
     VkImageMemoryBarrier2 to_src{};
     to_src.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
     to_src.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     to_src.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
     to_src.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
     to_src.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
-    to_src.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    to_src.oldLayout = present_layout;
     to_src.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     to_src.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     to_src.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -75,19 +77,19 @@ bool FrameRenderer::record_screenshot_copy(VkCommandBuffer cmd) {
     to_present.dstStageMask = k_present_signal_stage;
     to_present.dstAccessMask = 0;
     to_present.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-    to_present.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    to_present.newLayout = present_layout;
     dep.pImageMemoryBarriers = &to_present;
     vkCmdPipelineBarrier2(cmd, &dep);
     return true;
 }
 
 void FrameRenderer::write_screenshot() const {
-    const VkExtent2D present_extent = swapchain_->extent();
+    const VkExtent2D present_extent = present_target_->extent();
     // fs::path all the way: a non-ASCII path (e.g. CJK on Windows) must not go
     // through a narrow fopen.
     const std::string shown = engine::core::path_to_utf8(*screenshot_path_);
-    const bool bgra = swapchain_->format() == VK_FORMAT_B8G8R8A8_SRGB ||
-                      swapchain_->format() == VK_FORMAT_B8G8R8A8_UNORM;
+    const bool bgra = present_target_->format() == VK_FORMAT_B8G8R8A8_SRGB ||
+                      present_target_->format() == VK_FORMAT_B8G8R8A8_UNORM;
     if (std::ofstream out(*screenshot_path_, std::ios::binary | std::ios::trunc); out) {
         out << "P6\n" << present_extent.width << ' ' << present_extent.height << "\n255\n";
         const auto* px = static_cast<const std::uint8_t*>(screenshot_buffer_.mapped());

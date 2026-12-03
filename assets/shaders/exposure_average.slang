@@ -17,8 +17,8 @@
 //   [3] key the adapted luminance maps to
 //   [4] dusk compensation applied (EV), adapted like the luminance
 
-[[vk::binding(0)]] RWStructuredBuffer<uint>  g_hist;
-[[vk::binding(1)]] RWStructuredBuffer<float> g_exposure;
+RWStructuredBuffer<uint>  g_hist;
+RWStructuredBuffer<float> g_exposure;
 
 struct Params {
     float min_log_lum;

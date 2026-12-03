@@ -343,17 +343,22 @@ constexpr std::uint32_t k_patch_vertices = (t::cdlod_patch_quads + 1) * (t::cdlo
     auto shader = g.cache.load(g.shader_dir + "/terrain_cdlod_probe.spv");
     if (!shader) return std::nullopt;
     const rhi::DescriptorBufferFunctions fns = rhi::DescriptorBufferFunctions::load(g.device.handle());
-    const std::array<rhi::DescriptorBinding, 1> bindings{
-        {{0, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT}}};
-    auto layout = rhi::DescriptorSetLayout::create(g.device, fns, bindings);
+    // The probe's own output and the CDLOD block, both placed by reflection.
+    const std::array<rhi::BindingRequest, 1> requests{
+        {{"g_probe_out", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER}}};
+    auto bindings =
+        rhi::reflected_bindings((*shader)->reflection, requests, VK_SHADER_STAGE_COMPUTE_BIT);
+    if (!bindings) return std::nullopt;
+    auto layout = rhi::DescriptorSetLayout::create(g.device, fns, *bindings);
     if (!layout) return std::nullopt;
     const r::TerrainCdlod& cdlod = terrain.cdlod();
-    const std::array<VkDescriptorSetLayout, 2> set_layouts{layout->handle(),
-                                                           cdlod.draw_layout().handle()};
+    std::uint32_t draw_set = 0;
+    auto set_layouts = cdlod.pipeline_set_layouts(**shader, *layout, draw_set);
+    if (!set_layouts) return std::nullopt;
     const VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ProbePush)};
     rhi::ComputePipeline::CreateInfo info{};
     info.shader = *shader;
-    info.set_layouts = set_layouts;
+    info.set_layouts = *set_layouts;
     info.push_constants = {&range, 1};
     auto pipeline = g.cache.create_compute_pipeline(info);
     if (!pipeline) return std::nullopt;
@@ -366,11 +371,12 @@ constexpr std::uint32_t k_patch_vertices = (t::cdlod_patch_quads + 1) * (t::cdlo
         VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT);
     auto set = rhi::DescriptorBuffer::create(g.device, g.allocator, fns, *layout);
     if (!out || !set) return std::nullopt;
-    set->write_storage_buffer(0, rhi::buffer_device_address(g.device.handle(), *out), bytes);
+    set->write_storage_buffer((*bindings)[0].binding,
+                              rhi::buffer_device_address(g.device.handle(), *out), bytes);
 
     auto done = quat::test::submit_and_wait(g.device, [&](VkCommandBuffer cmd) {
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->handle());
-        cdlod.bind(cmd, pipeline->layout(), *set, VK_PIPELINE_BIND_POINT_COMPUTE);
+        cdlod.bind(cmd, pipeline->layout(), draw_set, &*set, VK_PIPELINE_BIND_POINT_COMPUTE);
         const ProbePush push{r::cdlod_view_camera, patches, 0, 0};
         vkCmdPushConstants(cmd, pipeline->layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push),
                            &push);

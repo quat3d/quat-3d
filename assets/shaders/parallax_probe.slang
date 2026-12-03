@@ -10,6 +10,12 @@
 // codec_main runs the self-shadow's alpha codec (lib/relief_shadow.slang):
 // each item is [shadow, alpha, 0, 0] and writes
 // [encode(shadow) x 255, decode(alpha), 0, 0].
+// depth_codec_main runs the relief-depth codec (albedo alpha, #459): each
+// item is [depth_m, alpha, 0, 0] and writes
+// [encode(depth_m) x 255, decode(alpha), 0, 0].
+// fade_main runs the self-shadow's fade (relief_shadow_weight): each item is
+// 2 float4, [depth_m, cos_light, texel_world, pcf_radius] [shadow, 0, 0, 0],
+// and writes [weight, relief_self_shadow(shadow, weight), 0, 0].
 
 import parallax;
 import relief_shadow;
@@ -73,4 +79,25 @@ void codec_main(uint3 tid: SV_DispatchThreadID) {
     const float4 in_item = pc.rays[i];
     pc.hits[i] = float4(relief_shadow_encode(in_item.x) * 255.0, relief_shadow_decode(in_item.y),
                         0.0, 0.0);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void depth_codec_main(uint3 tid: SV_DispatchThreadID) {
+    const uint i = tid.x;
+    if (i >= pc.count) return;
+    const float4 in_item = pc.rays[i];
+    pc.hits[i] = float4(relief_depth_encode(in_item.x) * 255.0, relief_depth_decode(in_item.y),
+                        0.0, 0.0);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void fade_main(uint3 tid: SV_DispatchThreadID) {
+    const uint i = tid.x;
+    if (i >= pc.count) return;
+    const float4 a = pc.rays[i * 2];
+    const float shadow = pc.rays[i * 2 + 1].x;
+    const float w = relief_shadow_weight(a.x, a.y, a.z, a.w);
+    pc.hits[i] = float4(w, relief_self_shadow(shadow, w), 0.0, 0.0);
 }

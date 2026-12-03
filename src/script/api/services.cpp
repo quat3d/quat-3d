@@ -49,15 +49,6 @@ void push_logger(lua_State* L, ApiContext* ctx, core::LogLevel level) {
     lua_pushcclosure(L, &lua_log, 2);
 }
 
-[[nodiscard]] glm::quat rotation_of(const glm::mat4& m) {
-    glm::mat3 r(m);
-    for (int c = 0; c < 3; ++c) {
-        const float len = glm::length(r[c]);
-        r[c] = len > 1e-12F ? r[c] / len : glm::vec3(0.0F);
-    }
-    return glm::normalize(glm::quat_cast(r));
-}
-
 void register_log(LuaVm& vm, ApiContext& ctx) {
     lua_State* L = vm.state();
     sol::table log(L, sol::create);
@@ -291,26 +282,7 @@ void refresh_world(entt::registry& r, entt::entity root) {
 }
 
 void teleport_physics(ApiContext& ctx, entt::registry& r, entt::entity e) {
-    physics::PhysicsWorld* world = ctx.services.physics;
-    const auto* t = r.try_get<scene::Transform>(e);
-    if (world == nullptr || t == nullptr) return;
-    const glm::vec3 position(t->world[3]);
-    const glm::quat rotation = rotation_of(t->world);
-    if (const auto* rb = r.try_get<scene::RigidBody>(e);
-        rb != nullptr && rb->body != physics::PhysicsWorld::invalid_body) {
-        glm::vec3 offset(0.0F);
-        if (const auto* col = r.try_get<scene::Collider>(e)) {
-            const glm::vec3 scale(glm::length(glm::vec3(t->world[0])),
-                                  glm::length(glm::vec3(t->world[1])),
-                                  glm::length(glm::vec3(t->world[2])));
-            offset = rotation * (scale * col->offset);
-        }
-        world->set_body_transform(rb->body, position + offset, rotation);
-    }
-    if (const auto* cc = r.try_get<scene::CharacterController>(e);
-        cc != nullptr && cc->character != physics::PhysicsWorld::invalid_body) {
-        world->character_set_position(cc->character, position);
-    }
+    if (ctx.services.physics != nullptr) scene::teleport_physics(r, *ctx.services.physics, e);
 }
 
 void register_services(LuaVm& vm, ApiContext& ctx) {

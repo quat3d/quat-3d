@@ -74,17 +74,28 @@ TEST(ProfileSelfTime, ParentSelfTimeExcludesItsChildren) {
     EXPECT_GE(p->cpu_self.avg, 0.45F); // ~0.5 ms of its own
     EXPECT_LT(p->cpu_self.avg, p->cpu.avg * 0.5F);
     EXPECT_GE(c->cpu_self.avg, 1.9F); // 2 x ~1 ms
+}
 
-    // `cost` ranks by self time: the child (2 ms own) and grandchild (2 ms)
-    // come before the parent wrapper (0.5 ms own, 4.5 ms inclusive).
-    std::vector<ZoneSummary> by_cost = zones;
-    std::erase_if(by_cost, [](const ZoneSummary& z) { return !z.name.starts_with("self."); });
-    engine::core::sort_zones(by_cost, ZoneSort::cost);
-    ASSERT_EQ(by_cost.size(), 3U);
-    EXPECT_EQ(by_cost.back().name, "self.parent");
-    std::vector<ZoneSummary> by_cpu = by_cost;
-    engine::core::sort_zones(by_cpu, ZoneSort::cpu_avg);
-    EXPECT_EQ(by_cpu.front().name, "self.parent") << "the inclusive order is still available";
+// The ranking is tested on constructed values, not on measured durations: an
+// order that rests on wall-clock spins reorders under preemption on a shared
+// runner (#522).
+TEST(ProfileSelfTime, CostRanksByOwnTimeAndCpuAvgByInclusiveTime) {
+    std::vector<ZoneSummary> zones(3);
+    zones[0].name = "self.parent"; // wrapper: 4.5 ms inclusive, 0.5 ms of its own
+    zones[0].cpu.avg = 4.5F;
+    zones[0].cpu_self.avg = 0.5F;
+    zones[1].name = "self.child"; // 2 ms own
+    zones[1].cpu.avg = 4.0F;
+    zones[1].cpu_self.avg = 2.0F;
+    zones[2].name = "self.grandchild"; // leaf: 2 ms
+    zones[2].cpu.avg = 2.0F;
+    zones[2].cpu_self.avg = 2.0F;
+
+    engine::core::sort_zones(zones, ZoneSort::cost);
+    ASSERT_EQ(zones.size(), 3U);
+    EXPECT_EQ(zones.back().name, "self.parent");
+    engine::core::sort_zones(zones, ZoneSort::cpu_avg);
+    EXPECT_EQ(zones.front().name, "self.parent") << "the inclusive order is still available";
 }
 
 TEST(ProfileSelfTime, SiblingsDoNotLeakIntoEachOthersParents) {

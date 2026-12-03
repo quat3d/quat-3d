@@ -9,6 +9,7 @@
 
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
+#include "pipeline_layout_check.hpp"
 
 namespace engine::rhi {
 
@@ -58,6 +59,19 @@ GraphicsPipeline::create(const Device& device, VkPipelineCache cache, const Crea
             !ok) {
             return std::unexpected(ok.error());
         }
+    }
+    // The set layouts must cover what both entry points use (#435).
+    if (auto ok = check_pipeline_layout(device, info.set_layouts, *info.vertex,
+                                        info.vertex_entry != nullptr ? info.vertex_entry : "",
+                                        VK_SHADER_STAGE_VERTEX_BIT);
+        !ok) {
+        return fail("GraphicsPipeline::create: " + ok.error().message);
+    }
+    if (auto ok = check_pipeline_layout(device, info.set_layouts, *info.fragment,
+                                        info.fragment_entry != nullptr ? info.fragment_entry : "",
+                                        VK_SHADER_STAGE_FRAGMENT_BIT);
+        !ok) {
+        return fail("GraphicsPipeline::create: " + ok.error().message);
     }
 
     // ---- Pipeline layout (descriptor set layouts + push constants) ----------

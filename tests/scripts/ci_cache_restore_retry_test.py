@@ -105,12 +105,19 @@ class Wrapper(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch:
             stubs = pathlib.Path(scratch)
             delays = set()
-            for now in ("00", "01", "07", "34", "54", "59"):
-                (stubs / "date").write_text(f"#!/usr/bin/env bash\necho {now}\n")
+            # Every second of the minute: "08" and "09" are invalid octal
+            # unless the script forces base 10 (`10#`), and `date` must be
+            # asked for exactly the seconds, in UTC (the stub fails on any
+            # other arguments, such as `+%M` or `+%s`).
+            for now in (f"{n:02d}" for n in range(60)):
+                (stubs / "date").write_text(
+                    '#!/usr/bin/env bash\n'
+                    '[ "$*" = "-u +%S" ] || { echo "unexpected date arguments: $*" >&2; exit 1; }\n'
+                    f"echo {now}\n")
                 (stubs / "sleep").write_text(f'#!/usr/bin/env bash\necho "$1" > "{stubs}/slept"\n')
                 for stub in ("date", "sleep"):
                     (stubs / stub).chmod(0o755)
-                for _ in range(20):  # RANDOM jitter
+                for _ in range(3):  # RANDOM jitter
                     result = run_bash(self.waits[0]["run"], {"LABEL": "vcpkg binary cache", "MISSED": "1",
                                                              "MAX": "5"}, stubs)
                     self.assertEqual(result.returncode, 0, result.stderr)
@@ -210,6 +217,24 @@ class Users(unittest.TestCase):
         self.assertEqual(setup["outputs"]["cache-key"]["value"],
                          "${{ steps.vcpkg-cache.outputs.cache-primary-key }}")
 
+    def test_apt_downloads_restore_through_the_wrapper(self):
+        # A refused apt restore made screenshots 3/3 of run 47053770655
+        # download every package from a slow mirror: 472 s, against the 600 s
+        # install limit, where one retry waits at most 70 s (#473). The
+        # install still works after a miss, so it is a notice.
+        setup = load(SETUP)
+        steps = setup["runs"]["steps"]
+        step = next(s for s in steps if s.get("id") == "apt-cache")
+        self.assertEqual(step["uses"], LOCAL)
+        self.assertEqual(step["with"]["path"], "/var/cache/apt/quat-archives")
+        self.assertEqual(step["with"]["max-attempts"], 2)
+        self.assertEqual(step["with"]["miss-level"], "notice")
+        self.assertTrue(step["with"]["label"] and step["with"]["miss-cost"])
+        # The save still uses the key asked for (the wrapper's attempt 1).
+        save = next(s for s in steps if s.get("with", {}).get("path") == "/var/cache/apt/quat-archives"
+                    and str(s.get("uses", "")).startswith("actions/cache/save@"))
+        self.assertEqual(save["with"]["key"], "${{ steps.apt-cache.outputs.cache-primary-key }}")
+
     def test_no_expensive_cache_is_restored_without_retries(self):
         for doc in (load(SETUP), load(CI)):
             for job, steps in all_steps(doc):
@@ -217,7 +242,8 @@ class Users(unittest.TestCase):
                     # Included paths only ("!..." lines exclude).
                     path = [line.strip() for line in str(step.get("with", {}).get("path", "")).splitlines()
                             if not line.strip().startswith("!")]
-                    if any(".vcpkg-archives" in p or "polyhaven/*/*.glb" in p for p in path):
+                    if any(".vcpkg-archives" in p or "polyhaven/*/*.glb" in p or "quat-archives" in p
+                           for p in path):
                         if step.get("name", "").startswith("Save"):
                             continue
                         self.assertEqual(step.get("uses"), LOCAL, f"{job}: {step.get('name')}")

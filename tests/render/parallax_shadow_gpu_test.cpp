@@ -65,6 +65,7 @@ struct Cascade {
     std::vector<float> depth; // cascade 0, row-major; 1 = not written
     glm::mat4 view_proj{1.0F};
     float depth_range = 0.0F; // world distance spanned by depth 0..1
+    bool relief_casters = false; // the pass built its relief caster pipelines
 };
 
 struct Scene {
@@ -150,6 +151,7 @@ struct Scene {
         if (!done) return std::unexpected(done.error());
 
         Cascade c;
+        c.relief_casters = shadow->relief_casters_ready();
         (void)map_host->invalidate_mapped();
         (void)cascades_host->invalidate_mapped();
         r::GpuCascades fitted;
@@ -312,6 +314,32 @@ TEST(GpuParallaxShadow, MaskIsTestedAtTheDisplacedUv) {
     EXPECT_GE(opaque_displaced, written * 99 / 100) << "of " << written;
     EXPECT_GT(cut_at_polygon, judged_at_polygon / 10)
         << "the displacement is too small to tell the displaced uv from the polygon's";
+}
+
+// A height map still loading (#459): the caster is flat (as the GBuffer
+// draws it), but its relief caster pipelines are already built, so the frame
+// the map arrives does not compile them. A scene without relief never builds
+// them.
+TEST(GpuParallaxShadow, PendingHeightMapCastsFlat) {
+    QUAT_REQUIRE_GPU(g);
+    auto scene = make_scene(*g);
+    ASSERT_OK(scene);
+    Scene& s = **scene;
+    auto flat_mat = s.material(0.0F, false, false);
+    ASSERT_OK(flat_mat);
+    auto flat = s.render(*flat_mat, true);
+    ASSERT_OK(flat);
+    EXPECT_FALSE(flat->relief_casters);
+
+    auto slot = std::make_shared<asset::AssetSlot<asset::TextureAsset>>();
+    slot->state.store(asset::AssetState::loading);
+    s.height = asset::AssetHandle<asset::TextureAsset>(slot);
+    auto pending_mat = s.material(k_scale, true, false);
+    ASSERT_OK(pending_mat);
+    auto pending = s.render(*pending_mat, true);
+    ASSERT_OK(pending);
+    EXPECT_EQ(pending->depth, flat->depth);
+    EXPECT_TRUE(pending->relief_casters);
 }
 
 // A caster in its shadow_distance fade band draws with the dithered twin

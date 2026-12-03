@@ -44,6 +44,23 @@ inline constexpr float k_max_height_scale = 0.25F;
     return (p.flags & material_has_height) != 0 && material_height_scale(p) > 0.0F;
 }
 
+struct MaterialAsset;
+
+// Whether `material` asks for relief on the built-in program (authored
+// programs draw flat), whether or not its height map has loaded yet. The
+// passes build their relief pipelines on the first such material
+// (MeshPass::prewarm_relief, ShadowPass::prewarm_relief): when it enters the
+// scene, not frames later when its height map finishes streaming.
+[[nodiscard]] bool material_asks_for_relief(const MaterialAsset& material);
+
+// Whether `material` draws relief now: it asks for relief and its height map
+// has loaded. Until the map arrives the
+// pass would bind the 1x1 white fallback (H = 1 everywhere) and shift the
+// material by the reference plane, so it draws flat instead (#459). The
+// GBuffer (renderer::gbuffer_variant) and the shadow casters both decide by
+// this, so a surface is relief in every pass or in none.
+[[nodiscard]] bool material_draws_relief(const MaterialAsset& material);
+
 // ---- Authoring: glTF material extras ------------------------------------------
 //
 //   "extras": {"quat_parallax": {

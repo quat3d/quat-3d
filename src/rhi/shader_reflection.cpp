@@ -171,6 +171,139 @@ constexpr std::array<VkFormat, 42> kSpirvImageFormats{
     VK_FORMAT_R64_SINT,                 // R64i
 };
 
+// Sets `db`'s descriptor type and array size from a parameter's Slang
+// `type` object.
+[[nodiscard]] std::expected<void, core::Error> describe_leaf(const json& type,
+                                                           const std::string& context,
+                                                           DescriptorBinding& db) {
+    auto t = descriptor_type_from_type(type, context);
+    if (!t) return std::unexpected(t.error());
+    db.type = *t;
+    // Slang reports a resource array's size on its type.
+    JsonFields ty(type, context, /*strict=*/false);
+    std::string type_kind;
+    std::uint32_t elements = 0;
+    ty.string("kind", type_kind).integer("elementCount", elements, 0, k_max_count);
+    if (auto ok = ty.finish(); !ok) return std::unexpected(ok.error());
+    if (type_kind == "array" && elements > 0) db.count = elements;
+    return {};
+}
+
+// The binding of `kind` a var layout declares: its `binding` object, or one
+// of its `bindings` (a struct with both uniform data and resources has one
+// per resource kind). Null when it has none of that kind.
+[[nodiscard]] std::expected<const json*, core::Error>
+binding_of_kind(const json& var, std::string_view kind, const std::string& context) {
+    JsonFields v(var, context, /*strict=*/false);
+    const json* single = v.raw("binding");
+    const json* list = v.raw("bindings");
+    if (auto ok = v.finish(); !ok) return std::unexpected(ok.error());
+    std::vector<const json*> candidates;
+    if (single != nullptr) candidates.push_back(single);
+    if (list != nullptr) {
+        if (!list->is_array()) return fail(context + ".bindings: expected an array");
+        for (const json& b : *list) candidates.push_back(&b);
+    }
+    for (const json* b : candidates) {
+        JsonFields f(*b, context + ".binding", /*strict=*/false);
+        std::string k;
+        f.string("kind", k);
+        if (auto ok = f.finish(); !ok) return std::unexpected(ok.error());
+        if (k == kind) return b;
+    }
+    return nullptr;
+}
+
+constexpr int k_max_struct_depth = 8;
+
+// Appends the descriptors of a ParameterBlock's (or nested struct's)
+// `fields`: each resource field at `base` + its index in `set`, named
+// `prefix` + its name as the SPIR-V names it (`g_block.field`, nested
+// structs `g_block.inner.field`). Plain uniform fields are skipped: they
+// live in the block's implicit constant buffer.
+[[nodiscard]] std::expected<void, core::Error>
+flatten_fields(const json& fields, std::uint32_t set, std::uint32_t base, const std::string& prefix,
+               const std::string& context, int depth, std::vector<DescriptorBinding>& out) {
+    if (depth > k_max_struct_depth) return fail(context + ": structs nested too deeply");
+    if (!fields.is_array()) return fail(context + ": expected an array");
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+        const std::string field_context = element(context, i);
+        JsonFields f(fields[i], field_context, /*strict=*/false);
+        std::string name;
+        f.string("name", name, 256);
+        const json* type = f.raw("type");
+        if (auto ok = f.finish(); !ok) return std::unexpected(ok.error());
+        auto slot = binding_of_kind(fields[i], "descriptorTableSlot", field_context);
+        if (!slot) return std::unexpected(slot.error());
+        if (*slot == nullptr || type == nullptr) continue; // uniform data
+        JsonFields b(**slot, field_context + ".binding", /*strict=*/false);
+        std::uint32_t index = 0;
+        b.integer("index", index, 0, k_max_binding);
+        if (auto ok = b.finish(); !ok) return std::unexpected(ok.error());
+        if (base + index > k_max_binding) return fail(field_context + ": binding out of range");
+
+        JsonFields ty(*type, field_context + ".type", /*strict=*/false);
+        std::string type_kind;
+        ty.string("kind", type_kind);
+        const json* nested = ty.raw("fields");
+        if (auto ok = ty.finish(); !ok) return std::unexpected(ok.error());
+        if (type_kind == "struct") {
+            if (nested == nullptr) continue;
+            if (auto ok = flatten_fields(*nested, set, base + index, prefix + name + ".",
+                                         field_context + ".type.fields", depth + 1, out);
+                !ok) {
+                return ok;
+            }
+            continue;
+        }
+        DescriptorBinding db;
+        db.set = set;
+        db.binding = base + index;
+        db.stages = VK_SHADER_STAGE_ALL;
+        db.name = prefix + name;
+        if (auto ok = describe_leaf(*type, field_context + ".type", db); !ok) return ok;
+        out.push_back(std::move(db));
+    }
+    return {};
+}
+
+// A `ParameterBlock<T>` parameter: its own descriptor set (`set`, chosen by
+// Slang: the next free space), an implicit uniform buffer named after the
+// block when T has plain data (the containerVarLayout's slot), and T's
+// resource fields.
+[[nodiscard]] std::expected<void, core::Error>
+parameter_block(const json& type, std::uint32_t set, const std::string& name,
+                const std::string& context, std::vector<DescriptorBinding>& out) {
+    JsonFields ty(type, context, /*strict=*/false);
+    std::string kind;
+    ty.string("kind", kind);
+    const json* element_type = ty.raw("elementType");
+    const json* container = ty.raw("containerVarLayout");
+    if (auto ok = ty.finish(); !ok) return std::unexpected(ok.error());
+    if (kind != "parameterBlock" || element_type == nullptr) return {};
+    if (container != nullptr) {
+        auto slot = binding_of_kind(*container, "descriptorTableSlot",
+                                    context + ".containerVarLayout");
+        if (!slot) return std::unexpected(slot.error());
+        if (*slot != nullptr) {
+            JsonFields b(**slot, context + ".containerVarLayout.binding", /*strict=*/false);
+            DescriptorBinding db;
+            b.integer("index", db.binding, 0, k_max_binding);
+            if (auto ok = b.finish(); !ok) return std::unexpected(ok.error());
+            db.set = set;
+            db.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+            db.stages = VK_SHADER_STAGE_ALL;
+            db.name = name;
+            out.push_back(std::move(db));
+        }
+    }
+    JsonFields el(*element_type, context + ".elementType", /*strict=*/false);
+    const json* fields = el.raw("fields");
+    if (auto ok = el.finish(); !ok) return std::unexpected(ok.error());
+    if (fields == nullptr) return {};
+    return flatten_fields(*fields, set, 0, name + ".", context + ".elementType.fields", 0, out);
+}
+
 } // namespace
 
 std::vector<VkFormat> spirv_storage_image_formats(std::span<const std::uint32_t> spirv) {
@@ -261,19 +394,27 @@ parse_reflection_json(std::string_view json_text) {
                 db.stages = VK_SHADER_STAGE_ALL;
                 p.string("name", db.name, 256);
                 if (const json* type = p.raw("type")) {
-                    auto t = descriptor_type_from_type(*type, context + ".type");
-                    if (!t) return std::unexpected(t.error());
-                    db.type = *t;
-                    // Slang reports a resource array's size on its type.
-                    JsonFields ty(*type, context + ".type", /*strict=*/false);
-                    std::string type_kind;
-                    std::uint32_t elements = 0;
-                    ty.string("kind", type_kind).integer("elementCount", elements, 0, k_max_count);
-                    if (auto ok = ty.finish(); !ok) return std::unexpected(ok.error());
-                    if (type_kind == "array" && elements > 0) db.count = elements;
+                    if (auto ok = describe_leaf(*type, context + ".type", db); !ok) {
+                        return std::unexpected(ok.error());
+                    }
                 }
                 if (auto ok = p.finish(); !ok) return std::unexpected(ok.error());
                 refl.descriptor_bindings.push_back(std::move(db));
+            } else if (kind == "subElementRegisterSpace" || kind == "registerSpace") {
+                // A ParameterBlock: its members' descriptors, in its own set.
+                std::uint32_t set = 0;
+                b.integer("index", set, 0, k_max_set);
+                if (auto ok = b.finish(); !ok) return std::unexpected(ok.error());
+                std::string name;
+                p.string("name", name, 256);
+                const json* type = p.raw("type");
+                if (auto ok = p.finish(); !ok) return std::unexpected(ok.error());
+                if (type == nullptr) continue;
+                if (auto ok = parameter_block(*type, set, name, context + ".type",
+                                              refl.descriptor_bindings);
+                    !ok) {
+                    return std::unexpected(ok.error());
+                }
             } else if (auto ok = b.finish(); !ok) {
                 return std::unexpected(ok.error());
             }
@@ -307,15 +448,17 @@ const DescriptorBinding* ShaderReflection::find_binding(std::string_view name) c
 
 std::expected<std::vector<DescriptorBinding>, core::Error>
 reflected_bindings(const ShaderReflection& reflection, std::span<const BindingRequest> requests,
-                   VkShaderStageFlags stages) {
+                   VkShaderStageFlags stages, std::uint32_t set) {
     std::vector<DescriptorBinding> out;
     out.reserve(requests.size());
     for (const BindingRequest& request : requests) {
         const DescriptorBinding* b = reflection.find_binding(request.name);
         const std::string name(request.name);
         if (b == nullptr) return fail("shader declares no resource '" + name + "'");
-        if (b->set != 0) return fail("'" + name + "' is in set " + std::to_string(b->set) +
-                                     " (the pass binds set 0)");
+        if (b->set != set) {
+            return fail("'" + name + "' is in set " + std::to_string(b->set) +
+                        " (the layout is for set " + std::to_string(set) + ")");
+        }
         if (b->type != request.type) {
             return fail("'" + name + "' has descriptor type " + std::to_string(b->type) +
                         ", the pass binds " + std::to_string(request.type));
