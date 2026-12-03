@@ -6,10 +6,14 @@
 // gi-room's stood in the skylight's sunbeam. Before #413 such voxels were
 // solid throughout. Shared fixtures: gi_fixtures.hpp.
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <fstream>
+#include <iterator>
+#include <regex>
 #include <string>
 #include <vector>
 
@@ -17,6 +21,7 @@
 #include <gtest/gtest.h>
 #include <vulkan/vulkan.h>
 
+#include "engine/renderer/voxel_regions.hpp"
 #include "render/gi_fixtures.hpp"
 #include "support/expect_ok.hpp"
 #include "support/volume_readback.hpp"
@@ -25,10 +30,28 @@ namespace {
 
 using namespace quat::test::gi;
 
-// Mirrors lib/gi_voxels.slang: VOXEL_BOX_SLICES, VOXEL_HOLDS_BOX / _PLANE.
+// Mirrors lib/gi_voxels.slang: VOXEL_BOX_SLICES, VOXEL_HOLDS_BOX / _PLANE
+// (GiVoxelSurfaceConstants checks them against the shader source).
 constexpr int k_slices = 16;
 constexpr int k_holds_box = 128;
 constexpr int k_holds_plane = 255;
+
+std::string gi_voxels_source() {
+    std::ifstream f(std::string(QUAT_SHADER_SOURCE_DIR) + "/lib/gi_voxels.slang");
+    return {(std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>()};
+}
+
+TEST(GiVoxelSurfaceConstants, MirrorTheShader) {
+    const std::string text = gi_voxels_source();
+    std::smatch m;
+    ASSERT_TRUE(std::regex_search(text, m, std::regex(R"(static const int VOXEL_BOX_SLICES\s*=\s*([0-9]+)\s*;)")));
+    EXPECT_EQ(std::stoi(m[1].str()), k_slices);
+    ASSERT_TRUE(std::regex_search(
+        text, m, std::regex(R"(static const float VOXEL_HOLDS_BOX\s*=\s*([0-9.]+)\s*/\s*255\.0\s*;)")));
+    EXPECT_EQ(std::lround(std::stof(m[1].str())), k_holds_box);
+    ASSERT_TRUE(std::regex_search(text, m, std::regex(R"(static const float VOXEL_HOLDS_PLANE\s*=\s*([0-9.]+)\s*;)")));
+    EXPECT_EQ(std::lround(std::stof(m[1].str()) * 255.0F), k_holds_plane);
+}
 
 // What the resolved voxel scene holds at a world point (finest level).
 struct VoxelSurface {
@@ -50,10 +73,12 @@ struct VoxelSurfaces {
             glm::any(glm::greaterThanEqual(p, volume.dims))) {
             return s;
         }
+        // The images are toroidal (voxel_regions.hpp): the voxel's texel.
+        const glm::ivec3 t3 = r::voxel_storage(volume, p);
         const std::size_t i =
-            ((static_cast<std::size_t>(p.z) * static_cast<std::size_t>(volume.dims.y) +
-              static_cast<std::size_t>(p.y)) * static_cast<std::size_t>(volume.dims.x) +
-             static_cast<std::size_t>(p.x)) * 4;
+            ((static_cast<std::size_t>(t3.z) * static_cast<std::size_t>(volume.dims.y) +
+              static_cast<std::size_t>(t3.y)) * static_cast<std::size_t>(volume.dims.x) +
+             static_cast<std::size_t>(t3.x)) * 4;
         s.solid = std::to_integer<int>(albedo[i + 3]) > 127;
         if (!s.solid) return s;
         const glm::ivec4 t(std::to_integer<int>(positions[i]), std::to_integer<int>(positions[i + 1]),

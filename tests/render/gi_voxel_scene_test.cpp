@@ -21,6 +21,7 @@
 #include <vulkan/vulkan.h>
 
 #include "engine/rhi/gpu_allocator.hpp"
+#include "engine/renderer/voxel_regions.hpp"
 #include "render/gi_fixtures.hpp"
 #include "support/expect_ok.hpp"
 #include "support/volume_readback.hpp"
@@ -331,10 +332,12 @@ TEST(GpuGiProbeVolume, VoxelsCoverEveryFaceOfTheRoom) {
     auto bytes = quat::test::read_image_bytes(*g, image->handle(), extent, 4);
     ASSERT_OK(bytes);
     const auto texel = [&](const glm::ivec3& p) {
+        // The images are toroidal (voxel_regions.hpp): the voxel's texel.
+        const glm::ivec3 s = r::voxel_storage(v, p);
         const std::size_t i =
-            (static_cast<std::size_t>(p.z) * static_cast<std::size_t>(v.dims.y) +
-             static_cast<std::size_t>(p.y)) * static_cast<std::size_t>(v.dims.x) +
-            static_cast<std::size_t>(p.x);
+            (static_cast<std::size_t>(s.z) * static_cast<std::size_t>(v.dims.y) +
+             static_cast<std::size_t>(s.y)) * static_cast<std::size_t>(v.dims.x) +
+            static_cast<std::size_t>(s.x);
         const auto* t = reinterpret_cast<const std::uint8_t*>(bytes->data() + i * 4);
         return glm::ivec4(t[0], t[1], t[2], t[3]);
     };
