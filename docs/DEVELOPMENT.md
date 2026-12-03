@@ -786,23 +786,37 @@ a run fails. The Windows and macOS test steps print GoogleTest's brief summary
 
 GitHub's cache service rate-limits restores under load. `actions/cache/restore`
 reports a refused restore (`(429) Too Many Requests`) only as a warning and
-a miss, and a vcpkg "miss" cold-builds every dependency (about 47 min on
-Windows). The caches whose miss is that expensive, vcpkg's binary cache
-(`setup-build`) and the showcase's cooked models, restore through
-`.github/actions/cache-restore-retry`. It retries a miss 20 s and then
-60 s later, and warns with the cache's name in the run's annotations when
-all three attempts missed (#465). A genuine miss, from a new key, costs
-those 80 s. Caches whose miss only re-downloads a verified file (apt,
-Vulkan SDK, Slang, vcpkg's tools, showcase downloads) restore once: waiting
-would cost as much as the download. `tests/scripts/ci_cache_restore_retry_test.py`
+a miss, and a vcpkg "miss" cold-builds every dependency (about 46 min on
+Linux, 47 min on Windows). The caches whose miss is that expensive, vcpkg's
+binary cache (`setup-build`) and the showcase's cooked models, restore
+through `.github/actions/cache-restore-retry` (#465). The limit is per
+wall-clock minute: a refusal says "will reset in N seconds", and in every
+refusal logged so far, now + N is the next minute boundary. This
+repository's concurrent jobs can spend a minute's budget within seconds, so
+the wrapper retries a miss 1-10 s after the next minute boundary, jittered,
+up to `max-attempts` times (default 5), and annotates the run with the
+cache's name when every attempt missed.
+A fixed back-off does not work: on run 47043213268, retries 20 s and 60 s
+apart all landed at :54 of an exhausted window, and Linux built every
+dependency from source (#473). A genuine miss, from a new key, costs about a
+minute per retry. vcpkg's prefix `restore-keys` make that rare. The cooked
+models have no fallback key and are keyed on the quat-cook binary, so a
+cooker change is a genuine miss: that cache tries 3 times and reports a final
+miss as a notice, not a warning (`max-attempts: 3`, `miss-level: notice`).
+Caches whose miss only re-downloads a verified file (apt, Vulkan SDK, Slang,
+vcpkg's tools, showcase downloads) restore once: waiting would cost as much
+as the download. `tests/scripts/ci_cache_restore_retry_test.py`
 checks the wrapper and where it must be used.
 
 apt can hang as well as fail: a mirror that keeps a connection open
 without progress held `apt-get update` until a 75-min job timeout twice
 (#470). Every apt-get in CI therefore has a 30 s per-connection timeout
-(`Acquire::http(s)::Timeout`), retries, and a `timeout` around the whole run
-(5 min for update, 20 min for install), so a hang becomes a failure and
-setup-build falls back to archive.ubuntu.com. `tests/scripts/ci_apt_timeouts_test.py`
+(`Acquire::http(s)::Timeout`), retries, and a `timeout --kill-after=30`
+around the whole run (5 min for update, 10 min for install), so a hang
+becomes a failure and setup-build falls back to archive.ubuntu.com. The
+`dpkg --configure -a` repair before the fallback is bounded the same way
+(5 min). With both mirrors stalling, the step fails after about 38 min,
+inside every job's timeout (#473). `tests/scripts/ci_apt_timeouts_test.py`
 checks every apt-get under `.github/`. It also runs the install step against
 a stub mirror that hangs.
 
@@ -1509,7 +1523,13 @@ python3 tools/modal/gpu_tests.py --spend                     # this billing mont
 python3 tools/modal/gpu_tests.py --branch feat/x --dry-run   # pick the bundle, check the budget
 python3 tools/modal/gpu_tests.py --branch feat/x             # run Gpu* on an L4
 python3 tools/modal/gpu_tests.py --run-id <id> --filter 'GpuGi*' --timeout 300
+python3 tools/modal/gpu_tests.py --run-id <id> --gpu A10G --no-validation \
+    --also-run-disabled --filter 'GpuGiTiming.*'                 # GI timings (disabled in CI)
 ```
+
+Timing tests are `DISABLED_` so lavapipe CI skips them, and gtest skips a
+disabled test even when the filter names it: `--also-run-disabled` passes
+`--gtest_also_run_disabled_tests`. Time without the validation layer.
 
 **Which GPU.** Tests run on the default L4, the cheapest GPU that runs
 the suite. Profiling and timing runs (`profile_capture`, GI timings) use
