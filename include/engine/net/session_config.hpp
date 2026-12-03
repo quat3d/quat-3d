@@ -11,6 +11,8 @@
 //   QUAT_NET_MAX_CLIENTS=<n>    host: connections held at once (default 8)
 //   QUAT_NET_MAX_PER_ADDRESS=<n> host: connections from one IPv4 address
 //                               (default 4; raise for players behind one NAT)
+//   QUAT_NET_MAX_PENDING=<n>    host: connections that have not sent their hello
+//                               yet, at most (default: half of max_clients)
 //   QUAT_NET_RETRY_BACKOFF=<s>  host: seconds an address is refused after a
 //                               connection from it failed or quit before
 //                               authenticating (default 2, 0-60, 0 = off)

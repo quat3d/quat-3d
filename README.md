@@ -504,6 +504,7 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_NET_BIND=<ipv4>` | Host: interface to listen on (default `127.0.0.1`; `0.0.0.0` = every interface, for LAN/internet play) |
 | `QUAT_NET_MAX_CLIENTS=<n>` | Host: connections held at once (default 8, max 1024); more are refused as "server full" |
 | `QUAT_NET_MAX_PER_ADDRESS=<n>` | Host: connections from one IPv4 address (default 4, max 1024); raise it for players sharing one NAT |
+| `QUAT_NET_MAX_PENDING=<n>` | Host: connections that have not sent their hello yet, at most (default: half of `QUAT_NET_MAX_CLIENTS`, at least 1, max 1024); a newcomer over it replaces the oldest silent one past its 2 s grace, else is refused as "server full" |
 | `QUAT_NET_RETRY_BACKOFF=<seconds>` | Host: how long an address is refused after one of its clients failed or quit before authenticating (default 2, 0-60). `0` turns the backoff off, and with it the defence against reconnect churn |
 | `QUAT_NET_LIMIT_LOOPBACK=1` | Host (`1`/`true`/`yes`/`on`): apply the per-address limits to 127.0.0.1 too (needed behind a local relay or tunnel, where every remote player arrives as 127.0.0.1) |
 | `QUAT_NET_TOKEN=<secret>` | Host: join token every client must present; client: the token it presents |
@@ -571,6 +572,12 @@ What the host enforces:
   costs a client whose hello is waiting to be read. With no such client the
   newcomer is refused as "server full".
   Authenticated clients are never pushed out.
+- **Pending cap:** at most `QUAT_NET_MAX_PENDING` connections that have not
+  sent their hello (default: half of `QUAT_NET_MAX_CLIENTS`, at least 1), so
+  idle half-open peers cannot take every slot while authenticated players
+  still need room. A newcomer over it replaces the oldest silent client past
+  its grace, else is refused as "server full". A client has 30 s of host
+  time to send its hello.
 - **Per-address limits** (non-loopback addresses only, unless
   `QUAT_NET_LIMIT_LOOPBACK=1`): at most `QUAT_NET_MAX_PER_ADDRESS`
   connections from one IPv4 address (default 4), and an address whose client

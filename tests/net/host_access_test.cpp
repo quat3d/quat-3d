@@ -177,6 +177,11 @@ TEST(NetHostAccess, OwnerTokenDesignatesTheOwner) {
 
 // --- auth deadline ----------------------------------------------------------
 
+// #523: a client on a slow machine needs ~12 s to send its hello.
+TEST(NetHostAccess, AuthDeadlineDefaultsTo30Seconds) {
+    EXPECT_FLOAT_EQ(AccessConfig{}.auth_timeout, 30.0F);
+}
+
 TEST(NetHostAccess, SilentPeersAreDroppedAtTheAuthDeadline) {
     AccessConfig config;
     config.auth_timeout = 3.0F;

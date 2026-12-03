@@ -91,6 +91,12 @@ struct ServerConfig {
     // Admission (#75, admission.hpp). Connections from one IPv4 address, in
     // any state; further ones are refused with CloseReason::address_limit.
     std::uint32_t max_per_address = 4;
+    // Connections that have not authenticated yet, at most, so idle half-open
+    // peers (which the long AccessConfig::auth_timeout lets sit) cannot take
+    // every slot while the host is not full. A newcomer over the cap evicts
+    // the oldest pending connection past its grace, like a full host, or is
+    // refused with server_full. 0: half of max_clients (at least 1).
+    std::uint32_t max_pending = 0;
     // Seconds an unauthenticated connection is safe from eviction (it must
     // also have been through admission.hpp's eviction_min_polls host polls).
     // 2 s leaves a lossy or high-latency link (RTT ~600 ms, one lost
@@ -104,6 +110,10 @@ struct ServerConfig {
     // local players all share 127.0.0.1).
     bool limit_loopback = false;
 };
+
+// The pending-connection cap in effect: max_pending, or half of max_clients
+// (at least 1) when it is 0.
+[[nodiscard]] std::uint32_t effective_max_pending(const ServerConfig& config);
 
 // Bind address parses, max_clients and max_per_address >= 1, finite
 // non-negative eviction_grace and failure_backoff.

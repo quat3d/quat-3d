@@ -65,8 +65,11 @@ struct AccessConfig {
     // character (it also authenticates the peer); others join without
     // control. Empty: the first authenticated peer owns it.
     std::string owner_token;
-    // Seconds of host time a connected peer has to send its hello.
-    float auth_timeout = 5.0F;
+    // Seconds of host time a connected peer has to send its hello. 30 s is
+    // about 3x the slowest client measured (a CPU rasterizer compiling
+    // pipelines in its first frames took 10-12 s to send it, #523). How many
+    // silent peers may hold slots meanwhile is ServerConfig::max_pending.
+    float auth_timeout = 30.0F;
     // Per-peer inbound budgets. Clients send one input per frame, so the
     // message rate bounds a client's usable frame rate.
     std::uint32_t max_messages_per_second = 1000;
