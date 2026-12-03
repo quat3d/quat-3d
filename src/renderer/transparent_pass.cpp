@@ -12,6 +12,7 @@
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
+#include "gi_binding.hpp"
 #include "media_binding.hpp"
 
 namespace engine::renderer {
@@ -30,11 +31,14 @@ constexpr VkShaderStageFlags kMaterialStages = VK_SHADER_STAGE_FRAGMENT_BIT;
 // thickness texture at 13, the clustered lights at 14..17 and the frame's
 // participating media at 18..22 (R27.4). The media's IBL cube (22) is the
 // one the volumetrics lit the fog with, so it is a binding of its own: the
-// glass's IBL at 9 is this call's `ibl`, whatever the media hold.
+// glass's IBL at 9 is this call's `ibl`, whatever the media hold. The
+// radiance cache (R15.2) is at 23..26: its constants and the irradiance,
+// visibility and probe-data images (lib/gi_lookup.slang's gi_surface).
 constexpr std::uint32_t kClusterBinding = 14;
 constexpr detail::MediaSlots kMediaSlots{18, 19, 20, 21, 22};
+constexpr detail::GiSlots kGiSlots{23, 24, 25, 26, detail::k_gi_unbound};
 
-[[nodiscard]] std::array<rhi::DescriptorBinding, 23> material_bindings() {
+[[nodiscard]] std::array<rhi::DescriptorBinding, 27> material_bindings() {
     using rhi::DescriptorBinding;
     const auto clusters = clustered_light_bindings(kClusterBinding, kMaterialStages);
     return {{
@@ -58,6 +62,10 @@ constexpr detail::MediaSlots kMediaSlots{18, 19, 20, 21, 22};
         {0, 20, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
         {0, 21, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
         {0, 22, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
+        {0, 23, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kMaterialStages},
+        {0, 24, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
+        {0, 25, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
+        {0, 26, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
     }};
 }
 
@@ -107,6 +115,9 @@ TransparentPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     auto media = detail::MediaBinding::create(device, allocator);
     if (!media) return std::unexpected(media.error());
     out.media_ = std::move(*media);
+    auto gi = detail::GiBinding::create(device, allocator);
+    if (!gi) return std::unexpected(gi.error());
+    out.gi_ = std::move(*gi);
 
     const auto bindings = material_bindings();
     auto layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, bindings);
@@ -251,9 +262,10 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
                               const glm::mat4& view_proj, const DirectionalLightParams& light,
                               const glm::vec3& camera_pos, std::span<const DrawItem> draws,
                               IblViewSet ibl, const ClusteredLights& lights,
-                              float ibl_intensity, const FrameMedia& media) {
+                              float ibl_intensity, const FrameMedia& media,
+                              const RadianceCacheView& gi) {
     return add_to_graph(graph, hdr, depth, extent, view_proj, light, camera_pos,
-                        unbatched_draws(draws), ibl, lights, ibl_intensity, media);
+                        unbatched_draws(draws), ibl, lights, ibl_intensity, media, gi);
 }
 
 std::expected<void, core::Error>
@@ -262,7 +274,8 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
                               const glm::mat4& view_proj, const DirectionalLightParams& light,
                               const glm::vec3& camera_pos, const InstancedDrawList& list,
                               IblViewSet ibl, const ClusteredLights& lights,
-                              float ibl_intensity, const FrameMedia& media) {
+                              float ibl_intensity, const FrameMedia& media,
+                              const RadianceCacheView& gi) {
     frame_descriptors_.clear();
     frame_draws_.clear();
 
@@ -454,12 +467,13 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
     // Cluster lists written by the cull compute pass, read per fragment.
     read_clustered_lights(pass, lights, rhi::ResourceUsage::buffer_read_fragment);
     if (with_media) detail::MediaBinding::declare(pass, media_frame, rhi::ResourceUsage::sampled);
-    pass.execute([this, hdr, depth, extent, push, with_media, media_frame](rhi::PassContext& ctx) {
+    detail::GiBinding::declare(pass, gi, kGiSlots, rhi::ResourceUsage::sampled);
+    pass.execute([this, hdr, depth, extent, push, with_media, media_frame,
+                  gi](rhi::PassContext& ctx) {
         const VkCommandBuffer cmd = ctx.cmd();
-        if (with_media) {
-            for (rhi::DescriptorBuffer& d : frame_descriptors_) {
-                detail::MediaBinding::write_volumes(d, kMediaSlots, media_frame, ctx);
-            }
+        for (rhi::DescriptorBuffer& d : frame_descriptors_) {
+            if (with_media) detail::MediaBinding::write_volumes(d, kMediaSlots, media_frame, ctx);
+            gi_->write(d, kGiSlots, gi, ctx);
         }
         const rhi::ResourceBinding color = ctx.resolve(hdr);
         const rhi::ResourceBinding depth_b = ctx.resolve(depth);

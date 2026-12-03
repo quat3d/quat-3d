@@ -11,10 +11,9 @@
 #include <string>
 #include <utility>
 
-#include <glm/gtc/matrix_transform.hpp>
-
 #include "engine/core/profile.hpp"
 #include "engine/renderer/terrain_pass.hpp"
+#include "engine/renderer/voxel_regions.hpp"
 #include "engine/scene/instanced_mesh.hpp"
 #include "engine/rhi/device.hpp"
 
@@ -76,12 +75,12 @@ FrameRenderer::add_gi(engine::rhi::RenderGraph& graph, const FrameInputs& in, co
     const glm::vec3 centre = v.min_corner() + half;
     engine::renderer::InstancedDrawList draws = engine::renderer::batch_draws(fs.draws);
     if (in.registry != nullptr) {
-        // InstancedMesh placements culled against that volume (the camera's
-        // list is frustum-culled: what is behind the camera still bounces).
-        const glm::vec3 lo = centre - half;
-        const glm::vec3 hi = centre + half;
-        const glm::mat4 box = glm::ortho(lo.x, hi.x, lo.y, hi.y, -hi.z, -lo.z);
-        (void)engine::scene::append_instanced_draws(*in.registry, box,
+        // InstancedMesh placements culled against that volume, grown so the
+        // placements a scroll takes in or lets go change no voxel it kept
+        // (the camera's list is frustum-culled: what is behind the camera
+        // still bounces).
+        (void)engine::scene::append_instanced_draws(*in.registry,
+                                                    engine::renderer::voxel_gather_cull(v),
                                                     engine::scene::InstancedPass::opaque, draws);
     }
     engine::renderer::VoxelSceneInputs scene;

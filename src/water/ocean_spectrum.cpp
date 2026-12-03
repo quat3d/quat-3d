@@ -224,6 +224,22 @@ CascadeSpectrum build_cascade_spectrum(const OceanSpectrumParams& p,
     for (std::uint32_t i = 0; i < n; ++i) {
         if (column_used[i] != 0) out.active_columns.push_back(i);
     }
+    // Velocity-variance-weighted mean |k| (R16.3; Airy's e^{kz} per band).
+    // w^2 is proportional to the frequency steps squared; double sums in bin
+    // order, so every platform gets the same value.
+    double weighted_k = 0.0;
+    double weight = 0.0;
+    for (const std::uint32_t idx : out.active_bins) {
+        const glm::vec2 h = out.h0[idx];
+        const double steps = out.omega_steps[idx];
+        const double w = (static_cast<double>(h.x) * h.x + static_cast<double>(h.y) * h.y) * steps * steps;
+        const int sn = signed_index(idx % n, n);
+        const int sm = signed_index(idx / n, n);
+        const double kl = std::sqrt(static_cast<double>(sn) * sn + static_cast<double>(sm) * sm) * dk;
+        weighted_k += w * kl;
+        weight += w;
+    }
+    out.velocity_k = weight > 0.0 ? static_cast<float>(weighted_k / weight) : 0.0F;
     return out;
 }
 

@@ -191,7 +191,8 @@ public float parallax_self_shadow<H : IHeightField>(H field, ParallaxFrame f, Pa
     const float texels = length(shift) * hit.depth * p.texels_per_uv / exp2(max(p.lod, 0.0));
     const float m = clamp(ceil(texels), PARALLAX_MIN_SHADOW_STEPS, PARALLAX_MAX_SHADOW_STEPS);
     float occlusion = 0.0;
-    for (float k = 1.0; k <= m; k += 1.0) {
+    // k = m reaches the top plane, where the weight (1 - t) is 0: skip it.
+    for (float k = 1.0; k < m; k += 1.0) {
         const float t = k / m;                // share of the climb to the top plane
         const float d = hit.depth * (1.0 - t); // ray depth there
         const float s = 1.0 - field.height(hit.uv - (hit.depth - d) * shift);

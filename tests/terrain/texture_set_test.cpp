@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include "engine/core/confined_file.hpp"
 #include "engine/terrain/texture_set.hpp"
 
 namespace {
@@ -282,6 +283,38 @@ TEST_F(TerrainTextureSet, CookStampDecidesTheState) {
     fs::remove(root / "assets/packaged/normal.ktx2");
     EXPECT_FALSE(t::has_cooked_texture_set(root / "assets/packaged"));
     EXPECT_EQ(t::texture_set_state(root / "assets/packaged"), t::TextureSetState::uncooked);
+}
+
+// #434: the cook-stamp and terrain_set.json are read through the confined
+// walk. A stamp linked to a matching one outside the folder does not make
+// the set "cooked", and through a ConfinedRoot the set's folder itself is
+// reached without following links.
+TEST_F(TerrainTextureSet, StateFilesAreReadInsideTheFolder) {
+    touch("rock_diff.png", "a");
+    touch("rock_nor_gl.png", "n");
+    for (const std::string_view f : t::texture_set_cooked_files) touch(std::string(f), "k");
+    auto sources = t::find_texture_set_sources(set(), "assets/sets/rock");
+    ASSERT_TRUE(sources) << sources.error().message;
+    std::ofstream(root / "outside-stamp", std::ios::binary) << t::texture_set_stamp(*sources);
+    std::error_code ec;
+    fs::create_symlink(root / "outside-stamp", set() / std::string(t::texture_set_stamp_file), ec);
+    if (ec) GTEST_SKIP() << "symlinks are not available here: " << ec.message();
+    EXPECT_EQ(t::texture_set_state(set()), t::TextureSetState::stale) << "a stamp outside the set";
+
+    const engine::core::ConfinedRoot confined{root, "assets/sets/rock"};
+    fs::remove(set() / std::string(t::texture_set_stamp_file));
+    ASSERT_TRUE(t::write_texture_set_stamp(set(), *sources));
+    EXPECT_EQ(t::texture_set_state(confined), t::TextureSetState::cooked);
+    EXPECT_TRUE(t::find_texture_set_sources(confined, "assets/sets/rock"));
+
+    // assets/sets swapped for a link to a copy elsewhere: the folder is
+    // reached without following it, so nothing reads as cooked or valid.
+    fs::rename(root / "assets/sets", root / "elsewhere");
+    fs::create_symlink(root / "elsewhere", root / "assets/sets");
+    EXPECT_EQ(t::texture_set_state(confined), t::TextureSetState::stale);
+    const auto found = t::find_texture_set_sources(confined, "assets/sets/rock");
+    ASSERT_FALSE(found);
+    EXPECT_TRUE(contains(found.error().message, "terrain_set.json")) << found.error().message;
 }
 
 TEST_F(TerrainTextureSet, ListsProjectSets) {

@@ -7,5 +7,5 @@ Examples:
 - brushed metal: `{"entity": 12, "material": {"metallic": 1, "roughness": 0.45}}`
 - green glass: `{"entity": "Bottle", "material": {"transmission": 1, "ior": 1.5, "roughness": 0.05, "attenuation_color": [0.4, 0.9, 0.5], "attenuation_distance": 0.2, "thickness": 0.05}}`
 - glowing sign (cd/m², about a lit shop sign): `{"entity": "Sign", "material": {"emissive_nits": [400, 150, 50]}}`
-- deeper brick relief (a material with a height map; parallax occlusion): `{"entity": "BrickWall", "material": {"height_scale": 0.02}}`; turn it off with `{"height_scale": 0}`
+- deeper brick relief (a material with a height map; parallax occlusion): `{"entity": "BrickWall", "material": {"height_scale": 0.02}}`; turn it off with `{"height_scale": 0}`. `height_scale` is in texture (UV) units, so the depth follows the tiling: 0.01 on a texture repeating every 2 m is 2 cm deep. It only applies when the material has a height map (`textures` lists "height").
 - undo: `{"entity": "Car_Body", "revert": ["clearcoat", "clearcoat_roughness"]}`

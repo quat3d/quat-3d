@@ -28,7 +28,6 @@
 
 #include "engine/renderer/terrain_gpu_tiles.hpp"
 #include "engine/renderer/terrain_vista_synth.hpp"
-#include "engine/rhi/driver_info.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "engine/terrain/edit_sync.hpp"
@@ -65,16 +64,6 @@ constexpr float k_eroded_max_m = 0.05F;
     p.vista.world_size_m = 32768.0F;
     p.vista.stream_power_steps = 150;
     return p;
-}
-
-// Metal (MoltenVK) does not reproduce the CPU vista yet (#448): GpuTileSource's
-// runtime guard then generates vista tiles on the CPU (GpuTerrainVistaGuard
-// asserts that contract). The tests below drive TerrainVistaSynth directly,
-// past the guard, so they measure and skip there; on every other device the
-// GPU must be exact.
-[[nodiscard]] bool known_inexact(const quat::test::GpuContext& g) {
-    return engine::rhi::query_driver_info(g.device.physical_device()).driver_id ==
-           VK_DRIVER_ID_MOLTENVK;
 }
 
 [[nodiscard]] r::TerrainVistaSynth make(quat::test::GpuContext& g, std::uint64_t budget = 0) {
@@ -178,11 +167,6 @@ TEST(GpuTerrainVista, TilesTrackTheCpuReferenceOnTheSameWorld) {
     for (std::size_t i = 0; i < gpu_base.heights.size(); ++i) {
         if (gpu_base.heights[i] != cpu_base.heights[i]) ++differing;
     }
-    if (differing != 0 && known_inexact(*g)) {
-        GTEST_SKIP() << differing << " of " << gpu_base.heights.size()
-                     << " base texels differ on MoltenVK (#448); GpuTileSource generates vista "
-                        "on the CPU there";
-    }
     EXPECT_EQ(differing, 0U) << "of " << gpu_base.heights.size() << " texels";
 
     // Eroded.
@@ -254,17 +238,6 @@ TEST(GpuTerrainVista, NeighbouringGpuTilesShareBitIdenticalEdges) {
 // the two asked for the world first.
 TEST(GpuTerrainVista, GpuTileMeetsACpuNeighbourAtTheSeam) {
     QUAT_REQUIRE_GPU(g);
-    if (known_inexact(*g)) {
-        // The guard never lets a GPU tile meet a CPU one on a device whose
-        // base differs; measure only where the base is exact.
-        t::clear_world_map_cache();
-        r::TerrainVistaSynth probe = make(*g);
-        const t::Heightmap gpu_base = synthesize(*g, probe, params({0, 0}, 0));
-        const t::Heightmap cpu_base = t::generate(params({0, 0}, 0));
-        if (!gpu_base.valid() || gpu_base.heights != cpu_base.heights) {
-            GTEST_SKIP() << "the GPU base differs from the CPU on MoltenVK (#448)";
-        }
-    }
     for (const bool cpu_first : {false, true}) {
         SCOPED_TRACE(cpu_first ? "CPU tile first" : "GPU tile first");
         t::clear_world_map_cache();
@@ -387,9 +360,8 @@ TEST(GpuTerrainVista, EditsApplyOnGpuVistaTilesAcrossAShapeChange) {
     t::Heightmap first = synthesize_tile(p);
     ASSERT_TRUE(first.valid());
     EXPECT_EQ(first.edit_revision, 0U) << "vista jobs apply no stamps on the GPU";
-    // A device the exactness guard sent to the CPU (#448) delivers CPU tiles.
     const bool gpu = src.gpu_vista_enabled();
-    EXPECT_TRUE(gpu || known_inexact(*g)) << "vista fell back to the CPU on this device";
+    EXPECT_TRUE(gpu) << "vista fell back to the CPU on this device";
     EXPECT_EQ(first.gpu_tile != 0U, gpu);
     EXPECT_TRUE(first.fields.valid());
     EXPECT_FALSE(sync.prepare_tile({{0, 0}, &first}).empty());

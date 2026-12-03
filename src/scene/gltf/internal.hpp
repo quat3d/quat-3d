@@ -128,10 +128,11 @@ parse_and_extract_animations(fastgltf::GltfDataBuffer& data, const std::filesyst
 // texture.cpp — decodes every image a material samples (in parallel, all
 // together within limits.max_total_decoded_bytes), with KTX2 images
 // transcoded for `caps`. Images only referenced as a KHR_texture_basisu
-// fallback are left empty.
+// fallback are left empty. `extras` (parse_gltf's) marks the parallax height
+// maps single-channel, as the cooker does (image_usages).
 [[nodiscard]] std::expected<std::vector<TextureData>, core::Error>
 extract_textures(const fastgltf::Asset& asset, const rhi::TextureCaps& caps = {},
-                 const asset::TextureLimits& limits = {});
+                 const asset::TextureLimits& limits = {}, const GltfExtras* extras = nullptr);
 
 // material.cpp
 [[nodiscard]] std::expected<std::vector<TextureData>, core::Error>

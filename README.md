@@ -104,6 +104,8 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - Global illumination (tier 0, runs on every GPU including Macs): a probe
   volume that follows the camera, traced through a voxel copy of the scene in
   compute, bounces sunlight and sky light — colour bleeding, darker interiors.
+  Glass, water, rain, fog and lit particles take the same indirect light, so
+  fog in a closed room is lit by the room and not by the sky outside.
   Off by default; turn it on with the `gi` render settings group
 - Temporal anti-aliasing and upscaling (TAAU) with per-object motion vectors for
   moving, skinned, instanced and wind-animated geometry; render scale modes
@@ -214,8 +216,10 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   the water column over what lies beneath, and light through thin crests;
   boats and crates float on it (`buoyancy` component): their hulls are
   clipped at the waves of a deterministic CPU model of the same sea and
-  feel hydrostatic pressure, drag and added mass per triangle (`ocean.set`,
-  `ocean.buoyancy`, Lua `ocean`, MCP `ocean_set` / `ocean_buoyancy`)
+  feel hydrostatic pressure, drag through the waves' moving water, slamming
+  on water entry and added mass per triangle (`ocean.set`, `ocean.velocity`,
+  `ocean.buoyancy`, Lua `ocean`, MCP `ocean_set` / `ocean_velocity` /
+  `ocean_buoyancy`)
 - Jolt physics: rigid bodies, character controllers that collide with each
   other, triggers, terrain collision, joints (fixed, point, hinge, slider,
   distance) with limits and motors, contact and trigger events, and gravity

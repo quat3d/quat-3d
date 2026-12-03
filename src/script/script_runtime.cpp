@@ -69,11 +69,12 @@ ScriptRuntime::ScriptRuntime() : ScriptRuntime(Options{}) {}
 
 ScriptRuntime::ScriptRuntime(Options options) : impl_(std::make_unique<Impl>()) {
     impl_->options = std::move(options);
-    if (impl_->options.watch && !impl_->options.scripts_root.empty()) {
+    const std::filesystem::path dir = scripts_dir(impl_->options.scripts);
+    if (impl_->options.watch && !dir.empty()) {
         core::FileWatcher::Options w;
-        w.directories.push_back(impl_->options.scripts_root);
+        w.directories.push_back(dir);
         std::error_code ec;
-        for (auto it = std::filesystem::recursive_directory_iterator(impl_->options.scripts_root, ec);
+        for (auto it = std::filesystem::recursive_directory_iterator(dir, ec);
              !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
             if (it->is_directory(ec)) w.directories.push_back(it->path());
         }
@@ -99,7 +100,7 @@ std::expected<void, core::Error> ScriptRuntime::start(scene::Scene& scene) {
     limits.call_memory_bytes = impl_->options.limits.call_memory_bytes;
     limits.call_instructions = impl_->options.limits.call_instructions;
     auto session = std::make_unique<detail::Session>();
-    auto vm = detail::LuaVm::create(impl_->options.scripts_root, limits);
+    auto vm = detail::LuaVm::create(impl_->options.scripts, limits);
     if (!vm) return std::unexpected(vm.error());
     session->vm = std::move(*vm);
     session->ctx.scene = &scene;
@@ -134,7 +135,7 @@ void ScriptRuntime::set_services(ScriptServices services) {
     if (impl_->session) impl_->session->ctx.services = impl_->services;
 }
 
-const std::filesystem::path& ScriptRuntime::scripts_root() const { return impl_->options.scripts_root; }
+std::filesystem::path ScriptRuntime::scripts_root() const { return scripts_dir(impl_->options.scripts); }
 
 void ScriptRuntime::update(float dt) {
     detail::Session* s = impl_->session.get();
@@ -231,9 +232,9 @@ std::expected<sol::table, std::string> ScriptRuntime::Impl::module(const std::st
     }
     QUAT_ZONE_N("script_load_module"); // first use of a file: read + compile + run
     std::expected<sol::table, std::string> loaded = std::unexpected(std::string());
-    if (auto file = script_file(options.scripts_root, path); !file) {
+    if (auto file = script_file(scripts_dir(options.scripts), path); !file) {
         loaded = std::unexpected(file.error().message);
-    } else if (auto source = read_script(options.scripts_root, path); !source) {
+    } else if (auto source = read_script(options.scripts, path); !source) {
         loaded = std::unexpected(source.error().message);
     } else {
         s.ctx.current_path = path;

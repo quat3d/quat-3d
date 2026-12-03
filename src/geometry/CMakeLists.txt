@@ -51,13 +51,6 @@ target_include_directories(engine_geometry SYSTEM PRIVATE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/vendor/mikktspace>
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/vendor/clipper2/include>
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/vendor/clipper2/src>)
-if(MSVC)
-    # /fp:precise is MSVC's default and never contracts unless /fp:contract
-    # is given; stated explicitly so a global /fp:fast cannot slip in.
-    target_compile_options(engine_geometry PRIVATE /fp:precise)
-else()
-    target_compile_options(engine_geometry PRIVATE -ffp-contract=off)
-endif()
 set_source_files_properties(mikktspace_impl.cpp clipper2_engine_impl.cpp clipper2_offset_impl.cpp
     clipper2_rectclip_impl.cpp PROPERTIES
     COMPILE_OPTIONS "${ENGINE_THIRD_PARTY_TU_FLAGS}")

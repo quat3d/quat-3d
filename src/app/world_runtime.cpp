@@ -32,6 +32,7 @@
 #include "engine/scene/sim_session.hpp"
 #include "engine/scene/spline.hpp"
 #include "engine/scene/view_clip.hpp"
+#include "engine/script/script_source.hpp"
 #include "engine/terrain/budget.hpp"
 
 namespace quat::app {
@@ -207,7 +208,7 @@ void WorldRuntime::init_audio(const std::filesystem::path& asset_root) {
 void WorldRuntime::init_scripts(const std::filesystem::path& project_root,
                                 engine::script::ScriptServices services) {
     engine::script::ScriptRuntime::Options options;
-    options.scripts_root = project_root / "assets" / "scripts";
+    options.scripts = engine::script::project_scripts(project_root);
 #ifdef ENGINE_EDITOR
     options.watch = true;
 #endif
@@ -233,7 +234,7 @@ void WorldRuntime::fill_remote_targets(RemoteBridgeTargets& targets) {
     targets.terrain_anchor = &terrain_anchor_;
     targets.navmesh = &nav_.mesh;
     targets.modules = &modules_;
-    targets.spin_entity = &demo_.spin_entity;
+    targets.scene_replaced = [this](const char* why) { on_scene_replaced(why); };
     targets.demo_physics = &demo_.physics_world;
     targets.scripts = scripts();
 #ifdef ENGINE_EDITOR

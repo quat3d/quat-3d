@@ -23,6 +23,7 @@
 #include "engine/core/pixel_scale.hpp"
 #include "engine/renderer/imgui_pass.hpp" // viewport_texture_id
 #include "engine/scene/components.hpp"
+#include "engine/scene/debug_lines.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/scene/scene_changes.hpp"
 
@@ -149,18 +150,22 @@ void overlay_toolbar(EditorShell& shell, const ImVec2& min) {
     }
     ui::end_toolbar();
     if (ImGui::BeginPopup("##overlays")) {
-        PhysicsDebugState& p = shell.physics_state;
-        ImGui::SeparatorText("Physics");
-        ImGui::MenuItem("Colliders", nullptr, &p.enabled);
-        ImGui::BeginDisabled(!p.enabled);
-        ImGui::MenuItem("    Static", nullptr, &p.show_static);
-        ImGui::MenuItem("    Dynamic / kinematic", nullptr, &p.show_dynamic);
-        ImGui::MenuItem("    Sensors", nullptr, &p.show_sensors);
-        ImGui::EndDisabled();
-        ImGui::SeparatorText("Navigation");
-        ImGui::MenuItem("Navmesh", nullptr, &p.show_navmesh);
-        ImGui::SeparatorText("Animation");
-        ImGui::MenuItem("Skeleton joints", nullptr, &shell.anim_state.show_joints);
+        // The renderer's debug overlays (#277): the same state the remote
+        // debug.overlays method reads and writes.
+        if (scene::DebugOverlays* o = shell.ctx->debug_overlays; o != nullptr) {
+            ImGui::SeparatorText("Physics");
+            ImGui::MenuItem("Colliders", nullptr, &o->colliders);
+            ImGui::BeginDisabled(!o->colliders);
+            ImGui::MenuItem("    Static", nullptr, &o->static_bodies);
+            ImGui::MenuItem("    Dynamic / kinematic", nullptr, &o->dynamic_bodies);
+            ImGui::MenuItem("    Sensors", nullptr, &o->sensors);
+            ImGui::EndDisabled();
+            ImGui::SeparatorText("Navigation");
+            ImGui::MenuItem("Navmesh", nullptr, &o->navmesh);
+            ImGui::MenuItem("Patrol routes", nullptr, &o->routes);
+            ImGui::SeparatorText("Animation");
+            ImGui::MenuItem("Skeleton joints", nullptr, &o->joints);
+        }
         ImGui::EndPopup();
     }
 }
