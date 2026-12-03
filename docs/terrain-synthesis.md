@@ -210,7 +210,7 @@ tile edges too.
   | Compared | Asserted | Measured on lavapipe |
   |---|---|---|
   | World | the same map object, the same bits as `build_world_map` | identical |
-  | Pre-erosion field | bit for bit | — |
+  | Pre-erosion field | bit for bit | identical (and on the NVIDIA L4) |
   | Eroded tile | mean < 1 mm, max < 5 cm | mean < 0.1 mm, max 1 mm |
   | Seam between a GPU tile and a CPU tile | max < 5 cm | max 0.5 mm |
 
