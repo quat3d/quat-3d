@@ -357,6 +357,9 @@ jobs:
         id: showcase-downloads
         if: ${{ !cancelled() && steps.build.outcome == 'success' && env.CI_SHOTS == 'true' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Bounded; a stall or failure reads as a miss (#494).
+        timeout-minutes: 2
+        continue-on-error: true
         with:
           path: |
             assets/meshes/polyhaven
@@ -567,6 +570,9 @@ jobs:
       - name: Restore showcase downloads
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Bounded; a stall or failure reads as a miss (#494).
+        timeout-minutes: 2
+        continue-on-error: true
         with:
           path: |
             assets/meshes/polyhaven
@@ -783,6 +789,9 @@ jobs:
       # downloads and cooks its own copy; linux-build saves it.
       - name: Restore showcase downloads
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Bounded; a stall or failure reads as a miss (#494).
+        timeout-minutes: 2
+        continue-on-error: true
         with:
           path: |
             assets/meshes/polyhaven
@@ -1556,6 +1565,9 @@ jobs:
         id: spvc-cache
         if: always() && steps.mvk.outcome == 'success'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Bounded; a stall or failure reads as a miss (#494).
+        timeout-minutes: 2
+        continue-on-error: true
         with:
           path: ${{ runner.temp }}/mvk-spirv-cross
           key: mvk-spirv-cross-${{ runner.os }}-${{ steps.mvk.outputs.tags }}
@@ -1672,6 +1684,9 @@ jobs:
         id: mvk-downloads
         if: always() && steps.mvk.outcome == 'success' && needs.changes.outputs.full != 'false'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Bounded; a stall or failure reads as a miss (#494).
+        timeout-minutes: 2
+        continue-on-error: true
         with:
           path: ${{ runner.temp }}/moltenvk/downloads
           key: moltenvk-releases-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/fetch-moltenvk-release.sh') }}

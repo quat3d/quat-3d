@@ -811,9 +811,20 @@ minute per retry. vcpkg's prefix `restore-keys` make that rare. The cooked
 models have no fallback key and are keyed on the quat-cook binary, so a
 cooker change is a genuine miss: that cache tries 3 times and reports a final
 miss as a notice, not a warning (`max-attempts: 3`, `miss-level: notice`).
-Caches whose miss only re-downloads a verified file (apt, Vulkan SDK, Slang,
-vcpkg's tools, showcase downloads) restore once: waiting would cost as much
-as the download. `tests/scripts/ci_cache_restore_retry_test.py`
+The apt downloads try twice (`max-attempts: 2`, notice): a refused restore
+once led to a 472 s download, 20 % under the install limit (#494). Caches
+whose miss only re-downloads a verified file (Vulkan SDK, Slang, vcpkg's
+tools, showcase downloads) restore once: waiting would cost as much as the
+download.
+
+A restore can also stall instead of failing. Every `actions/cache/restore`
+step in CI, the wrapper's attempts included, has `timeout-minutes: 2` and
+`continue-on-error: true`, so a stalled or failing cache service reads as a
+miss and cannot fail a job whose tests passed. The worst-case arithmetic is
+in the wrapper's description. (Run 47122244052 was cancelled at the job
+timeout in the showcase restore's wait after a 48-min build while sccache's
+cache reads were rate-limited; the restore itself was not hung.)
+`tests/scripts/ci_cache_restore_retry_test.py`
 checks the wrapper and where it must be used.
 
 apt can hang as well as fail: a mirror that keeps a connection open
@@ -823,7 +834,8 @@ without progress held `apt-get update` until a 75-min job timeout twice
 around the whole run (5 min for update, 10 min for install), so a hang
 becomes a failure and setup-build falls back to archive.ubuntu.com. The
 `dpkg --configure -a` repair before the fallback is bounded the same way
-(5 min). With both mirrors stalling, the step fails after about 38 min,
+(5 min). With both mirrors stalling, the step fails after about 40 min (the `apt-get autoclean` after the
+fallback included),
 inside every job's timeout (#473). `tests/scripts/ci_apt_timeouts_test.py`
 checks every apt-get under `.github/`. It also runs the install step against
 a stub mirror that hangs.

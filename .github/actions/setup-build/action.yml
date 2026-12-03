@@ -137,8 +137,15 @@ runs:
     - name: Restore apt downloads (Linux)
       id: apt-cache
       if: runner.os == 'Linux'
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Retried once, in the next rate-limit window (#494, #481): a refused
+      # restore led to a 472 s download, 20 % under the 600 s install limit
+      # (run 47053770655). A new package list is a genuine miss, a notice.
+      uses: ./.github/actions/cache-restore-retry
       with:
+        label: apt downloads
+        miss-cost: the .deb files are downloaded from the mirror
+        miss-level: notice
+        max-attempts: 2
         path: /var/cache/apt/quat-archives
         key: ${{ steps.apt.outputs.key }}-${{ github.run_id }}
         restore-keys: ${{ steps.apt.outputs.key }}-
@@ -161,8 +168,9 @@ runs:
         # cold cache downloads ~300 MB), so a mirror that keeps a connection
         # alive without progress cannot hold the job until its own timeout
         # (#470). Worst case, both mirrors stalling: 2 x (5.5 + 10.5) min
-        # plus the 5.5-min dpkg repair, about 38 min, inside every job's
-        # timeout (#473). --kill-after: apt blocks some signals while dpkg
+        # plus the 5.5-min dpkg repair and the 2.5-min autoclean after it, about
+        # 40 min (the apt restore's own worst case is separate: 5.2 min, see
+        # cache-restore-retry), inside every job's timeout (#473). --kill-after: apt blocks some signals while dpkg
         # runs, so SIGTERM alone may not end it.
         sudo find /etc/apt/sources.list.d -maxdepth 1 -name 'microsoft*' -delete
         # apt keeps its .debs in the restored cache directory itself, not in
@@ -232,6 +240,9 @@ runs:
       id: vulkan-downloads
       if: runner.os == 'Windows'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Bounded; a stall or failure reads as a miss (#494).
+      timeout-minutes: 2
+      continue-on-error: true
       with:
         path: ${{ runner.temp }}/vulkan-downloads
         key: vulkan-downloads-${{ inputs.vulkan-sdk-sha256 }}-${{ inputs.lavapipe-sha256 }}
@@ -339,6 +350,9 @@ runs:
       id: slang-cache
       if: inputs.toolchain != 'false' || inputs.slang == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Bounded; a stall or failure reads as a miss (#494).
+      timeout-minutes: 2
+      continue-on-error: true
       with:
         path: ${{ runner.temp }}/pinned-tools/slang
         key: slang-${{ inputs.slang-version }}-${{ runner.os }}-${{ runner.arch }}-${{ runner.os == 'Linux' && inputs.slang-sha256-linux || runner.os == 'macOS' && inputs.slang-sha256-macos || inputs.slang-sha256-windows }}
@@ -441,6 +455,9 @@ runs:
       id: vcpkg-tool-cache
       if: inputs.toolchain != 'false'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Bounded; a stall or failure reads as a miss (#494).
+      timeout-minutes: 2
+      continue-on-error: true
       with:
         path: ${{ runner.temp }}/pinned-tools/vcpkg-tool
         key: vcpkg-tool-${{ inputs.vcpkg-commit }}-${{ runner.os }}-${{ runner.arch }}
@@ -479,6 +496,9 @@ runs:
       id: vcpkg-cmake-cache
       if: inputs.toolchain != 'false'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Bounded; a stall or failure reads as a miss (#494).
+      timeout-minutes: 2
+      continue-on-error: true
       with:
         path: |
           ~/vcpkg/downloads/cmake-*.tar.gz
