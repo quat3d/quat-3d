@@ -54,6 +54,9 @@ struct GpuTileSourceTestAccess {
     [[nodiscard]] static bool vista_verified(const GpuTileSource& src) {
         return src.vista_check_ == GpuTileSource::VistaCheck::exact;
     }
+    [[nodiscard]] static bool vista_probing(const GpuTileSource& src) {
+        return src.vista_check_ == GpuTileSource::VistaCheck::probing;
+    }
     static void fail_pending(GpuTileSource& src) {
         std::vector<std::uint64_t> ids;
         for (const auto& [id, pending] : src.pending_) ids.push_back(id);

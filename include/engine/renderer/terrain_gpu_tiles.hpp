@@ -118,7 +118,10 @@ public:
     // does not); a device that differs gets its held and in-flight vista
     // tiles regenerated on the CPU, and vista generates on the CPU for the
     // rest of the session (logged once), so GPU and CPU tiles never meet
-    // with a seam.
+    // with a seam. The verdict holds for the shape it probed (everything
+    // vista_shape() reads, the world included): a request with another
+    // shape, which may run kernel paths the probe never did (gullies 0 ->
+    // 0.5), is checked again first.
     // False once the check found this device inexact.
     [[nodiscard]] bool gpu_vista_enabled() const { return vista_check_ != VistaCheck::inexact; }
 
@@ -189,6 +192,7 @@ private:
     std::optional<terrain::Heightmap>      vista_probe_gpu_;    // once collected
     std::future<terrain::Heightmap>        vista_probe_cpu_;    // on a cpu_fallbacks_ worker
     std::vector<TerrainVistaSynth::Result> held_vista_;         // while probing
+    terrain::TerrainParams                 vista_probed_;       // the probe's (or verdict's) shape
     void start_vista_check(const terrain::TerrainParams& params);
     // Concludes the check once both probe tiles are in.
     void advance_vista_check();

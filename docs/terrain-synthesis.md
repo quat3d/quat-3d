@@ -193,7 +193,10 @@ tile edges too.
   un-eroded base tile on the GPU and on a CPU worker, holding vista results
   until the two compare bit for bit. If they differ, the held and in-flight
   tiles are regenerated on the CPU and vista generates on the CPU for the
-  rest of the session, logged once (`GpuTerrainVistaGuard`). CI's macOS
+  rest of the session, logged once (`GpuTerrainVistaGuard`). The verdict
+  holds for the shape it probed: a request with another shape (any input
+  of `vista_shape` or of its world, e.g. gullies switched on) is probed
+  again before its tiles are used. CI's macOS
   runner (MoltenVK 1.4.2 on a paravirtual Metal device) is such a device
   today: its base tile is up to 170 m off, which no rounding difference
   explains (#448), so vista runs on the CPU there. The macOS gate asserts the

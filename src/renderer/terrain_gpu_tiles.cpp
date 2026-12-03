@@ -15,6 +15,21 @@
 
 namespace engine::renderer {
 
+namespace {
+
+// Whether two vista requests refine with the same shape: every input of
+// terrain::vista_shape and of the world it samples (the tile's position and
+// erosion aside), so one exactness probe speaks for both.
+[[nodiscard]] bool same_vista_shape(const terrain::TerrainParams& a,
+                                    const terrain::TerrainParams& b) {
+    return a.vista == b.vista && a.seed == b.seed && a.resolution == b.resolution &&
+           a.tile_size_m == b.tile_size_m && a.base_frequency == b.base_frequency &&
+           a.warp_strength == b.warp_strength && a.octaves == b.octaves &&
+           a.lacunarity == b.lacunarity && a.gain == b.gain;
+}
+
+} // namespace
+
 std::expected<std::unique_ptr<GpuTileSource>, core::Error>
 GpuTileSource::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
                       rhi::PipelineCache& cache, const std::string& cooked_shader_dir) {
@@ -84,7 +99,13 @@ std::future<terrain::Heightmap> GpuTileSource::generate(const terrain::TerrainPa
         if (vista_check_ == VistaCheck::inexact) {
             return terrain::generate_async(params, std::move(cancel));
         }
-        if (vista_check_ == VistaCheck::unchecked) start_vista_check(params);
+        // Unchecked, or exact for another shape: probe this one first. (A
+        // request arriving during a probe of another shape is re-probed when
+        // that one concludes.)
+        if (vista_check_ == VistaCheck::unchecked ||
+            (vista_check_ == VistaCheck::exact && !same_vista_shape(params, vista_probed_))) {
+            start_vista_check(params);
+        }
         const std::uint64_t vista_id = vista_.enqueue(params);
         if (vista_id != 0) {
             const std::uint64_t id = vista_id | vista_id_bit;
@@ -262,7 +283,8 @@ void GpuTileSource::start_vista_check(const terrain::TerrainParams& params) {
     probe.grid.iterations = 0;
     probe.grid.relax_cycles = 0;
     vista_probe_id_ = vista_.enqueue(probe);
-    if (vista_probe_id_ == 0) return; // unsupported after all: stays unchecked
+    if (vista_probe_id_ == 0) return; // unsupported after all: the state stays as it was
+    vista_probed_ = params;
     std::promise<terrain::Heightmap> cpu;
     vista_probe_cpu_ = cpu.get_future();
     cpu_fallbacks_.start(probe, std::move(cpu), {});
@@ -293,7 +315,25 @@ void GpuTileSource::conclude_vista_check(const terrain::Heightmap& gpu,
         vista_check_ = VistaCheck::exact;
         core::log(core::LogLevel::info, "terrain",
                   "vista GPU synthesis matches the CPU reference bit for bit on this device");
-        for (TerrainVistaSynth::Result& r : held) deliver(std::move(r));
+        // Results of another shape (requested while this probe ran) stay
+        // held for a probe of their own.
+        std::vector<TerrainVistaSynth::Result> other;
+        const terrain::TerrainParams* other_shape = nullptr;
+        for (TerrainVistaSynth::Result& r : held) {
+            const auto it = pending_.find(r.id | vista_id_bit);
+            if (it != pending_.end() && !same_vista_shape(it->second.params, vista_probed_)) {
+                if (other_shape == nullptr) other_shape = &it->second.params;
+                other.push_back(std::move(r));
+            } else {
+                deliver(std::move(r)); // checked (or cancelled: dropped)
+            }
+        }
+        if (other_shape != nullptr) start_vista_check(*other_shape);
+        if (vista_check_ == VistaCheck::probing) {
+            held_vista_ = std::move(other);
+        } else {
+            for (TerrainVistaSynth::Result& r : other) deliver(std::move(r));
+        }
         return;
     }
     vista_check_ = VistaCheck::inexact;

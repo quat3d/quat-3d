@@ -123,3 +123,50 @@ TEST(GpuTerrainVistaGuard, InexactDeviceGeneratesVistaOnTheCpu) {
     EXPECT_EQ(next.gpu_tile, 0U);
     EXPECT_EQ(next.heights, t::generate(q).heights);
 }
+
+// #444: a verdict holds for the shape it probed. A request with another
+// shape (here gullies 0 -> 0.5, which runs the gully sincos / rsqrt paths
+// the first probe never did) is probed again, and that probe's verdict
+// applies; a request with the same shape is not.
+TEST(GpuTerrainVistaGuard, ANewShapeIsCheckedAgain) {
+    QUAT_REQUIRE_GPU(g);
+    t::clear_world_map_cache();
+    auto created = r::GpuTileSource::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(created);
+    r::GpuTileSource& src = **created;
+    t::TerrainParams p = vista_params({0, 0});
+    p.vista.gullies = 0.0F;
+    std::future<t::Heightmap> f = src.generate(p, {});
+    EXPECT_TRUE(Access::vista_probing(src));
+    const t::Heightmap first = wait(*g, src, f, [&] { src.tick(); });
+    ASSERT_TRUE(first.valid());
+    if (!src.gpu_vista_enabled()) {
+        ASSERT_EQ(rhi::query_driver_info(g->device.physical_device()).driver_id,
+                  VK_DRIVER_ID_MOLTENVK)
+            << "vista is exact on every device but MoltenVK (#448)";
+        GTEST_SKIP() << "the vista base differs from the CPU on MoltenVK (#448)";
+    }
+    ASSERT_TRUE(Access::vista_verified(src));
+
+    // The same shape elsewhere: no new probe.
+    t::TerrainParams beside = p;
+    beside.world_tile = {0, 1};
+    std::future<t::Heightmap> same = src.generate(beside, {});
+    EXPECT_FALSE(Access::vista_probing(src)) << "the same shape was probed again";
+    const t::Heightmap second = wait(*g, src, same, [&] { src.tick(); });
+    ASSERT_TRUE(second.valid());
+    EXPECT_NE(second.gpu_tile, 0U);
+
+    // Another shape: probed again, and (made inexact) that verdict applies.
+    t::TerrainParams q = p;
+    q.world_tile = {1, 0};
+    q.vista.gullies = 0.5F;
+    std::future<t::Heightmap> other = src.generate(q, {});
+    EXPECT_TRUE(Access::vista_probing(src)) << "a new shape was not checked";
+    const t::Heightmap third =
+        wait(*g, src, other, [&] { Access::tick_with_inexact_vista_probe(src); });
+    ASSERT_TRUE(third.valid());
+    EXPECT_FALSE(src.gpu_vista_enabled());
+    EXPECT_EQ(third.gpu_tile, 0U);
+    EXPECT_EQ(third.heights, t::generate(q).heights);
+}
