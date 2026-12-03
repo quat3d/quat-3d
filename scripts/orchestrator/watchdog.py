@@ -44,7 +44,22 @@ def snapshot() -> dict:
         detail = gh(f"repos/{REPO}/pulls/{n}")
         runs = gh(f"repos/{REPO}/commits/{sha}/check-runs?per_page=100")["check_runs"]
         checks = {r["name"]: (r["conclusion"] or r["status"]) for r in runs}
+        # GitHub clears auto_merge once a PR enters the queue, so a later
+        # removal is invisible there; the timeline's last queue event is not.
+        queue_event = None
+        if not pr["draft"]:
+            queued = []
+            for page in range(1, 6):  # oldest first; walk to the last page
+                events = gh(f"repos/{REPO}/issues/{n}/timeline?per_page=100&page={page}")
+                queued += [e for e in events if "merge_queue" in (e.get("event") or "")]
+                if len(events) < 100:
+                    break
+            if queued:
+                queue_event = f"{queued[-1]['event']}@{queued[-1].get('created_at', '')}"
+        if detail.get("merged") or detail.get("state") == "closed":
+            queue_event = None  # GitHub logs a removal when the queue merges a PR
         prs[n] = {
+            "queue_event": queue_event,
             "title": pr["title"][:70],
             "sha": sha[:8],
             "draft": pr["draft"],
@@ -81,6 +96,9 @@ def diff(old: dict, new: dict, quiet: frozenset[str] = frozenset()) -> list[str]
             events.append(f"#{n} new head {pr['sha']}")
         if o["draft"] and not pr["draft"]:
             events.append(f"#{n} marked ready for review")
+        qe = pr.get("queue_event") or ""
+        if qe.startswith("removed_from_merge_queue") and qe != (o.get("queue_event") or ""):
+            events.append(f"#{n} REMOVED from the merge queue ({qe.split('@')[-1][11:16]})")
         if pr["mergeable"] == "dirty" and o.get("mergeable") != "dirty":
             events.append(f"#{n} now conflicts with master")
         for name, state in pr["checks"].items():

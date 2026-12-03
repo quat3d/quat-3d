@@ -85,7 +85,7 @@ std::expected<NetSession, core::Error> NetSession::host(entt::registry& registry
     // listen() accepted the address, so it parses; 127.0.0.0/8 is loopback.
     const bool loopback = (parse_ipv4(config.server.bind).value_or(0U) >> 24U) == 127U;
     std::fprintf(stderr, "[net] hosting on %s:%u (%s, up to %u connections, %s%s)\n",
-                 config.server.bind.c_str(), static_cast<unsigned>(config.server.port),
+                 config.server.bind.c_str(), static_cast<unsigned>(session.server_->port()),
                  loopback ? "this machine only" : "reachable from the network",
                  config.server.max_clients,
                  config.access.join_token.empty() ? "no join token" : "join token required",
@@ -97,6 +97,9 @@ std::expected<NetSession, core::Error> NetSession::host(entt::registry& registry
                              "set QUAT_NET_TOKEN\n",
                      config.access.owner_token.empty() ? "take the player character"
                                                        : "watch the session");
+    }
+    if (const auto note = loopback_exemption_warning(config.server)) {
+        std::fprintf(stderr, "%s\n", note->c_str());
     }
     return session;
 }

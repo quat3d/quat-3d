@@ -89,30 +89,23 @@ std::expected<std::string, core::Error> read_script(const fs::path& file) {
     return text;
 }
 
-namespace {
-
-// The engine's scripts folder is <project>/assets/scripts: read it as a base
-// below the project root, reached without following links (#385, #434), so
-// swapping assets/scripts (or assets) for a link out of the project cannot
-// redirect script reads or the code Lua loads. Any other root is used as
-// given.
-[[nodiscard]] core::ConfinedRoot confined_scripts_root(const fs::path& scripts_root) {
-    const fs::path base = core::path_from_utf8(scene::k_scripts_dir);
-    const fs::path norm = scripts_root.lexically_normal();
-    fs::path       project = norm;
-    for (auto it = base.begin(); it != base.end(); ++it) project = project.parent_path();
-    if (!project.empty() && (project / base).lexically_normal() == norm) {
-        return core::ConfinedRoot{project, std::string(scene::k_scripts_dir)};
-    }
-    return core::ConfinedRoot{scripts_root, {}};
+// The engine's scripts folder is <project>/assets/scripts: a base below the
+// project root, reached without following links, so swapping assets/scripts
+// (or assets) for a link out of the project cannot redirect script reads or
+// the code Lua loads.
+core::ConfinedRoot project_scripts(const fs::path& project_root) {
+    return core::ConfinedRoot{project_root, std::string(scene::k_scripts_dir)};
 }
 
-} // namespace
+fs::path scripts_dir(const core::ConfinedRoot& scripts) {
+    return scripts.base.empty() ? scripts.root
+                                : (scripts.root / core::path_from_utf8(scripts.base)).lexically_normal();
+}
 
-std::expected<std::string, core::Error> read_script(const fs::path& scripts_root,
+std::expected<std::string, core::Error> read_script(const core::ConfinedRoot& scripts,
                                                     std::string_view relative) {
     if (auto ok = scene::validate_script_path(relative); !ok) return std::unexpected(ok.error());
-    auto bytes = core::read_confined(confined_scripts_root(scripts_root), relative, k_max_script_bytes);
+    auto bytes = core::read_confined(scripts, relative, k_max_script_bytes);
     if (!bytes) {
         const std::string name(relative);
         switch (bytes.error().kind) {

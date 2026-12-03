@@ -145,6 +145,15 @@ public:
     [[nodiscard]] entt::entity demo_root() const { return demo_.root; }
     // What the opening camera framing leaves out (the showcase's pedestal).
     [[nodiscard]] entt::entity framing_exclude() const { return demo_.pedestal; }
+    // A scene file (or File > New) replaced the scene: drop what belonged to
+    // the old one — the navmesh baked from its geometry (re-arming the
+    // auto-bake) and the demo's entity references. Every path that replaces
+    // the scene calls it: the editor's File > New / Open and the remote
+    // scene.load (#503).
+    void on_scene_replaced(const char* why) {
+        invalidate_navmesh(why);
+        clear_demo_entities();
+    }
     // The loop drops the demo's entity references when a scene file replaces
     // the scene.
     void clear_demo_entities() {

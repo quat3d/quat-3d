@@ -288,8 +288,10 @@ struct RemoteBridge::Impl {
         if (!loaded) return std::unexpected(loaded.error());
         // The file's HDRI (R21); a failed load is reported by environment.get.
         if (t.set_hdri) (void)t.set_hdri(environment.hdri);
-        // Rebind the loop's cached entities to the new scene.
-        if (t.spin_entity != nullptr) *t.spin_entity = entt::null;
+        // What belonged to the old scene goes, as with the editor's File >
+        // Open: its navmesh (the auto-bake re-arms) and the loop's cached
+        // entities (#503).
+        if (t.scene_replaced) t.scene_replaced("scene loaded");
 #ifdef ENGINE_EDITOR
         if (t.editor != nullptr) t.editor->set_selected(entt::null);
 #endif
@@ -418,6 +420,9 @@ struct RemoteBridge::Impl {
         if (t.navmesh != nullptr) {
             s.nav_bake = [this] { return nav_bake(); };
             s.navmesh = [this]() -> const engine::nav::NavMesh* { return t.navmesh; };
+        }
+        if (t.debug_overlays != nullptr) {
+            s.debug_overlays = [this] { return t.debug_overlays; };
         }
         s.log_ring = &engine::core::log_ring();
         s.sim_clock = &clock;
@@ -785,6 +790,14 @@ std::optional<engine::remote::CameraPose> RemoteBridge::screenshot_view() {
     if (view || m.shot_frame_last) m.camera_cut = true;
     m.shot_frame_last = view.has_value();
     return view;
+#endif
+}
+
+std::optional<engine::scene::DebugOverlays> RemoteBridge::screenshot_overlays() const {
+#if defined(QUAT_SHIPPING)
+    return std::nullopt; // no remote screenshots
+#else
+    return impl_->shots.frame_overlays();
 #endif
 }
 

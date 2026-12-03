@@ -30,6 +30,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -80,6 +81,7 @@
 #include "engine/renderer/skinning_pass.hpp"
 #include "engine/renderer/ssr_pass.hpp"
 #include "engine/renderer/tonemap_pass.hpp"
+#include "engine/renderer/debug_line_pass.hpp"
 #include "engine/renderer/transparent_pass.hpp"
 #include "engine/renderer/cloud_shadow_pass.hpp"
 #include "engine/renderer/wind_field_pass.hpp"
@@ -194,6 +196,7 @@ struct DeferredFrame {
     engine::renderer::LightCullPass  light_cull;
     engine::renderer::LightingPass   lighting;
     engine::renderer::TonemapPass    tonemap;
+    engine::renderer::DebugLinePass  debug_lines; // overlays over the LDR image (#277)
     engine::renderer::MorphPass      morph;
     engine::renderer::SkinningPass   skinning;
     engine::renderer::ShadowPass     shadow;
@@ -295,6 +298,9 @@ struct FrameInputs {
     // render.pick (#333): a point to pick on this frame (its answer comes
     // from take_pick() once the frame's slot completes).
     std::optional<PickQuery> pick;
+    // Debug overlay lines (#277) drawn over the tonemapped image, under the
+    // editor UI and inside what screenshots capture; empty: none.
+    std::span<const engine::renderer::DebugLine> debug_lines;
 #ifdef ENGINE_EDITOR
     // Builds the editor UI (after the scene passes are declared) and returns
     // its draw data, drawn over the swapchain as the last pass.

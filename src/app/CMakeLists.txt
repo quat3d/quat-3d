@@ -94,6 +94,7 @@ set(QUAT_APP_SOURCES
     remote_bridge.cpp
     run_game.cpp
     screenshot_capture.cpp
+    debug_overlays.cpp
     window_display.cpp
     window_icon.cpp
     asset_root.cpp)

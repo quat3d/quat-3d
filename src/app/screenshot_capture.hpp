@@ -54,8 +54,15 @@ public:
     void request(const engine::remote::ScreenshotRequest& request,
                  engine::remote::Responder responder);
     // Before the frame's view is computed: the camera a pending request needs
-    // this frame rendered from, or nullopt for the viewport camera.
+    // this frame rendered from, or nullopt for the viewport camera. A request
+    // with its own camera or its own debug overlays (#277) gets a frame of
+    // its own, the oldest first.
     [[nodiscard]] std::optional<engine::remote::CameraPose> begin_frame();
+    // After begin_frame(): the debug overlays that frame draws for its
+    // request, or nullopt for the current toggles.
+    [[nodiscard]] const std::optional<engine::scene::DebugOverlays>& frame_overlays() const {
+        return frame_overlays_;
+    }
     // Replies for encodings that have finished (main thread, once per frame).
     void finish_encodings();
     // After the frame's graph is recorded: copies `src` for pending requests.
@@ -75,6 +82,9 @@ private:
         engine::remote::Responder                 responder;
         std::optional<engine::remote::CameraPose> view; // its own camera
         std::uint64_t                             id = 0;
+        std::optional<engine::scene::DebugOverlays> overlays; // its own overlays (#277)
+        // Needs a frame rendered for it alone (own camera or overlays).
+        [[nodiscard]] bool own_frame() const { return view.has_value() || overlays.has_value(); }
     };
     // One readback buffer per frame-in-flight slot; `waiting` are the
     // requests whose copy was recorded into that slot's last submission.
@@ -92,6 +102,7 @@ private:
     std::vector<PendingShot> pending;
     std::uint64_t            next_id = 1;
     std::uint64_t            frame_view = 0; // id of the request this frame renders for; 0 = viewport
+    std::optional<engine::scene::DebugOverlays> frame_overlays_; // that request's overlays
     std::vector<Slot>        slots;
     std::vector<Encoding>    encodings;
 };

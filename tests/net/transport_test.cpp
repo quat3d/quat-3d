@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <optional>
+#include <string>
 #include <utility>
 #include <thread>
 #include <vector>
@@ -100,22 +101,79 @@ TEST(NetTransportConfig, DefaultsToLoopbackAndACap) {
 
 TEST(NetTransportConfig, InvalidConfigsAreRefused) {
     engine::net::ServerConfig config;
-    config.port = quat::test::next_loopback_port();
+    config.port = quat::test::random_test_port();
     config.bind = "everywhere";
     EXPECT_FALSE(engine::net::NetServer::listen(config).has_value());
     config.bind = "127.0.0.1";
     config.max_clients = 0;
     EXPECT_FALSE(engine::net::NetServer::listen(config).has_value());
+    config.max_clients = 1;
+    config.port = 0; // GameNetworkingSockets cannot listen on an OS-chosen port
+    const auto zero = engine::net::NetServer::listen(config);
+    ASSERT_FALSE(zero.has_value());
+    EXPECT_NE(zero.error().message.find("port 0"), std::string::npos) << zero.error().message;
+}
+
+// #484: parallel test processes must not collide on ports. Test servers
+// listen through on_free_port(): two get distinct ports and are reachable on
+// the port they report, a taken port is refused (not shared) with the
+// message on_free_port retries on, and only that failure is retried.
+TEST(NetTransportConfig, TestServersFindAFreePort) {
+    engine::net::ServerConfig ca;
+    engine::net::ServerConfig cb;
+    auto a = quat::test::listen_on_free_port(ca);
+    ASSERT_OK(a);
+    auto b = quat::test::listen_on_free_port(cb);
+    ASSERT_OK(b);
+    EXPECT_EQ(a->port(), ca.port);
+    EXPECT_EQ(b->port(), cb.port);
+    EXPECT_NE(a->port(), b->port());
+
+    auto client = engine::net::NetClient::connect("127.0.0.1", b->port());
+    ASSERT_OK(client);
+    for (int i = 0; i < 500 && !client->connected(); ++i) {
+        (void)a->poll();
+        (void)b->poll();
+        (void)client->poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    EXPECT_TRUE(client->connected());
+    EXPECT_EQ(b->connection_count(), 1U);
+    EXPECT_EQ(a->connection_count(), 0U);
+
+    const auto taken = engine::net::NetServer::listen(a->port());
+    ASSERT_FALSE(taken.has_value()) << "two servers on one port";
+    EXPECT_TRUE(quat::test::port_taken(taken.error())) << taken.error().message;
+    EXPECT_EQ(engine::net::NetServer().port(), 0) << "an invalid server has no port";
+
+    // The retry: taken ports are skipped, any other failure is returned.
+    int calls = 0;
+    const auto found = quat::test::on_free_port([&](std::uint16_t port) {
+        ++calls;
+        return calls < 4 ? engine::net::NetServer::listen(a->port())
+                         : engine::net::NetServer::listen(port);
+    });
+    ASSERT_OK(found);
+    EXPECT_GE(calls, 4) << "three taken ports skipped";
+    calls = 0;
+    const auto other = quat::test::on_free_port([&](std::uint16_t) {
+        ++calls;
+        engine::net::ServerConfig bad;
+        bad.port = quat::test::random_test_port();
+        bad.bind = "nowhere";
+        return engine::net::NetServer::listen(bad);
+    });
+    EXPECT_FALSE(other.has_value());
+    EXPECT_EQ(calls, 1) << "a bad config is not a taken port";
 }
 
 // Binding every interface is possible when asked for; loopback still reaches it.
 TEST(NetTransportConfig, AllInterfacesOptIn) {
     engine::net::ServerConfig config;
-    config.port = quat::test::next_loopback_port();
     config.bind = "0.0.0.0";
-    auto server = engine::net::NetServer::listen(config);
+    auto server = quat::test::listen_on_free_port(config);
     ASSERT_OK(server);
-    auto client = engine::net::NetClient::connect("127.0.0.1", config.port);
+    auto client = engine::net::NetClient::connect("127.0.0.1", server->port());
     ASSERT_OK(client);
     for (int i = 0; i < 500 && !client->connected(); ++i) {
         (void)server->poll();
@@ -129,12 +187,11 @@ TEST(NetTransportConfig, AllInterfacesOptIn) {
 // slot holds an authenticated peer; the first one is unaffected, and its slot is free again once it leaves.
 TEST(NetTransportConfig, ConnectionsBeyondTheCapAreRefused) {
     engine::net::ServerConfig config;
-    config.port = quat::test::next_loopback_port();
     config.max_clients = 1;
-    auto server = engine::net::NetServer::listen(config);
+    auto server = quat::test::listen_on_free_port(config);
     ASSERT_OK(server);
 
-    auto first = engine::net::NetClient::connect("127.0.0.1", config.port);
+    auto first = engine::net::NetClient::connect("127.0.0.1", server->port());
     ASSERT_OK(first);
     engine::net::ClientId first_id = engine::net::invalid_client;
     for (int i = 0; i < 500 && !(first->connected() && first_id != 0); ++i) {
@@ -148,7 +205,7 @@ TEST(NetTransportConfig, ConnectionsBeyondTheCapAreRefused) {
     // Authenticated: never evicted to make room (#75), so the cap refuses.
     server->mark_authenticated(first_id);
 
-    auto second = engine::net::NetClient::connect("127.0.0.1", config.port);
+    auto second = engine::net::NetClient::connect("127.0.0.1", server->port());
     ASSERT_OK(second);
     std::int32_t refused = -1;
     for (int i = 0; i < 1000 && refused == -1; ++i) {
@@ -171,7 +228,7 @@ TEST(NetTransportConfig, ConnectionsBeyondTheCapAreRefused) {
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     EXPECT_EQ(server->connection_count(), 0U);
-    auto third = engine::net::NetClient::connect("127.0.0.1", config.port);
+    auto third = engine::net::NetClient::connect("127.0.0.1", server->port());
     ASSERT_OK(third);
     for (int i = 0; i < 500 && !third->connected(); ++i) {
         (void)server->poll();
@@ -232,16 +289,15 @@ constexpr std::int32_t code(engine::net::CloseReason r) { return static_cast<std
 // reports the squatter's departure to the session.
 TEST(NetTransportAdmission, UnauthenticatedPeerIsEvictedForANewcomer) {
     engine::net::ServerConfig config;
-    config.port = quat::test::next_loopback_port();
     config.max_clients = 1;
     config.eviction_grace = 0.0F;
-    auto server = engine::net::NetServer::listen(config);
+    auto server = quat::test::listen_on_free_port(config);
     ASSERT_OK(server);
 
-    Joined squatter = join(*server, config.port);
+    Joined squatter = join(*server, server->port());
     ASSERT_TRUE(squatter.client && squatter.client->connected());
     std::vector<NetEvent> seen;
-    Joined player = join(*server, config.port, &seen);
+    Joined player = join(*server, server->port(), &seen);
     ASSERT_TRUE(player.client && player.client->connected()) << "newcomer refused";
     EXPECT_EQ(end_reason(*server, *squatter.client), code(engine::net::CloseReason::evicted));
     bool reported = false;
@@ -255,15 +311,14 @@ TEST(NetTransportAdmission, UnauthenticatedPeerIsEvictedForANewcomer) {
 
 TEST(NetTransportAdmission, PerAddressCapAppliesWhenAsked) {
     engine::net::ServerConfig config;
-    config.port = quat::test::next_loopback_port();
     config.max_per_address = 1;
     config.limit_loopback = true;
-    auto server = engine::net::NetServer::listen(config);
+    auto server = quat::test::listen_on_free_port(config);
     ASSERT_OK(server);
 
-    Joined first = join(*server, config.port);
+    Joined first = join(*server, server->port());
     ASSERT_TRUE(first.client && first.client->connected());
-    auto second = engine::net::NetClient::connect("127.0.0.1", config.port);
+    auto second = engine::net::NetClient::connect("127.0.0.1", server->port());
     ASSERT_OK(second);
     EXPECT_EQ(end_reason(*server, *second), code(engine::net::CloseReason::address_limit));
     EXPECT_TRUE(first.client->connected());
@@ -271,16 +326,38 @@ TEST(NetTransportAdmission, PerAddressCapAppliesWhenAsked) {
 
 TEST(NetTransportAdmission, FailedAuthenticationBacksTheAddressOff) {
     engine::net::ServerConfig config;
-    config.port = quat::test::next_loopback_port();
     config.failure_backoff = 60.0F;
     config.limit_loopback = true;
-    auto server = engine::net::NetServer::listen(config);
+    auto server = quat::test::listen_on_free_port(config);
     ASSERT_OK(server);
 
-    Joined guesser = join(*server, config.port);
+    Joined guesser = join(*server, server->port());
     ASSERT_TRUE(guesser.client && guesser.client->connected());
     server->disconnect(guesser.id, engine::net::CloseReason::auth_failed);
-    auto again = engine::net::NetClient::connect("127.0.0.1", config.port);
+    auto again = engine::net::NetClient::connect("127.0.0.1", server->port());
+    ASSERT_OK(again);
+    EXPECT_EQ(end_reason(*server, *again), code(engine::net::CloseReason::retry_later));
+}
+
+// #445: a peer that hangs up before it authenticates backs its address off
+// too, so reconnecting cannot refresh a squatter's age.
+TEST(NetTransportAdmission, HangingUpBeforeAuthenticatingBacksTheAddressOff) {
+    engine::net::ServerConfig config;
+    config.failure_backoff = 60.0F;
+    config.limit_loopback = true;
+    auto server = quat::test::listen_on_free_port(config);
+    ASSERT_OK(server);
+
+    {
+        Joined quitter = join(*server, server->port());
+        ASSERT_TRUE(quitter.client && quitter.client->connected());
+    } // the client closes its connection here
+    for (int i = 0; i < 500 && server->connection_count() != 0; ++i) {
+        (void)server->poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    ASSERT_EQ(server->connection_count(), 0U) << "the hang-up never arrived";
+    auto again = engine::net::NetClient::connect("127.0.0.1", server->port());
     ASSERT_OK(again);
     EXPECT_EQ(end_reason(*server, *again), code(engine::net::CloseReason::retry_later));
 }

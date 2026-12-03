@@ -1,0 +1,18 @@
+{
+  "order": 3961,
+  "frames": 30,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_PLAY": "1",
+    "QUAT_GAME_CAMERA": "1",
+    "QUAT_SCENE": "@OUT@/parallax_courtyard_off.json"
+  },
+  "caption": "parallax-courtyard with relief off (render_settings.parallax.enabled false): the same materials drawn flat, for an off vs on comparison",
+  "assets": "assets/showcase/parallax/assets.json",
+  "notes": [
+    "R28: the parallax-courtyard scene with parallax.enabled false, written to",
+    "OUT_DIR by ci-screenshots.sh. The brick and cobble materials keep their",
+    "normal maps; their height maps are not marched, so the mortar and the",
+    "stone gaps sit on the polygon and the post's shadow edge runs straight."
+  ]
+}

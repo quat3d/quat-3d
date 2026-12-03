@@ -1,5 +1,6 @@
 // Material tuning — see include/engine/scene/material_override.hpp.
 
+#include "engine/asset/material_parallax.hpp"
 #include "engine/core/photometric_units.hpp"
 #include "engine/scene/material_override.hpp"
 
@@ -43,6 +44,8 @@ enum Field : std::uint32_t {
     f_clearcoat,
     f_clearcoat_roughness,
     f_diffuse_transmission,
+    f_height_scale,
+    f_height_reference,
 };
 
 constexpr std::uint32_t bit(Field f) { return 1U << f; }
@@ -83,6 +86,12 @@ constexpr std::array k_fields = {
     MaterialFieldInfo{"diffuse_transmission", "diffuse transmission", K::scalar, 0.0F, 1.0F,
                       "Light let through thin surfaces (leaves, grass), lit from behind",
                       bit(f_diffuse_transmission), false},
+    MaterialFieldInfo{"height_scale", "relief depth", K::scalar, 0.0F, asset::k_max_height_scale,
+                      "Parallax relief depth in texture units (UV); 0 = off; needs a height map",
+                      bit(f_height_scale), false},
+    MaterialFieldInfo{"height_reference", "relief reference", K::scalar, 0.0F, 1.0F,
+                      "Height-map value on the surface: 0 = top (all recessed), 1 = bottom",
+                      bit(f_height_reference), false},
 };
 
 [[nodiscard]] Field field_index(const MaterialFieldInfo& field) {
@@ -165,6 +174,8 @@ glm::vec4 material_field_value(const asset::PbrMaterialParams& p, const Material
     case f_clearcoat: return {p.clearcoat_factor, 0.0F, 0.0F, 0.0F};
     case f_clearcoat_roughness: return {p.clearcoat_roughness, 0.0F, 0.0F, 0.0F};
     case f_diffuse_transmission: return {p.diffuse_transmission, 0.0F, 0.0F, 0.0F};
+    case f_height_scale: return {p.parallax.x, 0.0F, 0.0F, 0.0F};
+    case f_height_reference: return {p.parallax.y, 0.0F, 0.0F, 0.0F};
     }
     return glm::vec4(0.0F);
 }
@@ -198,6 +209,8 @@ void set_material_field_value(asset::PbrMaterialParams& p, const MaterialFieldIn
     case f_clearcoat: p.clearcoat_factor = v.x; break;
     case f_clearcoat_roughness: p.clearcoat_roughness = v.x; break;
     case f_diffuse_transmission: p.diffuse_transmission = v.x; break;
+    case f_height_scale: p.parallax.x = v.x; break;
+    case f_height_reference: p.parallax.y = v.x; break;
     }
 }
 

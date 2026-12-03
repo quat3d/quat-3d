@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "engine/core/log.hpp"
+#include "engine/core/utf8_path.hpp"
 #include "socket.hpp"
 
 namespace engine::remote {
@@ -214,11 +215,47 @@ RpcServer::RpcServer(RpcServer&&) noexcept = default;
 RpcServer& RpcServer::operator=(RpcServer&&) noexcept = default;
 RpcServer::~RpcServer() = default;
 
-std::expected<RpcServer, core::Error> RpcServer::listen(RpcServerConfig config) {
+std::expected<void, core::Error> validate(const RpcServerConfig& config) {
+    const auto fail = [](std::string what) {
+        return std::unexpected(core::Error{"remote: " + std::move(what)});
+    };
     if (config.token.empty()) {
-        return std::unexpected(core::Error{
-            "the remote-control endpoint needs a session token (RpcServerConfig::token)"});
+        return fail("the remote-control endpoint needs a session token (RpcServerConfig::token)");
     }
+    // The token is untrusted (QUAT_REMOTE_TOKEN, a token file). A client can
+    // only send what JSON can carry, and the strict dump() below would abort
+    // a -fno-exceptions build on invalid UTF-8.
+    if (!core::is_valid_utf8(config.token) ||
+        std::any_of(config.token.begin(), config.token.end(),
+                    [](char ch) { return static_cast<unsigned char>(ch) < 0x20 || ch == 0x7F; })) {
+        return fail("the session token must be valid UTF-8 without control characters "
+                    "(check QUAT_REMOTE_TOKEN)");
+    }
+    if (config.max_clients == 0) return fail("max_clients must be at least 1");
+    if (config.max_requests_per_poll < 1) return fail("max_requests_per_poll must be at least 1");
+    if (config.auth_timeout <= std::chrono::milliseconds::zero()) {
+        return fail("auth_timeout must be positive (a client needs time to send session.hello)");
+    }
+    // The hello line as a client sends it, with the configured token.
+    const Json hello{{"jsonrpc", "2.0"},
+                     {"id", 1},
+                     {"method", "session.hello"},
+                     {"params", {{"token", config.token}}}};
+    const std::size_t needed =
+        hello.dump(-1, ' ', false, Json::error_handler_t::replace).size() + 1 + hello_slack_bytes;
+    if (config.max_unauthenticated_bytes < needed) {
+        return fail("max_unauthenticated_bytes must be at least " + std::to_string(needed) +
+                    " (a session.hello with this token, plus slack)");
+    }
+    if (config.max_message_bytes < needed) {
+        return fail("max_message_bytes must be at least " + std::to_string(needed) +
+                    " (a session.hello with this token, plus slack)");
+    }
+    return {};
+}
+
+std::expected<RpcServer, core::Error> RpcServer::listen(RpcServerConfig config) {
+    if (auto ok = validate(config); !ok) return std::unexpected(ok.error());
     RpcServer server;
     auto sock = detail::listen_loopback(config.port);
     if (!sock) return std::unexpected(sock.error());

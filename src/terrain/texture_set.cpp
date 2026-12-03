@@ -11,6 +11,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "engine/core/confined_file.hpp"
 #include "engine/core/json_fields.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/terrain/material.hpp"
@@ -213,22 +214,42 @@ enum class NormalConvention : std::uint8_t { opengl, directx };
 constexpr core::EnumName<NormalConvention> k_conventions[] = {{"opengl", NormalConvention::opengl},
                                                               {"directx", NormalConvention::directx}};
 
-[[nodiscard]] std::expected<Config, core::Error> read_config(const fs::path& folder,
+// The folder of a confined set location, for directory listings (which open
+// nothing; #431 tracks a confined directory iterator).
+[[nodiscard]] fs::path folder_of(const core::ConfinedRoot& set) {
+    return set.base.empty() ? set.root : set.root / core::path_from_utf8(set.base);
+}
+
+// `name` in the set's folder, read through the confined walk (#434): a link
+// may point at a sibling, never out of the folder, and a folder swapped for a
+// link mid-read is refused rather than followed.
+[[nodiscard]] std::expected<std::string, core::ConfinedError>
+read_set_file(const core::ConfinedRoot& set, std::string_view name) {
+    auto bytes = core::read_confined(set, name, max_texture_set_config_bytes);
+    if (!bytes) return std::unexpected(bytes.error());
+    return std::string(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+}
+
+[[nodiscard]] std::expected<Config, core::Error> read_config(const core::ConfinedRoot& set,
                                                              std::string_view label) {
     Config c;
-    std::error_code ec;
-    const fs::path file = folder / std::string(texture_set_config_file);
-    if (!fs::exists(fs::symlink_status(file, ec))) return c;
-    if (links_out(folder, file)) {
-        return fail(label, std::string(texture_set_config_file) + " is a link outside the set's folder");
+    auto read = read_set_file(set, texture_set_config_file);
+    if (!read) {
+        using Kind = core::ConfinedError::Kind;
+        switch (read.error().kind) {
+            case Kind::not_found: return c;
+            case Kind::escapes:
+                return fail(label, std::string(texture_set_config_file) +
+                                       " is a link outside the set's folder");
+            case Kind::too_large:
+                return fail(label, std::string(texture_set_config_file) + " is over " +
+                                       std::to_string(max_texture_set_config_bytes) + " bytes");
+            default:
+                return fail(label, std::string(texture_set_config_file) +
+                                       " is unreadable: " + read.error().message);
+        }
     }
-    const std::uintmax_t bytes = fs::file_size(file, ec);
-    if (ec || bytes > max_texture_set_config_bytes) {
-        return fail(label, std::string(texture_set_config_file) + " is over " +
-                               std::to_string(max_texture_set_config_bytes) + " bytes or unreadable");
-    }
-    std::ifstream in(file, std::ios::binary);
-    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    const std::string& text = *read;
     const nlohmann::json doc = nlohmann::json::parse(text, nullptr, /*allow_exceptions=*/false);
     if (doc.is_discarded()) return fail(label, std::string(texture_set_config_file) + ": not valid JSON");
     core::JsonFields f(doc, std::string(texture_set_config_file));
@@ -317,9 +338,15 @@ std::filesystem::path texture_set_folder(std::string_view name) {
 
 std::expected<TextureSetSources, core::Error>
 find_texture_set_sources(const std::filesystem::path& folder, std::string_view label) {
+    return find_texture_set_sources(core::ConfinedRoot{folder, {}}, label);
+}
+
+std::expected<TextureSetSources, core::Error>
+find_texture_set_sources(const core::ConfinedRoot& set, std::string_view label) {
+    const fs::path folder = folder_of(set);
     std::error_code ec;
     if (!fs::is_directory(folder, ec)) return fail(label, "no such folder in the project");
-    auto config = read_config(folder, label);
+    auto config = read_config(set, label);
     if (!config) return std::unexpected(config.error());
 
     // By name: every image in the folder (not its sub-folders).
@@ -471,6 +498,11 @@ std::string_view to_string(TextureSetState state) {
 }
 
 TextureSetState texture_set_state(const std::filesystem::path& folder) {
+    return texture_set_state(core::ConfinedRoot{folder, {}});
+}
+
+TextureSetState texture_set_state(const core::ConfinedRoot& set) {
+    const fs::path folder = folder_of(set);
     std::error_code ec;
     if (!fs::is_directory(folder, ec)) return TextureSetState::missing;
     if (!has_cooked_texture_set(folder)) return TextureSetState::uncooked;
@@ -485,13 +517,12 @@ TextureSetState texture_set_state(const std::filesystem::path& folder) {
     if (!sources) return TextureSetState::cooked;
     // Sources that no longer resolve (a map removed or made ambiguous) are
     // stale: a re-cook reports the precise error.
-    auto found = find_texture_set_sources(folder, core::path_to_utf8(folder.filename()));
+    auto found = find_texture_set_sources(set, core::path_to_utf8(folder.filename()));
     if (!found) return TextureSetState::stale;
-    const fs::path stamp = folder / std::string(texture_set_stamp_file);
-    if (fs::file_size(stamp, ec) > max_texture_set_config_bytes || ec) return TextureSetState::stale;
-    std::ifstream in(stamp, std::ios::binary);
-    const std::string recorded{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    return recorded == texture_set_stamp(*found) ? TextureSetState::cooked : TextureSetState::stale;
+    // Unreadable, missing, too large or linked out of the folder: stale.
+    const auto recorded = read_set_file(set, texture_set_stamp_file);
+    return recorded && *recorded == texture_set_stamp(*found) ? TextureSetState::cooked
+                                                               : TextureSetState::stale;
 }
 
 std::vector<std::string> find_project_texture_sets(const std::filesystem::path& project_root,
