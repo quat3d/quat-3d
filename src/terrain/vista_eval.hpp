@@ -35,5 +35,8 @@ struct VistaTexel {
 [[nodiscard]] VistaTexel vista_detail(const GradientNoise& noise, const VistaShape& shape,
                                       const WorldSample& w, glm::vec2 gf);
 void vista_gullies(const VistaShape& shape, glm::vec2 local, float& height, glm::vec2& grad);
+// The gully filter's jittered feature point of cell `c` (whole cell indices,
+// negative included) in octave `octave`, in metres.
+[[nodiscard]] glm::vec2 gully_point(glm::vec2 c, std::uint32_t octave, float wavelength);
 
 } // namespace engine::terrain::detail

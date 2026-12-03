@@ -269,6 +269,14 @@ VistaTexel vista_detail(const GradientNoise& noise, const VistaShape& k, const W
     return t;
 }
 
+glm::vec2 gully_point(glm::vec2 c, std::uint32_t octave, float wavelength) {
+    const auto ci = static_cast<std::uint32_t>(static_cast<std::int32_t>(c.x));
+    const auto cj = static_cast<std::uint32_t>(static_cast<std::int32_t>(c.y));
+    const std::uint32_t h0 = hash_u32(ci * 73856093U ^ cj * 19349663U ^ octave * 83492791U);
+    const glm::vec2 jitter(hash_unit(h0), hash_unit(hash_u32(h0)));
+    return (c + 0.1F + 0.8F * jitter) * wavelength;
+}
+
 void vista_gullies(const VistaShape& k, glm::vec2 local, float& height, glm::vec2& grad) {
     // Gully filter (Clay John, "Eroded Terrain Noise", Shadertoy 2020;
     // refined by Rune Skovbo Johansen, "Fast and Gorgeous Erosion Filter",
@@ -292,12 +300,8 @@ void vista_gullies(const VistaShape& k, glm::vec2 local, float& height, glm::vec
         for (std::int32_t j = -1; j <= 1; ++j) {
             for (std::int32_t i = -1; i <= 1; ++i) {
                 const glm::vec2 c = cell + glm::vec2(static_cast<float>(i), static_cast<float>(j));
-                const auto ci = static_cast<std::uint32_t>(static_cast<std::int32_t>(c.x));
-                const auto cj = static_cast<std::uint32_t>(static_cast<std::int32_t>(c.y));
-                const std::uint32_t h0 = hash_u32(ci * 73856093U ^ cj * 19349663U ^
-                                                  static_cast<std::uint32_t>(o) * 83492791U);
-                const glm::vec2 jitter(hash_unit(h0), hash_unit(hash_u32(h0)));
-                const glm::vec2 point = (c + 0.1F + 0.8F * jitter) * k.gully_wavelength_m[o];
+                const glm::vec2 point =
+                    gully_point(c, static_cast<std::uint32_t>(o), k.gully_wavelength_m[o]);
                 const glm::vec2 off = (local - point) * inv_l; // in wavelengths
                 const float d2 = glm::dot(off, off);
                 // Radius one wavelength: a point outside the 3x3 cells is

@@ -7,9 +7,12 @@
 // The tile tests see the height only, and with gullies off the height never
 // depends on vista_detail's gradient. So a device whose tiles differ only with
 // gullies on (MoltenVK, #448) can go wrong either in that gradient or in the
-// gully filter itself; these probes say which. They are required everywhere
-// but MoltenVK, where they print their counts and skip while #448 is open.
+// gully filter itself; these probes say which (on CI's MoltenVK device: the
+// gully filter, #490), and gully_point checks its integer part (cell index ->
+// hash -> jittered point) on its own. They are required everywhere but
+// MoltenVK, where they print their counts and skip while #448 is open.
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -46,7 +49,7 @@ constexpr std::uint32_t k_count = 1U << 16U;
 
 struct ProbePush {
     std::uint32_t count = 0;
-    std::uint32_t mode = 0; // 0 detail, 1 gullies
+    std::uint32_t mode = 0; // 0 detail, 1 gullies, 2 gully_point
     std::uint32_t pad[2] = {};
 };
 
@@ -80,6 +83,13 @@ struct ProbePush {
             // Tile-lattice indices on both sides of 0, whole and fractional.
             v[6] = std::floor(1600.0F * unit() - 800.0F) + (i % 4U == 0U ? 0.5F : 0.0F);
             v[7] = std::floor(1600.0F * unit() - 800.0F);
+        } else if (mode == 2) {
+            // Whole cell indices on both sides of 0, the three octaves at
+            // their wavelengths.
+            v[0] = std::floor(80.0F * unit() - 40.0F);
+            v[1] = std::floor(80.0F * unit() - 40.0F);
+            v[2] = static_cast<float>(i % 3U);
+            v[3] = 1280.0F / static_cast<float>(1U << (i % 3U));
         } else {
             v[0] = 40000.0F * unit() - 20000.0F; // local m, negative cells too
             v[1] = 40000.0F * unit() - 20000.0F;
@@ -114,6 +124,13 @@ struct ProbePush {
             o[1] = r.grad.x;
             o[2] = r.grad.y;
             o[3] = r.drainage;
+        } else if (mode == 2) {
+            const glm::vec2 pt = t::detail::gully_point(glm::vec2(v[0], v[1]),
+                                                        static_cast<std::uint32_t>(v[2]), v[3]);
+            o[0] = pt.x;
+            o[1] = pt.y;
+            o[2] = 0.0F;
+            o[3] = 0.0F;
         } else {
             float height = v[2];
             glm::vec2 grad(v[4], v[5]);
@@ -214,15 +231,25 @@ void check_stage(std::uint32_t mode, const char* name) {
     const std::vector<float> cpu = cpu_outputs(mode, in);
     const std::size_t differ = differing_words(gpu, cpu);
     std::size_t texels = 0;
+    std::array<double, 3> worst{}; // largest |GPU - CPU| of each of the first 3 outputs
     for (std::size_t i = 0; i < gpu.size(); i += 4) {
         if (std::memcmp(&gpu[i], &cpu[i], 3 * sizeof(float)) != 0) ++texels;
+        for (std::size_t c = 0; c < 3; ++c) {
+            worst[c] = std::max(worst[c], std::abs(static_cast<double>(gpu[i + c]) - cpu[i + c]));
+        }
     }
-    std::printf("[vista probe] %s: %zu of %u inputs differ (%zu output words)\n", name, texels,
-                k_count, differ);
+    // The size says rounding (ULPs) from a wrong branch or cell (metres).
+    std::printf("[vista probe] %s: %zu of %u inputs differ (%zu output words); largest "
+                "difference %.3g, %.3g, %.3g\n",
+                name, texels, k_count, differ, worst[0], worst[1], worst[2]);
 
-    // Negative control: the comparison sees a one-ULP change of the inputs.
+    // Negative control: the comparison sees a one-ULP change of the inputs
+    // (gully_point's cell indices and octave stay whole: its wavelength moves).
     std::vector<float> nudged = in;
-    for (float& v : nudged) v = std::nextafter(v, 2.0F * v + 1.0F);
+    for (std::size_t i = 0; i < nudged.size(); ++i) {
+        if (mode == 2 && i % 8 != 3) continue;
+        nudged[i] = std::nextafter(nudged[i], 2.0F * nudged[i] + 1.0F);
+    }
     EXPECT_GT(differing_words(gpu, cpu_outputs(mode, nudged)), gpu.size() / 4)
         << "a one-ULP input change went unnoticed";
 
@@ -239,3 +266,6 @@ void check_stage(std::uint32_t mode, const char* name) {
 TEST(GpuVistaProbe, DetailMatchesTheCpuBitForBit) { check_stage(0, "vista_detail"); }
 
 TEST(GpuVistaProbe, GulliesMatchTheCpuBitForBit) { check_stage(1, "vista_gullies"); }
+
+// The gully filter's integer part: cell index -> hash -> jittered point.
+TEST(GpuVistaProbe, GullyPointsMatchTheCpuBitForBit) { check_stage(2, "gully_point"); }

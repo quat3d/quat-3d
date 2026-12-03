@@ -190,6 +190,15 @@ public VistaTexelGpu vista_detail<P : IPermutation>(P perm, VistaShapeGpu k, Wor
     return t;
 }
 
+// vista_synth.cpp detail::gully_point: cell c's jittered feature point (m).
+public float2 gully_point(float2 c, uint octave, float wavelength) {
+    uint ci = uint(int(c.x));
+    uint cj = uint(int(c.y));
+    uint h0 = hash_u32(ci * 73856093u ^ cj * 19349663u ^ octave * 83492791u);
+    float2 jitter = float2(hash_unit(h0), hash_unit(hash_u32(h0)));
+    return (c + 0.1 + 0.8 * jitter) * wavelength;
+}
+
 // vista_synth.cpp detail::vista_gullies: the gully filter at local metres,
 // updating the height and gradient in place.
 public void vista_gullies(VistaShapeGpu k, float2 local, inout float height, inout float2 grad) {
@@ -209,11 +218,7 @@ public void vista_gullies(VistaShapeGpu k, float2 local, inout float height, ino
         for (int j = -1; j <= 1; ++j) {
             for (int i = -1; i <= 1; ++i) {
                 float2 c = cell + float2(float(i), float(j));
-                uint ci = uint(int(c.x));
-                uint cj = uint(int(c.y));
-                uint h0 = hash_u32(ci * 73856093u ^ cj * 19349663u ^ uint(o) * 83492791u);
-                float2 jitter = float2(hash_unit(h0), hash_unit(hash_u32(h0)));
-                float2 point = (c + 0.1 + 0.8 * jitter) * wavelength;
+                float2 point = gully_point(c, uint(o), wavelength);
                 float2 off = (local - point) * inv_l;
                 float d2 = off.x * off.x + off.y * off.y;
                 // Weight exactly 0 at d2 >= 1; its +-0 terms change no bit
