@@ -379,6 +379,8 @@ jobs:
         with:
           label: showcase cooked models
           miss-cost: every showcase model and terrain set is cooked again
+          # Keyed on the quat-cook binary: any cooker change is a genuine miss.
+          miss-level: notice
           path: |
             assets/meshes/polyhaven/*/*.glb
             assets/meshes/polyhaven/*/*.cook-stamp
@@ -584,6 +586,8 @@ jobs:
         with:
           label: showcase cooked models
           miss-cost: every showcase model and terrain set is cooked again
+          # Keyed on the quat-cook binary: any cooker change is a genuine miss.
+          miss-level: notice
           path: |
             assets/meshes/polyhaven/*/*.glb
             assets/meshes/polyhaven/*/*.cook-stamp
@@ -790,6 +794,8 @@ jobs:
         with:
           label: showcase cooked models
           miss-cost: every showcase model and terrain set is cooked again
+          # Keyed on the quat-cook binary: any cooker change is a genuine miss.
+          miss-level: notice
           path: |
             assets/meshes/polyhaven/*/*.glb
             assets/meshes/polyhaven/*/*.cook-stamp

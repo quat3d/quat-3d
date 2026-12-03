@@ -92,7 +92,7 @@ class Wrapper(unittest.TestCase):
 
     def test_a_final_miss_is_a_warning_naming_the_cache(self):
         report = next(s for s in self.steps if s.get("name") == "Report a cache miss")
-        self.assertIn("::warning title=Cache miss (${LABEL})::", report["run"])
+        self.assertIn("::${LEVEL} title=Cache miss (${LABEL})::", report["run"])
         # Workflow-command properties end at ':' or ',': the title has neither.
         title = re.search(r"title=([^:]*)::", report["run"]).group(1)
         self.assertNotIn(",", title)
@@ -100,14 +100,31 @@ class Wrapper(unittest.TestCase):
         self.assertEqual(report["env"]["COST"], "${{ inputs.miss-cost }}")
 
     def test_outputs_are_those_of_actions_cache_restore(self):
-        outputs = self.action["outputs"]
-        for name in ("cache-hit", "cache-matched-key", "cache-primary-key"):
-            self.assertIn(name, outputs)
-        for n in (1, 2, 3):
-            self.assertIn(f"steps.attempt-{n}.outputs.cache-matched-key",
-                          outputs["cache-matched-key"]["value"])
-            self.assertIn(f"steps.attempt-{n}.outputs.cache-hit == 'true'",
-                          outputs["cache-hit"]["value"])
+        # Exact expressions (#473): a hit from any attempt counts, the first
+        # matched key wins, and the primary key comes from attempt 1, which
+        # always runs. Taken from a skipped attempt, the primary key would
+        # be empty and every vcpkg save (`cache-key != ''`) would skip.
+        outputs = {name: out["value"] for name, out in self.action["outputs"].items()}
+        self.assertEqual(outputs["cache-hit"],
+                         "${{ steps.attempt-1.outputs.cache-hit == 'true' || "
+                         "steps.attempt-2.outputs.cache-hit == 'true' || "
+                         "steps.attempt-3.outputs.cache-hit == 'true' }}")
+        self.assertEqual(outputs["cache-matched-key"],
+                         "${{ steps.attempt-1.outputs.cache-matched-key || "
+                         "steps.attempt-2.outputs.cache-matched-key || "
+                         "steps.attempt-3.outputs.cache-matched-key }}")
+        self.assertEqual(outputs["cache-primary-key"], "${{ steps.attempt-1.outputs.cache-primary-key }}")
+        # attempt-1 is the one restore without an `if`.
+        self.assertNotIn("if", self.restores[0])
+
+    def test_a_final_miss_is_a_warning_unless_the_caller_expects_misses(self):
+        self.assertEqual(self.action["inputs"]["miss-level"]["default"], "warning")
+        report = next(s for s in self.steps if s.get("name") == "Report a cache miss")
+        self.assertEqual(report["env"]["LEVEL"], "${{ inputs.miss-level }}")
+        self.assertIn('echo "::${LEVEL} title=', report["run"])
+        # Anything but warning or notice is refused, not emitted as a command.
+        self.assertIn("warning|notice) ;;", report["run"])
+        self.assertIn("exit 1", report["run"])
 
 
 class Users(unittest.TestCase):
@@ -117,6 +134,8 @@ class Users(unittest.TestCase):
         self.assertEqual(step["uses"], LOCAL)
         self.assertIn(".vcpkg-archives", step["with"]["path"])
         self.assertTrue(step["with"]["label"] and step["with"]["miss-cost"])
+        # A vcpkg miss is never expected: it stays a warning.
+        self.assertNotIn("miss-level", step["with"])
         # ci.yml saves under this key (setup-build's cache-key output).
         self.assertEqual(setup["outputs"]["cache-key"]["value"],
                          "${{ steps.vcpkg-cache.outputs.cache-primary-key }}")
@@ -138,6 +157,9 @@ class Users(unittest.TestCase):
         self.assertEqual(len(users), 3)
         for step in users:
             self.assertEqual(step["with"]["label"], "showcase cooked models")
+            # Keyed on the quat-cook binary: a cooker change is a genuine,
+            # expected miss, so a notice rather than a warning (#473).
+            self.assertEqual(step["with"]["miss-level"], "notice")
 
 
 if __name__ == "__main__":

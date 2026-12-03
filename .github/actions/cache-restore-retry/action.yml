@@ -27,16 +27,29 @@ inputs:
   miss-cost:
     description: What a miss costs, for the warning (e.g. "every vcpkg dependency is built from source").
     required: true
+  miss-level:
+    description: >
+      How a final miss is annotated: 'warning' (default) for a cache that
+      should always be there, 'notice' for one whose key changes in the
+      normal course of work (the showcase's cooked models are keyed on the
+      quat-cook binary, so any cooker change is a genuine miss).
+    default: warning
 
 outputs:
   cache-hit:
-    description: "'true' when an attempt restored the exact key."
+    description: >
+      'true' when an attempt restored the exact key, else 'false'. Unlike
+      actions/cache/restore, which leaves cache-hit unset after a miss
+      (actions/cache#1466), this is 'false' then: compare with != 'true'.
     value: ${{ steps.attempt-1.outputs.cache-hit == 'true' || steps.attempt-2.outputs.cache-hit == 'true' || steps.attempt-3.outputs.cache-hit == 'true' }}
   cache-matched-key:
     description: The key an attempt restored (exact or by a restore-keys prefix); empty after a miss.
     value: ${{ steps.attempt-1.outputs.cache-matched-key || steps.attempt-2.outputs.cache-matched-key || steps.attempt-3.outputs.cache-matched-key }}
   cache-primary-key:
-    description: The key asked for.
+    description: >
+      The key asked for, from attempt 1, which always runs (attempts 2 and 3
+      are skipped on a normal run). Callers save under it: from a skipped
+      attempt it would be empty and every save would skip silently.
     value: ${{ steps.attempt-1.outputs.cache-primary-key }}
   attempts:
     description: How many restore attempts ran (1-3).
@@ -99,5 +112,10 @@ runs:
         LABEL: ${{ inputs.label }}
         KEY: ${{ inputs.key }}
         COST: ${{ inputs.miss-cost }}
+        LEVEL: ${{ inputs.miss-level }}
       run: |
-        echo "::warning title=Cache miss (${LABEL})::Nothing restored for ${KEY} after 3 attempts (a new key, or the cache service refusing restores); ${COST}."
+        case "$LEVEL" in
+          warning|notice) ;;
+          *) echo "::error title=cache-restore-retry::miss-level must be warning or notice, got '${LEVEL}'"; exit 1 ;;
+        esac
+        echo "::${LEVEL} title=Cache miss (${LABEL})::Nothing restored for ${KEY} after 3 attempts (a new key, or the cache service refusing restores); ${COST}."
