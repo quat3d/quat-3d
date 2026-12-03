@@ -426,6 +426,8 @@ void Application::init_scripts() {
     services.spawn_model = [this](const std::filesystem::path& absolute) {
         return remote_->spawn_model(absolute);
     };
+    // Script breakpoints and watches (#331) stop the game by pausing it.
+    services.sim_clock = &remote_->sim_clock();
     world_.init_scripts(project_root(), std::move(services));
     // Start in Play (the transition runs on the first frame) for QUAT_PLAY=1
     // and, without the editor, for a QUAT_SCENE game. The showcase, glTF and

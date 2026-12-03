@@ -40,6 +40,10 @@ struct VmLimits {
     std::uint64_t call_instructions = 5'000'000; // VM instructions per call
 };
 
+// Called for every line a script executes while installed (breakpoints,
+// #331). It runs inside a protected call and must never raise a Lua error.
+using LineHook = void (*)(lua_State* L, lua_Debug* ar, void* user);
+
 // Shared with the C callbacks (the allocator's user data).
 struct VmState {
     VmLimits              limits;
@@ -55,6 +59,8 @@ struct VmState {
     bool                  unlimited = false; // the error handler (C only) allocates freely
     bool                  aborting = false; // a limit was hit in the current call
     char                  abort_message[160] = {};
+    LineHook              line_hook = nullptr; // see LuaVm::set_line_hook
+    void*                 line_hook_user = nullptr;
 };
 
 // Brackets an engine binding called from a script (checked_call).
@@ -116,6 +122,14 @@ public:
     // environment, to bind extra names (`self`, a capturing `print`).
     [[nodiscard]] std::expected<sol::table, std::string> load_chunk(std::string_view code,
                                                                      std::string_view name);
+    // Compiles `expr` as the expression of `return (<expr>)` (text only) and
+    // pushes the function, in a fresh environment over the pure libraries
+    // only: string, table, math, utf8 and the side-effect-free base
+    // functions — no engine API, no require, no print. Breakpoint conditions
+    // and watches (#331) run in it, so they cannot change the game. Returns
+    // the environment, to bind the values the expression reads.
+    [[nodiscard]] std::expected<sol::table, std::string> load_expression(std::string_view expr,
+                                                                          std::string_view name);
     // Calls the function `nargs` arguments below the top, protected and under
     // the limits, as call() does; its results stay on the stack above `base`
     // (the top before the function was pushed). On error the stack is reset
@@ -126,6 +140,10 @@ public:
     // The instruction budget of the next outermost call; returns the previous
     // one (eval runs under a smaller budget, then restores it).
     std::uint64_t set_call_instructions(std::uint64_t instructions);
+    // Installs (or, with nullptr, removes) a hook called for every line
+    // scripts execute inside protected calls. Line events cost every script
+    // line, so it is installed only while breakpoints exist (#331).
+    void set_line_hook(LineHook hook, void* user);
 
     // Lua heap in use (bytes).
     [[nodiscard]] std::size_t memory() const { return vm_->bytes; }
@@ -142,6 +160,7 @@ private:
     std::unique_ptr<VmState>    vm_; // outlives the state (its allocator)
     std::unique_ptr<sol::state> lua_;
     sol::table                  sandbox_; // the scripts' shared globals
+    sol::table                  pure_;    // load_expression's globals (a subset)
 };
 
 } // namespace engine::script::detail

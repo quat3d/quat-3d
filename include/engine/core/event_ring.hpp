@@ -55,10 +55,11 @@ enum class EventKind : std::uint8_t {
     sim_paused,    // the simulation clock paused (debug.pause)
     sim_resumed,   // ... and resumed
     bt_status,     // entity_a's behaviour tree root changed status; `components` = BtStatus
+    script_stopped, // a script breakpoint or watch stopped the game (#331); `components` = stop id
 };
 
 // Number of EventKind values (keep in step with the enum).
-inline constexpr std::size_t k_event_kind_count = 18;
+inline constexpr std::size_t k_event_kind_count = 19;
 
 [[nodiscard]] std::string_view to_string(EventKind kind);
 
@@ -78,7 +79,8 @@ struct Event {
     float                impulse = 0.0F; // estimated impact impulse, N*s (contact_added)
     // component_changed: bit i = scene::component_infos()[i] (bit 63 also
     // stands for every component past 62); scene_changed: entities changed;
-    // script_error: the log line's seq; bt_status: the root's BtStatus.
+    // script_error: the log line's seq; bt_status: the root's BtStatus;
+    // script_stopped: the stop's id (script.debug).
     std::uint64_t        components = 0;
 };
 

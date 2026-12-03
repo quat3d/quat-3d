@@ -116,11 +116,17 @@ std::expected<void, core::Error> ScriptRuntime::start(scene::Scene& scene) {
     detail::register_modules(*session->vm, session->ctx, impl_->options.modules,
                              impl_->options.module_call);
     impl_->session = std::move(session);
+    impl_->sync_line_hook(); // breakpoints outlive sessions (Play / Stop)
     return {};
 }
 
 void ScriptRuntime::stop() {
     impl_->session.reset();
+    // Breakpoints name files and outlive the session; watches name its
+    // entities and stops its frames, so they end with it.
+    impl_->debugger.hits.clear();
+    impl_->debugger.stop.reset();
+    impl_->debugger.watches.clear();
     for (ScriptStatus& s : impl_->statuses) {
         s.instances = 0;
         s.failed = 0;
@@ -143,6 +149,7 @@ void ScriptRuntime::update(float dt) {
     s->ctx.dt = dt;
     s->ctx.elapsed_s += dt;
     ++s->ctx.frame;
+    impl_->debug_frame_begin();
 
     // Input (G5): one simulation sample per update; each fixed step sees
     // the edges since the previous fixed step exactly once.
@@ -185,6 +192,7 @@ void ScriptRuntime::update(float dt) {
         }
     }
     impl_->flush_destroys();
+    impl_->debug_frame_end();
     impl_->count_instances();
 }
 

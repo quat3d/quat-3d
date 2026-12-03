@@ -261,6 +261,8 @@ Windows the command ends in `quat-mcp.exe`.
 | `weather_get` / `weather_set` | `weather.get` / `weather.set` | The scene's weather: wind, cloud cover, rain / snow, wetness, snow cover, temperature; wind velocity at points |
 | `script_list` / `script_get` | `script.list` / `script.get` | Lua scripts with their status (errors with file:line); read one |
 | `script_inspect` / `script_call` / `script_eval` | `script.inspect` / `script.call` / `script.eval` | A running script's `self`; call its functions; run sandboxed Lua in the play session (call and eval ask the user first) |
+| `script_break` / `script_watch` | `script.break` / `script.watch` | Breakpoints (with conditions) and per-frame watches over `self` that pause the game; `debug_resume` / `debug_step` continue |
+| `script_debug` | `script.debug` | Breakpoints, watches and where the game stopped (stack with locals) |
 | `script_create` / `script_update` | `script.create` / `script.update` | Write a script (compiled first, syntax errors name the line); updates hot-reload while playing |
 | `script_delete` / `script_check` | `script.delete` / `script.check` | Delete a script; compile a draft without saving |
 | `shader_list` | `shader.list` | Material shaders (built-in + authored) and their compile state |

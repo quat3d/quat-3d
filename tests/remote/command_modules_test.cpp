@@ -49,7 +49,7 @@ TEST_F(WorldCommands, EveryModuleRegistersItsMethods) {
          {"scene.list", "scene.batch", "environment.get", "terrain.status", "world.place_on_ground",
           "camera.get", "debug.step", "render.settings.get", "bt.get", "physics.get", "weather.get",
           "project.info", "script.list", "profile.frame", "shader.list", "time.get", "input.actions",
-          "camera.rig.get"}) {
+          "camera.rig.get", "script.debug"}) {
         EXPECT_TRUE(methods.contains(name)) << name;
     }
 }

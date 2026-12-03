@@ -70,6 +70,30 @@ struct Session {
     [[nodiscard]] Instance* find(entt::entity e);
 };
 
+// Breakpoints, watches and the current stop (#331; script_breakpoints.cpp).
+// Lives in the runtime, not the session: breakpoints are set before Play.
+struct Debugger {
+    // One recorded line hit: data only, captured inside the callback.
+    struct Hit {
+        std::uint32_t  breakpoint = 0;
+        entt::entity   entity = entt::null;
+        nlohmann::json stack; // [{function, path, line, locals}]
+    };
+    // The first hits of one update() checked at its end; later ones only count.
+    static constexpr std::size_t k_max_hits = 64;
+
+    std::vector<ScriptBreakpoint> breakpoints;
+    std::vector<ScriptWatch>      watches;
+    std::vector<int>              lines; // sorted lines that have a breakpoint (the hook's fast path)
+    std::vector<Hit>              hits;
+    std::optional<ScriptStop>     stop;
+    std::uint32_t                 next_id = 1;
+    std::uint64_t                 next_stop = 1;
+    bool                          evaluating = false; // conditions / watches running
+
+    void rebuild_lines();
+};
+
 // The scratch state of declared_properties().
 struct Description {
     std::filesystem::file_time_type stamp{};
@@ -95,6 +119,7 @@ struct ScriptRuntime::Impl {
     std::unordered_map<std::string, detail::Description> descriptions;
     // The default action map over services.input, when no service is given.
     std::optional<input::Actions>            fallback_actions;
+    detail::Debugger                         debugger; // breakpoints and watches (#331)
 
     [[nodiscard]] ScriptStatus& status(std::string_view path);
     void set_error(std::string_view path, const std::string& message);
@@ -117,6 +142,14 @@ struct ScriptRuntime::Impl {
     void count_instances();
     // Reloads a module and restarts its instances (session running).
     void reload_running(const std::string& path);
+    // Breakpoints and watches (script_breakpoints.cpp): (un)installs the line
+    // hook to match the breakpoints, drops a stop the game has moved past
+    // (start of update), and checks hits and watches (end of update).
+    void sync_line_hook();
+    void debug_frame_begin();
+    void debug_frame_end();
+    // The LuaVm line hook while breakpoints exist; `user` is the Impl.
+    static void on_line(lua_State* L, lua_Debug* ar, void* user);
 };
 
 template <typename... Args>
