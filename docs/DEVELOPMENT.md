@@ -1345,6 +1345,13 @@ Check a new row with `python3 scripts/screenshot_rows.py table` and
 
 ### Look targets
 
+**Editor rows are pinned (`QUAT_EDITOR_CAPTURE=1`).** The editor-* rows set
+it: fps and frame-time text shows a fixed 60 fps / 16.67 ms, and the Assets
+panel lists the fixture project `tests/fixtures/editor-capture` instead of the
+repository's `assets/` tree, so a PR that adds an asset folder or a run on a
+slower runner does not move them. Changing the fixture changes those
+captures; bless them like any look change.
+
 Every CI scene has a **look target**, `tests/looks/<scene>.json` (ROADMAP
 S10, #321): what the capture must look like, not just that it rendered.
 `linux-screenshots` checks each merged capture against it with

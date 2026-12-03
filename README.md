@@ -516,6 +516,7 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_NO_UI=1` | Run without the editor UI |
 | `QUAT_EDITOR_THEME=light` | Start the editor in the light theme |
 | `QUAT_EDITOR_LAYOUT=default` | Start from the default layout and do not save it (captures, tests) |
+| `QUAT_EDITOR_CAPTURE=1` | Deterministic editor captures: fixed fps / frame-time text, and the Assets panel lists `tests/fixtures/editor-capture` instead of the live tree (CI editor rows) |
 | `QUAT_EDITOR_SELECT=<name>` / `QUAT_EDITOR_FOCUS=<panel>` | Select an entity / bring a panel forward at startup (`scripts/editor-screenshots.sh`) |
 | `QUAT_WINDOW_SIZE=<w>x<h>` | Initial window size (default 1280x720); in headless mode, the render resolution |
 | `QUAT_HEADLESS=1` | Headless present mode: render with no window surface and no display server, into offscreen images on any Vulkan GPU (for GPUs that cannot present, such as NVIDIA on Modal, and CI without Xvfb). Screenshots (`QUAT_SCREENSHOT`), `QUAT_MAX_FRAMES` and remote control work as usual, and frames are byte-identical to windowed ones — see [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#headless-present-mode) |
