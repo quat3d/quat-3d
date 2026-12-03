@@ -583,7 +583,10 @@ What the host enforces:
   input per frame, so this also caps a joined client's useful frame rate.
 
 A refused or dropped client logs the reason (`server full`, `authentication
-failed`, `authentication timed out`, `rate limited`). The limits are fields of
+failed`, `authentication timed out`, `rate limited`). With `QUAT_REMOTE`, `net.status` (and quat-mcp's `net_status`) reports the
+session: the role, a host's authenticated peers and who controls the player,
+a client's state and why its connection ended. The test
+`net_two_process_e2e` runs a host and a client `game` over loopback this way. The limits are fields of
 `engine::net::HostConfig` (`include/engine/net/session_config.hpp`,
 `host_access.hpp`) for code that hosts through `NetSession::host`.
 

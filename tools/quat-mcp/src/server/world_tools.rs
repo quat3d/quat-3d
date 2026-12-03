@@ -119,6 +119,12 @@ impl QuatServer {
         self.run("terrain.status", None).await
     }
 
+    #[doc = include_str!("../../content/tools/net_status.md")]
+    #[tool]
+    async fn net_status(&self) -> CallToolResult {
+        self.run("net.status", None).await
+    }
+
     // ---- camera / screenshot ----------------------------------------------
 
     #[doc = include_str!("../../content/tools/camera_get.md")]
@@ -184,6 +190,8 @@ pub(super) const POLICIES: &[Policy] = &[
     write("world_place_on_ground", "Place on ground", World, true),
     read("terrain_status", "Terrain status", World)
         .output(outputs::contract::<outputs::TerrainStatus>()),
+    read("net_status", "Network status", World)
+        .output(outputs::contract::<outputs::NetStatus>()),
     read("camera_get", "Read camera", Camera),
     write("camera_set", "Move camera", Camera, true),
     write("camera_frame", "Frame entities", Camera, true),

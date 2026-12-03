@@ -400,6 +400,7 @@ struct RemoteBridge::Impl {
         }
         s.terrain_height = t.terrain_height;
         s.terrain_status = t.terrain_status;
+        s.net_status = t.net_status;
         s.spawn_model = [this](const std::filesystem::path& p) { return spawn_model(p); };
         s.screenshot = [this](const remote::ScreenshotRequest& req, remote::Responder r) {
             shots.request(req, std::move(r));

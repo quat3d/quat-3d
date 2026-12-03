@@ -141,6 +141,8 @@ public:
     // Demo modes own their physics world (and so have no editor Play mode).
     [[nodiscard]] bool has_demo_physics() const { return demo_.physics_world.has_value(); }
     [[nodiscard]] entt::entity character_entity() const { return demo_.character_entity; }
+    // The networked session (QUAT_HOST / QUAT_JOIN), for net.status.
+    [[nodiscard]] const engine::net::NetSession& net() const { return net_; }
     // The showcase's root entity (point lights hang under it); null otherwise.
     [[nodiscard]] entt::entity demo_root() const { return demo_.root; }
     // What the opening camera framing leaves out (the showcase's pedestal).
