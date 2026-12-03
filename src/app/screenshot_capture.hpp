@@ -86,7 +86,7 @@ private:
         std::uint64_t                             id = 0;
         std::optional<engine::scene::DebugOverlays> overlays; // its own overlays (#277)
         // Needs a frame rendered for it alone (own camera or overlays).
-        [[nodiscard]] bool own_frame() const { return view.has_value(); }
+        [[nodiscard]] bool own_frame() const { return view.has_value() || overlays.has_value(); }
     };
     // One readback buffer per frame-in-flight slot; `waiting` are the
     // requests whose copy was recorded into that slot's last submission.
