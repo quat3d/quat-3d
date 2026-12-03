@@ -92,7 +92,8 @@ Application::Platform::~Platform() {
 
 Application::Application(AppConfig config)
     : config_(std::move(config)),
-      capture_settle_(config_.settle_timeout_s, k_capture_converge_frames) {}
+      capture_settle_(config_.settle_timeout_s,
+                      config_.capture_converge ? k_capture_converge_frames : 0U) {}
 
 Application::~Application() {
     // ---- Teardown ----------------------------------------------------------

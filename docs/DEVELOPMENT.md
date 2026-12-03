@@ -861,7 +861,9 @@ Gates and policies:
   the sampling seeds, so the temporal history keeps converging on the static
   view. The captured frame therefore shows the same world however long the
   wait. When the run held, or asynchronous work landed within the last
-  32 frames before the shot (#529), the settled world is then replayed:
+  32 frames before the shot (#529) and the row sets `QUAT_CAPTURE_CONVERGE=1`
+  (opt-in: it moves frame-indexed effects, so only the vista rows use it),
+  the settled world is then replayed:
   `reset_temporal()` restarts the TAA, sky / cloud, fog and GI history and the
   app renders `k_capture_converge_frames` (32) more frozen frames, indexed
   from the presented-frame count, before the shot. The shot's history and its
@@ -869,7 +871,7 @@ Gates and policies:
   the frame a tile landed on or how long the wait was. Work that landed
   earlier leaves the run untouched. `capture_frame_dt()` is the one place a
   frame's dt is chosen: a fixed-dt run (every capture) never reads the
-  measured frame time, so physics (#533) and every other system see the same
+  measured frame time, so physics and every other system see the same
   dt however a runner's frames jitter. `QUAT_SETTLE_TIMEOUT_S` bounds the wait (default 120 s, 0 disables;
   `ci-screenshots.sh` sets a third of the row's timeout, at most 120 s, so a
   timed-out settle still reports before the row is killed). On a timeout the
