@@ -194,38 +194,81 @@ std::expected<void, Error> run_frame(quat::test::GpuContext& g, r::ProbeVolume& 
     return quat::test::submit_and_wait(g.device, [&](VkCommandBuffer cmd) { graph.execute(cmd); });
 }
 
-// Prints, for the finest level's eight probes around `p`, what the GPU read
-// (`debug`, gi_media_probe.slang's layout) beside what the CPU mirror reads.
-void print_probes(const r::GpuProbeVolume& c, const CacheImages& images, const glm::vec3& p,
-                  std::span<const glm::vec4> debug) {
+// What the CPU mirror reads for the finest level's eight probes around `p`
+// (k = x + 2 y + 4 z of the cell corner).
+struct ProbeRead {
+    glm::ivec3 lattice{0};
+    glm::vec4  data{0.0F};    // offset (spacings), state
+    glm::vec4  ambient{0.0F}; // rgb, open share
+    float      dist = 0.0F;
+    glm::vec2  moments{0.0F};
+    float      weight = 0.0F; // before the trilinear weight
+};
+
+std::array<ProbeRead, 8> probe_reads(const r::GpuProbeVolume& c, const CacheImages& images,
+                                     const glm::vec3& p) {
     const r::GpuProbeLevel& lv = c.levels[0];
     const glm::ivec3 counts(c.counts);
     const glm::vec3 lo = glm::vec3(glm::ivec3(lv.base)) * lv.spacing.x;
     const glm::ivec3 base = glm::clamp(glm::ivec3(glm::floor((p - lo) / lv.spacing.x)),
                                        glm::ivec3(0), counts - 1);
     const int n = c.atlas.y;
+    std::array<ProbeRead, 8> out{};
     for (int i = 0; i < 8; ++i) {
         const glm::ivec3 local = glm::clamp(base + glm::ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1),
                                             glm::ivec3(0), counts - 1);
-        const glm::ivec3 lattice = glm::ivec3(lv.base) + local;
-        const glm::ivec3 slot = ((lattice % counts) + counts) % counts;
+        ProbeRead& pr = out[static_cast<std::size_t>(i)];
+        pr.lattice = glm::ivec3(lv.base) + local;
+        const glm::ivec3 slot = ((pr.lattice % counts) + counts) % counts;
         const glm::ivec2 tile = r::probe_tile(counts, slot, 0);
-        const glm::vec4 d = images.data[static_cast<std::size_t>(tile.y * images.width + tile.x)];
-        const glm::vec4 a = images.ambient[static_cast<std::size_t>(tile.y * images.width + tile.x)];
-        const glm::vec3 probe = glm::vec3(lattice) * lv.spacing.x + glm::vec3(d) * lv.spacing.x;
-        const float dist = glm::length(p - probe);
-        const glm::vec3 dir = dist > 1e-4F ? (p - probe) / dist : glm::vec3(0.0F, 1.0F, 0.0F);
-        const glm::vec2 at = glm::vec2(tile * (n + 2)) + 1.0F + (r::oct_encode(dir) * 0.5F + 0.5F) * static_cast<float>(n);
-        const glm::vec2 m = r::sample_moments({images.moments, images.atlas.x, images.atlas.y},
-                                              at / glm::vec2(images.atlas));
-        const float w = r::probe_crush(std::max(1e-6F, std::max(0.05F, r::probe_chebyshev(c, 0, dist, m))));
-        const glm::vec4 gw = debug[static_cast<std::size_t>(2 * i)];
-        const glm::vec4 gd = debug[static_cast<std::size_t>(2 * i + 1)];
+        pr.data = images.data[static_cast<std::size_t>(tile.y * images.width + tile.x)];
+        pr.ambient = images.ambient[static_cast<std::size_t>(tile.y * images.width + tile.x)];
+        const glm::vec3 probe = glm::vec3(pr.lattice) * lv.spacing.x + glm::vec3(pr.data) * lv.spacing.x;
+        pr.dist = glm::length(p - probe);
+        const glm::vec3 dir = pr.dist > 1e-4F ? (p - probe) / pr.dist : glm::vec3(0.0F, 1.0F, 0.0F);
+        const glm::vec2 at = glm::vec2(tile * (n + 2)) + 1.0F +
+                             (r::oct_encode(dir) * 0.5F + 0.5F) * static_cast<float>(n);
+        pr.moments = r::sample_moments({images.moments, images.atlas.x, images.atlas.y},
+                                       at / glm::vec2(images.atlas));
+        pr.weight = r::probe_crush(
+            std::max(1e-6F, std::max(0.05F, r::probe_chebyshev(c, 0, pr.dist, pr.moments))));
+    }
+    return out;
+}
+
+// Prints what the GPU read (`debug`, gi_media_probe.slang's layout) beside
+// what the CPU mirror reads, probe by probe.
+void print_probes(const std::array<ProbeRead, 8>& cpu, std::span<const glm::vec4> debug) {
+    for (std::size_t i = 0; i < cpu.size(); ++i) {
+        const ProbeRead& c = cpu[i];
+        const glm::vec4 gw = debug[2 * i];
+        const glm::vec4 gd = debug[2 * i + 1];
         std::printf("  probe %d %d %d  cpu w %.5f dist %.4f m (%.4f %.4f) off (%.3f %.3f %.3f) open %.2f state %.0f r %.3f\n"
                     "              gpu w %.5f dist %.4f m (%.4f %.4f) off (%.3f %.3f %.3f) open %.2f\n",
-                    lattice.x, lattice.y, lattice.z, w, dist, m.x, m.y, d.x, d.y, d.z, a.a, d.w, a.r,
+                    c.lattice.x, c.lattice.y, c.lattice.z, c.weight, c.dist, c.moments.x,
+                    c.moments.y, c.data.x, c.data.y, c.data.z, c.ambient.a, c.data.w, c.ambient.r,
                     gw.x, gw.y, gw.z, gw.w, gd.x, gd.y, gd.z, gd.w);
     }
+}
+
+// The comparison is ill-conditioned where a point lies on a probe's
+// visibility step. The synthetic tracer is exact (hit-distance error 0, so
+// no variance floor): DDGI's Chebyshev weight then steps at dist = mean
+// hit distance, smoothed only by the moments' fp16 rounding (variance up to
+// about 2.4e-4 m^2 at these distances, sqrt 0.016 m: past 1.3 of that the
+// cubed weight is below the 0.05 floor on both sides). And the two sides
+// filter the moments differently (Vulkan guarantees 4 sub-texel bits; the
+// CPU's weights are exact), which moves the mean by up to the spread of a
+// probe's tile — one fp16 ulp on the NVIDIA L4, where its blend left 0.4998
+// beside 0.5. So points within 0.05 m of an open probe's mean hit are not
+// compared.
+constexpr float k_step_margin_m = 0.05F;
+
+[[nodiscard]] bool near_a_visibility_step(const std::array<ProbeRead, 8>& reads) {
+    for (const ProbeRead& pr : reads) {
+        if (pr.ambient.a > 0.0F && std::abs(pr.dist - pr.moments.x) < k_step_margin_m) return true;
+    }
+    return false;
 }
 
 // The shader and the CPU mirror read the same fp16 images and do the same
@@ -334,17 +377,20 @@ TEST(GpuGiMediaLookup, ShaderMatchesItsCpuMirrorOnANonUniformCache) {
                 c.levels[0].base.z);
     const r::ProbeMediaImages media = images->media();
     int compared = 0;
-    int rejected = 0; // points where a walled probe's visibility mattered
+    int on_a_step = 0; // not compared: within k_step_margin_m of a visibility step
+    int rejected = 0;  // points where a walled probe's visibility mattered
     for (std::size_t i = 0; i < points.size(); ++i) {
         const glm::vec4 cpu = r::probe_ambient(c, media, points[i]);
         const glm::vec4 got = gpu->out[i];
         const float largest = std::max({std::abs(cpu.r), std::abs(cpu.g), std::abs(cpu.b), 1.0F});
+        const std::array<ProbeRead, 8> reads = probe_reads(c, *images, points[i]);
+        if (near_a_visibility_step(reads)) {
+            ++on_a_step;
+            continue;
+        }
         bool near = true;
         for (int ch = 0; ch < 4; ++ch) near = near && std::abs(got[ch] - cpu[ch]) <= bound(largest);
-        if (!near) {
-            print_probes(c, *images, points[i],
-                         std::span(gpu->debug).subspan(16 * i, 16));
-        }
+        if (!near) print_probes(reads, std::span(gpu->debug).subspan(16 * i, 16));
         for (int ch = 0; ch < 4; ++ch) {
             ASSERT_NEAR(got[ch], cpu[ch], bound(largest))
                 << "channel " << ch << " at " << points[i].x << ", " << points[i].y << ", "
@@ -356,7 +402,9 @@ TEST(GpuGiMediaLookup, ShaderMatchesItsCpuMirrorOnANonUniformCache) {
             ++rejected;
         }
     }
-    EXPECT_EQ(compared, static_cast<int>(points.size()));
+    std::printf("[ GI ] compared %d points, %d on a visibility step\n", compared, on_a_step);
+    EXPECT_EQ(compared + on_a_step, static_cast<int>(points.size()));
+    EXPECT_LT(on_a_step, static_cast<int>(points.size()) / 10) << "most points are compared";
     // The test reaches the cases it is for.
     EXPECT_GT(rejected, 10) << "points beside the walled plane that its probes do not light";
     const glm::ivec2 t = r::probe_tile(grid.counts, r::probe_storage(grid, buried - grid.base), 0);
