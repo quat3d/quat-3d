@@ -277,3 +277,59 @@ TEST(GpuDecals, CulledOrTransparentDecalsChangeNothing) {
     EXPECT_EQ(out->material.bytes, base->material.bytes);
     EXPECT_EQ(out->normal.bytes, base->normal.bytes);
 }
+
+// GBuffer albedo.a belongs to the surface (shading-model IDs, #455; relief
+// codes, #513): a decal rewrites the albedo's rgb only. The floor's albedo is
+// cleared to alpha 200/255 before a half-opacity decal, whose own alpha must
+// not reach the texel.
+TEST(GpuDecals, KeepTheAlbedoAlpha) {
+    QUAT_REQUIRE_GPU(g);
+    auto rnd = Renderer::create(*g);
+    ASSERT_OK(rnd);
+    r::DecalLook half = solid({1, 0, 0});
+    half.color.a = 0.5F;
+    const r::DecalGpu d = decal(box({0, 0, 0}, {6, 1, 6}), half);
+    auto img = rnd->render_target(Renderer::Target::albedo, [&](rhi::RenderGraph& graph,
+                                                                r::GBufferTargets& gbuffer)
+                                                                -> std::expected<void, Error> {
+        const rhi::ResourceHandle albedo = gbuffer.albedo;
+        (void)graph.add_pass("albedo_alpha", rhi::PassType::graphics)
+            .writes(albedo, rhi::ResourceUsage::color_attachment)
+            .execute([albedo](rhi::PassContext& ctx) {
+                VkRenderingAttachmentInfo a{};
+                a.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+                a.imageView = ctx.resolve(albedo).view;
+                a.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                a.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+                a.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                a.clearValue.color = {{0.2F, 0.2F, 0.2F, 200.0F / 255.0F}};
+                VkRenderingInfo info{};
+                info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+                info.renderArea = {{0, 0}, k_extent};
+                info.layerCount = 1;
+                info.colorAttachmentCount = 1;
+                info.pColorAttachments = &a;
+                vkCmdBeginRendering(ctx.cmd(), &info);
+                vkCmdEndRendering(ctx.cmd());
+            });
+        const r::DecalPassInputs in{.decals = std::span(&d, 1),
+                                    .textures = {},
+                                    .view_proj = top_down(),
+                                    .inv_view_proj = glm::inverse(top_down()),
+                                    .camera = {0.0F, 50.0F, 0.0F},
+                                    .extent = k_extent};
+        auto declared = rnd->decal_pass().add_to_graph(graph, gbuffer, in);
+        if (!declared) return std::unexpected(declared.error());
+        return {};
+    });
+    ASSERT_OK(img);
+    const glm::uvec2 c = pixel_at(0.0F, 0.0F);
+    const glm::ivec4 inside = img->rgba8(c.x, c.y);
+    EXPECT_GT(inside.r, 80) << "the decal blended in";
+    EXPECT_EQ(inside.a, 200);
+    for (std::uint32_t y = 0; y < 64; ++y) {
+        for (std::uint32_t x = 0; x < 64; ++x) {
+            ASSERT_EQ(img->rgba8(x, y).a, 200) << x << ", " << y;
+        }
+    }
+}
