@@ -71,6 +71,11 @@ std::expected<void, core::Error> validate(const ServerConfig& config) {
             "net: bad bind address '" + config.bind +
             "' (expected an IPv4 address such as 127.0.0.1 or 0.0.0.0)"));
     }
+    if (config.port == 0) {
+        // GNS would report it as "port in use"; say what is wrong.
+        return std::unexpected(core::make_error(
+            "net: port 0 is not supported (GameNetworkingSockets needs a port of 1-65535)"));
+    }
     if (config.max_clients == 0) {
         return std::unexpected(core::make_error("net: max_clients must be at least 1"));
     }
