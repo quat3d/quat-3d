@@ -65,7 +65,8 @@ scene named with --expect that has no row (the script stopped before
 reaching it, or no shard reported it) and an empty table. An "ok" row that
 used at least SLOW_SHARE of its timeout passes with a warning on stdout
 ("check_capture: slow: ..."): it is about to time out and drop its image
-(#355, ocean-coast at 292 s of 300 one run before it timed out).
+(#355, ocean-coast at 292 s of 300 one run before it timed out). With
+--images DIR, an "ok" row without its DIR/<scene>.png fails too (#440).
 
 Usage: check_capture.py [--editor] [--min-ground-luma N] [--max-ground-luma N]
                         [--glow-box X0,Y0,X1,Y1 --min-glow-peak N --min-halo R
@@ -75,7 +76,7 @@ Usage: check_capture.py [--editor] [--min-ground-luma N] [--max-ground-luma N]
                         [--red-excess X0,Y0,X1,Y1,MIN]
                         [--max-horizon-step N] [--standing-water X0,Y0,X1,Y1,SHARE]
                         INPUT.ppm
-       check_capture.py --results RESULTS.TSV [--expect SCENE ...]
+       check_capture.py --results RESULTS.TSV [--images DIR] [--expect SCENE ...]
 Exit 0 = passed, 1 = failed (reasons on stderr), 2 = unreadable input.
 """
 
@@ -560,10 +561,12 @@ def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
     return check_editor(width, height, data) if editor else None
 
 
-def check_results(lines, expected=()):
+def check_results(lines, expected=(), images=None):
     """Failures of a ci-screenshots.sh results table, one string per problem
     (empty when every expected scene rendered or was skipped for missing
-    assets)."""
+    assets). With `images` (the run's directory), an "ok" row must also have
+    its <scene>.png there (#440: rows without images were published as a
+    run)."""
     failures = []
     seen = set()
     for number, line in enumerate(lines, 1):
@@ -578,6 +581,9 @@ def check_results(lines, expected=()):
         seen.add(scene)
         if status != "ok" and not status.startswith("skipped"):
             failures.append(f"{scene}: {status}")
+        elif status == "ok" and images is not None and scene != "time-of-day-order" and \
+                not os.path.isfile(os.path.join(images, f"{scene}.png")):
+            failures.append(f"{scene}: ok, but no {scene}.png in the run")
     for scene in expected:
         if scene not in seen:
             failures.append(f"{scene}: no result (the capture run stopped before it)")
@@ -605,7 +611,7 @@ def slow_results(lines, share=SLOW_SHARE):
     return warnings
 
 
-def main_results(path, expected):
+def main_results(path, expected, images=None):
     try:
         with open(path, encoding="utf-8") as f:
             lines = f.readlines()
@@ -614,7 +620,7 @@ def main_results(path, expected):
         return 2
     for warning in slow_results(lines):
         print(f"check_capture: slow: {warning}")
-    failures = check_results(lines, expected)
+    failures = check_results(lines, expected, images)
     for failure in failures:
         print(f"check_capture: {failure}", file=sys.stderr)
     return 1 if failures else 0
@@ -626,8 +632,10 @@ def main():
         parser.add_argument("--results", required=True, metavar="RESULTS.TSV")
         parser.add_argument("--expect", nargs="*", default=[], metavar="SCENE",
                             help="scenes that must have a row")
+        parser.add_argument("--images", metavar="DIR",
+                            help="the run's directory: every ok row needs its <scene>.png")
         args = parser.parse_args()
-        return main_results(args.results, args.expect)
+        return main_results(args.results, args.expect, args.images)
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--editor", action="store_true", help="the frame must show the editor UI")
     parser.add_argument("--min-ground-luma", type=float, default=None,

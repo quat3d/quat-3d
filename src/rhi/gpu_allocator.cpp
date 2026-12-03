@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstring>
 #include <format>
 #include <utility>
@@ -336,83 +335,64 @@ GpuAllocator::create_staging_buffer(VkDeviceSize size, VkBufferUsageFlags usage)
 }
 
 std::expected<GpuImage, core::Error>
-GpuAllocator::create_image(VkFormat format, VkExtent2D extent, VkImageUsageFlags usage,
-                           std::uint32_t mip_levels, std::uint32_t array_layers,
-                           VkImageCreateFlags flags, std::span<const VkFormat> view_formats) {
-    VkImageCreateInfo image_info{};
-    image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    image_info.flags = flags;
+GpuAllocator::create_image_from(VkImageCreateInfo info, std::span<const VkFormat> view_formats) {
+    info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    info.samples = VK_SAMPLE_COUNT_1_BIT;
+    info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkImageFormatListCreateInfo format_list{};
     if (!view_formats.empty()) {
         format_list.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO;
         format_list.viewFormatCount = static_cast<std::uint32_t>(view_formats.size());
         format_list.pViewFormats = view_formats.data();
-        image_info.pNext = &format_list;
+        info.pNext = &format_list;
     }
-    image_info.imageType = VK_IMAGE_TYPE_2D;
-    image_info.format = format;
-    image_info.extent = {extent.width, extent.height, 1};
-    image_info.mipLevels = mip_levels;
-    image_info.arrayLayers = array_layers;
-    image_info.samples = VK_SAMPLE_COUNT_1_BIT;
-    image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
-    image_info.usage = usage;
-    image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
     VmaAllocationCreateInfo alloc_info{};
     alloc_info.usage = VMA_MEMORY_USAGE_AUTO;
 
     GpuImage image;
-    if (VkResult r = vmaCreateImage(allocator_, &image_info, &alloc_info,
-                                    &image.image_, &image.allocation_, nullptr);
+    if (VkResult r = vmaCreateImage(allocator_, &info, &alloc_info, &image.image_,
+                                    &image.allocation_, nullptr);
         r != VK_SUCCESS) {
-        return fail(std::format("vmaCreateImage failed ({})", static_cast<int>(r)));
+        return fail(std::format("vmaCreateImage ({}D) failed ({})",
+                                info.imageType == VK_IMAGE_TYPE_3D ? 3 : 2, static_cast<int>(r)));
     }
     image.allocator_ = allocator_;
-    image.format_ = format;
-    image.extent_ = {extent.width, extent.height, 1};
+    image.format_ = info.format;
+    image.extent_ = info.extent;
     return image;
+}
+
+std::expected<GpuImage, core::Error>
+GpuAllocator::create_image(VkFormat format, VkExtent2D extent, VkImageUsageFlags usage,
+                           std::uint32_t mip_levels, std::uint32_t array_layers,
+                           VkImageCreateFlags flags, std::span<const VkFormat> view_formats) {
+    VkImageCreateInfo info{};
+    info.flags = flags;
+    info.imageType = VK_IMAGE_TYPE_2D;
+    info.format = format;
+    info.extent = {extent.width, extent.height, 1};
+    info.mipLevels = mip_levels;
+    info.arrayLayers = array_layers;
+    info.usage = usage;
+    return create_image_from(info, view_formats);
 }
 
 std::expected<GpuImage, core::Error>
 GpuAllocator::create_image_3d(VkFormat format, VkExtent3D extent, VkImageUsageFlags usage,
                               std::uint32_t mip_levels, VkImageCreateFlags flags,
                               std::span<const VkFormat> view_formats) {
-    VkImageCreateInfo image_info{};
-    image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    image_info.flags = flags;
-    VkImageFormatListCreateInfo format_list{};
-    if (!view_formats.empty()) {
-        format_list.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO;
-        format_list.viewFormatCount = static_cast<std::uint32_t>(view_formats.size());
-        format_list.pViewFormats = view_formats.data();
-        image_info.pNext = &format_list;
-    }
-    image_info.imageType = VK_IMAGE_TYPE_3D;
-    image_info.format = format;
-    image_info.extent = extent;
-    image_info.mipLevels = std::max(mip_levels, 1U);
-    image_info.arrayLayers = 1;
-    image_info.samples = VK_SAMPLE_COUNT_1_BIT;
-    image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
-    image_info.usage = usage;
-    image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-
-    VmaAllocationCreateInfo alloc_info{};
-    alloc_info.usage = VMA_MEMORY_USAGE_AUTO;
-
-    GpuImage image;
-    if (VkResult r = vmaCreateImage(allocator_, &image_info, &alloc_info,
-                                    &image.image_, &image.allocation_, nullptr);
-        r != VK_SUCCESS) {
-        return fail(std::format("vmaCreateImage (3D) failed ({})", static_cast<int>(r)));
-    }
-    image.allocator_ = allocator_;
-    image.format_ = format;
-    image.extent_ = extent;
-    return image;
+    VkImageCreateInfo info{};
+    info.flags = flags;
+    info.imageType = VK_IMAGE_TYPE_3D;
+    info.format = format;
+    info.extent = extent;
+    info.mipLevels = std::max(mip_levels, 1U);
+    info.arrayLayers = 1;
+    info.usage = usage;
+    return create_image_from(info, view_formats);
 }
 
 // ===========================================================================
@@ -462,113 +442,6 @@ std::optional<BufferAddressRange> find_buffer_for_address(VkDevice device,
     return BufferAddressRange{it->second.buffer, address - it->first.second};
 }
 #endif
-
-std::uint32_t full_mip_levels(VkExtent2D extent) {
-    const std::uint32_t largest = std::max(extent.width, extent.height);
-    return largest == 0 ? 1U
-                        : static_cast<std::uint32_t>(std::floor(std::log2(largest))) + 1U;
-}
-
-std::expected<GpuImage, core::Error>
-upload_device_image(GpuAllocator& allocator, const TransferContext& transfer,
-                    const void* data, VkDeviceSize size, VkExtent2D extent,
-                    VkFormat format, VkImageUsageFlags usage,
-                    std::uint32_t mip_levels) {
-    QUAT_ZONE_N("upload_image");
-    mip_levels = std::max(mip_levels, 1U);
-
-    auto staging = allocator.create_staging_buffer(size);
-    if (!staging) return std::unexpected(staging.error());
-    std::memcpy(staging->mapped(), data, size);
-    if (auto flushed = staging->flush(); !flushed) return std::unexpected(flushed.error());
-
-    VkImageUsageFlags image_usage =
-        usage | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    if (mip_levels > 1) image_usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-
-    auto image = allocator.create_image(format, extent, image_usage, mip_levels);
-    if (!image) return std::unexpected(image.error());
-
-    const VkBuffer src = staging->handle();
-    const VkImage  dst = image->handle();
-    auto uploaded = detail::run_one_time_commands(transfer, [&](VkCommandBuffer cmd) {
-        const auto barrier = [&](std::uint32_t base_mip, std::uint32_t count,
-                                 VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access,
-                                 VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access,
-                                 VkImageLayout old_layout, VkImageLayout new_layout) {
-            VkImageMemoryBarrier2 b{};
-            b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-            b.srcStageMask = src_stage;
-            b.srcAccessMask = src_access;
-            b.dstStageMask = dst_stage;
-            b.dstAccessMask = dst_access;
-            b.oldLayout = old_layout;
-            b.newLayout = new_layout;
-            b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            b.image = dst;
-            b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, base_mip, count, 0, 1};
-            VkDependencyInfo dep{};
-            dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-            dep.imageMemoryBarrierCount = 1;
-            dep.pImageMemoryBarriers = &b;
-            vkCmdPipelineBarrier2(cmd, &dep);
-        };
-
-        // UNDEFINED -> TRANSFER_DST_OPTIMAL (all levels) before the copy.
-        barrier(0, mip_levels, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, VK_ACCESS_2_NONE,
-                VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-
-        VkBufferImageCopy region{};
-        region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        region.imageSubresource.layerCount = 1;
-        region.imageExtent = {extent.width, extent.height, 1};
-        vkCmdCopyBufferToImage(cmd, src, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                               1, &region);
-
-        // Generate the remaining levels with a linear blit downsample chain:
-        // each level becomes TRANSFER_SRC once written, then feeds the next.
-        std::int32_t w = static_cast<std::int32_t>(extent.width);
-        std::int32_t h = static_cast<std::int32_t>(extent.height);
-        for (std::uint32_t mip = 1; mip < mip_levels; ++mip) {
-            barrier(mip - 1, 1, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
-                    VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_BLIT_BIT,
-                    VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-
-            const std::int32_t next_w = std::max(w / 2, 1);
-            const std::int32_t next_h = std::max(h / 2, 1);
-            VkImageBlit blit{};
-            blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip - 1, 0, 1};
-            blit.srcOffsets[1] = {w, h, 1};
-            blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 0, 1};
-            blit.dstOffsets[1] = {next_w, next_h, 1};
-            vkCmdBlitImage(cmd, dst, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst,
-                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
-                           VK_FILTER_LINEAR);
-            w = next_w;
-            h = next_h;
-        }
-
-        // Everything -> SHADER_READ_ONLY_OPTIMAL for sampling. Levels 0..n-2 sit
-        // in TRANSFER_SRC after feeding the chain; the last is still TRANSFER_DST.
-        if (mip_levels > 1) {
-            barrier(0, mip_levels - 1, VK_PIPELINE_STAGE_2_BLIT_BIT,
-                    VK_ACCESS_2_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-                    VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        }
-        barrier(mip_levels - 1, 1, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
-                VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-                VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    });
-    if (!uploaded) return std::unexpected(uploaded.error());
-
-    return std::move(*image);
-}
 
 std::expected<ImageView, core::Error>
 create_image_view(VkDevice device, VkImage image, VkFormat format,

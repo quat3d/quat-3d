@@ -35,9 +35,12 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include <nlohmann/json.hpp>
 
 #include <entt/entity/entity.hpp>
 
@@ -151,6 +154,44 @@ public:
     // allocates nothing. False when no hook ran (no session, no script on
     // the entity, no on_camera, or it failed).
     bool camera_hook(entt::entity camera, float dt, scene::FollowPose& pose);
+
+    // ---- Debugging (ROADMAP A10.3 / A14.2, #327) -----------------------------
+    // A running instance's state and code, for the remote script.inspect /
+    // script.call / script.eval (docs/scripting.md, "Debugging scripts").
+    // All need a running session and act on its own Lua state only.
+
+    // `self` of the script on `entity` (or the value at `path`, a list of
+    // keys, inside it) as JSON, read raw: no metamethod and no script code
+    // runs. Tables nest at most `depth` levels and `max_entries` values in
+    // all; what is cut off is reported (truncated: true), cycles as "<cycle>".
+    struct InspectOptions {
+        std::vector<std::string> path;
+        std::size_t              depth = 3;
+        std::size_t              max_entries = 200;
+    };
+    [[nodiscard]] std::expected<nlohmann::json, core::Error>
+    inspect(entt::entity entity, const InspectOptions& options) const;
+
+    // Calls `fn(self, args...)` of the script on `entity`: a Lua function the
+    // script itself defines on `self` or its module (a plain identifier, read
+    // raw; never a global, a library or an engine function), under the
+    // callback limits. Returns its results as JSON (inspect's conversion). A
+    // Lua error, or a limit hit, disables the instance as for a callback.
+    [[nodiscard]] std::expected<nlohmann::json, core::Error>
+    call(entt::entity entity, std::string_view fn, const nlohmann::json& args);
+
+    // Runs `code` (Lua source, text only) in a fresh environment over the
+    // scripts' sandbox, with `self` bound to the instance on `entity` when
+    // given, under at most `instructions` VM instructions (capped at the
+    // callback budget) and the callback memory budget; pcall inside the code
+    // cannot catch a limit. `print` in the code is captured.
+    struct EvalResult {
+        nlohmann::json           values; // the code's return values (array)
+        std::vector<std::string> output; // what it printed
+        bool                     output_truncated = false;
+    };
+    [[nodiscard]] std::expected<EvalResult, core::Error>
+    eval(std::string_view code, std::optional<entt::entity> entity, std::uint64_t instructions);
 
     // ---- Files ----------------------------------------------------------------
     // Polls the file watcher (when on) and reloads changed scripts.

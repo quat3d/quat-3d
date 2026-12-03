@@ -147,9 +147,14 @@ void ReplicationServer::forget(const SnapshotPacket& packet) {
 void ReplicationClient::refresh_known(const entt::registry& registry) {
     known_.clear();
     for (auto [e, rep] : registry.view<const scene::NetReplicated>().each()) {
-        if (rep.net_id != 0) known_.insert(rep.net_id);
+        if (rep.net_id != 0) known_.push_back(rep.net_id);
     }
+    std::sort(known_.begin(), known_.end());
     known_stale_ = false;
+}
+
+bool ReplicationClient::is_known(std::uint32_t id) const {
+    return std::binary_search(known_.begin(), known_.end(), id);
 }
 
 void ReplicationClient::reset() {
@@ -179,7 +184,7 @@ void ReplicationClient::receive(const entt::registry& registry,
         std::memcpy(&rotation, at + 16, 16);
         // Only ids a local entity carries get a target: the map is bounded by
         // the scene, not by what the host sends (#249).
-        if (id == 0 || !known_.contains(id)) continue;
+        if (id == 0 || !is_known(id)) continue;
         if (!all_finite(position) || !all_finite(rotation)) continue;
         const float len = glm::length(rotation);
         if (!(len > 1e-6F)) continue;
@@ -197,7 +202,7 @@ void ReplicationClient::apply(entt::registry& registry, float dt) {
     // entity created between apply() and receive() misses that frame's
     // snapshot entries; the next keyframe carries it.
     refresh_known(registry);
-    std::erase_if(targets_, [this](const auto& entry) { return !known_.contains(entry.first); });
+    std::erase_if(targets_, [this](const auto& entry) { return !is_known(entry.first); });
     if (targets_.empty()) return;
     // Exponential smoothing: frame-rate independent, ~95 % of the way to the
     // snapshot after interpolation_window.
