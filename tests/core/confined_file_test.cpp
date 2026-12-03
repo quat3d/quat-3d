@@ -499,7 +499,7 @@ TEST(ConfinedLinkTarget, ClassifiesStoredTargets) {
 
     EXPECT_EQ(kind_of_target(L"real\\sub", true), K::relative);
     EXPECT_EQ(kind_of_target(L"..\\..", true), K::relative);
-    EXPECT_EQ(kind_of_target(L"\\\\??\\C:\\proj\\x", false), K::absolute);
+    EXPECT_EQ(kind_of_target(L"\\??\\C:\\proj\\x", false), K::absolute);
     EXPECT_EQ(classify_link_target(L"\\??\\c:\\proj\\x", false).path, L"c:\\proj\\x");
     EXPECT_EQ(kind_of_target(L"\\\\?\\D:\\x", false), K::absolute);
 

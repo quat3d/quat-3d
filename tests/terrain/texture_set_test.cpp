@@ -334,7 +334,11 @@ TEST_F(TerrainTextureSet, StateFilesAreReadInsideTheFolder) {
     EXPECT_EQ(t::texture_set_state(confined), t::TextureSetState::stale);
     const auto found = t::find_texture_set_sources(confined, "assets/sets/rock");
     ASSERT_FALSE(found);
-    EXPECT_TRUE(contains(found.error().message, "terrain_set.json")) << found.error().message;
+    // The folder is what is wrong, so the message names it (#479), not
+    // terrain_set.json.
+    EXPECT_TRUE(contains(found.error().message, "folder")) << found.error().message;
+    EXPECT_TRUE(contains(found.error().message, "link")) << found.error().message;
+    EXPECT_FALSE(contains(found.error().message, "terrain_set.json")) << found.error().message;
 }
 
 TEST_F(TerrainTextureSet, ListsProjectSets) {
