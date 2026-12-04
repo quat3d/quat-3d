@@ -108,8 +108,9 @@ TEST(GpuDecalReceivers, OnlyTheNoDecalsBitSkipsAPixel) {
         const glm::ivec4 px = img->rgba8(c.x, c.y);
         EXPECT_EQ(px.a, 255) << "the relief code is untouched";
         if ((byte & r::gbuffer_shading_no_decals) != 0) {
-            EXPECT_EQ(px.r, 76) << "a non-receiver keeps the floor's colour (0.3)";
-            EXPECT_EQ(px.g, 76);
+            // 0.3 x 255 = 76.5: either rounding (the drivers differ).
+            EXPECT_NEAR(px.r, 76.5, 0.6) << "a non-receiver keeps the floor's colour (0.3)";
+            EXPECT_NEAR(px.g, 76.5, 0.6);
         } else {
             EXPECT_EQ(px.r, 255) << "a receiver takes the opaque red decal";
             EXPECT_EQ(px.g, 0);
