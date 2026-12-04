@@ -1,4 +1,4 @@
-// GPU biome placement (ROADMAP R14.4): lib/biome_place.slang, loaded with
+// GPU biome placement (ROADMAP R14.4): lib/biome_common.slang, loaded with
 // strict float, decides every candidate as the CPU reference
 // (src/scene/biome_place.cpp) does and places the kept ones at the same bits:
 // lattice positions, rule weights, competition across tile edges (pending on

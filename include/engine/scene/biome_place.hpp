@@ -70,7 +70,7 @@ struct BiomeGroundSample {
 
 // A recipe as placement reads it: every derived value (cell, margins,
 // cosines of the slope bounds, compass bearings) computed once, so the CPU
-// reference and the GPU pass (assets/shaders/lib/biome_place.slang, R14.4
+// reference and the GPU pass (assets/shaders/lib/biome_common.slang, R14.4
 // PR 2) evaluate the same expressions on the same inputs. std430 layout:
 // twelve 16-byte rows, mirrored by `BiomeRecipeGpu` in the shader.
 struct BiomeRecipeConstants {

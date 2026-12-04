@@ -1,4 +1,4 @@
-// biome_place_probe.slang — evaluates lib/biome_place.slang over a lattice
+// biome_place_probe.slang — evaluates lib/biome_common.slang over a lattice
 // range of one recipe on buffer-backed tiles, so GpuBiomePlace can compare
 // the GPU's candidates, decisions and placements with the CPU reference
 // (src/scene/biome_place.cpp) bit for bit. Loaded with strict float, like
@@ -10,7 +10,7 @@
 //   1: (position, scale)        placed only
 //   2: rotation (x, y, z, w)    placed only
 
-import biome_place;
+import biome_common;
 
 // One tile: a Heightmap at world `origin`, its texels in g_heights /
 // g_fields from `heights_offset` / `fields_offset`.

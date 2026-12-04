@@ -1,4 +1,4 @@
-// biome_place.slang — biome candidate placement (ROADMAP R14.4), the twin of
+// biome_common.slang — biome candidate placement (ROADMAP R14.4), the twin of
 // the CPU reference src/scene/biome_place.cpp: same lattice, hash, rules,
 // competition and look, operation for operation (change both together).
 //

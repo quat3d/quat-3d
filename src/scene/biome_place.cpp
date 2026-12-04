@@ -1,5 +1,5 @@
 // Biome placement, the CPU reference — see include/engine/scene/biome_place.hpp.
-// assets/shaders/lib/biome_place.slang (R14.4 PR 2) mirrors it; keep them in
+// assets/shaders/lib/biome_common.slang (R14.4 PR 2) mirrors it; keep them in
 // step.
 
 #include "engine/scene/biome_place.hpp"
