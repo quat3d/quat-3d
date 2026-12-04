@@ -10,6 +10,7 @@
     "QUAT_TIME_SCALE": "0"
   },
   "caption": "Volumetric fog: a foggy valley in the mountain scene at sunrise",
+  "shard": 1,
   "notes": [
     "R13.3: radiation fog filling the valley of the mountain scene at sunrise."
   ]

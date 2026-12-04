@@ -6,6 +6,7 @@
     "QUAT_SCENE": "@OUT@/gi_room_media_off.json"
   },
   "caption": "gi-room-media with GI off (the same scene, gi.enabled false): the fog, glass and pane lit by the sky's ambient, for a GI-off vs GI-on comparison",
+  "shard": 2,
   "notes": [
     "R15.2.1: the GI-off twin of gi-room-media, written to OUT_DIR by",
     "ci-screenshots.sh from gi_room.json with render_settings.gi.enabled false."

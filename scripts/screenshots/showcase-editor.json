@@ -7,6 +7,5 @@
     "QUAT_EDITOR_CAPTURE": "1"
   },
   "caption": "Showcase scene with the editor UI (1600x900)",
-  "editor": true,
-  "shard": 1
+  "editor": true
 }
