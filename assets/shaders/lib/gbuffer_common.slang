@@ -84,6 +84,7 @@ public struct GBufferVsIn {
     public float4 tangent  : TANGENT;   // xyz tangent, w bitangent sign
 }
 
+// The varyings every GBuffer and pick program reads.
 public struct GBufferVsOut {
     public float4 clip      : SV_Position;
     public float3 world_pos : POSITION0;
@@ -97,21 +98,104 @@ public struct GBufferVsOut {
     // R9.4.2) as unorm16, bit 1 its sign. One varying every pipeline reads
     // (a crossfade-only one would go unread by the solid pipelines).
     public nointerpolation uint instance_flags : TEXCOORD1;
-    // The object-space position: the hashed alpha test's domain
-    // (lib/alpha_test.slang) and seasonal foliage's leaf cells
-    // (lib/seasonal.slang); and the instance's hash (its phase spread and
-    // leaf salt).
-    public float3 object_pos : TEXCOORD2;
-    public nointerpolation float instance_hash : TEXCOORD3;
-    // The instance's index in the frame's instance array (the pick pass's
-    // id, lib/pick.slang; the GBuffer programs ignore it).
-    public nointerpolation uint instance_slot : TEXCOORD4;
 
     public bool mirrored() { return (instance_flags & 1u) != 0; }
     public float lod_fade() {
         float share = float(instance_flags >> 16) / 65535.0;
         return (instance_flags & 2u) != 0 ? -share : share;
     }
+}
+
+// ---- Optional varyings ------------------------------------------------------
+//
+// A vertex output no fragment reads is a wasted interpolator, and the Vulkan
+// validation layer reports it (WARNING-Shader-OutputNotConsumed, #512). So
+// the varyings only some fragment variants read are not in GBufferVsOut: a
+// program's vertex entry point and its fragment entry points are both written
+// against VsOut<X, P>, and X (what the alpha test and the seasonal foliage
+// read) and P (what the pick pass reads) are empty structs, which declare no
+// varying, unless the variant needs one. The vertex math is shared
+// (gbuffer_vertex); the vertex entry points of a variant only name the types.
+
+// What a fragment variant reads beyond GBufferVsOut: the object-space
+// position (the hashed alpha test's domain, lib/alpha_test.slang, and
+// seasonal foliage's leaf cells, lib/seasonal.slang) and the instance's hash
+// (its phase spread and leaf salt).
+public interface IVsExtra {
+    // Vertex stage: the object-space position and the instance's world origin.
+    static This make(float3 object_pos, float3 origin);
+    // Fragment stage. A variant reads only what its X declares; the others
+    // read as zero (and the variant's ISeasonal / IAlphaMode never uses them).
+    float3 object_pos();
+    float instance_hash();
+}
+
+// No optional varying: opaque materials, and authored materials.
+public struct ExtraNone : IVsExtra {
+    public static ExtraNone make(float3 object_pos, float3 origin) {
+        ExtraNone e;
+        return e;
+    }
+    public float3 object_pos() { return float3(0.0, 0.0, 0.0); }
+    public float instance_hash() { return 0.0; }
+}
+
+// The alpha-tested (MASK) materials.
+public struct ExtraObjectPos : IVsExtra {
+    public float3 pos : TEXCOORD2;
+    public static ExtraObjectPos make(float3 object_pos, float3 origin) {
+        ExtraObjectPos e;
+        e.pos = object_pos;
+        return e;
+    }
+    public float3 object_pos() { return pos; }
+    public float instance_hash() { return 0.0; }
+}
+
+// Seasonal foliage: the alpha test's position and the instance's hash.
+public struct ExtraSeasonal : IVsExtra {
+    public float3 pos : TEXCOORD2;
+    public nointerpolation float hash : TEXCOORD3;
+    public static ExtraSeasonal make(float3 object_pos, float3 origin) {
+        ExtraSeasonal e;
+        e.pos = object_pos;
+        e.hash = seasonal_instance_hash(origin);
+        return e;
+    }
+    public float3 object_pos() { return pos; }
+    public float instance_hash() { return hash; }
+}
+
+// The pick pass's id: the instance's index in the frame's instance array
+// (lib/pick.slang). The GBuffer programs do not carry it.
+public interface IPickSlot {
+    static This make(uint slot);
+    uint slot();
+}
+
+public struct NoPickSlot : IPickSlot {
+    public static NoPickSlot make(uint slot) {
+        NoPickSlot p;
+        return p;
+    }
+    public uint slot() { return 0u; }
+}
+
+public struct PickSlot : IPickSlot {
+    public nointerpolation uint instance_slot : TEXCOORD4;
+    public static PickSlot make(uint slot) {
+        PickSlot p;
+        p.instance_slot = slot;
+        return p;
+    }
+    public uint slot() { return instance_slot; }
+}
+
+// A program's vertex output and fragment input.
+public struct VsOut<X : IVsExtra, P : IPickSlot> {
+    public GBufferVsOut base;
+    public X extra;
+    public P pick;
 }
 
 public struct GBufferOut {
@@ -123,7 +207,10 @@ public struct GBufferOut {
     public float2 velocity  : SV_Target5;   // uv motion (lib/velocity.slang)
 }
 
-public GBufferVsOut gbuffer_vertex(GBufferVsIn input) {
+// The vertex math every GBuffer and pick program shares. Also returns what
+// the optional varyings are made from: the instance's index in the frame's
+// instance array and its world origin.
+public GBufferVsOut gbuffer_vertex_base(GBufferVsIn input, out uint slot, out float3 origin) {
     const VisibleInstance visible = pc.visible[instance_index()];
     const uint instance = visible.index;
     InstanceData inst = pc.instances[instance];
@@ -150,9 +237,20 @@ public GBufferVsOut gbuffer_vertex(GBufferVsIn input) {
     o.instance_flags = (inst.normal_c0.w < 0.0 ? 1u : 0u) |
                        ((asuint(visible.fade) >> 31) << 1) |
                        (uint(round(saturate(abs(visible.fade)) * 65535.0)) << 16);
-    o.object_pos = input.position;
-    o.instance_hash = seasonal_instance_hash(inst.world_position(float3(0.0, 0.0, 0.0)).xyz);
-    o.instance_slot = instance;
+    slot = instance;
+    origin = inst.world_position(float3(0.0, 0.0, 0.0)).xyz;
+    return o;
+}
+
+// The vertex stage of a variant: the shared math plus the varyings X and P
+// declare.
+public VsOut<X, P> gbuffer_vertex<X : IVsExtra, P : IPickSlot>(GBufferVsIn input) {
+    uint slot;
+    float3 origin;
+    VsOut<X, P> o;
+    o.base = gbuffer_vertex_base(input, slot, origin);
+    o.extra = X::make(input.position, origin);
+    o.pick = P::make(slot);
     return o;
 }
 
@@ -209,11 +307,11 @@ public MaterialInput gbuffer_material_input(GBufferVsOut input) {
 }
 
 // The seasonal inputs at this fragment.
-public SeasonInput gbuffer_season_input(GBufferVsOut input) {
+public SeasonInput gbuffer_season_input<X : IVsExtra, P : IPickSlot>(VsOut<X, P> input) {
     SeasonInput s;
     s.phase = pc.season_phase;
-    s.object_pos = input.object_pos;
-    s.instance_hash = input.instance_hash;
+    s.object_pos = input.extra.object_pos();
+    s.instance_hash = input.extra.instance_hash();
     return s;
 }
 
@@ -338,10 +436,10 @@ public GBufferReliefOut gbuffer_relief_output(GBufferVsOut input, GBufferRelief 
 // The pick targets (lib/pick.slang) of this fragment: the instance and the
 // world normal as the GBuffer shades it before normal mapping, reversed on
 // the back of a double-sided surface. `front_face` is SV_IsFrontFace.
-public PickOut gbuffer_pick(GBufferVsOut input, bool front_face) {
+public PickOut gbuffer_pick<X : IVsExtra>(VsOut<X, PickSlot> input, bool front_face) {
     PickOut o;
-    o.id = input.instance_slot + 1u;
-    o.normal = float4(gbuffer_side_normal(input, front_face), input.cur_clip.w);
+    o.id = input.pick.slot() + 1u;
+    o.normal = float4(gbuffer_side_normal(input.base, front_face), input.base.cur_clip.w);
     return o;
 }
 
