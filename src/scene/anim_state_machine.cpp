@@ -67,7 +67,7 @@ void enter(AnimStateMachineComponent& sm, Animator& animator, const AnimSmState&
     // Re-entering the state that is playing (a self-transition, a jump to the
     // current state) restarts its clip; a different state that shares the
     // clip carries on from where the clip is.
-    const bool restart = sm.applied != state.name; // TEMP mutation: inverted
+    const bool restart = sm.applied == state.name;
     sm.current = state.name;
     sm.applied = state.name;
     sm.state_time = 0.0F;
