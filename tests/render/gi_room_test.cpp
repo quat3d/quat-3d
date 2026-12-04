@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <span>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -30,6 +31,7 @@
 #include <gtest/gtest.h>
 
 #include "render/gi_fixtures.hpp"
+#include "render/gi_surface_lookup.hpp"
 #include "support/box_path_tracer.hpp"
 #include "support/expect_ok.hpp"
 #include "support/volume_readback.hpp"
@@ -424,6 +426,74 @@ TEST(GpuGiRoom, DISABLED_ProbesAgainstReference) {
                     p.position.z, p.active ? "on " : "OFF", p.cache, p.reference,
                     p.cache / std::max(p.reference, 1e-6F));
     }
+}
+
+// #572: the surface lookup along the centre column of the blended pane of
+// gi-room-media (x -1, z 0.9, y 0.3 to 1.7, normal +z) is smooth and follows
+// the path tracer. Before the fix its luminance stepped near y 1.5 (a probe
+// row at this spacing). The pane is not in the voxel scene (blended draws are
+// not voxelised), so the lookup sees open air there. The dump (cache,
+// reference, and the eight probes' terms near the step) goes to stdout.
+TEST(GpuGiRoom, TheLookupAcrossTheBlendedPaneIsSmooth) {
+    QUAT_REQUIRE_GPU(g);
+    const occ::Camera cam = gi_room_camera();
+    auto scene = make_scene(*g, gi_room_boxes(), {colors().begin(), colors().end()}, cam);
+    ASSERT_OK(scene);
+    auto passes = make_passes(*g);
+    ASSERT_OK(passes);
+    const r::GiSettings gi = gi_room_gi(true);
+    // The blended pane's world box, as the frame hands it to the cache.
+    const r::GiLitBox pane{{-1.6F, 0.3F, 0.88F}, {-0.4F, 1.7F, 0.92F}};
+    ASSERT_OK(render(*g, *passes, *scene, gi_room_sun(), gi, k_frames, {}, nullptr,
+                     std::span<const r::GiLitBox>(&pane, 1)));
+    const r::ProbeCascade& cascade = passes->probes.cascade();
+    const r::GpuProbeVolume c = r::make_gpu_probe_volume(cascade, cascade, false, gi, k_frames - 1,
+                                                         passes->tracer->hit_distance_error());
+    const TracedScene traced = gi_room_traced({colors().begin(), colors().end()});
+    std::vector<glm::vec3> points;
+    std::vector<glm::vec3> normals;
+    for (int i = 0; i <= 56; ++i) {
+        points.emplace_back(-1.0F, 0.3F + 0.025F * static_cast<float>(i), 0.9F);
+        normals.emplace_back(0.0F, 0.0F, 1.0F);
+    }
+    const glm::vec3 view = glm::normalize(glm::vec3(-1.0F, 1.0F, 0.9F) - cam.position);
+    auto got = quat::test::gi::gpu_surface(*g, passes->probes, c, points, normals, view);
+    ASSERT_OK(got);
+    std::vector<float> lum;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const quat::test::gi::SurfaceLookup& l = (*got)[i];
+        const float have = luminance(l.irradiance);
+        const float want =
+            luminance(quat::test::gi::reference_indirect(traced, points[i], normals[i], 20000));
+        lum.push_back(have);
+        std::printf("[ PANE ] y %.3f cache %.4f reference %.4f ratio %.2f cov %.2f\n", points[i].y,
+                    have, want, have / want, l.coverage);
+        EXPECT_GT(have, 0.7F * want) << "y " << points[i].y;
+        EXPECT_LT(have, 1.4F * want) << "y " << points[i].y;
+        if (points[i].y > 1.3F && points[i].y < 1.7F) {
+            for (std::size_t k = 0; k < 8; ++k) {
+                const auto& p = l.probes[k];
+                std::printf("[ PANE ]   k%zu %s w %.5f tri %.4f wrap %.3f vis %.3f light %.4f dist %.3f mean %.3f\n",
+                            k, p.active ? "on " : "OFF", p.weight, p.trilinear, p.wrap, p.visibility,
+                            p.light, p.distance, p.mean_hit);
+            }
+        }
+    }
+    float worst = 1.0F;
+    for (std::size_t i = 1; i < lum.size(); ++i) {
+        worst = std::max(worst, std::max(lum[i], lum[i - 1]) / std::max(std::min(lum[i], lum[i - 1]), 1e-6F));
+    }
+    RecordProperty("worst_step", std::to_string(worst));
+    std::printf("[ PANE ] largest step between samples 0.025 m apart: %.3f\n", worst);
+    // Bounds, from the first CI dump of this test (lavapipe): the field moves
+    // 0.2 to 1.5 % per 0.025 m step along the column (0.0147 to 0.0197 over
+    // 1.4 m, the sample after the old step included), so 4 % is two to
+    // twenty times a step of the smooth field; the old code's jump was from 0
+    // to 0.012. The reference is a 20000-path trace (its noise is a few
+    // percent at these values), the cache read 0.98 to 1.35 times it below
+    // y 1.45 with the old probes; 0.7 to 1.4 holds that with room for the
+    // noise and fails a dark band (ratio 0) or a doubled one.
+    EXPECT_LT(worst, 1.04F);
 }
 
 } // namespace

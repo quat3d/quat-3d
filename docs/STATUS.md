@@ -5,7 +5,7 @@ flight, what is verified, what is blocked, and what to do next. Whoever ends a
 work session updates it (keep it short — history belongs in git and
 `ROADMAP.md`).
 
-_Last updated: 2026-12-04 08:40 UTC by the orchestrator session `session_01EzvFJjKtQS4jA7RFjNzhXR`. This file and the PR bodies are the whole state; cloud sessions do not carry over between accounts._
+_Last updated: 2026-12-04 12:40 UTC by the orchestrator session `session_01EzvFJjKtQS4jA7RFjNzhXR`. This file and the PR bodies are the whole state; cloud sessions do not carry over between accounts._
 
 ## How work runs
 
@@ -307,3 +307,4 @@ Cloud sessions, their IDs, containers and scheduled tasks do not carry over; onl
   - **For the owner:**
     - decisions on the #455 bless branch, the #553 PBR Neutral bless and warm snow, the #569 re-bless, and the v0.4.0/v1.0 scope;
     - delete the scratch branches `scratch/554-bisect-382`, `scratch/554-base-382` and later #562's (the proxy refuses branch deletes).
+- 2026-12-04 12:40: **Midday.** Merged #583 (#541 Windows confinement: junctions, in-root absolute links, 8.3 aliases), #585 (#560 Scene panel: audio bus volume/mute). #582 (#573 view.record: reply after polled writes, disk check) is queued. Closed #465, #470, #494 (already fixed on master by #481/#517/#528). **Owner decisions:** #455 ships sway-only (`foliage.detail_scale` default 0; flutter/branch rework is #584), bless approved; #553 PBR Neutral approved (salmon-to-peach clouds accepted; the mountain-forest near-white check is redefined, its region re-target is #589); #569's look is approved **except the dark band on the amber pane**, which is #572, so #569 waits for #572's fix. **Blesses** use `scripts/look_targets.py bless --run runs/pr-N/<sha>` on the PR's branch; `feat/modal-screenshots-bless` is only for the L4 references. **#554:** creation order is the variable (depth created after the colour attachments reads 0, the colour clear value; depth first passes); barrier plan clean on lavapipe and L4; the allocation-overlap test (c10f5a42) is in CI; worker spend ≈ $0.21 of $0.40. **#572** (draft #588): the pane isn't voxelised, so probe classification switched off all 8 probes above y 1.45; the orchestrator asked for classification to count blended/transmissive AABBs instead of a sphere-mean fallback (1.4–1.75× over). **New PRs:** #586/#587 (G21.0b RTS map bake + remote/MCP/Lua; review raised crafted-file validation, now fixed in dc5bc6b1), #588 (#572), #590/#592 (#469 decal follow-ups), #591 (#480 vista guard). Workers: #554, GI #572→#504, #487 (holds #569, now #529), #469, #480, G21.0b, #455, #367/#553.
