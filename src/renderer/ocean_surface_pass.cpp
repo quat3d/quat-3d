@@ -9,6 +9,8 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "compute_kernel.hpp"
+#include "engine/renderer/ocean_wake_pass.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/graphics_pipeline.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
@@ -34,7 +36,7 @@ enum Slot : std::size_t {
     s_frame, s_patches, s_displacement, s_derivatives, s_turbulence, s_ocean_sampler,
     s_scene_color, s_scene_depth, s_screen_sampler, s_irradiance, s_prefiltered, s_ibl_sampler,
     s_media, s_media_ap, s_media_fog, s_media_transmittance, s_media_irradiance,
-    s_gi_volume, s_gi_irradiance, s_gi_visibility, s_gi_probe_data, s_count
+    s_gi_volume, s_gi_irradiance, s_gi_visibility, s_gi_probe_data, s_wake_foam, s_count
 };
 constexpr std::array<rhi::BindingRequest, s_count> k_resources{{
     {"g_frame", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
@@ -59,6 +61,7 @@ constexpr std::array<rhi::BindingRequest, s_count> k_resources{{
     {"g_gi_irradiance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_gi_visibility", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_gi_probe_data", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_wake_foam", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE}, // interaction foam (R16.3)
 }};
 
 std::vector<std::uint16_t> patch_indices() {
@@ -175,6 +178,31 @@ OceanSurfacePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator
     auto fallback = IblMaps::create_fallback(device, allocator);
     if (!fallback) return std::unexpected(fallback.error());
     out.fallback_ibl_ = std::move(*fallback);
+    // The interaction foam map's stand-in (R16.3): one cleared texel, left
+    // where the shader samples (it is never read while flags.z is 0).
+    auto empty = allocator.create_image(ocean_wake_format, {1, 1},
+                                        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+    if (!empty) return std::unexpected(empty.error());
+    out.wake_empty_ = std::move(*empty);
+    auto empty_view = rhi::create_image_view(device.handle(), out.wake_empty_.handle(), ocean_wake_format,
+                                             VK_IMAGE_ASPECT_COLOR_BIT);
+    if (!empty_view) return std::unexpected(empty_view.error());
+    out.wake_empty_view_ = std::move(*empty_view);
+    if (auto r = detail::submit_blocking(device, "ocean wake stand-in", [img = out.wake_empty_.handle()](VkCommandBuffer cmd) {
+            detail::image_barrier(cmd, img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                  VK_PIPELINE_STAGE_2_NONE, 0, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                  VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            const VkClearColorValue zero{{0.0F, 0.0F, 0.0F, 0.0F}};
+            const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vkCmdClearColorImage(cmd, img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
+            detail::image_barrier(cmd, img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                  VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                                  VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        });
+        !r) {
+        return std::unexpected(r.error());
+    }
     return out;
 }
 
@@ -252,7 +280,16 @@ std::expected<void, core::Error> OceanSurfacePass::add_to_graph(rhi::RenderGraph
     f.scattering = glm::vec4(in.look.scattering, in.look.foam);
     f.screen = glm::vec4(1.0F / static_cast<float>(extent.width), 1.0F / static_cast<float>(extent.height),
                          static_cast<float>(extent.width), static_cast<float>(extent.height));
-    f.flags = glm::vec4(in.reflections ? 1.0F : 0.0F, in.ibl.valid() ? 1.0F : 0.0F, 0.0F, 0.0F);
+    const bool wake = in.wake != nullptr && in.wake->valid();
+    f.flags = glm::vec4(in.reflections ? 1.0F : 0.0F, in.ibl.valid() ? 1.0F : 0.0F, wake ? 1.0F : 0.0F, 0.0F);
+    if (wake) {
+        // The map's corner relative to the eye, in double precision (the
+        // shader works eye-relative).
+        const glm::dvec2 corner = glm::dvec2(in.wake->origin) * static_cast<double>(water::k_wake_foam_texel_m);
+        const double size = static_cast<double>(in.wake->resolution) * water::k_wake_foam_texel_m;
+        f.wake = glm::vec4(glm::vec2(corner - glm::dvec2(in.eye.x, in.eye.z)), static_cast<float>(1.0 / size),
+                           std::clamp(in.look.wake_foam, 0.0F, 4.0F));
+    }
     std::memcpy(frame_.mapped(), &f, sizeof(f));
     if (auto fl = frame_.flush(0, sizeof(f)); !fl) return fl;
 
@@ -304,6 +341,7 @@ std::expected<void, core::Error> OceanSurfacePass::add_to_graph(rhi::RenderGraph
     set_.write_sampler(sl[s_ibl_sampler], ibl.sampler);
     const detail::MediaSlots media_slots{sl[s_media], sl[s_media_ap], sl[s_media_fog],
                                          sl[s_media_transmittance], sl[s_media_irradiance]};
+    set_.write_sampled_image(sl[s_wake_foam], wake ? in.wake->view : wake_empty_view_.handle(), ro);
     media_->write_static(set_, media_slots, media_frame);
 
     auto pass = graph.add_pass("ocean_surface", rhi::PassType::graphics);
@@ -315,6 +353,7 @@ std::expected<void, core::Error> OceanSurfacePass::add_to_graph(rhi::RenderGraph
         .reads(sim.displacement, rhi::ResourceUsage::sampled_graphics)
         .reads(sim.derivatives, rhi::ResourceUsage::sampled)
         .reads(sim.turbulence, rhi::ResourceUsage::sampled);
+    if (wake) pass.reads(in.wake->foam, rhi::ResourceUsage::sampled);
     detail::MediaBinding::declare(pass, media_frame, rhi::ResourceUsage::sampled);
     const detail::GiSlots gi_slots{sl[s_gi_volume], sl[s_gi_irradiance], sl[s_gi_visibility],
                                    sl[s_gi_probe_data], detail::k_gi_unbound};

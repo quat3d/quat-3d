@@ -30,7 +30,7 @@ public static const uint DRAW_STRIDE = 8;
 
 public static const float TWO_PI = 6.28318530718;
 
-// engine::renderer::ParticleGpu (std430, 48 bytes).
+// engine::renderer::ParticleGpu (std430, 64 bytes).
 public struct Particle {
     public float3 position;
     public float  age;
@@ -40,6 +40,15 @@ public struct Particle {
     public float  spin;
     public float  size;
     public uint   random;
+    // A lit particle's ambient light: the radiance cache's mean radiance at
+    // its centre, evaluated once a frame by simulate_main (the vertex shader
+    // runs four times per particle, and evaluating there cost 4 x the
+    // lookup; #495). Padded to 64 bytes on purpose: a whole number of
+    // 16-byte rows with the stride a power of two, so a particle never
+    // straddles two cache lines, and `ambient_pad` keeps the float3 from
+    // sharing a row with the next particle's first field.
+    public float3 ambient;
+    public float  ambient_pad;
 }
 
 // engine::renderer::EmitterGpu (std430, 416 bytes).
@@ -156,6 +165,8 @@ public Particle particle_spawn(Emitter e, uint index) {
     p.rotation = lerp(e.size_rot.z, e.size_rot.w, particle_random01(seed, index, 8));
     p.spin = lerp(e.spin_hit.x, e.spin_hit.y, particle_random01(seed, index, 9));
     p.random = particle_hash(index ^ particle_hash(seed + 0x9E3779B9u));
+    p.ambient = float3(0.0, 0.0, 0.0);
+    p.ambient_pad = 0.0;
     return p;
 }
 

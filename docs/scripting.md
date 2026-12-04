@@ -143,7 +143,11 @@ Issue #331; quat-mcp `script_break`, `script_watch`, `script_debug`
   before the next one. A frame the loop splits into simulation slices
   (a long or time-scaled frame) holds after the stop too: no script runs
   in its later slices. Continuing (`debug.resume`) or stepping
-  (`debug.step`) resumes exactly where the game was.
+  (`debug.step`) resumes exactly where the game was. A stop drops any
+  `debug.step` steps still queued (their reply says `cut_short`), or the game
+  would step on past it. Breakpoints fire only in simulated frames: a line
+  that `script.call` or `script.eval` runs outside `update()` (for instance
+  while the game is paused) is neither a hit nor counted in `hits`.
 - **Paths:** a breakpoint's file is read through the confined walk
   (`core::read_confined` below `assets/scripts/`), so `..`, absolute paths
   and symlinks leading out of the folder are refused.
@@ -317,6 +321,27 @@ collider with `sensor = true`.
 | `e:stop_nav()` | Hold the agent where it stands. |
 | `e:nav_arrived()` | The agent reached its target. |
 | `e:play_sound()`, `e:stop_sound()` | Play / stop the entity's `audio_source` clip. |
+
+### Animation state machines
+
+An `anim_state_machine` component (A14.3, #336) on a model root switches its
+`animator`'s clips in play mode when transitions over named parameters hold.
+Scripts drive it through its parameters:
+
+| Call | Notes |
+|---|---|
+| `e:anim_param(name)` | A parameter's value (an error names the declared ones when `name` is not). |
+| `e:set_anim_param(name, value)` | Set a declared parameter: a number, or a boolean (1 / 0). Transitions read it this frame. |
+| `e:anim_state()` | The state the machine is in, or `nil` before it starts. |
+| `e:set_anim_state(name)` | Jump to a state (entered on the machine's next update). |
+
+### The audio mix
+
+`audio.mix()` returns the scene's bus mix, `{master = {volume, muted},
+music = ..., sfx = ..., ui = ..., ambience = ...}`; `audio.set_bus(name,
+{volume?, muted?})` changes one bus (volume is a linear gain, 0..4) and
+returns its new settings. The mix is scene data: saved with the scene, and
+reverted on Stop like everything else changed during play.
 
 ## `scene`
 
@@ -547,6 +572,36 @@ The scene's weather (R13.1, R13.2): the same surface as the remote
 ```lua
 -- A storm rolls in over a minute when the player reaches the gate.
 weather.set({ precipitation = 0.95, cloud_cover = 1, wind_speed = 16, lightning = 0.7 }, 60)
+```
+
+## `sim`, `units`
+
+The deterministic simulation (G21.0), in scenes with a `sim_world`
+component during play: the same surface as the remote `sim.*` and `units.*`
+methods ([`remote-control.md`](remote-control.md#simulation-roadmap-g210)).
+Scripts read the simulation and change it only through commands
+(`units.spawn` submits one, applied at the next tick), so a script's floats,
+timing and randomness never reach the simulation's state. Positions are
+`{x, z}` pairs on the ground plane.
+
+| Call | Returns |
+|---|---|
+| `sim.status()` | `{running, tick, tick_hz, speed, paused, units, pending, hash, seed, recording, replay}`; `{running = false}` without a simulation. |
+| `sim.tick()` | The current tick. |
+| `sim.step([ticks])` | Runs the ticks now (1..1000); `{tick, hash}`. |
+| `sim.pause(paused)` / `sim.speed(factor)` | Pause or resume the ticks; set the game speed (1/16..16). |
+| `sim.hash([{tick = n} or {range = {a, b}}])` | `{hashes = {{tick, hash}, ...}, oldest_tick, tick}`. |
+| `sim.record{op = "start"}` / `sim.record{op = "stop", path = "..."}` | Record a replay; stop writes it under the project. |
+| `sim.replay{path = "...", until_tick?, verify?, mode?}` | Replay a file (`mode = "run"` reports `ok` and `first_mismatch_tick`). |
+| `units.spawn{def, team?, player?, positions or grid, facing_deg?, radius?}` | `{tick, sequence, count}`. |
+| `units.query([filters])` | `{tick, total, units = {{sim_id, id, def, team, player, pos, vel, facing_deg, radius}, ...}, next_after}`. |
+
+```lua
+-- An AI opponent's thinking step: count the enemy near the base.
+local q = units.query({ team = 0, region = { circle = { center = { 0, 0 }, radius = 50 } } })
+if q.total > 10 then
+    units.spawn({ def = "defender", team = 1, player = 1, positions = { { 5, 5 }, { 7, 5 } } })
+end
 ```
 
 ## `ocean`

@@ -32,26 +32,27 @@ constexpr std::uint32_t      kSortBlock = 512; // particle_sort.slang BLOCK
 // particle_sim.slang's resources by name, in this order (binding slots come
 // from its reflection).
 enum SimSlot : std::uint8_t { s_frame, s_emitters, s_particles, s_dead, s_alive, s_counters,
-                              s_dispatch, s_draw, s_depth, s_normal };
-constexpr std::array<rhi::BindingRequest, 10> kSimResources{{
+                              s_dispatch, s_draw, s_depth, s_normal, s_gi_volume, s_gi_ambient,
+                              s_gi_visibility, s_gi_probe_data, s_sampler };
+constexpr std::array<rhi::BindingRequest, 15> kSimResources{{
     {"g_frame", kUniform}, {"g_emitters", kStorage}, {"g_particles", kStorage},
     {"g_dead", kStorage}, {"g_alive", kStorage}, {"g_counters", kStorage},
     {"g_dispatch", kStorage}, {"g_draw", kStorage}, {"g_depth", kImage}, {"g_normal", kImage},
+    {"g_gi_volume", kUniform}, {"g_gi_ambient", kImage}, {"g_gi_visibility", kImage},
+    {"g_gi_probe_data", kImage}, {"g_sampler", VK_DESCRIPTOR_TYPE_SAMPLER},
 }};
 enum SortSlot : std::uint8_t { o_frame, o_emitters, o_particles, o_alive, o_counters, o_keys };
 constexpr std::array<rhi::BindingRequest, 6> kSortResources{{
     {"g_frame", kUniform}, {"g_emitters", kStorage}, {"g_particles", kStorage},
     {"g_alive", kStorage}, {"g_counters", kStorage}, {"g_keys", kStorage},
 }};
-constexpr std::array<rhi::BindingRequest, 21> kDrawResources{{
+constexpr std::array<rhi::BindingRequest, 17> kDrawResources{{
     {"g_frame", kUniform}, {"g_emitters", kStorage}, {"g_particles", kStorage},
     {"g_alive", kStorage}, {"g_counters", kStorage}, {"g_depth", kImage}, {"g_texture", kImage},
     {"g_sampler", VK_DESCRIPTOR_TYPE_SAMPLER}, {"g_cluster_params", kUniform},
     {"g_lights", kStorage}, {"g_cluster_grid", kStorage}, {"g_cluster_indices", kStorage},
     {"g_media", kUniform}, {"g_media_ap", kImage}, {"g_media_fog", kImage},
     {"g_media_transmittance", kImage}, {"g_media_irradiance", kImage},
-    {"g_gi_volume", kUniform}, {"g_gi_ambient", kImage}, {"g_gi_visibility", kImage},
-    {"g_gi_probe_data", kImage},
 }};
 constexpr std::array<rhi::BindingRequest, 2> kCompositeResources{{
     {"g_accum", kImage}, {"g_reveal", kImage},
@@ -382,6 +383,7 @@ ParticlePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
         const auto& sim_b = s.sim_slots;
         slot.sim_set.write_uniform_buffer(sim_b[s_frame].binding, frame_addr, kFrameBytes);
         slot.sim_set.write_storage_buffer(sim_b[s_emitters].binding, emitters_addr, kEmittersBytes);
+        slot.sim_set.write_sampler(sim_b[s_sampler].binding, s.sampler.handle());
         const auto storage = [&](rhi::DescriptorBuffer& set, std::uint32_t binding,
                                  const rhi::GpuBuffer& buffer, VkDeviceSize bytes) {
             set.write_storage_buffer(binding, rhi::buffer_device_address(vk, buffer), bytes);
@@ -517,6 +519,17 @@ ParticlePass::add_to_graph(rhi::RenderGraph& graph, std::uint32_t slot_index,
             .execute([&s, set = &slot.sim_set, count](rhi::PassContext& ctx) {
                 particle_dispatch(ctx.cmd(), s.commit, *set, {count, 0, 0, 0}, (count + kGroup - 1) / kGroup);
             });
+        // R15.2: lit particles take the radiance cache's ambient here, once per
+        // particle (the draw's vertex shader ran it four times; #495).
+        if (!slot.gi) {
+            auto gi_binding = detail::GiBinding::create(*s.device, *s.allocator);
+            if (!gi_binding) return std::unexpected(gi_binding.error());
+            slot.gi = std::move(*gi_binding);
+        }
+        const detail::GiSlots gi_slots{s.sim_slots[s_gi_volume].binding, detail::k_gi_unbound,
+                                       s.sim_slots[s_gi_visibility].binding,
+                                       s.sim_slots[s_gi_probe_data].binding,
+                                       s.sim_slots[s_gi_ambient].binding};
         auto simulate_pass = graph.add_pass("particle_simulate", rhi::PassType::compute);
         simulate_pass.reads(dispatch_args, U::buffer_read_indirect)
             .writes(out.particles, U::buffer_write_compute)
@@ -527,8 +540,10 @@ ParticlePass::add_to_graph(rhi::RenderGraph& graph, std::uint32_t slot_index,
             simulate_pass.reads(targets.depth, U::sampled_compute)
                 .reads(targets.normal, U::sampled_compute);
         }
+        detail::GiBinding::declare(simulate_pass, targets.gi, gi_slots, U::sampled_compute);
         simulate_pass.execute([&s, set = &slot.sim_set, emitters, has_depth, targets,
-                               dispatch_args](rhi::PassContext& ctx) {
+                               dispatch_args, gi_binding = slot.gi.get(), gi_slots](rhi::PassContext& ctx) {
+            gi_binding->write(*set, gi_slots, targets.gi, ctx);
             constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             set->write_sampled_image(s.sim_slots[s_depth].binding,
                                      has_depth ? ctx.resolve(targets.depth).view

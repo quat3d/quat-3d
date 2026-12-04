@@ -24,6 +24,7 @@
 #include "app/demo_scenes.hpp"
 #include "app/device_loss.hpp"
 #include "app/follow_rigs.hpp"
+#include "app/net_status.hpp"
 #include "app/present_mode.hpp"
 #include "app/window_display.hpp"
 #include "app/window_icon.hpp"
@@ -116,6 +117,10 @@ int Application::run() {
     QUAT_THREAD_NAME("main");
     engine::core::profiler().bind_current_thread();
     install_crash_reports(); // A14.2: first, so anything after can crash with a report
+    if (!config_.config_error.empty()) { // before any window or device exists
+        std::fprintf(stderr, "[fatal] %s\n", config_.config_error.c_str());
+        return 1;
+    }
     if (!init_platform() || !init_subsystems()) return 1;
     while (pump_events() && run_frame()) {
         pipeline_cache_.autosave(std::chrono::steady_clock::now());
@@ -134,6 +139,11 @@ int Application::run() {
         return status;
     }
     report_stats();
+    if (const std::uint64_t failed = renderer_.capture_failures(); failed != 0) {
+        std::fprintf(stderr, "[fatal] %llu frame(s) of QUAT_SCREENSHOT_SEQUENCE could not be written\n",
+                     static_cast<unsigned long long>(failed));
+        return 1;
+    }
     return 0;
 }
 
@@ -397,6 +407,7 @@ bool Application::init_subsystems() {
         return false;
     }
     renderer_.set_screenshot_path(config_.screenshot_path);
+    renderer_.set_capture_sequence(config_.screenshot_sequence);
     // VK_ERROR_SURFACE_LOST_KHR: a new surface from the same window (#234).
     // Headless has no surface to lose.
     if (window_swapchain_ != nullptr) {
@@ -407,6 +418,7 @@ bool Application::init_subsystems() {
     }
     display_watch_.reset(query_window_display(platform_.window));
     renderer_.set_settle_exposure(config_.settle_exposure);
+    renderer_.set_tonemap_override(config_.tonemap_override);
 
     frame_timer_.skip(SDL_GetTicksNS()); // setup time is not frame time
     init_scripts();
@@ -441,6 +453,7 @@ bool Application::init_subsystems() {
         overlays.routes = true;
     }
 #endif
+    world_.start_network(scene_); // last: see WorldRuntime::start_network
     return true;
 }
 
@@ -557,6 +570,9 @@ void Application::connect_remote() {
     // terrain.status only (remote control): wired here, not in WorldRuntime,
     // whose library the shipping player shares with quat-player.
     remote_targets.terrain_status = [this] { return world_.terrain_status(); };
+    remote_targets.net_status = [this] {
+        return net_status_of(world_.net(), world_.character_entity());
+    };
     remote_targets.device_input = &device_injection_; // input.inject_device (#276)
 #endif
     remote_targets.play = world_.has_demo_physics() ? nullptr : play_mode_.request();
@@ -735,13 +751,19 @@ bool Application::run_frame() {
     // however long the wait; only terrain transitions (tile fades) and the
     // render-frame index (rendered_: TAA jitter, sampling seeds) advance.
     const std::uint64_t max_frames = config_.max_frames;
+    // A sequence settles before its first frame only: holding mid-range would
+    // freeze the motion it records.
+    const std::optional<CaptureSequence>& sequence = config_.screenshot_sequence;
+    const bool in_sequence = sequence && sequence->contains(presented_);
     const bool capture_frame =
-        max_frames != 0 && presented_ + 1 >= max_frames && config_.screenshot_path.has_value();
+        sequence ? in_sequence && presented_ == sequence->first()
+                 : max_frames != 0 && presented_ + 1 >= max_frames &&
+                       config_.screenshot_path.has_value();
     const bool hold = capture_frame && capture_settle_.enabled() &&
                       world_.capture_holds(capture_settle_,
                                            static_cast<double>(SDL_GetTicksNS()) * 1e-9);
     const float run_dt = config_.fixed_dt.value_or(measured_dt);
-    const float dt = hold ? 0.0F : run_dt;
+    const float dt = capture_frame_dt(config_.fixed_dt, measured_dt, hold);
     renderer_.advance_time(dt);
     const float sim_dt = remote_->advance_sim(dt); // A5: pause / step / time scale
 
@@ -812,7 +834,8 @@ bool Application::run_frame() {
         QUAT_ZONE_N("editor_ui");
         // record() calls this after batching, so the count is this frame's.
         return editor_.build_ui(dt, static_cast<int>(renderer_.draw_count()),
-                                renderer_.render_extent(), renderer_.draw_extent(), cam);
+                                renderer_.render_extent(), renderer_.draw_extent(), cam,
+                                camera_.looking());
     };
 #endif
     if (!renderer_.record(frame_inputs)) return false;
@@ -823,13 +846,20 @@ bool Application::run_frame() {
     remote_->record_capture(renderer_.command_buffer(), renderer_.frame_slot(),
                             renderer_.capture_source());
 
-    if (!renderer_.submit_and_present(max_frames != 0 && presented_ + 1 >= max_frames && !hold)) {
+    // The single capture is the run's last frame; a sequence captures each
+    // frame of its range (never a held one: it is not presented as a frame).
+    const bool single_frame = !sequence && max_frames != 0 && presented_ + 1 >= max_frames && !hold;
+    const std::optional<std::uint64_t> sequence_frame =
+        in_sequence && !hold ? std::optional<std::uint64_t>(presented_) : std::nullopt;
+    if (!renderer_.submit_and_present(single_frame, sequence_frame)) {
         return false;
     }
     ++rendered_;
     if (hold) return true; // the captured frame is still ahead: the world stays put
     if (capture_frame && capture_settle_.enabled()) {
-        report_capture_settle(*config_.screenshot_path, capture_settle_);
+        report_capture_settle(sequence ? sequence->path_for(sequence->first())
+                                       : *config_.screenshot_path,
+                              capture_settle_);
     }
 
     // Average frame time over the run, skipping the first frame (it carries

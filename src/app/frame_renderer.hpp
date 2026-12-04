@@ -44,6 +44,7 @@
 #include "app/pick_readback.hpp"
 #include "app/surface_health.hpp"
 #include "app/swapchain_rebuild.hpp"
+#include "app/capture_sequence.hpp"
 #include "app/screenshot_capture.hpp" // CaptureSource
 #include "app/volumetrics_runtime.hpp"
 #include "engine/astro/sky_state.hpp"
@@ -70,7 +71,9 @@
 #include "engine/renderer/motion_history.hpp"
 #include "engine/renderer/non_finite_counters.hpp"
 #include "engine/renderer/ocean_sim_pass.hpp"
+#include "engine/renderer/ocean_wake_pass.hpp"
 #include "engine/renderer/ocean_surface_pass.hpp"
+#include "engine/renderer/gi_spacing_advice.hpp"
 #include "engine/renderer/probe_volume.hpp"
 #include "engine/renderer/shadow_ao_settings.hpp"
 #include "engine/renderer/render_settings.hpp"
@@ -405,9 +408,17 @@ public:
     void set_screenshot_path(std::optional<std::filesystem::path> path) {
         screenshot_path_ = std::move(path);
     }
+    // QUAT_SCREENSHOT_SEQUENCE: every frame of the range is written as its own
+    // image (capture_sequence.hpp); none: no sequence.
+    void set_capture_sequence(std::optional<CaptureSequence> sequence);
+    // Frames of the sequence that could not be written (known once its last
+    // frame is done): the run must then exit non-zero.
+    [[nodiscard]] std::uint64_t capture_failures() const { return capture_failures_; }
     // Bounded captures (AppConfig::settle_exposure): auto exposure seeds from
     // each frame's metering instead of adapting toward it.
     void set_settle_exposure(bool settle) { settle_exposure_ = settle; }
+    // AppConfig::tonemap_override: forces the tonemap operator (#367).
+    void set_tonemap_override(std::optional<int> op) { tonemap_override_ = op; }
     // Teardown, after the device went idle. Idempotent.
     void destroy_frame_sync();
 
@@ -469,9 +480,13 @@ public:
     [[nodiscard]] CaptureSource capture_source() const;
     // After `slot`'s fence wait: the answer of the pick its frame recorded.
     [[nodiscard]] std::optional<PickAnswer> take_pick(std::uint32_t slot);
+    // `sequence_frame`: this frame's index when it is one of the sequence's
+    // (set_capture_sequence); the last one waits for the GPU and finishes the
+    // files, the rest never do.
     // `screenshot_frame`: copy this frame to the QUAT_SCREENSHOT file. False
     // on a fatal submit / present error (logged; gpu_fault() says which).
-    [[nodiscard]] bool submit_and_present(bool screenshot_frame);
+    [[nodiscard]] bool submit_and_present(bool screenshot_frame,
+                                          std::optional<std::uint64_t> sequence_frame = std::nullopt);
     // The GPU fault that stopped the frame loop (issue #110): any failed
     // submit, fence wait / reset, acquire or present. Rendering cannot
     // continue once it is set.
@@ -598,6 +613,11 @@ private:
     // and the VMA heaps' usage and budget.
     void plot_frame_counters(const engine::scene::FrameDrawStats& draws);
     void write_screenshot() const;
+    // The sequence's copy of frame `frame` into this frame's `cmd`; false when
+    // it is not one of the sequence's frames (or could not be recorded).
+    // The present image of the frame being recorded, as a capture source.
+    [[nodiscard]] ReadbackSource present_capture_source() const;
+    [[nodiscard]] bool record_sequence_copy(VkCommandBuffer cmd, std::uint64_t frame);
 
     const engine::rhi::Device* device_ = nullptr;
     engine::rhi::GpuAllocator* allocator_ = nullptr;
@@ -616,6 +636,7 @@ private:
     float cloud_time_s_ = 0.0F;
     double material_time_s_ = 0.0; // double: no precision loss over long sessions
     bool   settle_exposure_ = false; // set_settle_exposure()
+    std::optional<int> tonemap_override_; // set_tonemap_override()
     // R13.1: while the scene has weather, the clouds' drift integrated from
     // its wind (km), and the weather / camera of the last gathered frame.
     glm::vec2                     cloud_drift_km_{0.0F};
@@ -665,10 +686,14 @@ private:
     std::optional<engine::renderer::ProbeVolume>     gi_probes_;
     std::unique_ptr<engine::renderer::VoxelTracer>   gi_tracer_;
     bool                                             gi_reset_ = false; // camera cut
+    engine::renderer::GiSpacingMonitor               gi_spacing_; // warns once about coarse probes (#442)
     // R16.1: the FFT ocean's simulation (shared by both slots: its foam
     // carries over between frames) and the wave time it last ran at.
     std::optional<engine::renderer::OceanSimPass>    ocean_sim_;
     std::optional<double>                            ocean_time_s_;
+    float                                            ocean_dt_ = 0.0F; // wave time since last frame
+    std::optional<engine::renderer::OceanWakePass>   ocean_wake_;  // hull foam (R16.3)
+    bool ocean_wake_failed_ = false; // its creation failed (warned once; not retried)
     HdriStatus                                       hdri_status_;
     bool hdri_was_active_ = false; // last frame lit by the HDRI (SSR history reset on change)
     // Debug NaN/Inf counters of the bloom / TAA guards (issue #45); empty
@@ -705,6 +730,8 @@ private:
     std::shared_ptr<const engine::renderer::ColorLutTexture> lut_;
 
     std::optional<std::filesystem::path> screenshot_path_;
+    std::unique_ptr<CaptureSequenceWriter> sequence_; // QUAT_SCREENSHOT_SEQUENCE
+    std::uint64_t capture_failures_ = 0;
     engine::rhi::GpuBuffer     screenshot_buffer_;
 
     // R4: GPU pass timing and the scratch its results / counters reuse.

@@ -16,6 +16,21 @@ description: >
   attempt misses, an annotation names the cache so the cold build is visible
   in the run's annotations. The outputs are actions/cache/restore's.
 
+  Every restore attempt is bounded (SEGMENT_DOWNLOAD_TIMEOUT_MINS: 2, as
+  composite steps take no timeout-minutes) and continue-on-error:
+  a stalled or failing cache service reads as one more miss, never as a
+  failed job whose tests passed (#494). A normal restore takes seconds
+  (309 MB in 3 s, run 47122244052; the largest cache restores in well
+  under a minute). Worst case, every attempt stalling, with a wait of 60 s
+  + 1 s + up to 10 s jitter = 71 s between attempts: 5 attempts (vcpkg)
+  5 x 2 + 4 x 71 s = 14.7 min; 3 attempts (showcase cooked models)
+  3 x 2 + 2 x 71 s = 8.4 min; 2 attempts (apt) 2 x 2 + 71 s = 5.2 min;
+  each other plain restore 2 min. A job that stalls on its restores
+  (setup-build on Linux: 4 x 2 + 5.2 + 14.7 = 28 min, plus the showcase's
+  8.4 + 2) adds that to its p95 (27-31 min), inside every job's timeout
+  of 65 min or more (ci.yml also bounds the showcase's wrapper step at 10 min); independent failures (a stalled cache service and
+  both apt mirrors stalling) are not summed.
+
 inputs:
   label:
     description: What the cache holds, for the log and the warning (e.g. "vcpkg binary cache").
@@ -88,6 +103,11 @@ runs:
     - name: Restore (attempt 1)
       id: attempt-1
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # A stall or failure reads as a miss (#494). Composite steps take no
+      # timeout-minutes, so the download is bounded through the cache action's env.
+      continue-on-error: true
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
       with:
         path: ${{ inputs.path }}
         key: ${{ inputs.key }}
@@ -109,6 +129,11 @@ runs:
       id: attempt-2
       if: fromJSON(inputs.max-attempts) >= 2 && steps.attempt-1.outputs.cache-matched-key == ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # A stall or failure reads as a miss (#494). Composite steps take no
+      # timeout-minutes, so the download is bounded through the cache action's env.
+      continue-on-error: true
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
       with:
         path: ${{ inputs.path }}
         key: ${{ inputs.key }}
@@ -130,6 +155,11 @@ runs:
       id: attempt-3
       if: fromJSON(inputs.max-attempts) >= 3 && steps.attempt-1.outputs.cache-matched-key == '' && steps.attempt-2.outputs.cache-matched-key == ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # A stall or failure reads as a miss (#494). Composite steps take no
+      # timeout-minutes, so the download is bounded through the cache action's env.
+      continue-on-error: true
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
       with:
         path: ${{ inputs.path }}
         key: ${{ inputs.key }}
@@ -151,6 +181,11 @@ runs:
       id: attempt-4
       if: fromJSON(inputs.max-attempts) >= 4 && steps.attempt-1.outputs.cache-matched-key == '' && steps.attempt-2.outputs.cache-matched-key == '' && steps.attempt-3.outputs.cache-matched-key == ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # A stall or failure reads as a miss (#494). Composite steps take no
+      # timeout-minutes, so the download is bounded through the cache action's env.
+      continue-on-error: true
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
       with:
         path: ${{ inputs.path }}
         key: ${{ inputs.key }}
@@ -172,6 +207,11 @@ runs:
       id: attempt-5
       if: fromJSON(inputs.max-attempts) >= 5 && steps.attempt-1.outputs.cache-matched-key == '' && steps.attempt-2.outputs.cache-matched-key == '' && steps.attempt-3.outputs.cache-matched-key == '' && steps.attempt-4.outputs.cache-matched-key == ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # A stall or failure reads as a miss (#494). Composite steps take no
+      # timeout-minutes, so the download is bounded through the cache action's env.
+      continue-on-error: true
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
       with:
         path: ${{ inputs.path }}
         key: ${{ inputs.key }}

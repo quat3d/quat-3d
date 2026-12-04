@@ -16,6 +16,7 @@ namespace {
 
 namespace fs = std::filesystem;
 namespace t = engine::terrain;
+namespace core = engine::core;
 
 bool contains(const std::string& s, const std::string& part) { return s.find(part) != std::string::npos; }
 
@@ -222,6 +223,25 @@ TEST_F(TerrainTextureSet, LinksOutOfTheFolderAreRefused) {
     EXPECT_TRUE(contains(s.error().message, "terrain_set.json is a link outside")) << s.error().message;
 }
 
+// #479: when the set's folder (or one above it) is the link, the error says
+// so. It used to blame terrain_set.json, even when there is none.
+TEST_F(TerrainTextureSet, LinkedFolderIsNamedNotTheConfig) {
+    fs::create_directories(root / "assets/real");
+    std::ofstream(root / "assets/real/rock_diff.png") << "x";
+    std::error_code ec;
+    fs::create_directory_symlink(root / "assets/real", root / "assets/linked", ec);
+    if (ec) GTEST_SKIP() << "symlinks are not available here: " << ec.message();
+
+    for (const char* folder : {"assets/linked", "assets/linked/inner"}) {
+        const core::ConfinedRoot at{root, folder};
+        auto s = t::find_texture_set_sources(at, folder);
+        ASSERT_FALSE(s) << folder;
+        EXPECT_TRUE(contains(s.error().message, "folder")) << s.error().message;
+        EXPECT_TRUE(contains(s.error().message, "link")) << s.error().message;
+        EXPECT_FALSE(contains(s.error().message, "terrain_set.json")) << s.error().message;
+    }
+}
+
 // The cooked state is the cook-stamp against the current sources: any change
 // to a map (even one with an older time), the settings or the cook version
 // makes the set stale.
@@ -314,7 +334,11 @@ TEST_F(TerrainTextureSet, StateFilesAreReadInsideTheFolder) {
     EXPECT_EQ(t::texture_set_state(confined), t::TextureSetState::stale);
     const auto found = t::find_texture_set_sources(confined, "assets/sets/rock");
     ASSERT_FALSE(found);
-    EXPECT_TRUE(contains(found.error().message, "terrain_set.json")) << found.error().message;
+    // The folder is what is wrong, so the message names it (#479), not
+    // terrain_set.json.
+    EXPECT_TRUE(contains(found.error().message, "folder")) << found.error().message;
+    EXPECT_TRUE(contains(found.error().message, "link")) << found.error().message;
+    EXPECT_FALSE(contains(found.error().message, "terrain_set.json")) << found.error().message;
 }
 
 TEST_F(TerrainTextureSet, ListsProjectSets) {

@@ -34,6 +34,7 @@ unreported="$(mktemp)"
 trap 'rm -f "$all" "$unreported"' EXIT
 : >"$OUT/luma.tsv"
 : >"$OUT/summary.md"
+: >"$OUT/meta.txt"
 shopt -s nullglob
 for dir in "$@"; do
   if [ ! -f "$dir/results.tsv" ]; then
@@ -43,6 +44,7 @@ for dir in "$@"; do
   fi
   cat "$dir/results.tsv" >>"$all"
   [ -f "$dir/luma.tsv" ] && cat "$dir/luma.tsv" >>"$OUT/luma.tsv"
+  [ -f "$dir/meta.txt" ] && { echo "[$(basename "$dir")]"; cat "$dir/meta.txt"; } >>"$OUT/meta.txt"
   [ -f "$dir/summary.md" ] && { cat "$dir/summary.md"; echo; } >>"$OUT/summary.md"
   for f in "$dir"/*.png "$dir"/*.log; do
     cp -- "$f" "$OUT/"

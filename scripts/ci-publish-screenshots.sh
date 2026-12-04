@@ -202,7 +202,7 @@ apply_run() {
   rm -f "$work/$run_dir"/*.png
   for p in "${pngs[@]}"; do cp "$p" "$work/$run_dir/"; done
   cp "$entry" "$work/$run_dir/entry.md"
-  for f in looks.md looks.tsv; do
+  for f in looks.md looks.tsv meta.txt; do
     if [ -f "$OUT/$f" ]; then cp "$OUT/$f" "$work/$run_dir/"; fi
   done
   # A partial run says so in a file of its own, for tools that pick the

@@ -65,8 +65,11 @@ struct OceanSurfaceFrameGpu {
     glm::vec4 screen{0.0F};
     glm::vec4 flags{0.0F};
     glm::vec4 jitter{0.0F}; // xy this frame's jitter in NDC (removed from velocity)
+    // The interaction foam map (R16.3; flags.z = 1 when bound): xy its lower
+    // corner relative to the eye (m), z 1 / its size (m).
+    glm::vec4 wake{0.0F};
 };
-static_assert(sizeof(OceanSurfaceFrameGpu) == 400, "must match ocean_surface.slang");
+static_assert(sizeof(OceanSurfaceFrameGpu) == 416, "must match ocean_surface.slang");
 
 // The water's look (the Ocean component's look fields).
 struct OceanLook {
@@ -75,10 +78,14 @@ struct OceanLook {
     float     subsurface = 1.0F;
     float     foam = 1.0F;
     float     roughness = 0.03F;
+    float     wake_foam = 1.0F; // gain on the interaction foam map (R16.3), 0..4
 };
+
+struct OceanWakeOutput;
 
 struct OceanSurfaceInputs {
     const OceanSimOutput* sim = nullptr;   // this frame's textures (required)
+    const OceanWakeOutput* wake = nullptr; // this frame's interaction foam (R16.3), if any
     glm::dvec3 eye{0.0};                   // world camera position
     float      sea_level = 0.0F;
     float      wave_extent_m = 0.0F;       // bound on |displacement| (culling)
@@ -139,7 +146,7 @@ private:
     // Behind pointers: set_ refers to both, and the pass moves.
     std::unique_ptr<rhi::DescriptorBufferFunctions> db_fns_;
     std::unique_ptr<rhi::DescriptorSetLayout> layout_;
-    std::array<std::uint32_t, 21> slots_{}; // reflected bindings (ocean_surface_pass.cpp Slot)
+    std::array<std::uint32_t, 22> slots_{}; // reflected bindings (ocean_surface_pass.cpp Slot)
     rhi::ManagedPipeline     pipeline_;
     rhi::DescriptorBuffer    set_;
     rhi::GpuBuffer           frame_;    // OceanSurfaceFrameGpu (host-visible)
@@ -154,6 +161,8 @@ private:
     rhi::ImageView           scene_color_view_;
     rhi::GpuImage            scene_depth_;
     rhi::ImageView           scene_depth_view_;
+    rhi::GpuImage            wake_empty_;      // 1x1 zero R32F, bound without a wake map
+    rhi::ImageView           wake_empty_view_;
     VkExtent2D               snapshot_extent_{0, 0};
     std::uint32_t            patch_count_ = 0;
 };

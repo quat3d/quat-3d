@@ -504,6 +504,7 @@ values. Unknown fields are errors (they name the known fields).
 | `environment.set` | same shape, every field optional; `sky: "procedural" \| "hdri"`, `hdri.path` loads a file | `environment.get` result |
 | `world.ground_height` | `{points:[[x,z],...]}` (≤ 1024) | `{heights:[y \| null], generating}` — null where no tile is loaded; `not_found` without terrain |
 | `terrain.status` | — | `{present, entity, streaming, generating, tiles_loaded, tiles_wanted, anchor, tile_size, bounds:{min,max} \| null}` (`{present:false}` without terrain) |
+| `net.status` | — | `{role: "offline" \| "host" \| "client", character: id \| null}` plus, host: `{peers, authenticated, player_owner: client id \| null}` (null: the host plays the character); client: `{in_session, end_reason, end_reason_name \| null, replicated_targets}`. The networked session started by `QUAT_HOST` / `QUAT_JOIN` (see README "Networking") |
 | `terrain.get` / `terrain.set` | — / `{fields}` | see [Terrain shape](#terrain-shape-roadmap-r261) |
 | `terrain.texture_sets` | — | `{builtin:[names], project:[{name, builtin, state, error?}]}`; see [Terrain shape](#terrain-shape-roadmap-r261) |
 | `world.place_on_ground` | `{entity, at?:[x,z], align_to_normal?=false, max_tilt_deg?=30, offset?=0}` | `{id, position, world_bounds, moved_y, tilt_deg, surface:{kind, entity, y, normal} \| null}` |
@@ -714,6 +715,38 @@ screenshot.
   (YXZ); `quaternion` is the same rotation as `[x, y, z, w]`.
 - `posed: false` (with no joints) means the animation system has not posed
   that skin yet.
+
+### Animation state machines and the audio mix (A14.3, #336)
+
+An `anim_state_machine` component (on a model root, beside its `animator`)
+is authored like any component, through `scene.update`; its format is in
+the components reference (quat-mcp `content/components.md`). In play mode
+it switches the animator's clips when its transitions' conditions over
+named parameters hold. These methods are the gameplay-time reads and
+writes, as Lua's `e:set_anim_param` does them. The audio mix is scene data
+(a versioned `"audio_mix"` block in scene files, reverted on Stop like the
+rest of the scene) that the audio system applies every frame.
+
+| Method | Params | Result |
+|---|---|---|
+| `animation.params` | `{entity}` | `{entity, current (null before play), state_time, parameters: {name: value}, states: [names], clip?}` |
+| `animation.set_params` | `{entity, parameters?: {name: number\|boolean}, state?}` (at least one) | as `animation.params` |
+| `audio.mix` | `{}` | `{buses: {master\|music\|sfx\|ui\|ambience: {volume, muted}}}` |
+| `audio.set_mix` | `{buses: {<bus>: {volume? (0..4, linear), muted?}}}` | `{buses}` |
+
+- `animation.set_params` validates everything first: an undeclared
+  parameter (the error lists the declared ones), a non-numeric value or an
+  unknown state changes nothing. Booleans are stored as 1 / 0. A `state`
+  is entered on the machine's next update.
+- `scene.update` refuses an inconsistent machine with `invalid_params`
+  naming the field: transitions to unknown states, conditions over
+  undeclared parameters, duplicate state names, and clips the animator
+  does not have. Scene files load leniently (clips may still be loading).
+- The machine fires the first transition (in order) whose conditions all
+  hold and whose `exit_time` (fraction of the clip played) has passed; an
+  any-state transition (`from: "*"`) never re-enters its own target. The
+  transition's `duration` and `blend` become the animator's clip-switch
+  blend.
 - `joints` names are deduplicated. A name that no skin in the subtree has is
   `invalid_params`; the message names each skin with a sample of its joints.
   Names are checked against the skeletons before anything is collected, so
@@ -784,7 +817,10 @@ sim_time_s}`. `engine.info` also reports `paused`.
   waiting requests are accepted (beyond that a request fails with `failed`
   and queues nothing).
   `debug.resume` drops pending steps (their `debug.step`
-  replies then complete). Every simulation system advances by the same
+  replies then complete), and so does a script breakpoint or watch stop:
+  a run that ended with fewer steps than requested replies with
+  `cut_short: true` and `steps_missed` (how many never ran) next to the
+  clock state (#511). Every simulation system advances by the same
   simulated time: real frame time beyond 0.25 s (a hitch) is dropped for
   all of them, a step's `dt` is at most 1/15 s (what one physics update —
   8 fixed 1/120 s substeps — simulates exactly; `debug.step` refuses a
@@ -954,7 +990,7 @@ Settings groups (the renderer implements exactly these):
 | `contact_shadows` | `enabled`, `length` [0.01, 4] m, `steps` integer [2, 64], `thickness` [0.01, 4] m, `intensity` [0, 1] |
 | `parallax` | `enabled` (default on): parallax occlusion relief (R28) of materials with a height map and `height_scale` > 0, in the GBuffer, the shadow cascades and the relief self-shadow; off draws them flat (their normal map only), a quality switch and an A/B comparison |
 | `ibl` | `intensity` [0, 4] — scales image-based ambient light and reflections |
-| `gi` | diffuse global illumination (ROADMAP R15.1: a DDGI-style probe volume around the camera, traced through a voxel scene; specular stays with `ibl` / `ssr`): `enabled` (default off), `probe_spacing_m` [0.25, 8] m, `probes_xz` integer [4, 32] and `probes_y` integer [2, 16] (the volume is counts × spacing, centred on the camera; outside it the IBL / flat ambient lights), `cascades` integer [1, 3] (each further volume doubles the spacing and the extent: 24, 48 and 96 m across at the defaults; the finest covering a point lights it), `rays_per_probe` integer [32, 256] (cost grows with probes × rays × cascades), `hysteresis` [0.5, 0.995] (history kept per frame), `update_period` integer [1, 8] (default 4: each frame traces and blends 1/N of the probes, round robin, with hysteresis^N per update so the light follows changes as fast; probes scrolling in update at once), `intensity` [0, 4], `normal_bias` / `view_bias` [0, 1] probe spacings (DDGI's surface bias: more = less leaking through thin walls, less contact), `relocation` (move probes out of walls), `classification` (switch off probes inside geometry or with nothing near). Where it covers a point, its indirect light replaces the IBL / flat ambient's diffuse irradiance, and the environment's specular reflection is scaled by the cache's irradiance over the IBL's (environment-map normalisation, at most 1: rooms do not reflect the open sky; screen-space reflections are unaffected); GTAO still darkens contact detail below the probe spacing. The transparents, the ocean and precipitation read the cache the same way; the froxel fog and lit particles read each probe's mean radiance as their ambient, each probe weighted by its visibility from the point as the surfaces weight it (R15.2). Per-pass GPU times: `profile_capture` zones `gi_voxelize`, `gi_voxel_resolve`, `gi_probe_trace`, `gi_probe_relocate`, `gi_probe_blend_irradiance`, `gi_probe_blend_visibility`, `gi_probe_blend_ambient` (the cache lookups themselves are part of `lighting` and the passes that read it) |
+| `gi` | diffuse global illumination (ROADMAP R15.1: a DDGI-style probe volume around the camera, traced through a voxel scene; specular stays with `ibl` / `ssr`): `enabled` (default off), `probe_spacing_m` [0.25, 8] m (a per-scene setting: keep **at least four probe rows between floor and ceiling**, a spacing of at most a quarter of the free height; a 4 m room wants 1 m or less, and `assets/scenes/gi_room.json` uses 0.75 m with `probes_xz` 32, `probes_y` 16, `rays_per_probe` 256, about 2.8 times the default settings' GI cost on lavapipe; coarser probes read 1.2 to 1.9 times too bright between them in small rooms, #442; the engine logs one `[warn] gi: probe_spacing_m …` per spacing when the free height at the camera, measured from the draws' floors and ceilings, leaves fewer than four rows), `probes_xz` integer [4, 32] and `probes_y` integer [2, 16] (the volume is counts × spacing, centred on the camera; outside it the IBL / flat ambient lights), `cascades` integer [1, 3] (each further volume doubles the spacing and the extent: 24, 48 and 96 m across at the defaults; the finest covering a point lights it), `rays_per_probe` integer [32, 256] (cost grows with probes × rays × cascades), `hysteresis` [0.5, 0.995] (history kept per frame), `update_period` integer [1, 8] (default 4: each frame traces and blends 1/N of the probes, round robin, with hysteresis^N per update so the light follows changes as fast; probes scrolling in update at once), `intensity` [0, 4], `normal_bias` / `view_bias` [0, 1] probe spacings (DDGI's surface bias: more = less leaking through thin walls, less contact), `relocation` (move probes out of walls), `classification` (switch off probes inside geometry or with nothing near). Where it covers a point, its indirect light replaces the IBL / flat ambient's diffuse irradiance, and the environment's specular reflection is scaled by the cache's irradiance over the IBL's (environment-map normalisation, at most 1: rooms do not reflect the open sky; screen-space reflections are unaffected); GTAO still darkens contact detail below the probe spacing. The transparents, the ocean and precipitation read the cache the same way; the froxel fog and lit particles read each probe's mean radiance as their ambient, each probe weighted by its visibility from the point as the surfaces weight it (R15.2). Per-pass GPU times: `profile_capture` zones `gi_voxelize`, `gi_voxel_resolve`, `gi_probe_trace`, `gi_probe_relocate`, `gi_probe_blend_irradiance`, `gi_probe_blend_visibility`, `gi_probe_blend_ambient` (the cache lookups themselves are part of `lighting` and the passes that read it) |
 | `clouds` | as `environment.*`: `enabled`, `coverage` [0, 1], `density` [0, 128] /km, `bottom_km` [0.2, 15], `thickness_km` [0.2, 10], `size_km` [1, 80], `detail` [0, 1], `wind_speed` [0, 100] m/s, `wind_dir_deg` [-180, 180], `shadows` (with weather: clouds shadow the sun on the ground). While the scene has a weather, its `cloud_cover` replaces `coverage` and its wind drives the drift |
 | `ocean` | how the scene's FFT ocean is drawn (R16.1; its sea state is the `ocean` component): `enabled`, `reflections` (screen-space reflections of the scene on the water; off = sky only), `view_distance_m` [500, 100000] (the farthest water drawn), `grid_m` [0.05, 4] (finest vertex spacing near the camera) |
 | `night_sky` | `stars` (the bright star catalogue over the world clock's sky; needs an enabled world clock and the atmosphere sky), `scintillation` [0, 4] (twinkle strength, growing toward the horizon; 0 = steady) |
@@ -1427,6 +1463,10 @@ fails with `failed` ("scripts run in play mode"); without a script runtime,
 A breakpoint or watch stops the game: the simulation clock pauses at the end
 of the frame where it fired (a callback cannot be suspended mid-frame), so
 `debug.resume` continues and `debug.step` advances frame by frame. A stop
+drops the steps a `debug.step` had queued behind it (that call replies with
+`cut_short: true`), and breakpoints fire only in simulated frames: a line
+that `script.call` or `script.eval` runs while the game is paused is not a
+hit. A stop
 notes a `script_stopped` scene event (`events.poll`); `script.debug` says
 where. Mechanics and guarantees are in
 [scripting.md](scripting.md#breakpoints-and-watches).
@@ -1844,6 +1884,42 @@ apparent (refracted), topocentric. Event times are local ISO-8601 strings
 atmosphere, at normal incidence (Sun: 133 334 lx / R²; Moon: Krisciunas &
 Schaefer 1991).
 
+## Simulation (ROADMAP G21.0)
+
+The deterministic fixed-tick simulation behind RTS-style games
+(`engine/sim/`, design: [`design/rts.md`](design/rts.md)). It runs in play
+mode in scenes with a `sim_world` component (`{seed, tick_hz}`: the match
+seed and the fixed tick rate, 20 Hz by default; one per scene). All of its
+state is integer (Q16.16 fixed point), every change goes through a command
+applied at a tick, and the whole state hashes to the same value on every
+platform after the same commands. Ticks follow the simulation clock
+(`debug.pause` stops them too) through the simulation's own scheduler.
+
+Units are 2D on the ground plane: `pos` and `vel` are `[x, z]` world metres
+(within ±16000), `facing_deg` is measured from +X toward +Z. Each unit has a
+`sim_id` (creation order, never reused) and a mirror entity named
+`<def>#<sim_id>` whose transform is interpolated between ticks; the
+simulation never reads the mirror. Hashes are `"0x…"` hex strings (64-bit).
+
+| Method | Params | Result |
+|---|---|---|
+| `sim.status` | — | `{running, tick, tick_hz, speed, paused, units, pending, hash, seed, recording: {ticks, commands}?, replay: {tick, end_tick, first_mismatch_tick}?, last_replay: {tick, end_tick, first_mismatch_tick, error}?}` (`replay` while one plays, `last_replay` after it ended); `{running: false}` without a simulation |
+| `sim.step` | `{ticks?}` (1..1000, default 1) | `{tick, hash}`: runs the ticks now |
+| `sim.speed` | `{factor}` (1/16..16) | `{speed}` |
+| `sim.pause` | `{paused}` | `{paused, tick}` |
+| `sim.hash` | `{tick?}` or `{range: [a, b]}` (at most 1000 ticks) | `{hashes: [{tick, hash}], oldest_tick, tick}`; `not_found` outside the last 1000 ticks |
+| `sim.record` | `{op: "start"}` / `{op: "stop", path}` | start: `{recording, tick}`; stop writes the replay under the project root: `{path, ticks, commands, bytes, start_tick, end_tick}` |
+| `sim.replay` | `{path, until_tick?, verify? = true, mode? = "run" \| "play"}` | run: `{ok, tick, start_tick, end_tick, first_mismatch_tick, expected?, actual?}` (stops at the first mismatch when `verify`); play: `{playing, start_tick, end_tick}`, then the frame loop plays it and pauses at its end |
+| `units.spawn` | `{def, team? = 0, player? = 0, positions: [[x, z], ...] \| grid: {origin: [x, z], cols, rows, spacing? = 2}, facing_deg? = 0, radius? = 0.5}` (at most 10000 units) | `{tick, sequence, count}`: a spawn command applied at `tick` |
+| `units.query` | `{team?, player?, def?, ids?: [sim_id], region?: {rect: [x0, z0, x1, z1]} \| {circle: {center, radius}}, after?, limit? = 1000}` | `{tick, total, units: [{sim_id, id, def, team, player, pos, vel, facing_deg, radius}], next_after}`: `next_after` is the `after` of the next page, null on the last |
+
+Without a running simulation every method but `sim.status` answers
+`unavailable`, naming the `sim_world` component. A replay file holds the
+state where recording started, the commands applied after it and the hash
+after every tick; the world that plays it must register the same game rules.
+A replay that cannot start leaves the running simulation exactly as it was,
+and `units.spawn` is refused while a replay plays.
+
 ## Runtime geometry (ROADMAP R23.2)
 
 Meshes generated at runtime live in the renderer's dynamic mesh store under
@@ -2012,7 +2088,8 @@ Fields: `enabled`; sea state `wind_from_weather` (true: the scene weather's
 (0..2), `seed`; grid `resolution` (64, 128, 256) and `cascade_m` (three
 decreasing patch sizes; each at most resolution / 12 times the next); look
 `absorption` / `scattering` ([r, g, b] per metre, 0..10), `subsurface`
-(0..4), `foam` (0..4), `foam_decay_s` (0.05..30), `roughness` (0..0.5);
+(0..4), `foam` (0..4), `foam_decay_s` (0.05..30), `wake_foam` (0..4: foam
+floating hulls churn up), `roughness` (0..0.5);
 physics `density_kg_m3` (1..5000) and `physics_cascades` (1..3: buoyancy
 samples the longest waves, by default leaving out the centimetre cascade).
 
@@ -2046,6 +2123,16 @@ against `slam_accel_max` (squared ramp); `slamming` multiplies it. A hull's
 first tick (after spawning, play start or a shape change) only records what
 its faces sweep, so a body placed afloat in moving water does not slam.
 `ocean.velocity` samples the water's velocity.
+
+**Hull foam (R16.3).** Floating hulls churn up foam as they move through the
+water (from 0.25 m/s, full at 2 m/s) or slam into it: each physics tick
+stamps their waterline into a world-space foam map around the camera
+(1024² texels of 0.25 m, recentred by whole texels), where it fades with
+the whitecaps' `foam_decay_s` at any frame rate. The map is a GPU compute
+pass checked against a CPU reference; `wake_foam` (0..4, default 1) is a
+gain on the foam's coverage (above 1 every wake reads whiter and wider,
+full churn included) and 0 turns it off. A paused scene stops stamping, and the pass stops
+once the foam has faded.
 R16.1 scene files still load: without a `hull`, their `samples` / `drag`
 keys mark them as R16.1, so they float their `half_extents` box
 (`hull: "box"`) as before; `drag` is read as `linear_drag` and `samples`

@@ -18,7 +18,9 @@ add_library(engine_scene STATIC
     scene.cpp
     scene_changes.cpp
     environment_changes.cpp
+    anim_state_machine.cpp
     animation_system.cpp
+    audio_mix.cpp
     node_animation.cpp
     physics_system.cpp
     joint_system.cpp
@@ -78,6 +80,9 @@ add_library(engine_scene STATIC
     world_clock.cpp
     world_clock_json.cpp
     world_clock_api.cpp
+    sim_session.cpp # G21.0: the deterministic simulation in a playing scene
+    sim_api.cpp
+    sim_units_api.cpp
     world_clock_view.cpp
     season.cpp
     ocean.cpp
@@ -103,7 +108,7 @@ add_library(engine_scene STATIC
 # handle and the glTF loader extracts skins.
 target_link_libraries(engine_scene PUBLIC
     engine_flags engine_input engine_asset engine_rhi engine_renderer engine_animation engine_physics
-    engine_terrain engine_nav engine_audio engine_weather engine_water engine_astro engine_spline engine_geometry EnTT::EnTT)
+    engine_terrain engine_nav engine_audio engine_weather engine_water engine_astro engine_spline engine_geometry engine_sim EnTT::EnTT)
 # fastgltf and stb (image decode) are implementation details of the loader.
 # nlohmann_json is PUBLIC: component_json.hpp exposes JSON values (the codec
 # shared by scene files and the remote-control API).

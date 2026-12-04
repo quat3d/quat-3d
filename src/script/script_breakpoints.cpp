@@ -157,7 +157,7 @@ void detail::Debugger::rebuild_lines() {
 void ScriptRuntime::Impl::on_line(lua_State* L, lua_Debug* ar, void* user) {
     auto& impl = *static_cast<Impl*>(user);
     detail::Debugger& d = impl.debugger;
-    if (d.evaluating || d.stop || impl.session == nullptr) return;
+    if (d.evaluating || !d.in_frame || d.stop || impl.session == nullptr) return;
     if (!std::binary_search(d.lines.begin(), d.lines.end(), ar->currentline)) return;
     if (lua_getinfo(L, "S", ar) == 0 || ar->source == nullptr || ar->source[0] != '@') return;
     const std::string_view path(ar->source + 1);
@@ -193,10 +193,12 @@ void ScriptRuntime::Impl::debug_frame_begin() {
     // previous stop is history.
     debugger.hits.clear();
     debugger.stop.reset();
+    debugger.in_frame = true;
 }
 
 void ScriptRuntime::Impl::debug_frame_end() {
     detail::Debugger& d = debugger;
+    d.in_frame = false; // the frame's lines have run
     if (!session || (d.hits.empty() && d.watches.empty())) return;
     detail::Session& s = *session;
     detail::LuaVm&   vm = *s.vm;
@@ -298,7 +300,10 @@ void ScriptRuntime::Impl::debug_frame_end() {
     stop->watches = watches_json(d.watches);
     if (services.sim_clock != nullptr) {
         stop->frame = services.sim_clock->state().sim_frames;
+        // A stop ends a debug.step run too: the steps queued behind it would
+        // carry the game past the stop (their debug.step reply says so).
         services.sim_clock->pause();
+        services.sim_clock->cancel_steps();
     }
     entt::registry&     r = s.ctx.scene->registry();
     const auto          id = static_cast<std::uint32_t>(entt::to_integral(stop->entity));

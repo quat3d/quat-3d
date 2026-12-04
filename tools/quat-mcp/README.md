@@ -199,6 +199,8 @@ Windows the command ends in `quat-mcp.exe`.
 | `render_pick` | `render.pick` | What the view shows at a viewport point: entity (or instance / terrain), world point, normal, distance (GPU, pixel-exact) |
 | `scene_query` | `scene.query` | Find entities by component set, field predicates (`and`/`or`/`not`) and position (`near`, `box`), sorted and paged |
 | `animation_pose` | `animation.pose` | A skinned model's current joint transforms (world or parent-relative) |
+| `animation_params` / `animation_set_params` | `animation.params` / `animation.set_params` | An animation state machine's state and parameters; set parameters or jump to a state |
+| `audio_mix` / `audio_set_mix` | `audio.mix` / `audio.set_mix` | The scene's audio bus volumes and mutes (master, music, sfx, ui, ambience) |
 | `scene_create` / `scene_update` | `scene.create` / `scene.update` | Create; rename / merge-update components |
 | `scene_remove_components` | `scene.remove_components` | Remove components |
 | `scene_destroy` / `scene_clear` | `scene.destroy` / `scene.clear` | Delete one subtree / everything |
@@ -233,6 +235,9 @@ Windows the command ends in `quat-mcp.exe`.
 | `asset_search` / `asset_fetch` | — (Poly Haven API) | Search CC0 models on Poly Haven (or, with `source`, ambientCG, Sketchfab or Poly Pizza); download a Poly Haven model (glTF + includes, size-capped, checksummed, with `LICENSE.md` / `polyhaven.json`) into `assets/meshes/polyhaven/<id>/`, cooked with `quat-cook` when it is on PATH |
 | `asset_import` | — (the sources' sites) | Import models, textures, HDRIs or audio from an asset page, a direct https link or a local file, licence-checked, validated and recorded (see "Importing assets") |
 | `sim_play` / `sim_stop` | `sim.*` | Enter / leave play mode |
+| `sim_status` / `sim_step` / `sim_pause` / `sim_speed` | `sim.*` | The deterministic fixed-tick simulation (scenes with a `sim_world` component, in play): status, run ticks now, pause, game speed |
+| `sim_hash` / `sim_record` / `sim_replay` | `sim.*` | Per-tick state hashes; record a replay file; replay one and report the first tick whose hash differs |
+| `units_spawn` / `units_query` | `units.*` | Spawn simulation units (a command applied at the next tick); read them by team, owner, definition, id or region |
 | `scene_save` / `scene_load` | `scene.save` / `scene.load` | Project-relative JSON scene files |
 | `nav_bake` | `nav.bake` | Bake the navmesh for NPC agents |
 | `debug_log` | `debug.log` | Engine log tail (levels, categories, Vulkan validation, per-entity script output), incremental via a cursor |

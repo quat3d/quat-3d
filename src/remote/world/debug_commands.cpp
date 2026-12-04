@@ -235,10 +235,20 @@ void debug_step(const ContextPtr& ctx, const Json& params, Responder responder) 
     // std::function needs a copyable callable; the Responder is move-only.
     auto shared = std::make_shared<Responder>(std::move(responder));
     ++ctx->step_waits;
-    ctx->services.when_stepped(*target, [ctx, shared] {
+    const std::uint64_t target_steps = *target;
+    ctx->services.when_stepped(target_steps, [ctx, shared, target_steps] {
         --ctx->step_waits;
         if (ctx->services.sim_clock != nullptr) {
-            shared->reply(sim_clock_json(*ctx->services.sim_clock));
+            Json clock_state = sim_clock_json(*ctx->services.sim_clock);
+            // Fewer steps ran than were queued: a script breakpoint or watch
+            // stopped the game (script.debug has the stop) or debug.resume
+            // dropped them (#511).
+            const std::uint64_t ran = ctx->services.sim_clock->state().steps_run;
+            if (ran < target_steps) {
+                clock_state["cut_short"] = true;
+                clock_state["steps_missed"] = target_steps - ran;
+            }
+            shared->reply(std::move(clock_state));
         } else {
             shared->reply(unavailable("the simulation clock"));
         }

@@ -1,0 +1,1 @@
+Set the simulation's game speed `factor` (1/16 to 16; 1 is real time). Ticks keep their fixed length, so the results do not depend on speed: at 2 the frame loop simply runs twice as many ticks per second. Returns the `speed` now in effect.

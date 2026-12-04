@@ -41,6 +41,9 @@ public:
 
     void set_rays(RayFn ray) { ray_ = std::move(ray); }
 
+    // The rays are uploaded by a transfer pass (gi_rays_upload).
+    [[nodiscard]] bool fills_rays_by_copy() const override { return true; }
+
     [[nodiscard]] std::expected<void, engine::core::Error>
     trace(engine::rhi::RenderGraph& graph, const engine::renderer::ProbeTraceFrame& f) override {
         namespace r = engine::renderer;

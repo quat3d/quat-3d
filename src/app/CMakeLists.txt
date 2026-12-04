@@ -19,11 +19,13 @@
 # with ENGINE_EDITOR for `game`, game_world_runtime without it for the players.
 set(GAME_WORLD_SOURCES
     world_runtime.cpp
+    net_status.cpp
     module_runtime.cpp
     world_terrain_edits.cpp
     world_terrain_far.cpp
     world_pending_work.cpp
     capture_settle.cpp
+    capture_sequence.cpp
     demo_scenes.cpp
     env_weather.cpp
     demo_season_env.cpp
@@ -89,6 +91,7 @@ set(QUAT_APP_SOURCES
     game_boot.cpp
     game_startup.cpp
     input_sampler.cpp
+    model_reload.cpp
     present_mode.cpp
     module_methods.cpp
     pick_readback.cpp

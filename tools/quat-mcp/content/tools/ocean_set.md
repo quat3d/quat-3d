@@ -4,7 +4,7 @@ Create or edit the scene's ocean (one per scene) and return `ocean_get`'s report
 - Rough guide: 3 m/s calm (Hs ~0.2 m), 10 m/s fresh (Hs ~2 m over 100 km), 20 m/s gale (Hs ~6 m).
 - Rough guide over 100 km of fetch: 3 m/s gives a calm sea (significant height ~0.3 m), 10 m/s a fresh sea (~2 m), 20 m/s a gale (~4 m, more over a longer fetch).
 - `sea_level` moves the calm surface to that world height.
-- Look: `absorption` and `scattering` per metre ([r, g, b]; clear tropical water absorbs less, coastal water scatters more), `subsurface` (glow through thin crests), `foam` and `foam_decay_s` (whitecaps), `roughness`.
+- Look: `absorption` and `scattering` per metre ([r, g, b]; clear tropical water absorbs less, coastal water scatters more), `subsurface` (glow through thin crests), `foam` and `foam_decay_s` (whitecaps), `wake_foam` (the foam floating hulls churn up as they move through the water or slam into it; 0 = none), `roughness`.
 - Physics: bodies with a `buoyancy` component float on it; `density_kg_m3` (1025 sea, 1000 fresh) and `physics_cascades` (how many cascades they feel, longest first).
 - `resolution` (64, 128, 256) and `cascade_m` (three decreasing patch sizes) set the simulation grid; each cascade can be at most resolution / 12 times larger than the next.
 
