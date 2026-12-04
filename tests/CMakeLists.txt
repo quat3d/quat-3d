@@ -278,6 +278,11 @@ if(Python3_Interpreter_FOUND)
     # outcome (L4 ok, budget or pacing cap, Modal error, failed scene).
     add_test(NAME modal_ci_screenshots
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_ci_screenshots_test.py)
+    # One scene as a video on the GPU (tools/modal/frame_sequence.py, #455):
+    # the scene environment, the ffmpeg encode on fake frames, the CLI against
+    # the real cost guard, the shared launch path and the ffmpeg image layer.
+    add_test(NAME modal_frame_sequence
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_frame_sequence_test.py)
     # Which screenshot jobs run per MODAL_SCREENSHOTS setting and Modal
     # outcome: ci.yml's real conditions (S11.5 phase B).
     add_test(NAME ci_modal_screenshots_flow
