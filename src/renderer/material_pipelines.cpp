@@ -38,7 +38,7 @@ void MaterialPipelines::try_build(const std::string& name, Entry& entry) {
     } else if (auto shader = cache_->load(spv); !shader) {
         error = shader.error().message;
     } else {
-        static const std::array<std::string, 2> entries{"vertex_main", "fragment_main"};
+        static const auto entries = rhi::material_shaders::required_entries();
         if (baseline_ != nullptr) {
             if (auto fits = rhi::check_reflection_compatible(baseline_->reflection,
                                                              (*shader)->reflection, entries);
