@@ -105,7 +105,11 @@ class ResultsTest(unittest.TestCase):
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write("a\tok\t12\tdesc\t300\t0.0\nb\tfailed\t99\tdesc\t300\t0.0\n"
                          "c\tok\t0\tdesc\t300\t0.0\nd\tok\tx\tdesc\n")
-            self.assertEqual(shards.read_results([path]), {"a": 12})
+            self.assertEqual(shards.read_results([path]), {"a": [12]})
+            self.assertEqual(shards.read_results([path, path]), {"a": [12, 12]})
+
+    def test_a_scene_takes_its_median_over_the_runs(self):
+        self.assertEqual(shards.medians({"a": [100, 300, 110], "b": [10, 20]}), {"a": 110, "b": 15})
 
 
 class CommittedAssignmentTest(unittest.TestCase):

@@ -9,7 +9,7 @@
     "QUAT_STRIKE": "30:3"
   },
   "caption": "Storm (R13.2): downpour in a gale, haze and far rain sheets, a lightning bolt and its flash (seed 3, frame 30)",
-  "shard": 2,
+  "shard": 1,
   "notes": [
     "Precipitation (R13.2), third-person camera behind a capsule character.",
     "storm-lightning forces a strike on its last frame (QUAT_STRIKE=<frame>:<seed>)",

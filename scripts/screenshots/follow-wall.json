@@ -8,7 +8,6 @@
     "QUAT_SCENE": "assets/scenes/follow_wall.json"
   },
   "caption": "Third-person follow rig (G15.2): its desired spot is behind the wall, so collision pulls it in over the player's shoulder",
-  "shard": 2,
   "checks": [
     {
       "args": "--min-ground-luma 40",

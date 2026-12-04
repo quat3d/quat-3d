@@ -12,7 +12,7 @@
     "QUAT_SEASON_SEED": "29"
   },
   "caption": "Seasons: mid-spring (5 May; sun 43° up, south-east) under an overcast sky: fresh green grass and leaves, wet ground and puddles after rain",
-  "shard": 2,
+  "shard": 1,
   "checks": [
     {
       "args": "--standing-water 0.0,0.80,0.36,0.98,0.25",

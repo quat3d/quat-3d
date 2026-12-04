@@ -8,6 +8,7 @@
     "QUAT_SCENE": "assets/scenes/scatter_curves.json"
   },
   "caption": "Scatter along a garden path: hedge row with a gate gap, flower bands with a mask cut-out, brushed wildflowers, moss on a wall (R9.5)",
+  "shard": 1,
   "notes": [
     "R9.5: curve scatter (path stones, a hedge row with a gap at the tagged",
     "gate, topiary, flower bands with a mask cut-out at the well), a brushed",

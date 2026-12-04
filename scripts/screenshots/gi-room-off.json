@@ -6,7 +6,6 @@
     "QUAT_SCENE": "@OUT@/gi_room_off.json"
   },
   "caption": "gi-room with GI off (the same scene, gi.enabled false): the flat ambient GI replaces, for a GI-off vs GI-on comparison",
-  "shard": 1,
   "notes": [
     "Global illumination (R15.1): a skylit room, red and green side walls;",
     "a low sun lands on the red wall only, so all the red on the floor and",

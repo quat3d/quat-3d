@@ -15,10 +15,10 @@ shard. The measured times live in scripts/screenshot_timings.json.
   screenshot_shards.py check                exit 1 unless the committed rows'
                                             "shard" fields are the plan
   screenshot_shards.py apply                rewrite the rows' "shard" fields
-  screenshot_shards.py refresh RESULTS...   merge the per-scene seconds of
-                                            shards' results.tsv files (the
-                                            artifacts of a CI run) into the
-                                            timings file
+  screenshot_shards.py refresh RESULTS...   merge the per-scene median seconds
+                                            over the shards' results.tsv files
+                                            (the artifacts of several CI
+                                            runs) into the timings file
 
 What costs what:
   - A scene CI's Determinism check re-renders (DETERMINISM, read from ci.yml)
@@ -27,9 +27,11 @@ What costs what:
   - TOGETHER_LAST stay on the last shard: its own order check sees all of them
     (ci-screenshots-merge.sh re-checks over every shard's rows).
 
-Refresh the timings from a recent master run's artifacts when scenes are added
-or get slower, then run `apply`. Runner speeds vary by about 1.5x, so the plan
-aims at balance on average, not at equal wall time.
+Refresh the timings from the results.tsv of several recent full-tier runs (the
+shards' artifacts, linux-screenshots-shard-*; the median over runs) when scenes
+are added or get slower, then run `apply`. Runner speeds vary by about 1.5x
+between runs and even between the shards of one run, so the plan aims at
+balance on average, not at equal wall time.
 """
 
 import argparse
@@ -167,8 +169,8 @@ def apply(rows_dir, assignment, n):
 # --- refreshing the timings -------------------------------------------------
 
 def read_results(paths):
-    """{scene: seconds} of the `ok` rows of results.tsv files (name, status,
-    seconds, ...); a later file wins."""
+    """{scene: [seconds, ...]}: the `ok` rows of results.tsv files (name,
+    status, seconds, ...), one sample per file the scene is in."""
     out = {}
     for path in paths:
         try:
@@ -176,10 +178,16 @@ def read_results(paths):
                 for line in fh:
                     cols = line.rstrip("\n").split("\t")
                     if len(cols) >= 3 and cols[1] == "ok" and cols[2].isdigit() and int(cols[2]) > 0:
-                        out[cols[0]] = int(cols[2])
+                        out.setdefault(cols[0], []).append(int(cols[2]))
         except OSError as err:
             raise ShardError(f"{path}: {err.strerror}") from err
     return out
+
+
+def medians(samples):
+    """The median of each scene's samples: one slow runner in a run moves a
+    scene's time by 1.2-1.3x, so a single run is a poor measure."""
+    return {k: round(statistics.median(v)) for k, v in samples.items()}
 
 
 def write_timings(scenes, path=TIMINGS, note=""):
@@ -217,7 +225,7 @@ def main(argv):
             if not args.files:
                 raise ShardError("refresh: name the results.tsv files")
             scenes = load_timings(args.timings) if os.path.exists(args.timings) else {}
-            scenes.update(read_results(args.files))
+            scenes.update(medians(read_results(args.files)))
             write_timings(scenes, args.timings)
             print(f"{len(scenes)} scenes in {args.timings}")
             return 0

@@ -7,7 +7,7 @@
     "QUAT_WEATHER": "cumulus"
   },
   "caption": "Clouds v2: a cumulus field",
-  "shard": 1,
+  "shard": 2,
   "checks": [
     {
       "args": "--min-cloud-form 4.7",

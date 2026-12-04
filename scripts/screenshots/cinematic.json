@@ -10,6 +10,5 @@
     "QUAT_SCENE": "assets/scenes/cinematic_forest.json"
   },
   "caption": "Cinematic forest clearing at golden hour (CC0 Poly Haven assets), hero camera",
-  "shard": 2,
   "assets": "assets/showcase/cinematic/assets.json"
 }

@@ -8,6 +8,7 @@
     "QUAT_SCENE": "@OUT@/parallax_closeup_off.json"
   },
   "caption": "parallax-closeup with relief off: the same grazing view drawn flat, for an off vs on comparison",
+  "shard": 1,
   "assets": "assets/showcase/parallax/assets.json",
   "notes": [
     "R28: parallax-closeup with render_settings.parallax.enabled false",

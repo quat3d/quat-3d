@@ -6,6 +6,7 @@
     "QUAT_SCENE": "assets/scenes/gi_room.json"
   },
   "caption": "Global illumination (R15.1): a low sun through the skylight lights the red wall, whose bounced light tints the floor and the room red; corners the sky cannot see darken (probe volume + voxel tracer)",
+  "shard": 1,
   "checks": [
     {
       "args": "--red-excess 0.10,0.72,0.28,0.85,10",
