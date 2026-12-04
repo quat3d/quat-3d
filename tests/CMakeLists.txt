@@ -256,6 +256,10 @@ if(Python3_Interpreter_FOUND)
     # pacing cap (tools/modal/ci_policy.py, gpu_guard.py); no network.
     add_test(NAME modal_ci_policy
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_ci_policy_test.py)
+    # ci_gpu.py's failure paths: an error that quotes the credentials reaches
+    # neither the log, the summary nor the annotation (#565).
+    add_test(NAME modal_ci_gpu
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_ci_gpu_test.py)
     # Who may start a Modal run: lease admission over the app list, the
     # token-bucket pacing, per-app reconciliation, deadlines (admission.py).
     add_test(NAME modal_admission

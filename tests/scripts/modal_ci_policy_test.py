@@ -10,8 +10,10 @@ and the job says why.
 """
 
 import datetime as dt
+import os
 import pathlib
 import sys
+import tempfile
 import unittest
 from decimal import Decimal
 
@@ -116,9 +118,62 @@ class ChoosePath(unittest.TestCase):
             self.assertNotIn(secret, d.reason)
             self.assertNotIn(secret, policy.summary_markdown(d, gpu="L4"))
             self.assertNotIn(secret, policy.annotation(d, gpu="L4"))
-        self.assertIn("<MODAL_TOKEN_ID>", d.reason)
+        # The reason names the type and the failure site, never the message;
+        # the message goes, redacted, to the detail only.
+        self.assertEqual(d.reason, "guard or billing error: ValueError (the cost guard could "
+                                   "not read the billing report or the app list)")
+        self.assertIn("<MODAL_TOKEN_ID>", d.detail)
+        self.assertIn("<MODAL_TOKEN_SECRET>", d.detail)
         d = policy.after_launch_error(RuntimeError("as-SECRETVALUE456 rejected"), env)
         self.assertNotIn("as-SECRETVALUE456", d.reason)
+        self.assertNotIn("rejected", d.reason)
+        # The raw value (with its padding) matches first, taking the spaces with it.
+        self.assertEqual(d.detail, "RuntimeError:<MODAL_TOKEN_SECRET>rejected")
+
+    def test_a_deadline_is_described_as_one(self):
+        d = policy.after_launch_error(TimeoutError("ak-SECRET"), {"MODAL_TOKEN_ID": "ak-SECRET"})
+        self.assertEqual(d.reason, "Modal run failed: TimeoutError (the run passed its client "
+                                   "deadline, the timeout plus the start-up allowance)")
+
+
+class Redact(unittest.TestCase):
+    def test_raw_and_stripped_values_are_both_removed(self):
+        env = {"MODAL_TOKEN_ID": " ak-abcd\n", "MODAL_TOKEN_SECRET": "as-wxyz"}
+        self.assertEqual(policy.redact("x ak-abcd\n y ak-abcd z as-wxyz", env),
+                         "x<MODAL_TOKEN_ID> y <MODAL_TOKEN_ID> z <MODAL_TOKEN_SECRET>")
+
+    def test_a_credential_inside_another_is_removed_whole(self):
+        env = {"MODAL_TOKEN_ID": "abcd", "MODAL_TOKEN_SECRET": "abcdefgh"}
+        out = policy.redact("[abcdefgh] [abcd]", env)
+        self.assertEqual(out, "[<MODAL_TOKEN_SECRET>] [<MODAL_TOKEN_ID>]")
+
+    def test_overlapping_and_repeated_matches(self):
+        env = {"MODAL_TOKEN_ID": "aaaa"}
+        self.assertEqual(policy.redact("aaaaaaaaa", env), "<MODAL_TOKEN_ID><MODAL_TOKEN_ID>a")
+
+    def test_short_or_missing_values_change_nothing(self):
+        self.assertEqual(policy.redact("abc ab", {"MODAL_TOKEN_ID": "abc"}), "abc ab")
+        self.assertEqual(policy.redact("text", {}), "text")
+
+    def test_values_are_literal_not_patterns(self):
+        env = {"MODAL_TOKEN_SECRET": "a.b*c+"}
+        self.assertEqual(policy.redact("a.b*c+ axbbc", env), "<MODAL_TOKEN_SECRET> axbbc")
+
+
+class Detail(unittest.TestCase):
+    def test_written_redacted_and_private(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"RUNNER_TEMP": tmp, "MODAL_TOKEN_SECRET": "as-SECRET"}
+            d = policy.after_launch_error(RuntimeError("as-SECRET bad"), env)
+            path = policy.write_detail(d, env)
+            self.assertEqual(path, os.path.join(tmp, "modal-ci-detail.txt"))
+            self.assertEqual(pathlib.Path(path).read_text(), "RuntimeError: <MODAL_TOKEN_SECRET> bad\n")
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+
+    def test_nothing_to_write_or_nowhere_to_write_it(self):
+        self.assertIsNone(policy.write_detail(policy.Decision(policy.LAVAPIPE, "r"), {}))
+        d = policy.after_launch_error(RuntimeError("x"), {})
+        self.assertIsNone(policy.write_detail(d, {}))
 
     def test_credentials_are_stripped(self):
         env = {"MODAL_TOKEN_ID": "ak-x\n", "MODAL_TOKEN_SECRET": "  as-y\r\n", "OTHER": " z "}

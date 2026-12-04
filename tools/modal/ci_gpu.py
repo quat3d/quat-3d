@@ -17,6 +17,7 @@ passes is reported so its line can be removed.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import pathlib
 import sys
@@ -82,9 +83,12 @@ def main(argv: list[str]) -> int:
             if leftover:
                 print(f"::warning title=Real-GPU tests::this run's Modal app is not stopped: "
                       f"{leftover}")
-    # Every reason is redacted again before it leaves the process.
-    decision = policy.Decision(decision.path, policy.redact(decision.reason, os.environ),
-                               decision.checked)
+    # Every reason is redacted again before it leaves the process; the
+    # exception text goes only to the detail file, never to the log or summary.
+    decision = dataclasses.replace(decision, reason=policy.redact(decision.reason, os.environ))
+    detail_file = policy.write_detail(decision, os.environ)
+    if detail_file:
+        print(f"the failure's full text is in {detail_file} (not shown in the log)")
     print(f"path: {decision.path} ({decision.reason})")
 
     summary = None
