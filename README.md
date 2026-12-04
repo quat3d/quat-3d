@@ -181,7 +181,13 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   can also use the game's own textures: a folder of PBR maps under `assets/`,
   cooked with `quat-cook --terrain-set <folder>` (docs/DEVELOPMENT.md).
 - Foliage: hashed alpha testing on coverage-preserving mips, resolved by TAA
-  (no single-pixel leaf speckle), with matching shadow coverage.
+  (no single-pixel leaf speckle), with matching shadow coverage. Trees and
+  bushes bend and sway in the weather's wind (the same in shadows and motion
+  vectors; branch motion and leaf flutter exist but ship off, render setting
+  `foliage.detail_scale`, until per-card phases land, #584), and a two-sided foliage
+  shading model lets backlit leaves glow, whole crowns included (the sun
+  crosses a crown dimmed by its thickness). Set per material in glTF extras
+  (`quat_foliage`), tunable from the editor, Lua scenes and MCP.
 - Procedural terrain: seeded generation with erosion, level of detail, and
   seamless streaming for kilometre-scale worlds; tiles (noise + hydraulic /
   thermal erosion, with steep faces relaxed to the talus angle by a multigrid

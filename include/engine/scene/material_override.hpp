@@ -61,6 +61,9 @@ struct MaterialFieldInfo {
     std::uint32_t     bit = 0; // MaterialOverride::mask bit
     // A Primitive's own component field (its edits go to the Primitive).
     bool primitive_owned = false;
+    // Meaningful only on a foliage material (R14.2): editors show it once
+    // the material's `foliage` field is on.
+    bool foliage_only = false;
 };
 
 // Every tunable factor, in display order.
