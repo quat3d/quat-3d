@@ -5,11 +5,14 @@
 // loopback socket like render.screenshot's tests.
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <expected>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -21,6 +24,7 @@
 #include <vulkan/vulkan.h>
 
 #include "app/frame_recorder.hpp"
+#include "engine/core/error.hpp"
 #include "engine/remote/rpc_server.hpp"
 #include "engine/remote/world_commands.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
@@ -335,6 +339,13 @@ protected:
     // The size the recorder is told the frame has (a test changes it to model a
     // resize; the image itself keeps its size, and no copy is recorded then).
     VkExtent2D                           reported_extent = k_extent;
+    // The format the recorder is told the frame has (the image's own is fixed).
+    VkFormat                             reported_format = k_format;
+    // The frame being rendered is for a screenshot's own camera (RemoteBridge
+    // tells the recorder through ScreenshotCapture::renders_for_request()).
+    bool                                 renders_for_request = false;
+    // Submit the frame without collecting its slot (a copy left in flight).
+    bool                                 collect_slot = true;
 
     // Renders one frame like the frame loop does: the image is cleared to a
     // colour of the frame's number, and the recorder adds its copy. The
@@ -376,13 +387,14 @@ protected:
             vkCmdPipelineBarrier2(cmd, &dep);
             quat::app::ReadbackSource src;
             src.image = image->handle();
-            src.format = k_format;
+            src.format = reported_format;
             src.extent = reported_extent;
             src.layout = layout;
-            recorder->record(cmd, slot, frame, src, g.allocator);
+            recorder->record_viewport_frame(cmd, slot, &frame, renders_for_request, src,
+                                            g.allocator);
         }));
         image_used = true;
-        recorder->on_slot_complete(slot);
+        if (collect_slot) recorder->on_slot_complete(slot);
         server->poll();
         recorder->service();
         ++frame;
@@ -528,6 +540,187 @@ TEST_F(GpuViewRecord, ResizingTheViewMidRecordingEndsItWithAnError) {
     ASSERT_TRUE(reply.contains("error")) << reply.dump();
     EXPECT_NE(reply["error"]["message"].get<std::string>().find("resized"), std::string::npos)
         << reply.dump();
+    EXPECT_FALSE(recorder->busy());
+}
+
+// ---- the gaps #573 listed ------------------------------------------------------------
+
+// A recording the disk cannot hold is refused when it arms, before any file or
+// copy, and the message says how much it needs. The query is asked about the
+// nearest folder that exists (the directory is made by the first write).
+TEST_F(GpuViewRecord, ARecordingThatDoesNotFitOnTheDiskIsRefusedWhenItArms) {
+    QUAT_REQUIRE_GPU(g);
+    make_image(*g);
+    std::optional<std::uint64_t> free_bytes = 1000; // far below 3 frames
+    fs::path                     asked;
+    recorder = std::make_unique<FrameRecorder>(
+        2, [this] { return clock_now; },
+        [&](const fs::path& path) -> std::optional<std::uint64_t> {
+            asked = path;
+            return free_bytes;
+        });
+    const int id = send("view.record", {{"count", 3}, {"directory", "rec/a/b"}});
+    ASSERT_TRUE(wait_until_busy());
+    const Json reply = record_until_reply(*g, id, 4);
+    ASSERT_TRUE(reply.contains("error")) << reply.dump();
+    EXPECT_EQ(reply["error"]["code"], k_failed);
+    const std::string message = reply["error"]["message"].get<std::string>();
+    EXPECT_NE(message.find("are free"), std::string::npos) << message;
+    EXPECT_NE(message.find("37x21"), std::string::npos) << message;
+    EXPECT_NE(message.find("rec/a/b"), std::string::npos) << message;
+    EXPECT_FALSE(recorder->busy());
+    EXPECT_FALSE(fs::exists(root_.path() / "rec")) << "nothing was created";
+    std::error_code ec;
+    EXPECT_TRUE(fs::equivalent(asked, root_.path(), ec))
+        << "asked about the nearest existing folder, got '" << asked.string() << "'";
+
+    // Exactly enough space is accepted; the volume's size not being known is too.
+    free_bytes = std::uint64_t{3} * (37 * 21 * 3 + 64);
+    const int fits = send("view.record", {{"count", 3}, {"directory", "rec/fits"}});
+    ASSERT_TRUE(wait_until_busy());
+    EXPECT_TRUE(record_until_reply(*g, fits, 10).contains("result"));
+    free_bytes.reset();
+    const int unknown = send("view.record", {{"count", 1}, {"directory", "rec/unknown"}});
+    ASSERT_TRUE(wait_until_busy());
+    EXPECT_TRUE(record_until_reply(*g, unknown, 8).contains("result"));
+}
+
+// The readback understands 4-byte BGRA / RGBA texels; anything else is refused
+// when the recording arms, and the recorder is free again.
+TEST_F(GpuViewRecord, AFrameFormatTheReadbackCannotReadIsRefused) {
+    QUAT_REQUIRE_GPU(g);
+    make_image(*g);
+    reported_format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    const int id = send("view.record", {{"count", 2}, {"directory", "rec/hdr"}});
+    ASSERT_TRUE(wait_until_busy());
+    const Json reply = record_until_reply(*g, id, 4);
+    ASSERT_TRUE(reply.contains("error")) << reply.dump();
+    EXPECT_EQ(reply["error"]["code"], k_failed);
+    EXPECT_NE(reply["error"]["message"].get<std::string>().find("8-bit RGBA/BGRA"),
+              std::string::npos)
+        << reply.dump();
+    EXPECT_FALSE(recorder->busy());
+    EXPECT_FALSE(fs::exists(root_.path() / "rec")) << "nothing was written";
+
+    // The same recorder records once the frames are readable again.
+    reported_format = k_format;
+    const int again = send("view.record", {{"count", 1}, {"directory", "rec/hdr"}});
+    ASSERT_TRUE(wait_until_busy());
+    EXPECT_TRUE(record_until_reply(*g, again, 8).contains("result"));
+}
+
+// A frame rendered for a screenshot's own camera is not a viewport frame: it is
+// neither captured nor counted, so the recording's frames 0, 1, 2 are the
+// viewport frames rendered 0, 3, 4 (RemoteBridge::record_capture passes
+// ScreenshotCapture::renders_for_request()).
+TEST_F(GpuViewRecord, FramesRenderedForAScreenshotCameraAreNotCaptured) {
+    QUAT_REQUIRE_GPU(g);
+    make_image(*g);
+    const int id = send("view.record", {{"count", 3}, {"directory", "rec/skip"}, {"format", "ppm"}});
+    ASSERT_TRUE(wait_until_busy());
+    render_frame(*g); // frame 0: recorded
+    renders_for_request = true;
+    render_frame(*g); // frames 1, 2: a screenshot's own camera
+    render_frame(*g);
+    renders_for_request = false;
+    const Json reply = record_until_reply(*g, id, 6); // frames 3, 4 complete it
+    ASSERT_TRUE(reply.contains("result")) << reply.dump();
+    const Json& r = reply["result"];
+    EXPECT_EQ(r["first_frame"], 0);
+    ASSERT_EQ(r["files"].size(), 3U);
+    const std::string header = "P6\n37 21\n255\n";
+    const std::uint64_t rendered[] = {0, 3, 4};
+    for (std::size_t i = 0; i < 3; ++i) {
+        const auto bytes = read_file(root_.path() / r["files"][i].get<std::string>());
+        ASSERT_GT(bytes.size(), header.size());
+        // Red is 10 + 30 * the number of the frame rendered.
+        EXPECT_EQ(bytes[header.size()], static_cast<std::uint8_t>(10 + 30 * rendered[i]))
+            << "file " << i << " holds the viewport frame rendered " << rendered[i];
+    }
+}
+
+// A recording ended while a copy is still in flight (the slot's fence has not
+// signalled): the buffer stays alive, the copy is collected by the frames that
+// follow and its file is still written, and the recorder is free at once.
+TEST_F(GpuViewRecord, AnAbortWithACopyInFlightKeepsItsBufferUntilCollected) {
+    QUAT_REQUIRE_GPU(g);
+    make_image(*g);
+    const int id = send("view.record", {{"count", 4}, {"directory", "rec/abort"}, {"format", "ppm"}});
+    ASSERT_TRUE(wait_until_busy());
+    collect_slot = false;
+    render_frame(*g); // frame 0: its copy is in flight in slot 0
+    collect_slot = true;
+    ASSERT_TRUE(recorder->cancel());
+    const Json reply = read_reply();
+    ASSERT_TRUE(reply.contains("error")) << reply.dump();
+    EXPECT_EQ(reply["id"], id);
+    EXPECT_NE(reply["error"]["message"].get<std::string>().find("cancelled"), std::string::npos)
+        << reply.dump();
+    EXPECT_FALSE(recorder->busy()) << "the next recording can start at once";
+
+    // The fence signals later: the drained writer collects the copy and writes it.
+    recorder->on_slot_complete(0);
+    const fs::path file = root_.path() / "rec/abort/frame_00000.ppm";
+    for (int i = 0; i < 2000 && !fs::exists(file); ++i) {
+        recorder->service();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_TRUE(fs::exists(file)) << "the in-flight copy was written after the abort";
+    for (int i = 0; i < 200; ++i) recorder->service(); // the drain is released
+    // A new recording works alongside.
+    const int next = send("view.record", {{"count", 1}, {"directory", "rec/next"}});
+    ASSERT_TRUE(wait_until_busy());
+    EXPECT_TRUE(record_until_reply(*g, next, 8).contains("result"));
+}
+
+// The last frame's file writes finish on worker threads: the frame loop must
+// not join them. service() keeps returning while a write is still running, and
+// the reply goes out from the first service() after it finished (#573).
+TEST_F(GpuViewRecord, TheReplyWaitsForTheLastWriteWithoutBlockingTheFrameLoop) {
+    QUAT_REQUIRE_GPU(g);
+    make_image(*g);
+    std::promise<void> release;
+    std::shared_future<void> gate = release.get_future().share();
+    std::atomic<bool> encoding{false};
+    struct Release { // a failing assertion must not leave the worker blocked
+        std::promise<void>& p;
+        bool done = false;
+        void now() { if (!done) { done = true; p.set_value(); } }
+        ~Release() { now(); }
+    } guard{release};
+    recorder = std::make_unique<FrameRecorder>(
+        2, [this] { return clock_now; }, FrameRecorder::FreeSpaceFn{},
+        [gate, &encoding](VkExtent2D, bool, const std::uint8_t*)
+            -> std::expected<std::vector<std::byte>, engine::core::Error> {
+            encoding = true;
+            gate.wait();
+            return std::vector<std::byte>{std::byte{0x89}, std::byte{'P'}, std::byte{'N'},
+                                          std::byte{'G'}};
+        });
+    const int id = send("view.record", {{"count", 1}, {"directory", "rec/slow"}});
+    ASSERT_TRUE(wait_until_busy());
+    render_frame(*g); // captures its only frame; the write blocks on the gate
+    for (int i = 0; i < 2000 && !encoding; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    ASSERT_TRUE(encoding) << "the write started";
+    // These return at once although the file is still being written.
+    for (int i = 0; i < 5; ++i) {
+        recorder->service();
+        server->poll();
+    }
+    EXPECT_FALSE(try_read().has_value()) << "no reply before the file is written";
+    EXPECT_TRUE(recorder->busy());
+
+    guard.now();
+    Json reply = nullptr;
+    for (int i = 0; i < 4000 && reply.is_null(); ++i) {
+        recorder->service();
+        if (auto r = try_read()) reply = *r;
+        else std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_TRUE(reply.is_object() && reply.contains("result")) << reply.dump();
+    EXPECT_EQ(reply["id"], id);
+    EXPECT_EQ(reply["result"]["files"].size(), 1U);
+    EXPECT_TRUE(fs::exists(root_.path() / "rec/slow/frame_00000.png"));
     EXPECT_FALSE(recorder->busy());
 }
 
