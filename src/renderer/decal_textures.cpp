@@ -21,8 +21,6 @@ namespace {
 
 // Decal sources are single images; 64 MiB is far above any sane one.
 constexpr std::uintmax_t k_max_file_bytes = 64ULL << 20;
-// Polls a replaced texture is kept for: more than the frames in flight.
-constexpr int k_retire_polls = 4;
 
 [[nodiscard]] std::unexpected<core::Error> fail(std::string what) {
     return std::unexpected(core::Error{std::move(what)});
@@ -198,7 +196,7 @@ bool DecalTextures::poll() {
         if (!entry.pending.valid() && frame_ > entry.last_asked + evict_after_) {
             // Nobody has asked for it for a while: drop it (its view is
             // retired like a replaced one, for the frames still in flight).
-            if (entry.texture) retired_.emplace_back(k_retire_polls, std::move(entry.texture));
+            if (entry.texture) retired_.emplace_back(DecalTextures::k_retire_polls, std::move(entry.texture));
             it = entries_.erase(it);
             continue;
         }
@@ -228,7 +226,7 @@ bool DecalTextures::poll() {
             entry.error = texture.error().message;
             continue;
         }
-        if (entry.texture) retired_.emplace_back(k_retire_polls, std::move(entry.texture));
+        if (entry.texture) retired_.emplace_back(DecalTextures::k_retire_polls, std::move(entry.texture));
         entry.texture = std::make_shared<asset::TextureAsset>(std::move(*texture));
         entry.error.clear();
         changed = true;
