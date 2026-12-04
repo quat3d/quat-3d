@@ -10,11 +10,18 @@
 // histories (cloud march, TAA) carry that offset into the captured frame.
 // vista's two stable outputs in CI are the two arrival frames.
 //
-// In a reproducible run (QUAT_FIXED_DT: captures, CI screenshots, tests that
-// ask for it) set_async_lockstep(true) makes every poll site that uses
-// async_result_ready() consume its result on a fixed poll after submission,
-// blocking until the worker is done if it is not yet. Normal play polls
-// without blocking, as before.
+// In a reproducible run (a fixed frame time: QUAT_FIXED_DT, and every bounded
+// run, QUAT_MAX_FRAMES, which AppConfig gives 1/60 s frames: captures, CI
+// screenshots, smoke tests) set_async_lockstep(true) makes every poll site
+// that uses async_result_ready() consume its result on a fixed poll, blocking
+// until the worker is done if it is not yet. Normal play polls without
+// blocking, as before. The flag is process-wide, written once at startup.
+//
+// Only use it for a future whose producer never needs the main thread (a
+// std::async worker that runs to completion on its own). A producer that
+// only progresses between frames (the terrain streamer's external GPU jobs,
+// TerrainStreamer / WorldRuntime::terrain_job_) would deadlock the main
+// thread in the wait.
 
 #include <atomic>
 #include <chrono>
@@ -40,9 +47,12 @@ inline void set_async_lockstep(bool on) noexcept {
 }
 
 // Whether `f`'s result may be taken on this poll. `polls` counts the polls
-// of this job so far (0 right after submission); the call counts itself.
-// Free-running: ready as soon as the worker is done. Lockstep: not before
-// poll async_lockstep_polls, then it waits for the worker.
+// of this job so far (0 when the caller starts polling it: right after
+// submission, or, for the vista probe, once its GPU half has arrived); the
+// call counts itself. Free-running: ready as soon as the worker is done.
+// Lockstep: not before poll async_lockstep_polls, then it waits for the
+// worker (a 4 s solve against 1.7 s frames waits on every run: that is the
+// price of a reproducible capture).
 template <typename T>
 [[nodiscard]] bool async_result_ready(const std::future<T>& f, std::uint32_t& polls) {
     if (!f.valid()) return false;

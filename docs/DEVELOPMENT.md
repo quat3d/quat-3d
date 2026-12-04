@@ -922,11 +922,14 @@ Gates and policies:
   every GPU slice after it moves one frame with it; the cloud march's
   temporal history carries that offset into the captured frame, and TAA
   amplifies it (clouds and TAA off: two runs were bit-identical). A reproducible
-  run (`QUAT_FIXED_DT`) turns on `engine::core::set_async_lockstep`: a poll site
-  that uses `core::async_result_ready` (the vista world solve, the far-field
-  streamer, the vista GPU-vs-CPU probe) consumes its result on a fixed poll
-  after submission and waits for the worker if needed. New code that polls a
-  job future whose result changes what a frame draws uses it too.
+  run (a fixed frame time: `QUAT_FIXED_DT`, and every bounded run, whose
+  frames `AppConfig` fixes at 1/60 s) turns on `engine::core::set_async_lockstep`:
+  a poll site that uses `core::async_result_ready` (the vista world solve, the
+  far-field streamer, the vista GPU-vs-CPU probe) consumes its result on a
+  fixed poll and waits for the worker if needed. New code that polls a job
+  future whose result changes what a frame draws uses it too, but only for a
+  worker that never needs the main thread (the terrain streamer's external GPU
+  jobs progress between frames and would deadlock in the wait).
 - **Frame sequences (#455; with `QUAT_HEADLESS=1` too):** `QUAT_SCREENSHOT_SEQUENCE=<first>:<last>`
   with `QUAT_SCREENSHOT=<dir>/frame_%05d.ppm` writes every frame of the
   inclusive range, numbered by frame index, and ends the run after `last`
