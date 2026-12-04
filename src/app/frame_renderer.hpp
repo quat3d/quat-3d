@@ -410,6 +410,8 @@ public:
     // Bounded captures (AppConfig::settle_exposure): auto exposure seeds from
     // each frame's metering instead of adapting toward it.
     void set_settle_exposure(bool settle) { settle_exposure_ = settle; }
+    // AppConfig::tonemap_override: forces the tonemap operator (#367).
+    void set_tonemap_override(std::optional<int> op) { tonemap_override_ = op; }
     // Teardown, after the device went idle. Idempotent.
     void destroy_frame_sync();
 
@@ -618,6 +620,7 @@ private:
     float cloud_time_s_ = 0.0F;
     double material_time_s_ = 0.0; // double: no precision loss over long sessions
     bool   settle_exposure_ = false; // set_settle_exposure()
+    std::optional<int> tonemap_override_; // set_tonemap_override()
     // R13.1: while the scene has weather, the clouds' drift integrated from
     // its wind (km), and the weather / camera of the last gathered frame.
     glm::vec2                     cloud_drift_km_{0.0F};

@@ -144,6 +144,8 @@ struct RemoteBridgeTargets {
     // Terrain heights above the anchor and generation state (world runtime).
     std::function<std::optional<float>(float local_x, float local_z)> terrain_height;
     std::function<engine::remote::TerrainStatus()>                    terrain_status;
+    // The networked session (net.status).
+    std::function<engine::remote::NetStatus()>                        net_status;
 
     // Navmesh bake inputs and output.
     const std::optional<engine::terrain::TerrainStreamer>* terrain_streamer = nullptr;

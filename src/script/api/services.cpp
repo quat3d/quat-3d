@@ -10,6 +10,7 @@
 
 #include "engine/physics/physics_world.hpp"
 #include "engine/scene/dynamic_mesh_api.hpp"
+#include "engine/scene/audio_mix.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/scene/world_clock_api.hpp"
@@ -196,6 +197,26 @@ void register_audio(LuaVm& vm, ApiContext& c) {
     t.set("stop", bind(L, command(scene::AudioCommand::stop)));
     t.set("pause", bind(L, command(scene::AudioCommand::pause)));
     t.set("resume", bind(L, command(scene::AudioCommand::resume)));
+    // The scene's bus mix (A14.3, #336; engine/scene/audio_mix.hpp).
+    // audio.mix() -> {master = {volume, muted}, music, sfx, ui, ambience}
+    t.set("mix", bind(L, [ctx](sol::this_state s) -> Result<sol::object> {
+              auto r = scene_registry(*ctx);
+              if (!r.value) return std::unexpected(r.value.error());
+              return json_to_lua(s.lua_state(), scene::encode_audio_mix(scene::audio_mix(**r.value)));
+          }));
+    // audio.set_bus(name, {volume?, muted?}) -> the bus's new {volume, muted}
+    t.set("set_bus", bind(L, [ctx](const std::string& bus, const sol::table& spec,
+                                   sol::this_state s) -> Result<sol::object> {
+              auto r = scene_registry(*ctx);
+              if (!r.value) return std::unexpected(r.value.error());
+              auto json = lua_to_json(spec, true);
+              if (!json.value) return fail("audio.set_bus: " + json.value.error().message);
+              scene::AudioMix& mix = scene::audio_mix_mut(**r.value);
+              if (auto ok = scene::apply_audio_mix_json(mix, nlohmann::json{{bus, *json.value}}, true); !ok) {
+                  return fail("audio.set_bus: " + ok.error().message);
+              }
+              return json_to_lua(s.lua_state(), scene::encode_audio_mix(mix)[bus]);
+          }));
     vm.expose("audio", t);
 }
 

@@ -92,12 +92,15 @@ TEST(NetSessionConfig, AdmissionPolicyKnobs) {
     ASSERT_OK(defaults);
     EXPECT_EQ(defaults->host->server.max_per_address, engine::net::ServerConfig{}.max_per_address);
     EXPECT_FALSE(defaults->host->server.limit_loopback);
+    EXPECT_FLOAT_EQ(defaults->host->access.auth_timeout, engine::net::AccessConfig{}.auth_timeout);
 
     env.vars["QUAT_NET_MAX_PER_ADDRESS"] = "16";
     env.vars["QUAT_NET_RETRY_BACKOFF"] = "0.25";
     env.vars["QUAT_NET_LIMIT_LOOPBACK"] = "1";
+    env.vars["QUAT_NET_AUTH_TIMEOUT"] = "30";
     const auto config = session_config_from_env(env.lookup());
     ASSERT_OK(config);
+    EXPECT_FLOAT_EQ(config->host->access.auth_timeout, 30.0F);
     EXPECT_EQ(config->host->server.max_per_address, 16U);
     EXPECT_FLOAT_EQ(config->host->server.failure_backoff, 0.25F);
     EXPECT_TRUE(config->host->server.limit_loopback);
@@ -114,6 +117,9 @@ TEST(NetSessionConfig, AdmissionPolicyKnobs) {
     EXPECT_EQ(off->host->server.failure_backoff, 0.0F);
     EXPECT_FALSE(off->host->server.limit_loopback);
     env.vars["QUAT_NET_RETRY_BACKOFF"] = "60";
+    env.vars["QUAT_NET_AUTH_TIMEOUT"] = "0.1";
+    ASSERT_OK(session_config_from_env(env.lookup()));
+    env.vars["QUAT_NET_AUTH_TIMEOUT"] = "300";
     ASSERT_OK(session_config_from_env(env.lookup()));
 }
 
@@ -137,6 +143,11 @@ TEST(NetSessionConfig, InvalidValuesAreErrors) {
         {{"QUAT_HOST", "27015"}, {"QUAT_NET_RETRY_BACKOFF", "1e3"}},
         {{"QUAT_HOST", "27015"}, {"QUAT_NET_RETRY_BACKOFF", "nan"}},
         {{"QUAT_HOST", "27015"}, {"QUAT_NET_LIMIT_LOOPBACK", "maybe"}},
+        {{"QUAT_HOST", "27015"}, {"QUAT_NET_AUTH_TIMEOUT", "0"}},
+        {{"QUAT_HOST", "27015"}, {"QUAT_NET_AUTH_TIMEOUT", "0.05"}},
+        {{"QUAT_HOST", "27015"}, {"QUAT_NET_AUTH_TIMEOUT", "300.5"}},
+        {{"QUAT_HOST", "27015"}, {"QUAT_NET_AUTH_TIMEOUT", "-5"}},
+        {{"QUAT_HOST", "27015"}, {"QUAT_NET_AUTH_TIMEOUT", "soon"}},
         {{"QUAT_JOIN", "127.0.0.1"}},
         {{"QUAT_JOIN", "host.example:27015"}},
         {{"QUAT_JOIN", "127.0.0.1:"}},

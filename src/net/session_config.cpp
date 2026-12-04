@@ -103,6 +103,13 @@ namespace {
         if (!s) return bad("QUAT_NET_RETRY_BACKOFF", backoff, "seconds 0-60 (such as 2 or 0.5)");
         config.server.failure_backoff = *s;
     }
+    if (const char* timeout = lookup("QUAT_NET_AUTH_TIMEOUT"); timeout != nullptr) {
+        const std::optional<float> s = parse_seconds(timeout, max_auth_timeout_seconds);
+        if (!s || *s < min_auth_timeout_seconds) {
+            return bad("QUAT_NET_AUTH_TIMEOUT", timeout, "seconds 0.1-300 (such as 5 or 30)");
+        }
+        config.access.auth_timeout = *s;
+    }
     if (const char* limit = lookup("QUAT_NET_LIMIT_LOOPBACK"); limit != nullptr) {
         // The engine's usual switch spellings (1/0, true/false, yes/no,
         // on/off); anything else is an error, not a guess.

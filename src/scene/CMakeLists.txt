@@ -18,7 +18,9 @@ add_library(engine_scene STATIC
     scene.cpp
     scene_changes.cpp
     environment_changes.cpp
+    anim_state_machine.cpp
     animation_system.cpp
+    audio_mix.cpp
     node_animation.cpp
     physics_system.cpp
     joint_system.cpp

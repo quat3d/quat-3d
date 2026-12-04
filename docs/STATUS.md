@@ -5,7 +5,7 @@ flight, what is verified, what is blocked, and what to do next. Whoever ends a
 work session updates it (keep it short — history belongs in git and
 `ROADMAP.md`).
 
-_Last updated: 2026-12-03 19:05 UTC by the orchestrator session `session_01EzvFJjKtQS4jA7RFjNzhXR`. This file and the PR bodies are the whole state; cloud sessions do not carry over between accounts._
+_Last updated: 2026-12-03 21:55 UTC by the orchestrator session `session_01EzvFJjKtQS4jA7RFjNzhXR`. This file and the PR bodies are the whole state; cloud sessions do not carry over between accounts._
 
 ## How work runs
 
@@ -274,3 +274,16 @@ Cloud sessions, their IDs, containers and scheduled tasks do not carry over; onl
   - **Closed:** #533 (invalid: the ocean-buoyancy change was #482's intended look). #504 retitled and parked behind #442: the tracer does not leak through thin slabs (#536 pins that); the ~6 % is moments filtering.
   - **Workers (Sonnet):** A14, CI reliability (#531), GI (#495 waiting), security/net (#477, #488), determinism (#534). Opus workers finish their items and stop: S11 (#406/#407), G21 (#463), buoyancy (#483), decals (#453/#524), foliage (#455), reflected bindings (#439).
   - **Owner decisions open:** queue build limit 3 → 5 (the queue is the bottleneck: ~4 h backlog); #455 foliage look plus season-summer bless; #524's optional decals-courtyard re-bless; #523 auth timeout; #442 GI probe spacing; #367 tonemapper; v0.4.0 and v1.0 scope.
+- 2026-12-03 21:55: **Late evening.**
+  - **Merged since 19:05:** #526, #427, #527, #528, #405 (S11.3 headless present), #518 (look-target stabilisation), #439 (descriptor bindings from reflection; closes #435), #498 (A14 Lua breakpoints), #530, #536, #535, #532, #540 (docs). Master cf2e4827.
+  - **In the merge queue:** #463, #538, #539, #542 (GI probe-spacing warning, #442), #547 (macOS quat-mcp `closed_port` fix) building; then #531, #549 (#495 items 2/4/6), #483 (R16.3b hull foam), #406 (S11.5 Modal GPU suite: first merge-queue run on the real budget), #453 (R24.1 decals). Auto-merge set, waiting on CI: #516 (re-merged by a fresh worker), #502.
+  - **Ready next:** #524 retargets to master after #453. #546 (S11.6 frame sequences) after two review fixes (fail on a missing output directory; an end-to-end frame-equality check). #407 → #548 after #406. #543 after #516/#538/#539.
+  - **Drafts:** #534 (capture determinism: one more run with converge logging and runner CPU in shard metadata), #544 (QUAT_TONEMAP override; macOS compile fix), #550 (#495 item 5, lit particles), #551 (A14.2 #498 follow-ups).
+  - **Issues:** #522 reopened (wall-clock flake again; fix with an injected clock).
+  - **Owner decisions:**
+    - Queue build limit raised to 5.
+    - #523: 30 s auth timeout plus a pending-peer cap (#543).
+    - #442: per-scene probe spacing, the rule of thumb and a warning, with R15.2.5 for adaptive spacing.
+    - **#367: PBR Neutral becomes the default tonemapper; AgX ruled out.** A worker switches the default after #544, checks the night and dusk exposure per scene, and sends before/after images; the re-bless needs the owner's "bless".
+    - #455 wind: the owner keeps the current wind; a video of it on Modal comes via #546 + #407 + #548.
+  - **Still open for the owner:** the #455 season-summer bless (before/after sent 21:00), #524's optional decals-courtyard re-bless, v0.4.0 and v1.0 scope.

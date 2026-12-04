@@ -99,11 +99,15 @@ public:
     void on_disconnected(ClientId client);
     [[nodiscard]] Decision on_message(ClientId client, std::span<const std::uint8_t> payload);
 
-    // Advance host time by `dt` seconds: refills the rate budgets and returns
-    // the peers whose auth deadline passed (forgotten here; the caller
+    // Advance host time by `dt` seconds: refills the rate budgets and ages the
+    // unauthenticated peers. Call once per frame, before the frame's events.
+    void advance(float dt);
+    // The peers whose auth deadline has passed (forgotten here; the caller
     // disconnects them with CloseReason::auth_timeout). Call once per frame,
-    // before the frame's events.
-    [[nodiscard]] std::vector<ClientId> tick(float dt);
+    // after the frame's events: a hello that arrived during a long frame is
+    // read before the deadline is judged, so a host hitch (a shader compile,
+    // a debugger break) never costs a client that answered in time.
+    [[nodiscard]] std::vector<ClientId> expire();
 
     [[nodiscard]] bool known(ClientId client) const { return peers_.contains(client); }
     [[nodiscard]] bool authenticated(ClientId client) const;

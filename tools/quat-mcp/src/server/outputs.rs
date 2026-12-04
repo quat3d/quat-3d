@@ -105,6 +105,36 @@ pub struct GroundHeights {
     pub generating: bool,
 }
 
+/// `net_status`: the networked session (`QUAT_HOST` / `QUAT_JOIN`).
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct NetStatus {
+    /// `offline`, `host` or `client`.
+    pub role: String,
+    /// The player character the session drives, if any.
+    pub character: Option<u64>,
+    /// Host: peers connected, handshaking or authenticated.
+    #[serde(default)]
+    pub peers: Option<u64>,
+    /// Host: peers that presented the join token.
+    #[serde(default)]
+    pub authenticated: Option<u64>,
+    /// Host: the client controlling the player character (null: the host).
+    #[serde(default)]
+    pub player_owner: Option<u64>,
+    /// Client: connected, hello sent, inputs flowing.
+    #[serde(default)]
+    pub in_session: Option<bool>,
+    /// Client: why the last connection ended (0: it has not).
+    #[serde(default)]
+    pub end_reason: Option<i64>,
+    /// Client: `end_reason` in words.
+    #[serde(default)]
+    pub end_reason_name: Option<String>,
+    /// Client: host poses held for replicated entities.
+    #[serde(default)]
+    pub replicated_targets: Option<u64>,
+}
+
 /// `terrain_status.far_field`: the coarse levels drawn out to the horizon.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct FarFieldStatus {

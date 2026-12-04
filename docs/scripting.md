@@ -318,6 +318,27 @@ collider with `sensor = true`.
 | `e:nav_arrived()` | The agent reached its target. |
 | `e:play_sound()`, `e:stop_sound()` | Play / stop the entity's `audio_source` clip. |
 
+### Animation state machines
+
+An `anim_state_machine` component (A14.3, #336) on a model root switches its
+`animator`'s clips in play mode when transitions over named parameters hold.
+Scripts drive it through its parameters:
+
+| Call | Notes |
+|---|---|
+| `e:anim_param(name)` | A parameter's value (an error names the declared ones when `name` is not). |
+| `e:set_anim_param(name, value)` | Set a declared parameter: a number, or a boolean (1 / 0). Transitions read it this frame. |
+| `e:anim_state()` | The state the machine is in, or `nil` before it starts. |
+| `e:set_anim_state(name)` | Jump to a state (entered on the machine's next update). |
+
+### The audio mix
+
+`audio.mix()` returns the scene's bus mix, `{master = {volume, muted},
+music = ..., sfx = ..., ui = ..., ambience = ...}`; `audio.set_bus(name,
+{volume?, muted?})` changes one bus (volume is a linear gain, 0..4) and
+returns its new settings. The mix is scene data: saved with the scene, and
+reverted on Stop like everything else changed during play.
+
 ## `scene`
 
 | Call | Returns / does |

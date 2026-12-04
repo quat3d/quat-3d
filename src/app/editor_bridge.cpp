@@ -295,12 +295,14 @@ void EditorBridge::handle_ground_click() {
 
 const ImDrawData* EditorBridge::build_ui(float dt, int draw_count, VkExtent2D render,
                                          VkExtent2D output,
-                                         const engine::scene::CameraMatrices& cam) {
+                                         const engine::scene::CameraMatrices& cam,
+                                         bool mouse_captured) {
     engine::scene::Scene& scene = *t_.scene;
     WorldRuntime& world = *t_.world;
     engine::editor::EditorContext ui_ctx;
     ui_ctx.frame_ms = dt * 1000.0F;
     ui_ctx.draw_count = draw_count;
+    ui_ctx.mouse_captured = mouse_captured;
     ui_ctx.resolution = {render.width, render.height, output.width, output.height};
     ui_ctx.entity_count =
         static_cast<int>(scene.registry().view<engine::scene::Transform>().size());

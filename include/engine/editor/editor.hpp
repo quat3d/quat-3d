@@ -108,6 +108,9 @@ struct EditorContext {
     // Stats panel inputs.
     float frame_ms     = 0.0F;
     int   draw_count   = 0;
+    // The window holds the mouse (a fly look, or one a remote client started):
+    // the viewport shows how to give it back (#514).
+    bool  mouse_captured = false;
     int   entity_count = 0;
     FrameResolution resolution; // shown by the viewport overlay, Stats, Profiler
     // Shader hot-reload state (R2), listed in the Stats panel; null when hot
