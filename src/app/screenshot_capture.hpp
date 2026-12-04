@@ -63,6 +63,9 @@ public:
     [[nodiscard]] const std::optional<engine::scene::DebugOverlays>& frame_overlays() const {
         return frame_overlays_;
     }
+    // After begin_frame(): the frame renders for a request's own camera or
+    // overlays, not for the viewport.
+    [[nodiscard]] bool renders_for_request() const { return frame_view != 0; }
     // Requests not yet assigned to a recorded frame.
     [[nodiscard]] std::size_t pending_count() const { return pending.size(); }
     // Replies for encodings that have finished (main thread, once per frame).

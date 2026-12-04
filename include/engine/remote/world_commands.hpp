@@ -234,6 +234,22 @@ struct ScreenshotRequest {
     std::optional<scene::DebugOverlays> overlays;
 };
 
+// A view.record request, validated by the handler (A14, #545): `count`
+// consecutive frames, every `stride`th one, written as numbered images into
+// `directory`.
+inline constexpr std::uint32_t k_max_record_frames = 3600;  // a minute at 60 fps
+inline constexpr std::uint32_t k_max_record_stride = 600;
+inline constexpr std::uint64_t k_max_record_span = 216'000; // count * stride: an hour at 60 fps
+enum class RecordFormat : std::uint8_t { png, ppm };
+struct RecordRequest {
+    std::uint32_t         count = 1;
+    std::uint32_t         stride = 1;
+    std::filesystem::path directory;          // absolute, confined to the project root
+    std::string           directory_relative; // the same, as the client wrote it (normalised)
+    std::string           prefix = "frame_";  // file names are <prefix>00000.<ext>
+    RecordFormat          format = RecordFormat::png;
+};
+
 // One GPU memory heap for profile.counters (bytes; see rhi::GpuHeapStats).
 struct GpuMemoryHeap {
     std::uint32_t heap = 0;
@@ -304,6 +320,10 @@ struct WorldServices {
     // downscaled so its longer side is at most request.max_size, and reply
     // {mime, width, height, data} later.
     std::function<void(const ScreenshotRequest& request, Responder responder)> screenshot;
+    // view.record: the application writes the frames and replies when the last
+    // one is on disk (or at once with an error: a recording is already
+    // running, or the frames cannot be captured).
+    std::function<void(const RecordRequest& request, Responder responder)> record_frames;
     // render.pick (#333): picks on the next rendered frame and calls `reply`
     // (main thread) once its readback landed; unset without a renderer.
     std::function<void(const PickRequest& request, PickReply reply)> pick;

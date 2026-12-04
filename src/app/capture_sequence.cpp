@@ -101,6 +101,7 @@ std::expected<CaptureSequence, Error> CaptureSequence::parse(std::string_view ra
     CaptureSequence seq;
     seq.first_ = *first;
     seq.last_ = *last;
+    seq.number_base_ = *first; // the frame index numbers the file
     seq.directory_ = pattern.parent_path();
     seq.prefix_ = text.substr(0, percent);
     seq.width_ = static_cast<std::uint32_t>(text[percent + 2] - '0');
@@ -108,9 +109,31 @@ std::expected<CaptureSequence, Error> CaptureSequence::parse(std::string_view ra
     return seq;
 }
 
+std::string_view capture_extension(CaptureFormat format) {
+    return format == CaptureFormat::png ? "png" : "ppm";
+}
+
+CaptureSequence CaptureSequence::make(std::uint64_t first, std::uint64_t count,
+                                      std::uint64_t stride,
+                                      const std::filesystem::path& directory,
+                                      std::string_view prefix, CaptureFormat format) {
+    CaptureSequence seq;
+    seq.first_ = first;
+    seq.stride_ = stride;
+    seq.last_ = first + (count - 1) * stride;
+    seq.number_base_ = 0;
+    seq.format_ = format;
+    seq.directory_ = directory;
+    seq.prefix_ = engine::core::path_to_utf8(directory / std::string(prefix));
+    seq.width_ = 5;
+    seq.suffix_ = "." + std::string(capture_extension(format));
+    return seq;
+}
+
 std::filesystem::path CaptureSequence::path_for(std::uint64_t frame) const {
+    const std::uint64_t number = number_base_ + (frame - first_) / stride_;
     return engine::core::path_from_utf8(
-        std::format("{}{:0{}}{}", prefix_, frame, static_cast<std::size_t>(width_), suffix_));
+        std::format("{}{:0{}}{}", prefix_, number, static_cast<std::size_t>(width_), suffix_));
 }
 
 bool is_bgra(VkFormat format) {
@@ -201,6 +224,12 @@ bool CaptureSequenceWriter::record(VkCommandBuffer cmd, std::uint32_t slot, std:
                                    const ReadbackSource& src,
                                    engine::rhi::GpuAllocator& allocator) {
     if (!sequence_.contains(frame) || slot >= slots_.size()) return false;
+    if (sequence_.format() == CaptureFormat::png && !png_writer_) {
+        std::fprintf(stderr, "[screenshot] frame %llu: no PNG writer is set\n",
+                     static_cast<unsigned long long>(frame));
+        ++failed_;
+        return false;
+    }
     Slot& s = slots_[slot];
     if (s.pending) {
         // The slot's previous frame was never collected: its fence was not
@@ -221,6 +250,7 @@ bool CaptureSequenceWriter::record(VkCommandBuffer cmd, std::uint32_t slot, std:
     }
     record_readback_copy(cmd, src, s.buffer.handle());
     s.extent = src.extent;
+    extent_ = src.extent;
     s.bgra = is_bgra(src.format);
     s.pending = frame;
     return true;
@@ -260,7 +290,11 @@ void CaptureSequenceWriter::on_slot_complete(std::uint32_t slot) {
     writes_.push_back(std::async(
         std::launch::async,
         [path = sequence_.path_for(frame), extent = s.extent, bgra = s.bgra,
-         texels = std::move(texels)]() { return write_ppm(path, extent, bgra, texels.data()); }));
+         png = sequence_.format() == CaptureFormat::png ? png_writer_ : ImageWriteFn{},
+         texels = std::move(texels)]() -> std::expected<void, Error> {
+            if (!png) return write_ppm(path, extent, bgra, texels.data());
+            return png(path, extent, bgra, texels.data());
+        }));
 }
 
 void CaptureSequenceWriter::flush() {

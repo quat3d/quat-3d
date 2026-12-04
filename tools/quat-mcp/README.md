@@ -229,6 +229,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `input_mouse` | `input.mouse` | Whether the window holds the mouse (fly look), and hand it back |
 | `input_inject_device` | `input.inject_device` | Hold keys, mouse / gamepad buttons, or move the mouse and sticks for N frames as raw device input (playtests of scripts that read the devices) |
 | `screenshot` | `render.screenshot` | The viewport (or an explicit camera, leaving the viewport alone) as an MCP **image** (PNG) plus a caption; `overlays` draws colliders, the navmesh, bones or routes into it |
+| `view_record` | `view.record` | Record `count` rendered frames (every `stride`th) as numbered PNG or PPM files in a folder under the project root; replies with the file list, frame size and total bytes when the last file is written |
 | `asset_list` | `asset.list` | List the project's assets by kind (model, animation, texture, hdri, audio, scene, data, script, ...), folder or glob |
 | `asset_list_models` / `asset_spawn_model` | `asset.*` | Find and spawn glTF models (`asset_list_models` is the models-only form of `asset_list`) |
 | `asset_reload` | `asset.reload` | Forget a model's cached data so the next spawn reads the file again (overwritten files reload on their own) |

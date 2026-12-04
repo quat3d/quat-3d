@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <optional>
 #include <string>
@@ -42,6 +43,14 @@ inline constexpr std::uint64_t k_max_sequence_frames = 3600;
 // Highest frame index a sequence may name (QUAT_MAX_FRAMES-sized runs).
 inline constexpr std::uint64_t k_max_sequence_index = 1'000'000'000;
 
+// The image file format a sequence writes.
+enum class CaptureFormat : std::uint8_t {
+    ppm, // binary P6, what QUAT_SCREENSHOT writes
+    png, // 8-bit RGB, lossless (view.record's default: models and browsers read it)
+};
+// The file extension of `format`, without the dot.
+[[nodiscard]] std::string_view capture_extension(CaptureFormat format);
+
 // An inclusive range of frame indices and the file-name pattern they go to.
 class CaptureSequence {
 public:
@@ -50,22 +59,39 @@ public:
     [[nodiscard]] static std::expected<CaptureSequence, engine::core::Error>
     parse(std::string_view range, const std::filesystem::path& pattern);
 
+    // A runtime recording (view.record): `count` frames from frame `first`,
+    // every `stride`th one, written to `directory`/`<prefix>NNNNN.<ext>`
+    // numbered 0, 1, 2... by position (not by frame index). The caller has
+    // validated the arguments (count 1..k_max_sequence_frames, stride >= 1,
+    // a prefix that is a plain file-name fragment).
+    [[nodiscard]] static CaptureSequence make(std::uint64_t first, std::uint64_t count,
+                                              std::uint64_t stride,
+                                              const std::filesystem::path& directory,
+                                              std::string_view prefix, CaptureFormat format);
+
     [[nodiscard]] std::uint64_t first() const { return first_; }
+    // The last captured frame (the range's end for a stride of 1).
     [[nodiscard]] std::uint64_t last() const { return last_; }
-    [[nodiscard]] std::uint64_t count() const { return last_ - first_ + 1; }
+    [[nodiscard]] std::uint64_t stride() const { return stride_; }
+    [[nodiscard]] std::uint64_t count() const { return (last_ - first_) / stride_ + 1; }
     [[nodiscard]] bool contains(std::uint64_t frame) const {
-        return frame >= first_ && frame <= last_;
+        return frame >= first_ && frame <= last_ && (frame - first_) % stride_ == 0;
     }
+    [[nodiscard]] CaptureFormat format() const { return format_; }
     // The directory the files go to (empty: the working directory). Parsing
     // does not look at the file system; the caller checks it exists.
     [[nodiscard]] const std::filesystem::path& directory() const { return directory_; }
-    // The file frame `frame` is written to (the frame index, not its position
-    // in the range, numbers the file).
+    // The file frame `frame` is written to. A QUAT_SCREENSHOT_SEQUENCE run
+    // numbers it by frame index; a make()d recording by position in the
+    // recording.
     [[nodiscard]] std::filesystem::path path_for(std::uint64_t frame) const;
 
 private:
     std::uint64_t first_ = 0;
     std::uint64_t last_ = 0;
+    std::uint64_t stride_ = 1;
+    std::uint64_t number_base_ = 0; // file number of the first frame (0: by position)
+    CaptureFormat format_ = CaptureFormat::ppm;
     std::filesystem::path directory_;
     std::string   prefix_; // the pattern around its conversion, UTF-8
     std::string   suffix_;
@@ -99,6 +125,11 @@ write_ppm(const std::filesystem::path& path, VkExtent2D extent, bool bgra,
           const std::uint8_t* texels);
 [[nodiscard]] bool is_bgra(VkFormat format);
 
+// Writes tightly packed 4-byte texels (BGRA when `bgra`) to `path` in some
+// image format. Called on a worker thread.
+using ImageWriteFn = std::function<std::expected<void, engine::core::Error>(
+    const std::filesystem::path& path, VkExtent2D extent, bool bgra, const std::uint8_t* texels)>;
+
 class CaptureSequenceWriter {
 public:
     CaptureSequenceWriter(CaptureSequence sequence, std::uint32_t slots);
@@ -107,6 +138,10 @@ public:
     CaptureSequenceWriter& operator=(const CaptureSequenceWriter&) = delete;
 
     [[nodiscard]] const CaptureSequence& sequence() const { return sequence_; }
+    // The encoder a CaptureFormat::png sequence writes with. It lives with the
+    // remote-control code (engine_remote's PNG encoder), which the shipping
+    // player does not link; PPM needs none.
+    void set_png_writer(ImageWriteFn writer) { png_writer_ = std::move(writer); }
 
     // Adds the copy of frame `frame` (when it is in the range) to `cmd`, which
     // runs on frame slot `slot`. False when the frame is outside the range or
@@ -120,7 +155,16 @@ public:
     // and joins all of them.
     void flush();
 
+    // True when no slot holds a copy that on_slot_complete() has not taken.
+    [[nodiscard]] bool idle() const {
+        for (const Slot& s : slots_) {
+            if (s.pending) return false;
+        }
+        return true;
+    }
     [[nodiscard]] std::uint64_t written() const { return written_; }
+    // Size of the last frame recorded (0x0 before the first).
+    [[nodiscard]] VkExtent2D extent() const { return extent_; }
     [[nodiscard]] std::uint64_t failed() const { return failed_; }
 
 private:
@@ -137,6 +181,8 @@ private:
     std::vector<std::future<std::expected<void, engine::core::Error>>> writes_;
     std::uint64_t                                             written_ = 0;
     std::uint64_t                                             failed_ = 0;
+    VkExtent2D                                                extent_{0, 0};
+    ImageWriteFn                                              png_writer_;
 };
 
 } // namespace quat::app

@@ -10,7 +10,7 @@ use super::QuatServer;
 use super::results::{error_result, invalid_input, to_params};
 use crate::params::{
     AssetListParams, CameraFrameParams, CameraSetParams, EnvironmentSetParams, GroundHeightParams,
-    PlaceOnGroundParams, ReloadModelParams, ScreenshotParams, SpawnModelParams,
+    PlaceOnGroundParams, ReloadModelParams, ScreenshotParams, SpawnModelParams, ViewRecordParams,
 };
 
 /// Most `world_ground_height` points one call may carry (contract limit).
@@ -151,6 +151,21 @@ impl QuatServer {
         self.capture_screenshot(params.0).await
     }
 
+    #[doc = include_str!("../../content/tools/view_record.md")]
+    #[tool]
+    async fn view_record(&self, params: Parameters<ViewRecordParams>) -> CallToolResult {
+        // The engine replies after the last frame is written.
+        let timeout = params.0.reply_timeout(self.long_timeout());
+        match self
+            .engine
+            .call_with_timeout("view.record", Some(to_params(&params.0)), timeout)
+            .await
+        {
+            Ok(v) => super::results::json_result(&v),
+            Err(e) => error_result(&e),
+        }
+    }
+
     // ---- assets -----------------------------------------------------------
 
     #[doc = include_str!("../../content/tools/asset_list.md")]
@@ -202,6 +217,7 @@ pub(super) const POLICIES: &[Policy] = &[
     write("camera_set", "Move camera", Camera, true),
     write("camera_frame", "Frame entities", Camera, true),
     read("screenshot", "Screenshot", Camera),
+    write("view_record", "Record frames", Camera, false).large(),
     read("asset_list", "List assets", Asset).large(),
     read("asset_list_models", "List models", Asset),
     write("asset_reload", "Reload model from disk", Asset, true),
