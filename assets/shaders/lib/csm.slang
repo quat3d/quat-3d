@@ -395,6 +395,29 @@ public float3 csm_visibility(CascadeData d, Texture2DArray map, SamplerCompariso
     return vis;
 }
 
+// The sun's CSM visibility for a surface, as every sun-lit pass takes it
+// (the lighting pass and the forward transparent pass, issue #487): one
+// entry point so cascade selection, filtering and the normal offset cannot
+// drift apart. `mode` is 0 unshadowed (1 returned), 1 cascaded shadows,
+// 2 plus the translucent casters' tint; `filter` is (PCF radius, tan of the
+// sun's angular size, normal bias, depth bias), as CsmSettings produces it.
+public float3 csm_sun_visibility(CascadeData d, Texture2DArray map, SamplerComparisonState cmp,
+                                 SamplerState point, Texture2DArray tmap, float mode,
+                                 float4 filter, float3 world_pos, float3 normal, float3 to_light,
+                                 float view_dist, float noise, out uint cascade) {
+    cascade = CSM_MAX_CASCADES;
+    if (mode <= 0.5) {
+        return float3(1.0, 1.0, 1.0);
+    }
+    CsmFilter f;
+    f.pcf_radius = filter.x;
+    f.light_tan = filter.y;
+    f.normal_bias = filter.z;
+    f.depth_bias = filter.w;
+    return csm_visibility(d, map, cmp, point, tmap, mode > 1.5, world_pos, normal, to_light,
+                          view_dist, f, noise, cascade);
+}
+
 // Debug tint per cascade (red, green, blue, yellow).
 public float3 csm_debug_color(uint cascade) {
     static const float3 colors[4] = { float3(1.0, 0.35, 0.35), float3(0.35, 1.0, 0.35),
