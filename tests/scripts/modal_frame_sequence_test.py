@@ -201,11 +201,20 @@ class Cli(unittest.TestCase):
 
     def test_refusals_and_modal_failures_write_nothing(self):
         for launch, why in [(gpu_tests.NotAdmitted("refused: 3 runs ahead"), "3 runs ahead"),
-                            (RuntimeError("image build failed"), "image build failed")]:
+                            (RuntimeError("image build failed"), "RuntimeError")]:
             code, err = self.run_cli(self.argv(), launch=launch)
             self.assertEqual(code, 2)
             self.assertIn(why, err)
             self.assertFalse(self.out.exists())
+
+    def test_a_modal_error_message_never_reaches_the_log(self):
+        # SDK messages can quote the credentials; only the exception type is printed.
+        code, err = self.run_cli(self.argv(),
+                                 launch=ConnectionError("auth as-y for ak-x rejected"))
+        self.assertEqual(code, 2)
+        self.assertIn("ConnectionError", err)
+        for leaked in ("as-y", "ak-x", "rejected"):
+            self.assertNotIn(leaked, err)
 
     def test_the_cost_guard_refuses_before_any_launch(self):
         code, err = self.run_cli(self.argv(), launch=self.ok_result(),

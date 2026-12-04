@@ -139,11 +139,15 @@ def main(argv: list[str]) -> int:
         result = gpu_tests.launch_sequence(args, pathlib.Path(args.bundle), checked, seq.scene,
                                            seq.first, seq.last, seq.fps, seq.window_size)
     except (guard.GuardError, gpu_tests.NotAdmitted) as e:
-        print(f"frame_sequence: {policy.redact(str(e), os.environ)}", file=sys.stderr)
+        # Our own refusal text, as in gpu_tests.main; it never reads the credential env.
+        print(f"frame_sequence: {e}", file=sys.stderr)
         return 2
     except Exception as e:  # noqa: BLE001  any Modal failure: reported, nothing written
-        print(f"frame_sequence: Modal run failed: "
-              f"{policy.redact(f'{type(e).__name__}: {e}', os.environ)}", file=sys.stderr)
+        # A Modal or SDK message can echo the credentials, so only its type is
+        # printed: the detail is not redacted into the log, it never reaches it.
+        print(f"frame_sequence: Modal run failed: {type(e).__name__} (its message is "
+              f"withheld because it can quote credentials; `modal app logs` has the "
+              f"run's own log)", file=sys.stderr)
         return 2
     finally:
         if checked is not None and checked.app_id:
