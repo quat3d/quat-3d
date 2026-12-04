@@ -116,7 +116,8 @@ class CiScreenshots(unittest.TestCase):
                                                   lambda app_id: None))
             stack.enter_context(mock.patch.object(gpu_tests, "launch_screenshots",
                                                   counted_launch))
-            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            self.stdout = io.StringIO()
+            stack.enter_context(contextlib.redirect_stdout(self.stdout))
             self.assertEqual(ci_screenshots.main(argv), 0)
         return self.out.read_text().strip(), self.summary.read_text()
 
@@ -160,7 +161,40 @@ class CiScreenshots(unittest.TestCase):
     def test_modal_error_falls_back(self):
         path, summary = self.run_job(launch=RuntimeError("image build failed"))
         self.assertEqual(path, "path=lavapipe")
-        self.assertIn("Modal run failed: RuntimeError: image build failed", summary)
+        self.assertIn("Modal run failed: RuntimeError (Modal failed after admission", summary)
+        self.assertNotIn("image build failed", summary)
+
+    def test_credentials_in_an_error_reach_neither_log_summary_nor_annotation(self):
+        # Fake credentials quoted by a failing launch and by a failing preflight.
+        detail = self.dir / "detail.txt"
+        env = dict(self.env, MODAL_TOKEN_ID="ak-FAKEID123", MODAL_TOKEN_SECRET="as-FAKESECRET456",
+                   MODAL_CI_DETAIL_FILE=str(detail))
+        leak = RuntimeError("auth ak-FAKEID123/as-FAKESECRET456 rejected")
+        path, summary = self.run_job(launch=leak, env=env)
+        self.assertEqual(path, "path=lavapipe")
+        stdout = self.stdout.getvalue()
+        self.assertIn("::notice title=Screenshots on GPU::lavapipe shards: Modal run failed: "
+                      "RuntimeError", stdout)
+        for text in (stdout, summary):
+            for secret in ("ak-FAKEID123", "as-FAKESECRET456", "rejected"):
+                self.assertNotIn(secret, text)
+        self.assertIn("<MODAL_TOKEN_ID>/<MODAL_TOKEN_SECRET> rejected", detail.read_text())
+
+        self.again()
+        detail.unlink()
+        with mock.patch.object(gpu_tests, "list_apps",
+                               side_effect=ValueError("bad row for as-FAKESECRET456")):
+            with mock.patch.dict(os.environ, env):
+                self.stdout = io.StringIO()
+                with contextlib.redirect_stdout(self.stdout), \
+                        mock.patch.dict(sys.modules, {"modal": fake_modal([])}):
+                    self.assertEqual(ci_screenshots.main(["--admission-only"]), 0)
+        stdout = self.stdout.getvalue()
+        self.assertIn("granted: false (guard or billing error: ValueError", stdout)
+        for text in (stdout, self.summary.read_text()):
+            self.assertNotIn("as-FAKESECRET456", text)
+            self.assertNotIn("bad row", text)
+        self.assertIn("bad row for <MODAL_TOKEN_SECRET>", detail.read_text())
 
     def test_timeout_failed_scene_or_no_rows_fall_back(self):
         for result in (shots_result(OK_ROWS, timed_out=True),

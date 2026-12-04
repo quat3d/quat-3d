@@ -14,6 +14,7 @@ job says which path ran and why.
 from __future__ import annotations
 
 import dataclasses
+import os
 import re
 from collections.abc import Callable, Mapping
 from typing import TypeVar
@@ -29,8 +30,10 @@ T = TypeVar("T")
 @dataclasses.dataclass(frozen=True)
 class Decision:
     path: str        # MODAL or LAVAPIPE
-    reason: str      # one line, for the summary and the annotation
+    reason: str      # one line, for the summary and the annotation; never quotes
+                     # an exception message (see describe_failure)
     checked: object = None  # the preflight's result when MODAL
+    detail: str = ""  # the redacted exception text, for write_detail only
 
     @property
     def fallback(self) -> bool:
@@ -50,15 +53,64 @@ def normalise_secrets(env: dict[str, str]) -> None:
 
 
 def redact(text: str, env: Mapping[str, str]) -> str:
-    """`text` with every Modal credential value (raw and stripped) replaced:
-    reasons quote exception messages, which can echo a credential, and they
-    go into the job summary and annotations."""
+    """`text` with every Modal credential value (raw and stripped) replaced
+    by `<NAME>`. The result is rebuilt from the slices of `text` between
+    matches, so no part of a credential is copied into it; longer values
+    match first, so one credential inside another is still removed whole.
+    Reasons no longer quote exception messages (describe_failure); this
+    stays as the barrier for anything that does."""
+    values: dict[str, str] = {}
     for name in SECRET_NAMES:
         value = env.get(name, "")
-        for v in {value, value.strip()}:
+        for v in (value, value.strip()):
             if len(v) >= 4:
-                text = text.replace(v, f"<{name}>")
-    return text
+                values.setdefault(v, name)
+    if not values:
+        return text
+    pattern = re.compile("|".join(re.escape(v) for v in sorted(values, key=len, reverse=True)))
+    parts: list[str] = []
+    end = 0
+    for m in pattern.finditer(text):
+        parts.append(text[end:m.start()])
+        parts.append(f"<{values[m.group(0)]}>")
+        end = m.end()
+    parts.append(text[end:])
+    return "".join(parts)
+
+
+# A fixed description per failure site: reasons name the exception type and
+# say what failed, but never quote the message, which can echo credentials.
+GUARD_FAILURE = "the cost guard could not read the billing report or the app list"
+LAUNCH_FAILURE = "Modal failed after admission: the image build, scheduling or the run itself"
+DEADLINE_FAILURE = "the run passed its client deadline, the timeout plus the start-up allowance"
+
+
+def describe_failure(error: BaseException, what: str) -> str:
+    """`<type> (<what>)`: the exception's type and a fixed description."""
+    return f"{type(error).__name__} ({what})"
+
+
+def failure_detail(error: BaseException, env: Mapping[str, str]) -> str:
+    """The exception text, redacted, for write_detail only."""
+    return redact(f"{type(error).__name__}: {error}", env)
+
+
+def write_detail(decision: Decision, env: Mapping[str, str]) -> str | None:
+    """Writes the decision's detail to $MODAL_CI_DETAIL_FILE, or to
+    $RUNNER_TEMP/modal-ci-detail.txt, readable only by the runner's user.
+    The file never goes into the job summary, the annotations or an
+    artifact. Returns its path, or None when there is nothing to write."""
+    if not decision.detail:
+        return None
+    path = env.get("MODAL_CI_DETAIL_FILE") or (
+        os.path.join(env["RUNNER_TEMP"], "modal-ci-detail.txt") if env.get("RUNNER_TEMP")
+        else "")
+    if not path:
+        return None
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as f:
+        f.write(redact(decision.detail, env) + "\n")
+    return path
 
 
 def secrets_present(env: Mapping[str, str]) -> bool:
@@ -82,14 +134,17 @@ def choose_path(env: Mapping[str, str], bundle_present: bool,
     except guard.GuardError as e:
         return Decision(LAVAPIPE, redact(f"cost guard: {e}", env))
     except Exception as e:  # noqa: BLE001  fail closed: never spend on an unknown state
-        return Decision(LAVAPIPE, redact(f"guard or billing error: {type(e).__name__}: {e}", env))
+        return Decision(LAVAPIPE, f"guard or billing error: {describe_failure(e, GUARD_FAILURE)}",
+                        detail=failure_detail(e, env))
     return Decision(MODAL, "cost guard passed", checked)
 
 
 def after_launch_error(error: BaseException, env: Mapping[str, str]) -> Decision:
     """A Modal failure after the guard passed (image build, scheduling,
     timeout): the lavapipe results stand."""
-    return Decision(LAVAPIPE, redact(f"Modal run failed: {type(error).__name__}: {error}", env))
+    what = DEADLINE_FAILURE if isinstance(error, TimeoutError) else LAUNCH_FAILURE
+    return Decision(LAVAPIPE, f"Modal run failed: {describe_failure(error, what)}",
+                    detail=failure_detail(error, env))
 
 
 def parse_known_failures(text: str) -> dict[str, str]:

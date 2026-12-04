@@ -27,6 +27,7 @@ Always exits 0: the shards cover every fallback.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import pathlib
 import subprocess
@@ -117,7 +118,10 @@ def admission_only() -> int:
         return gpu_tests.preflight(args, modal.Workspace.from_context())
 
     decision = policy.choose_path(os.environ, True, run_preflight)
-    decision = policy.Decision(decision.path, policy.redact(decision.reason, os.environ))
+    decision = dataclasses.replace(decision, reason=policy.redact(decision.reason, os.environ))
+    detail_file = policy.write_detail(decision, os.environ)
+    if detail_file:
+        print(f"the failure's full text is in {detail_file} (not shown in the log)")
     granted = not decision.fallback
     print(f"granted: {str(granted).lower()} ({decision.reason})")
     _append("GITHUB_OUTPUT", f"granted={str(granted).lower()}\n")
@@ -195,9 +199,12 @@ def main(argv: list[str]) -> int:
             if leftover:
                 print(f"::warning title=Screenshots on GPU::this run's Modal app is not "
                       f"stopped: {leftover}")
-    # Every reason is redacted again before it leaves the process.
-    decision = policy.Decision(decision.path, policy.redact(decision.reason, os.environ),
-                               decision.checked)
+    # Every reason is redacted again before it leaves the process; the
+    # exception text goes only to the detail file, never to the log or summary.
+    decision = dataclasses.replace(decision, reason=policy.redact(decision.reason, os.environ))
+    detail_file = policy.write_detail(decision, os.environ)
+    if detail_file:
+        print(f"the failure's full text is in {detail_file} (not shown in the log)")
     print(f"path: {decision.path} ({decision.reason})")
     _append("GITHUB_STEP_SUMMARY", summary(decision, gpu, rows, timings))
     _append("GITHUB_OUTPUT", f"path={decision.path}\n")
