@@ -267,7 +267,10 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   `sim_world` component and Play; drive it with `units.spawn` /
   `units.query` / `sim.*` from Lua, the remote API or MCP — see
   [`docs/design/rts.md`](docs/design/rts.md) and
-  [`docs/remote-control.md`](docs/remote-control.md#simulation-roadmap-g210)
+  [`docs/remote-control.md`](docs/remote-control.md#simulation-roadmap-g210).
+  The simulation reads a baked `*.rtsmap` (movement grid with size classes,
+  costs and heights, sectors and portals; `rts.map.bake` / `rts.map.status`
+  and the `rts_map_bake` MCP tool, with a stale check)
 - Orbit / strategy camera rig: springs, pitch eased with zoom, grab-the-world
   drag, zoom to the cursor, ground following, bounds — see
   [`docs/camera-rig.md`](docs/camera-rig.md)

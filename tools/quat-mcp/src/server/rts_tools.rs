@@ -11,12 +11,24 @@ use rmcp::{tool, tool_router};
 use super::QuatServer;
 use super::results::to_params;
 use crate::params::{
-    SimHashParams, SimPauseParams, SimRecordParams, SimReplayParams, SimSpeedParams, SimStepParams,
+    RtsMapBakeParams, RtsMapStatusParams, SimHashParams, SimPauseParams, SimRecordParams, SimReplayParams, SimSpeedParams, SimStepParams,
     UnitsQueryParams, UnitsSpawnParams,
 };
 
 #[tool_router(router = rts_tools, vis = "pub(super)")]
 impl QuatServer {
+    #[doc = include_str!("../../content/tools/rts_map_bake.md")]
+    #[tool]
+    async fn rts_map_bake(&self, params: Parameters<RtsMapBakeParams>) -> CallToolResult {
+        self.run_long("rts.map.bake", Some(to_params(&params.0))).await
+    }
+
+    #[doc = include_str!("../../content/tools/rts_map_status.md")]
+    #[tool]
+    async fn rts_map_status(&self, params: Parameters<RtsMapStatusParams>) -> CallToolResult {
+        self.run_long("rts.map.status", Some(to_params(&params.0))).await
+    }
+
     #[doc = include_str!("../../content/tools/sim_status.md")]
     #[tool]
     async fn sim_status(&self) -> CallToolResult {
@@ -79,6 +91,8 @@ use super::policy::{Policy, destroy, read, write};
 
 /// The policy row of every tool in this group.
 pub(super) const POLICIES: &[Policy] = &[
+    destroy("rts_map_bake", "Bake RTS map", Sim, true),
+    read("rts_map_status", "RTS map status", Sim),
     read("sim_status", "Simulation status", Sim),
     write("sim_step", "Step simulation ticks", Sim, false),
     write("sim_speed", "Set simulation speed", Sim, true),
