@@ -7,7 +7,10 @@
 // in the simulation after. It asserts nothing about time.
 // On lavapipe (CI's device, a software rasteriser) the numbers say nothing
 // about a real GPU; they are for comparing the two commits on the same
-// machine, and the test is the one to run on a real GPU.
+// machine, and the test is the one to run on a real GPU. Disabled by default
+// (a benchmark, 3 x 15 frames of 16384 particles): run it with
+// --gtest_also_run_disabled_tests --gtest_filter='GpuParticleTiming.*', as
+// GpuGiTiming.
 
 #include <cstdint>
 #include <cstdio>
@@ -66,7 +69,7 @@ const Camera    k_cam = quat::test::look_at({0.0F, 0.0F, 0.0F}, {0.0F, 0.0F, -1.
 
 enum class Config { unlit, lit_no_cache, lit_cache };
 
-TEST(GpuParticleTiming, LitAndUnlitOnThisDevice) {
+TEST(GpuParticleTiming, DISABLED_LitAndUnlitOnThisDevice) {
     QUAT_REQUIRE_GPU(g);
     namespace gi = quat::test::gi;
     constexpr std::uint32_t k_particles = 16384;

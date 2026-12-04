@@ -167,7 +167,11 @@ struct ParticleGpu {
     // A lit particle's ambient light (the radiance cache's mean radiance at
     // its centre, or the frame's ambient), written by the simulation each
     // frame; 0 at spawn. 64 bytes on purpose: see Particle in
-    // lib/particle_common.slang.
+    // lib/particle_common.slang. The pool grows by a third for every emitter,
+    // unlit ones too (they never write it): 4 MiB at the default pool of 2^18
+    // particles. A separate ambient buffer for lit emitters only would save
+    // that in unlit scenes at the price of a second indexed buffer in the
+    // simulation and the draw; judged not worth it (#495).
     glm::vec3     ambient{0.0F};
     float         ambient_pad = 0.0F;
 };
