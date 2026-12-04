@@ -5,7 +5,7 @@ flight, what is verified, what is blocked, and what to do next. Whoever ends a
 work session updates it (keep it short — history belongs in git and
 `ROADMAP.md`).
 
-_Last updated: 2026-12-04 04:30 UTC by the orchestrator session `session_01EzvFJjKtQS4jA7RFjNzhXR`. This file and the PR bodies are the whole state; cloud sessions do not carry over between accounts._
+_Last updated: 2026-12-04 08:40 UTC by the orchestrator session `session_01EzvFJjKtQS4jA7RFjNzhXR`. This file and the PR bodies are the whole state; cloud sessions do not carry over between accounts._
 
 ## How work runs
 
@@ -296,3 +296,14 @@ Cloud sessions, their IDs, containers and scheduled tasks do not carry over; onl
   - **Owner decisions (23:00):** "Bless #455 now" (season-summer only). The worker prepared the one-file bless. **Held:** which branch it goes on (#455's own `feat/r14-foliage`, recommended, or `feat/modal-screenshots-bless` per the bless rule); the owner decides.
   - **Still open for the owner:** the #455 bless branch; #553 (PBR Neutral default; before/after sent 23:40): the re-bless of every row, and warm sunlit snow failing the mountain-forest near-white check (relax the check, desaturate that scene's sun, or raise exposure); v0.4.0 and v1.0 scope.
 - 2026-12-04 04:30: **Night, continued.** Merged #543 (auth timeout + pending cap), #534 (capture determinism, meta.txt), #546 (frame-sequence capture), #559 (GI follow-ups), #453 (R24.1 deferred decals), #558 (#522 injected profiler clock), #407 (S11.5 Modal screenshots; dormant until `vars.MODAL_SCREENSHOTS` is set). #557 (A14 anim state machine; the `enter()` clip-restart regression fixed with tests) is queued. #524 (R24.2 clustered decals) was retargeted to master, reviewed (no blockers; follow-ups in #561), and its fixes are in CI. #548 is being retargeted to master. #554 (183 NVIDIA failures): the L4's G-buffer depth reads 0 before any draw (the draw path, cull and read-back are fine). The worker is bisecting from the first L4 run (c9b62a13) through scratch draft PRs #562/#563 (never merged), with a Modal cap of $0.40 for #554. Owner decisions still pending: #455 bless branch, #553 PBR Neutral bless and warm snow, v0.4.0/v1.0 scope. New issue: #560 (editor UI for the audio mix, backlog).
+- 2026-12-04 08:40: **Morning.**
+  - **Merged:** #548 (Modal frame-sequence video tool), #524 (R24.2 clustered decals), #566 (#466 navmesh span height), #568 (Modal CI reasons name the failure, never quote it; fixes #565), #571 (#370 bounded print lock in the stack-dump handler), #567 (A14 `view.record` / `view_record`, with cancel and deadlines).
+  - **In the queue:** #574 (#512 GBuffer varyings per variant), #575 (#561 decal follow-ups: forward-apply GPU tests, deterministic overflow, cull cost).
+  - **Green, held for the owner:** #569 (#487 CSM in the transparent pass). The `gi-room-media` rows change: the pane is now correctly out of the sun. The dark band on it is a pre-existing GI step (#572) that the full sun used to hide, and the 94 % pixel change is auto-exposure. Re-bless is the owner's call.
+  - **#554 (183 NVIDIA L4 failures):** the bisect showed that c9b62a13, the code of the first L4 run, now fails too. So something in the environment changed, not the engine. The harness diff shows no change to the loader or ICD. L4 probes: depth clears to 0.75 and 1.0 (sampled or not, through the graph's barriers), `vkCmdClearAttachments`, `vkCmdClearDepthStencilImage` and a colour clear all read back correctly. MeshPass's own depth still reads 0, even with an empty draw list, where no cull pass runs. Next probes (efb52b78): depth beside the six G-buffer colour attachments, with and without STORAGE usage. Modal spend so far for #554 is about $0.17 of its $0.40 cap.
+  - **Owner asked for** the #455 wind on real CC0 trees. The video is on `scratch/455-wind-trees`, rendered on lavapipe for $0. The cooked Poly Haven GLBs carry no foliage block, and the cook manifest has no way to add one, so real assets get no wind yet. A follow-up for #455 is needed.
+  - **Workers:** #554 bisect, #487 (idle; #570 next once #569 merges), #512 and #561 (done once their PRs merge), GI thin surfaces #572 → #504 (new), #455 video (idle).
+  - **Follow-up issues filed:** #572, #573, #576, #577, #578.
+  - **For the owner:**
+    - decisions on the #455 bless branch, the #553 PBR Neutral bless and warm snow, the #569 re-bless, and the v0.4.0/v1.0 scope;
+    - delete the scratch branches `scratch/554-bisect-382`, `scratch/554-base-382` and later #562's (the proxy refuses branch deletes).
