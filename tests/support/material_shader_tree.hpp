@@ -45,9 +45,11 @@ inline const fs::path& prerequisites(std::string& error) {
             for (const char* source :
                  {"lib/demote.slang", "lib/material.slang", "lib/instancing.slang", "lib/pbr.slang",
                   "lib/velocity.slang", "lib/pcg.slang", "lib/seasonal.slang",
+                  "lib/foliage_wind.slang", "lib/shading_model.slang",
                   "lib/gbuffer_common.slang",
                   "lib/material_pass_gbuffer.slang", "gbuffer.slang", "lib/csm.slang",
-                  "lib/instance_lod.slang", "instance_cull.slang"}) {
+                  "lib/instance_lod.slang", "instance_cull.slang", "lib/wind_common.slang",
+                  "foliage_wind_sample.slang"}) {
                 const auto r = compiler->compile(shaders / source);
                 if (!r.ok) {
                     failure = std::string(source) + ": " + r.diagnostics;

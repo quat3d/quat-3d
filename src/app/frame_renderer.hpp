@@ -644,8 +644,10 @@ private:
     bool                          has_weather_ = false;
     glm::vec3                     camera_pos_{0.0F};
     engine::weather::WindAdvection wind_clock_{};
-    // The wind field params the last frame drew (grass velocity, R11).
+    // The wind field params the last frame drew (grass velocity, R11), and
+    // its wind clock time (foliage velocity, R14.2).
     std::optional<engine::weather::WindFieldParams> prev_wind_params_{};
+    double                                          prev_wind_time_s_ = 0.0;
 
     // Temporal state shared by both slots (audit A2 / A11): the upscaler (its
     // history), one adapted luminance and the motion history, each advanced

@@ -1,5 +1,7 @@
 // decal.place / decal.edit / decal.remove / decal.query (ROADMAP R24.1).
 
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -7,6 +9,7 @@
 #include "engine/scene/components.hpp"
 #include "engine/scene/decal.hpp"
 #include "remote/world_fixture.hpp"
+#include "support/temp_dir.hpp"
 
 namespace {
 
@@ -23,7 +26,62 @@ protected:
     void SetUp() override { register_commands(); }
 };
 
+// With the project and engine roots the app gives the remote services
+// (#469): texture paths are checked against both, as the renderer loads them.
+class DecalCommandsWithRoots : public quat::test::WorldCommands {
+protected:
+    quat::test::TempDir project{"decal-roots-project"};
+    quat::test::TempDir engine{"decal-roots-engine"};
+    void SetUp() override {
+        write(project.path() / "assets" / "mine.png");
+        write(engine.path() / "assets" / "decals" / "crack.png");
+        services.project_root = [this] { return project.path(); };
+        services.engine_root = [this] { return engine.path(); };
+        register_commands();
+    }
+    static void write(const std::filesystem::path& file) {
+        std::filesystem::create_directories(file.parent_path());
+        std::ofstream(file, std::ios::binary) << "x";
+    }
+};
+
+// The same, without an engine root service (a build that has none).
+class DecalCommandsWithProjectRootOnly : public DecalCommandsWithRoots {
+protected:
+    void SetUp() override {
+        write(project.path() / "assets" / "mine.png");
+        write(engine.path() / "assets" / "decals" / "crack.png");
+        services.project_root = [this] { return project.path(); };
+        register_commands();
+    }
+};
+
 } // namespace
+
+TEST_F(DecalCommandsWithRoots, AcceptTheProjectsAndTheBuiltInTexturesOnly) {
+    EXPECT_NO_FATAL_FAILURE((void)ok("decal.place", {{"position", {0, 0, 0}}, {"albedo", "assets/mine.png"}}));
+    // Only in the engine's data root: the renderer would load it, so the
+    // handler accepts it, for place and edit alike.
+    const Json builtin = ok("decal.place", {{"position", {1, 0, 0}}, {"name", "cracked"},
+                                            {"albedo", "assets/decals/crack.png"}});
+    EXPECT_EQ(builtin["decal"]["albedo"], "assets/decals/crack.png");
+    (void)ok("decal.place", {{"position", {2, 0, 0}}, {"name", "plain"}});
+    EXPECT_NO_FATAL_FAILURE(
+        (void)ok("decal.edit", {{"entity", "plain"}, {"orm", "assets/decals/crack.png"}}));
+    const std::string missing = err("decal.place", {{"position", {3, 0, 0}}, {"albedo", "assets/none.png"}},
+                                    code::invalid_params);
+    EXPECT_TRUE(contains(missing, "albedo")) << missing;
+    const std::string stream = err("decal.place", {{"position", {3, 0, 0}}, {"albedo", "assets/mine.png:stream"}},
+                                   code::invalid_params);
+    EXPECT_TRUE(contains(stream, "':'")) << stream;
+}
+
+TEST_F(DecalCommandsWithProjectRootOnly, DoNotFindBuiltInTextures) {
+    const std::string msg = err("decal.place", {{"position", {0, 0, 0}}, {"albedo", "assets/decals/crack.png"}},
+                                code::invalid_params);
+    EXPECT_TRUE(contains(msg, "albedo")) << msg;
+    EXPECT_NO_FATAL_FAILURE((void)ok("decal.place", {{"position", {0, 0, 0}}, {"albedo", "assets/mine.png"}}));
+}
 
 TEST_F(DecalCommands, PlaceReportsTheDecalAndItsPlacement) {
     const Json d = ok("decal.place", {{"position", {1.0, 0.0, -2.0}},

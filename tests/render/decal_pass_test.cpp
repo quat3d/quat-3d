@@ -333,3 +333,105 @@ TEST(GpuDecals, KeepTheAlbedoAlpha) {
         }
     }
 }
+
+// The apply pass keeps one bit per decal per tile in 32-bit words, and
+// applies the set bits in ascending order. 70 decals share one tile (three
+// words), each region of it covered by decals from different words, opaque:
+// the one that is last in the list shows, whichever word its bit is in.
+TEST(GpuDecals, StackInListOrderAcrossTheTileMaskWords) {
+    QUAT_REQUIRE_GPU(g);
+    auto rnd = Renderer::create(*g);
+    ASSERT_OK(rnd);
+    const auto colour_box = [](float x, float z, float size, glm::vec3 colour) {
+        return decal(box({x, 0.0F, z}, {size, 1.0F, size}), solid(colour));
+    };
+    // Fillers across the tile (pixels 0..15 are x, z in [-8, -4)), clear of
+    // the three regions below.
+    std::vector<r::DecalGpu> decals;
+    for (int i = 0; i < 70; ++i) {
+        decals.push_back(colour_box(-7.6F + 0.5F * static_cast<float>(i % 8),
+                                    -6.0F + 0.4F * static_cast<float>(i / 8), 0.3F,
+                                    {0.5F, 0.5F, 0.5F}));
+    }
+    const glm::vec3 red{1, 0, 0};
+    const glm::vec3 green{0, 1, 0};
+    const glm::vec3 blue{0, 0, 1};
+    // Word 0, 1, 2: bits 5, 40 and 65. The last one in the list wins.
+    for (const auto& [index, colour] : {std::pair{5, red}, {40, green}, {65, blue}}) {
+        decals[static_cast<std::size_t>(index)] = colour_box(-7.2F, -7.2F, 0.8F, colour);
+    }
+    // Words 0 and 1: bits 2 and 33.
+    for (const auto& [index, colour] : {std::pair{2, red}, {33, green}}) {
+        decals[static_cast<std::size_t>(index)] = colour_box(-6.0F, -7.2F, 0.8F, colour);
+    }
+    // Either side of the first word boundary: bits 31 and 32.
+    for (const auto& [index, colour] : {std::pair{31, red}, {32, green}}) {
+        decals[static_cast<std::size_t>(index)] = colour_box(-4.8F, -7.2F, 0.8F, colour);
+    }
+    auto out = rnd->render(decals);
+    ASSERT_OK(out);
+    const auto px = [&](float x, float z) {
+        const glm::uvec2 p = pixel_at(x, z);
+        return out->albedo.rgba8(p.x, p.y);
+    };
+    EXPECT_EQ(glm::ivec3(px(-7.2F, -7.2F)), glm::ivec3(0, 0, 255)) << "bit 65 over 40 over 5";
+    EXPECT_EQ(glm::ivec3(px(-6.0F, -7.2F)), glm::ivec3(0, 255, 0)) << "bit 33 over 2";
+    EXPECT_EQ(glm::ivec3(px(-4.8F, -7.2F)), glm::ivec3(0, 255, 0)) << "bit 32 over 31";
+}
+
+// The apply pass's tiles are rejected by their surfaces' depth range: a box
+// that covers pixels in screen space but lies wholly in front of or behind
+// the floor there paints nothing.
+TEST(GpuDecals, AreaOverlappingOnlyInScreenSpaceChangesNothing) {
+    QUAT_REQUIRE_GPU(g);
+    auto rnd = Renderer::create(*g);
+    ASSERT_OK(rnd);
+    auto base = rnd->render({});
+    ASSERT_OK(base);
+    const std::array<r::DecalGpu, 2> decals{decal(box({0, 6, 0}, {10, 1, 10}), solid({1, 0, 0})),
+                                            decal(box({0, -6, 0}, {10, 1, 10}), solid({0, 1, 0}))};
+    auto out = rnd->render(decals);
+    ASSERT_OK(out);
+    EXPECT_EQ(out->albedo.bytes, base->albedo.bytes);
+    EXPECT_EQ(out->material.bytes, base->material.bytes);
+    EXPECT_EQ(out->normal.bytes, base->normal.bytes);
+}
+
+// The pass's descriptor buffers are made once and rewritten every frame
+// (#469): frames that swap decals, textures and the decal count in and out
+// come out as they did the first time round, not as a stale set left them.
+TEST(GpuDecals, FramesRewriteTheirDescriptorsWithNothingLeftOver) {
+    QUAT_REQUIRE_GPU(g);
+    auto rnd = Renderer::create(*g);
+    ASSERT_OK(rnd);
+    const std::array<std::uint8_t, 4> red{255, 0, 0, 255};
+    const std::array<std::uint8_t, 4> blue{0, 0, 255, 255};
+    auto tex_red = texture(*g, red, 1, 1);
+    auto tex_blue = texture(*g, blue, 1, 1);
+    ASSERT_OK(tex_red);
+    ASSERT_OK(tex_blue);
+    const std::array<VkImageView, 1> views_red{tex_red->view.handle()};
+    const std::array<VkImageView, 1> views_blue{tex_blue->view.handle()};
+    r::DecalLook look = solid({1, 1, 1});
+    look.albedo_slot = 0;
+    const std::array<r::DecalGpu, 2> two{decal(box({-3, 0, 0}, {4, 1, 4}), look),
+                                         decal(box({3, 0, 0}, {4, 1, 4}), look)};
+    auto base = rnd->render({});
+    auto a = rnd->render(two, views_red);
+    auto b = rnd->render(std::span(two).first(1), views_blue);
+    auto a_again = rnd->render(two, views_red);
+    auto none = rnd->render({});
+    auto b_again = rnd->render(std::span(two).first(1), views_blue);
+    ASSERT_OK(base);
+    ASSERT_OK(a);
+    ASSERT_OK(b);
+    ASSERT_OK(a_again);
+    ASSERT_OK(none);
+    ASSERT_OK(b_again);
+    EXPECT_NE(a->albedo.bytes, base->albedo.bytes);
+    EXPECT_NE(a->albedo.bytes, b->albedo.bytes);
+    EXPECT_EQ(a->albedo.bytes, a_again->albedo.bytes);
+    EXPECT_EQ(b->albedo.bytes, b_again->albedo.bytes);
+    EXPECT_EQ(none->albedo.bytes, base->albedo.bytes);
+}
+

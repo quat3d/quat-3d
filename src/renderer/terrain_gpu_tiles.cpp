@@ -2,34 +2,45 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <iterator>
 #include <utility>
 #include <vector>
 
+#include "engine/core/async_lockstep.hpp"
 #include "engine/core/log.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/driver_info.hpp"
 #include "engine/terrain/edits.hpp"
 #include "engine/terrain/generator.hpp"
+#include "engine/terrain/vista_synth.hpp"
+#include "engine/terrain/world_map.hpp"
 
 namespace engine::renderer {
 
-namespace {
-
-// Whether two vista requests refine with the same shape: every input of
-// terrain::vista_shape and of the world it samples (the tile's position and
-// erosion aside), so one exactness probe speaks for both.
-[[nodiscard]] bool same_vista_shape(const terrain::TerrainParams& a,
-                                    const terrain::TerrainParams& b) {
-    return a.vista == b.vista && a.seed == b.seed && a.resolution == b.resolution &&
-           a.tile_size_m == b.tile_size_m && a.base_frequency == b.base_frequency &&
-           a.warp_strength == b.warp_strength && a.octaves == b.octaves &&
-           a.lacunarity == b.lacunarity && a.gain == b.gain;
+bool same_vista_shape(const terrain::TerrainParams& a, const terrain::TerrainParams& b) {
+    // The shape depends on the world map only through its size and resolution,
+    // which VistaParams carries (an empty map reads as no world to both).
+    const terrain::WorldMap no_world;
+    return terrain::vista_shape(a, no_world) == terrain::vista_shape(b, no_world) &&
+           a.seed == b.seed && a.vista == b.vista;
 }
 
-} // namespace
+terrain::TerrainParams vista_probe_params(const terrain::TerrainParams& params) {
+    terrain::TerrainParams probe = params;
+    // The tile whose centre is on the world's edge, towards negative x and z.
+    const float tiles_to_edge = params.vista.world_size_m / (2.0F * std::max(params.tile_size_m, 1.0F));
+    const auto  edge = static_cast<std::int32_t>(std::lround(std::max(tiles_to_edge, 1.0F)));
+    probe.world_tile = {-edge, -edge};
+    // The base (no erosion, no relaxation): the part the vista kernels
+    // reproduce exactly by design; the eroded tile only tracks the CPU.
+    probe.grid.iterations = 0;
+    probe.grid.relax_cycles = 0;
+    return probe;
+}
 
 std::expected<std::unique_ptr<GpuTileSource>, core::Error>
 GpuTileSource::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
@@ -296,16 +307,13 @@ bool GpuTileSource::vista_shape_verified(const terrain::TerrainParams& params) c
 }
 
 void GpuTileSource::start_vista_check(const terrain::TerrainParams& params) {
-    // The tile's base (no erosion, no relaxation): the part the vista kernels
-    // reproduce exactly by design; the eroded tile only tracks the CPU.
-    terrain::TerrainParams probe = params;
-    probe.grid.iterations = 0;
-    probe.grid.relax_cycles = 0;
+    const terrain::TerrainParams probe = vista_probe_params(params);
     vista_probe_id_ = vista_.enqueue(probe);
     if (vista_probe_id_ == 0) return; // unsupported after all: the state stays as it was
     vista_probed_ = params;
     std::promise<terrain::Heightmap> cpu;
     vista_probe_cpu_ = cpu.get_future();
+    vista_probe_polls_ = 0;
     cpu_fallbacks_.start(probe, std::move(cpu), {});
     vista_check_ = VistaCheck::probing;
 }
@@ -313,7 +321,7 @@ void GpuTileSource::start_vista_check(const terrain::TerrainParams& params) {
 void GpuTileSource::advance_vista_check() {
     using namespace std::chrono_literals;
     if (vista_check_ != VistaCheck::probing || !vista_probe_gpu_.has_value() ||
-        vista_probe_cpu_.wait_for(0s) != std::future_status::ready) {
+        !core::async_result_ready(vista_probe_cpu_, vista_probe_polls_)) {
         return;
     }
     const terrain::Heightmap cpu = vista_probe_cpu_.get();

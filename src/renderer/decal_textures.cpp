@@ -21,8 +21,6 @@ namespace {
 
 // Decal sources are single images; 64 MiB is far above any sane one.
 constexpr std::uintmax_t k_max_file_bytes = 64ULL << 20;
-// Polls a replaced texture is kept for: more than the frames in flight.
-constexpr int k_retire_polls = 4;
 
 [[nodiscard]] std::unexpected<core::Error> fail(std::string what) {
     return std::unexpected(core::Error{std::move(what)});
@@ -82,9 +80,25 @@ void DecalTextures::set_roots(const std::filesystem::path& project_root,
 }
 
 void DecalTextures::begin_frame() {
+    ++frame_;
     frame_slots_.clear();
     views_.clear();
     overflowed_ = false;
+}
+
+void DecalTextures::keep_alive(std::string_view albedo, std::string_view normal,
+                               std::string_view orm) {
+    const std::array<std::pair<std::string_view, DecalTextureKind>, 3> named{{
+        {albedo, DecalTextureKind::albedo},
+        {normal, DecalTextureKind::normal},
+        {orm, DecalTextureKind::orm},
+    }};
+    for (const auto& [path, kind] : named) {
+        if (path.empty()) continue;
+        if (const auto it = entries_.find(Key{std::string(path), kind}); it != entries_.end()) {
+            it->second.last_asked = frame_;
+        }
+    }
 }
 
 std::expected<glm::uvec3, DecalSlotMiss>
@@ -105,6 +119,7 @@ DecalTextures::slots(std::string_view albedo, std::string_view normal, std::stri
         auto [it, inserted] = entries_.try_emplace(std::move(key));
         Entry& entry = it->second;
         if (inserted) start(it->first, entry);
+        entry.last_asked = frame_;
         if (!entry.texture) {
             // A failed reload keeps its texture, so no texture means the
             // first load is running, or ended in an error.
@@ -139,19 +154,9 @@ DecalTextures::slots(std::string_view albedo, std::string_view normal, std::stri
 
 std::expected<DecalTextures::Location, core::Error>
 DecalTextures::resolve(std::string_view path) const {
-    const std::filesystem::path project =
-        project_root_.empty() ? std::filesystem::path(".") : project_root_;
-    auto own = core::confine_to_root(project, path);
-    if (!own) return std::unexpected(own.error());
-    std::error_code ec;
-    if (std::filesystem::is_regular_file(*own, ec)) return Location{project, *own};
-    if (!engine_root_.empty()) {
-        if (auto builtin = core::confine_to_root(engine_root_, path);
-            builtin && std::filesystem::is_regular_file(*builtin, ec)) {
-            return Location{engine_root_, *builtin};
-        }
-    }
-    return fail("no such file in the project");
+    auto found = core::find_file_in_roots(project_root_, engine_root_, path);
+    if (!found) return std::unexpected(found.error().error);
+    return Location{std::move(found->root), std::move(found->file)};
 }
 
 std::string DecalTextures::stamp_of(std::string_view path) const {
@@ -184,9 +189,18 @@ bool DecalTextures::poll() {
         it = --it->first <= 0 ? retired_.erase(it) : it + 1;
     }
     const auto now = std::chrono::steady_clock::now();
-    const bool recheck = now >= next_check_;
-    if (recheck) next_check_ = now + std::chrono::seconds(1);
-    for (auto& [key, entry] : entries_) {
+    const bool recheck = hot_reload_ && now >= next_check_;
+    if (recheck) next_check_ = now + recheck_interval_;
+    for (auto it = entries_.begin(); it != entries_.end();) {
+        auto& [key, entry] = *it;
+        if (!entry.pending.valid() && frame_ > entry.last_asked + evict_after_) {
+            // Nobody has asked for it for a while: drop it (its view is
+            // retired like a replaced one, for the frames still in flight).
+            if (entry.texture) retired_.emplace_back(DecalTextures::k_retire_polls, std::move(entry.texture));
+            it = entries_.erase(it);
+            continue;
+        }
+        ++it;
         if (!entry.pending.valid()) {
             if (recheck && stamp_of(key.first) != entry.stamp) start(key, entry);
             continue;
@@ -212,7 +226,7 @@ bool DecalTextures::poll() {
             entry.error = texture.error().message;
             continue;
         }
-        if (entry.texture) retired_.emplace_back(k_retire_polls, std::move(entry.texture));
+        if (entry.texture) retired_.emplace_back(DecalTextures::k_retire_polls, std::move(entry.texture));
         entry.texture = std::make_shared<asset::TextureAsset>(std::move(*texture));
         entry.error.clear();
         changed = true;

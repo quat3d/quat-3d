@@ -44,12 +44,13 @@
 import alpha_test;
 import csm;
 import demote;
+import foliage_wind;
 import instancing;
 import parallax;
 import material;
 import seasonal;
 
-// Mirrors engine::renderer::ShadowMaterialPushConstants (64 bytes).
+// Mirrors engine::renderer::ShadowMaterialPushConstants (96 bytes).
 struct PushConstants {
     CascadeData*     cascades;
     InstanceData*    instances; // indexed through the visible list
@@ -61,8 +62,21 @@ struct PushConstants {
     uint          alpha_hash; // 1: hashed alpha test (lib/alpha_test.slang), fixed seed
     float         season_phase; // year phase for seasonal casters (< 0: no season)
     uint          frame; // frame counter: the caster-distance fade dither (R9.4.2)
+    // Foliage wind (R14.2, lib/foliage_wind.slang): the casters bend as the
+    // GBuffer draws them. Per draw: wind_draw (FOLIAGE_WIND_NONE: still).
+    InstanceWind*    wind;
+    FoliageWindDraw* wind_draws;
+    uint             wind_draw;
 }
 [[vk::push_constant]] PushConstants pc;
+
+// The caster's world position: its instance transform, bent by the wind.
+float4 caster_world(uint instance, InstanceData inst, float3 position) {
+    if (pc.wind_draw == FOLIAGE_WIND_NONE) return inst.world_position(position);
+    return float4(foliage_wind_position(pc.wind_draws[pc.wind_draw], inst.model, position,
+                                        pc.wind[instance].current),
+                  1.0);
+}
 
 ConstantBuffer<PbrMaterialParams> g_params;
 Texture2D                         g_base_color;
@@ -87,9 +101,10 @@ struct VsOut {
 
 [shader("vertex")]
 VsOut vertex_main(VsIn input) {
-    InstanceData inst = pc.instances[pc.visible[instance_index()].index];
+    const uint instance = pc.visible[instance_index()].index;
+    InstanceData inst = pc.instances[instance];
     VsOut o;
-    o.clip = csm_mul(pc.cascades[0], pc.cascade, inst.world_position(input.position));
+    o.clip = csm_mul(pc.cascades[0], pc.cascade, caster_world(instance, inst, input.position));
     o.depth = o.clip.z / o.clip.w;
     o.world_n = inst.world_normal(input.normal);
     o.uv = input.uv;
@@ -113,9 +128,10 @@ struct MaskedVsOut {
 
 [shader("vertex")]
 MaskedVsOut vertex_masked(MaskedVsIn input) {
-    InstanceData inst = pc.instances[pc.visible[instance_index()].index];
+    const uint instance = pc.visible[instance_index()].index;
+    InstanceData inst = pc.instances[instance];
     MaskedVsOut o;
-    o.clip = csm_mul(pc.cascades[0], pc.cascade, inst.world_position(input.position));
+    o.clip = csm_mul(pc.cascades[0], pc.cascade, caster_world(instance, inst, input.position));
     o.uv = input.uv;
     o.object_pos = input.position;
     return o;
@@ -156,7 +172,7 @@ MaskedDitherVsOut vertex_masked_dithered(MaskedVsIn input) {
     VisibleInstance visible = pc.visible[instance_index()];
     InstanceData inst = pc.instances[visible.index];
     MaskedDitherVsOut o;
-    o.clip = csm_mul(pc.cascades[0], pc.cascade, inst.world_position(input.position));
+    o.clip = csm_mul(pc.cascades[0], pc.cascade, caster_world(visible.index, inst, input.position));
     o.uv = input.uv;
     o.fade = visible.fade;
     o.object_pos = input.position;
@@ -181,9 +197,10 @@ struct SeasonalVsOut {
     nointerpolation float instance_hash : TEXCOORD2;
 }
 
-SeasonalVsOut seasonal_vertex(MaskedVsIn input, InstanceData inst) {
+SeasonalVsOut seasonal_vertex(MaskedVsIn input, uint instance) {
+    const InstanceData inst = pc.instances[instance];
     SeasonalVsOut o;
-    o.clip = csm_mul(pc.cascades[0], pc.cascade, inst.world_position(input.position));
+    o.clip = csm_mul(pc.cascades[0], pc.cascade, caster_world(instance, inst, input.position));
     o.uv = input.uv;
     o.object_pos = input.position;
     o.instance_hash = seasonal_instance_hash(inst.world_position(float3(0.0, 0.0, 0.0)).xyz);
@@ -208,7 +225,7 @@ void seasonal_caster_test(SeasonalVsOut input) {
 
 [shader("vertex")]
 SeasonalVsOut vertex_seasonal(MaskedVsIn input) {
-    return seasonal_vertex(input, pc.instances[pc.visible[instance_index()].index]);
+    return seasonal_vertex(input, pc.visible[instance_index()].index);
 }
 
 [shader("fragment")]
@@ -225,7 +242,7 @@ struct SeasonalDitherVsOut {
 SeasonalDitherVsOut vertex_seasonal_dithered(MaskedVsIn input) {
     VisibleInstance visible = pc.visible[instance_index()];
     SeasonalDitherVsOut o;
-    o.seasonal = seasonal_vertex(input, pc.instances[visible.index]);
+    o.seasonal = seasonal_vertex(input, visible.index);
     o.fade = visible.fade;
     return o;
 }

@@ -1,0 +1,161 @@
+// Gathering and baking the RTS map from a scene (ROADMAP G21.0b): terrain
+// heights in centimetres, static box colliders as blockers, the navmesh's
+// agreement, and the stale check.
+
+#include <cstdint>
+#include <limits>
+#include <vector>
+
+#include <entt/entity/registry.hpp>
+#include <glm/glm.hpp>
+#include <gtest/gtest.h>
+
+#include "engine/nav/navmesh.hpp"
+#include "engine/scene/components.hpp"
+#include "engine/scene/rts_map_bake.hpp"
+#include "engine/terrain/heightmap.hpp"
+#include "support/expect_ok.hpp"
+
+namespace {
+
+using namespace engine;
+
+// A 64 m tile centred on (32, 32) whose height is 10 m plus 0.1 m per metre
+// of x.
+terrain::Heightmap ramp_tile() {
+    terrain::Heightmap map;
+    map.resolution = 65;
+    map.tile_size_m = 64.0F;
+    map.heights.resize(65U * 65U);
+    for (std::uint32_t z = 0; z < 65U; ++z) {
+        for (std::uint32_t x = 0; x < 65U; ++x) map.heights[z * 65U + x] = 10.0F + 0.1F * static_cast<float>(x);
+    }
+    return map;
+}
+
+entt::entity add_box(entt::registry& r, glm::vec3 centre, glm::vec3 half, bool dynamic = false) {
+    const entt::entity e = r.create();
+    scene::Transform t;
+    t.local = t.world = glm::translate(glm::mat4(1.0F), centre);
+    r.emplace<scene::Transform>(e, t);
+    scene::Collider c;
+    c.half_extents = half;
+    r.emplace<scene::Collider>(e, c);
+    if (dynamic) {
+        scene::RigidBody body;
+        body.motion = scene::BodyMotion::dynamic;
+        r.emplace<scene::RigidBody>(e, body);
+    }
+    return e;
+}
+
+} // namespace
+
+TEST(RtsMapScene, TerrainBecomesCentimetreHeightsAndTheMapSizeFollowsTheTile) {
+    entt::registry registry;
+    const terrain::Heightmap map = ramp_tile();
+    const scene::NavTerrainTile tile{&map, glm::vec3(32.0F, 5.0F, 32.0F)};
+    auto src = scene::gather_rts_map_source(registry, std::span(&tile, 1), {});
+    ASSERT_OK(src);
+    EXPECT_EQ(src->width, 64U);
+    EXPECT_EQ(src->height, 64U);
+    EXPECT_EQ(src->origin.x.raw(), 0); // the tile's corner at x = 0
+    // Cell (10, 3): centre x = 10.5 -> 5 (tile y) + 10 + 1.05 = 16.05 m.
+    EXPECT_EQ(src->height_cm[3U * 64U + 10U], 1605);
+    for (const std::uint8_t b : src->blocked) EXPECT_EQ(b, 0);
+}
+
+TEST(RtsMapScene, StaticBoxesBlockAndKerbsAndMoversDoNot) {
+    entt::registry registry;
+    scene::RtsMapBakeSettings settings;
+    settings.origin = glm::vec2(0.0F);
+    settings.width = settings.height = 40;
+    add_box(registry, {10.0F, 1.0F, 10.0F}, {2.0F, 1.0F, 2.0F});          // a wall block: cells 8..11
+    add_box(registry, {25.0F, 0.1F, 25.0F}, {2.0F, 0.1F, 2.0F});          // a kerb: below 0.5 m
+    add_box(registry, {30.0F, 1.0F, 5.0F}, {2.0F, 1.0F, 2.0F}, true);     // a dynamic body
+    add_box(registry, {5.0F, 6.0F, 30.0F}, {2.0F, 0.5F, 2.0F});           // a beam 5.5 m up
+    auto src = scene::gather_rts_map_source(registry, {}, settings);
+    ASSERT_OK(src);
+    const auto blocked = [&](std::uint32_t x, std::uint32_t y) { return src->blocked[y * 40U + x] != 0U; };
+    EXPECT_TRUE(blocked(9, 9));
+    EXPECT_TRUE(blocked(11, 11));
+    EXPECT_FALSE(blocked(12, 12));
+    EXPECT_FALSE(blocked(25, 25));
+    EXPECT_FALSE(blocked(30, 5));
+    EXPECT_FALSE(blocked(5, 30));
+    EXPECT_EQ(src->height_cm[0], 0); // no terrain: flat at y = 0
+}
+
+TEST(RtsMapScene, SceneWithoutTerrainNeedsASize) {
+    entt::registry registry;
+    EXPECT_FALSE(scene::gather_rts_map_source(registry, {}, {}));
+    scene::RtsMapBakeSettings big;
+    big.origin = glm::vec2(0.0F);
+    big.width = big.height = 5000;
+    EXPECT_FALSE(scene::gather_rts_map_source(registry, {}, big));
+}
+
+TEST(RtsMapScene, AHugeTileIsRefusedNotUndefined) {
+    entt::registry registry;
+    terrain::Heightmap map = ramp_tile();
+    map.tile_size_m = 1.0e30F;
+    const scene::NavTerrainTile tile{&map, glm::vec3(0.0F)};
+    EXPECT_FALSE(scene::gather_rts_map_source(registry, std::span(&tile, 1), {}));
+}
+
+TEST(RtsMapScene, ABadTileSizeIsRefused) {
+    entt::registry registry;
+    for (const float size : {0.0F, -4.0F, std::numeric_limits<float>::quiet_NaN(), 1.0e9F}) {
+        terrain::Heightmap map = ramp_tile();
+        map.tile_size_m = size;
+        const scene::NavTerrainTile tile{&map, glm::vec3(0.0F)};
+        EXPECT_FALSE(scene::gather_rts_map_source(registry, std::span(&tile, 1), {})) << size;
+    }
+}
+
+TEST(RtsMapScene, CellsOffTheTerrainAreBlocked) {
+    entt::registry registry;
+    const terrain::Heightmap map = ramp_tile();
+    const scene::NavTerrainTile tile{&map, glm::vec3(32.0F, 0.0F, 32.0F)};
+    scene::RtsMapBakeSettings settings;
+    settings.origin = glm::vec2(-8.0F, 0.0F);
+    settings.width = 72;
+    settings.height = 64;
+    auto src = scene::gather_rts_map_source(registry, std::span(&tile, 1), settings);
+    ASSERT_OK(src);
+    EXPECT_NE(src->blocked[5], 0);       // x = -2.5: off the tile
+    EXPECT_EQ(src->blocked[8 + 5], 0);   // x = 5.5: on it
+}
+
+TEST(RtsMapScene, NavmeshAgreementBlocksWhereThereIsNoWalkableSurface) {
+    entt::registry registry;
+    // A navmesh over x in [0, 20] only, inside a 40 x 40 map.
+    const std::vector<glm::vec3> verts = {{0, 0, 0}, {0, 0, 40}, {20, 0, 40}, {20, 0, 0}};
+    const std::vector<std::uint32_t> idx = {0, 1, 2, 0, 2, 3};
+    auto mesh = nav::NavMesh::build(verts, idx);
+    ASSERT_OK(mesh);
+    scene::RtsMapBakeSettings settings;
+    settings.origin = glm::vec2(0.0F);
+    settings.width = settings.height = 40;
+    settings.navmesh = &*mesh;
+    auto src = scene::gather_rts_map_source(registry, {}, settings);
+    ASSERT_OK(src);
+    EXPECT_EQ(src->blocked[20U * 40U + 10U], 0);
+    EXPECT_NE(src->blocked[20U * 40U + 30U], 0);
+}
+
+TEST(RtsMapScene, BakeIsStaleWhenTheSceneChanges) {
+    entt::registry registry;
+    scene::RtsMapBakeSettings settings;
+    settings.origin = glm::vec2(0.0F);
+    settings.width = settings.height = 40;
+    auto map = scene::bake_scene_rts_map(registry, {}, settings);
+    ASSERT_OK(map);
+    auto fresh = scene::gather_rts_map_source(registry, {}, settings);
+    ASSERT_OK(fresh);
+    EXPECT_FALSE(sim::rts_map_is_stale(*map, *fresh));
+    add_box(registry, {10.0F, 1.0F, 10.0F}, {2.0F, 1.0F, 2.0F});
+    auto changed = scene::gather_rts_map_source(registry, {}, settings);
+    ASSERT_OK(changed);
+    EXPECT_TRUE(sim::rts_map_is_stale(*map, *changed));
+}

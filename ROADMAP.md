@@ -34,6 +34,8 @@ G/R/E work, in the order of
 P8 → G17.1 → G5.1 → G15.1 → G18.1 → R23.1 → R23.2 → G19.1 → R9.5 →
 G18.2/G18.3 → E1 → G6.1 → G11.1 → G17.2 → R25.1 → R25.2/R25.3 → R24 → R23.3.
 
+**v0.4.0 scope (owner, 2026-12-04):** in-flight work plus R15.2.1, R15.2.5, R24.3, #192 and R14.4 (R15.2.4 only if the owner runs the RTX 3070 timings). Deferred to v0.5.0 or later: R14.3, R14.5, R15.2.2, R15.2.3, R16.4, R16.5.
+
 **R27 (vista terrain, owner request 2026-11-29)** runs in parallel with that
 chain on separate workers; it does not reorder it.
 
@@ -543,6 +545,41 @@ JSON-RPC over loopback TCP to the engine.
     Rousiers 2014). No new MCP knob: the weather tools drive wetness and the
     puddle level follows. Placed meshes keep the noise field (a concavity
     bake from the rain-occlusion map is a follow-up).
+  - [x] **R14.2 Foliage wind and shading.** Main + detail wind bending after
+    Sousa (GPU Gems 3 ch. 16): a cantilever main bend with length
+    preservation, drag ~ speed² and a natural-frequency sway (Zioma, GPU
+    Gems 3 ch. 6), then branch and leaf-edge flutter phased by continuous
+    object-space fields (no vertex colours); detail motion ships off
+    (`foliage.detail_scale` 0) until #584 bakes per-card pivots and phases. A compute pass
+    (`FoliageWindPass`) evaluates the R13.1 field at every bending
+    instance's root, this frame and last, so bark and leaves bend alike; the
+    GBuffer, shadow casters and pick apply `lib/foliage_wind.slang` (CPU twin
+    `foliage_wind.hpp`), the velocity target uses last frame's model, wind and
+    time, LOD crossfade halves share the draw's record, and culling bounds
+    are padded by the reach. A two-sided foliage shading-model ID in the
+    GBuffer (`lib/shading_model.slang`: the clearcoat target widened to
+    RGBA8 as the shading-model target, a = model, foliage's lobe and canopy
+    extinction in rgb; the albedo and material alphas stay R28's) with
+    thin-translucency back lighting: McAuley's energy-conserving wrap and a
+    normalised Henyey–Greenstein forward lobe; grass shades with it. Hashed
+    alpha (R26.3) keeps its coverage under the bend (object-space domain).
+    Authored in glTF extras `quat_foliage` (the generated trees carry it),
+    tuned by material override fields, `instanced_mesh.wind_scale` and the
+    `foliage` render settings, all over remote / MCP. Crown shells (a
+    material's `canopy_extinction` > 0) are lit
+    from behind through their thickness: Beer–Lambert over the sun shadow
+    map's light depth minus first-caster depth (Dachsbacher & Stamminger
+    2003, Jimenez et al. 2010; `csm_transmittance`), extinction = G × leaf
+    area density (Ross 1981). `foliage-backlit` / `foliage-frontlit` CI rows.
+  - [ ] **R14.3 Octahedral impostors** (Brucks 2018) for the far field,
+    crossfading from the last mesh LOD and bending with the same wind.
+  - [ ] **R14.4 GPU density placement** from R10.2 terrain maps with
+    **biome recipes authored over MCP**.
+  - [ ] **R14.5 Thick-canopy refinements** (the shadow-map thickness itself
+    shipped in R14.2): count only canopy casters in the thickness (a
+    first-canopy-caster depth beside the opaque one, so a thin wall in front
+    of a crown does not leak light), and tint light crossing several leaf
+    layers (spectral extinction: deep in a crown the sun turns greener).
 - [ ] **R15 — Global illumination tiers.** One world-space radiance-cache
   interface with pluggable tracers: probe volume (tier 0), compute SDF tracer
   à la AMD Brixelizer GI (tier 1, runs on macOS), `VK_KHR_ray_query` tracer +
@@ -1346,6 +1383,13 @@ the engine.
   - [ ] **G21.0b Map bake** (M, after G21.0). An `*.rtsmap` holding the
     movement grid, sectors and portals, baked from terrain, colliders and the
     navmesh, with a stale check and `rts.map.bake`.
+    - [x] **G21.0b.1** The `*.rtsmap` format, the integer bake (costs, size
+      classes by distance transform, sectors, portals and their links), the
+      untrusted-input parser, the stale check, the scene gatherer (terrain,
+      static box colliders, optional navmesh agreement) and the cross-OS
+      golden hash.
+    - [ ] **G21.0b.2** `rts.map.bake` / `rts.map.status` over remote,
+      quat-mcp and Lua, writing and reading the sidecar file.
   - [ ] **G21.1 Selection and orders.** Box selection from a screen rect to
     entities (GPU-assisted for large counts), control groups, a command queue
     (move, attack, build, patrol), and formations.

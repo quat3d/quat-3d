@@ -412,7 +412,9 @@ empty — the `primitive` fields `shape` / `color` / `metallic` / `roughness` /
 beyond which placements cast no sun shadow, fading out with a dither over
 its last 10 %, at least 1 m; 0 = no limit); `lod_bias` [-8, 8]
 (level-of-detail bias: each unit halves the projected size the selection
-sees, positive = coarser sooner; render settings `lod`); `instances`: `[{position, rotation (Euler degrees
+sees, positive = coarser sooner; render settings `lod`); `wind_scale` [0, 4]
+(R14.2: scale on how far the model's foliage bends in the weather's wind,
+default 1, 0 = still; render settings `foliage`); `instances`: `[{position, rotation (Euler degrees
 YXZ), scale (number or [x,y,z])}, ...]` or bare `[x,y,z]` positions, at most
 100000, entity-local; read-only `instance_count`. `instances` is omitted —
 and cannot be written — while a `scatter` generates them),
@@ -630,6 +632,16 @@ Behaviour worth knowing:
   When the requesting client disconnects the recording is dropped and the
   endpoint freed (files written so far stay). Copies still in flight are
   collected by the frames that follow before their buffers are released.
+- **The frame loop never waits for the files.** The file writes run on worker
+  threads; the frame that captures the last frame does not join them. The
+  reply goes out from the first frame after the last write finished (the
+  recorder polls them once per frame), and an aborted recording's writes are
+  collected the same way.
+- **A recording the disk cannot hold is refused** when it arms (before the first
+  copy), using the free space of the nearest existing folder at 3 bytes per
+  pixel per frame; a frame format other than 8-bit RGBA/BGRA is refused too.
+  Frames rendered for a screenshot's own camera or overlays are not viewport
+  frames: they are neither captured nor counted.
 - **One recording at a time.** A request while one waits for its first frame
   or runs is refused at once (`failed`: "a recording is already running").
 - **Live frames.** The recording starts on the next rendered viewport frame and
@@ -1072,6 +1084,7 @@ Settings groups (the renderer implements exactly these):
 | `gi` | diffuse global illumination (ROADMAP R15.1: a DDGI-style probe volume around the camera, traced through a voxel scene; specular stays with `ibl` / `ssr`): `enabled` (default off), `probe_spacing_m` [0.25, 8] m (a per-scene setting: keep **at least four probe rows between floor and ceiling**, a spacing of at most a quarter of the free height; a 4 m room wants 1 m or less, and `assets/scenes/gi_room.json` uses 0.75 m with `probes_xz` 32, `probes_y` 16, `rays_per_probe` 256, about 2.8 times the default settings' GI cost on lavapipe; coarser probes read 1.2 to 1.9 times too bright between them in small rooms, #442; the engine logs one `[warn] gi: probe_spacing_m …` per spacing when the free height at the camera, measured from the draws' floors and ceilings, leaves fewer than four rows), `probes_xz` integer [4, 32] and `probes_y` integer [2, 16] (the volume is counts × spacing, centred on the camera; outside it the IBL / flat ambient lights), `cascades` integer [1, 3] (each further volume doubles the spacing and the extent: 24, 48 and 96 m across at the defaults; the finest covering a point lights it), `rays_per_probe` integer [32, 256] (cost grows with probes × rays × cascades), `hysteresis` [0.5, 0.995] (history kept per frame), `update_period` integer [1, 8] (default 4: each frame traces and blends 1/N of the probes, round robin, with hysteresis^N per update so the light follows changes as fast; probes scrolling in update at once), `intensity` [0, 4], `normal_bias` / `view_bias` [0, 1] probe spacings (DDGI's surface bias: more = less leaking through thin walls, less contact), `relocation` (move probes out of walls), `classification` (switch off probes inside geometry or with nothing near). Where it covers a point, its indirect light replaces the IBL / flat ambient's diffuse irradiance, and the environment's specular reflection is scaled by the cache's irradiance over the IBL's (environment-map normalisation, at most 1: rooms do not reflect the open sky; screen-space reflections are unaffected); GTAO still darkens contact detail below the probe spacing. The transparents, the ocean and precipitation read the cache the same way; the froxel fog and lit particles read each probe's mean radiance as their ambient, each probe weighted by its visibility from the point as the surfaces weight it (R15.2). Per-pass GPU times: `profile_capture` zones `gi_voxelize`, `gi_voxel_resolve`, `gi_probe_trace`, `gi_probe_relocate`, `gi_probe_blend_irradiance`, `gi_probe_blend_visibility`, `gi_probe_blend_ambient` (the cache lookups themselves are part of `lighting` and the passes that read it) |
 | `clouds` | as `environment.*`: `enabled`, `coverage` [0, 1], `density` [0, 128] /km, `bottom_km` [0.2, 15], `thickness_km` [0.2, 10], `size_km` [1, 80], `detail` [0, 1], `wind_speed` [0, 100] m/s, `wind_dir_deg` [-180, 180], `shadows` (with weather: clouds shadow the sun on the ground). While the scene has a weather, its `cloud_cover` replaces `coverage` and its wind drives the drift |
 | `ocean` | how the scene's FFT ocean is drawn (R16.1; its sea state is the `ocean` component): `enabled`, `reflections` (screen-space reflections of the scene on the water; off = sky only), `view_distance_m` [500, 100000] (the farthest water drawn), `grid_m` [0.05, 4] (finest vertex spacing near the camera) |
+| `foliage` | foliage wind (ROADMAP R14.2; needs weather, whose wind it follows): `wind` (off: nothing bends), `bend_scale` [0, 4] (scale on every model's main bend and sway), `detail_scale` [0, 4], default 0 (scale on branch motion and leaf flutter; off until per-card phases land, #584, as their per-vertex phases shear leaf and needle cards). Models bend by their foliage materials (glTF extras `quat_foliage`, or the `material.set` foliage fields `foliage`, `foliage_scatter`, `foliage_wrap`, `canopy_extinction`, `leaf_flutter`, `leaf_flutter_hz`, `wind_bend`, `wind_branch`, `wind_sway`, `wind_frequency`); per model: `instanced_mesh.wind_scale` |
 | `night_sky` | `stars` (the bright star catalogue over the world clock's sky; needs an enabled world clock and the atmosphere sky), `scintillation` [0, 4] (twinkle strength, growing toward the horizon; 0 = steady) |
 | `dof` | depth of field from the active camera's lens (`camera` component: `aperture_f`, `focal_length_mm`, `focus_distance_m`, `sensor_height_mm`): `enabled` (default off), `max_radius_px` [4, 64], `rings` integer [2, 6] |
 | `motion_blur` | `enabled` (default off), `max_radius_px` [8, 64] (also the tile size), `samples` integer [4, 32], `scale` [0, 2] × the camera's shutter fraction (`shutter_s` / frame time, at most 1) |

@@ -222,3 +222,27 @@ TEST(DecalApi, ChecksTexturesAgainstTheProjectWhenGivenARoot) {
     EXPECT_NE(text.error().message.find("normal_map"), std::string::npos);
     std::filesystem::remove_all(root, ec);
 }
+
+// The renderer also loads built-in decal textures from the engine's data
+// root, so the API accepts them (one resolver, core::find_file_in_roots).
+TEST(DecalApi, AcceptsBuiltInTexturesTheRendererWouldLoad) {
+    const std::filesystem::path base = std::filesystem::temp_directory_path() / "quat_decal_api_roots";
+    const std::filesystem::path project = base / "project";
+    const std::filesystem::path engine = base / "engine";
+    std::error_code ec;
+    std::filesystem::create_directories(project / "assets", ec);
+    std::filesystem::create_directories(engine / "assets" / "decals", ec);
+    { std::ofstream(engine / "assets" / "decals" / "crack.png", std::ios::binary) << "x"; }
+    s::Scene scene;
+    const nlohmann::json spec{{"position", {0, 0, 0}}, {"albedo", "assets/decals/crack.png"}};
+    EXPECT_FALSE(s::place_decal(scene, spec, project).has_value()) << "no engine root: not found";
+    EXPECT_TRUE(s::place_decal(scene, spec, s::DecalTextureRoots{project, engine}).has_value());
+    EXPECT_FALSE(s::place_decal(scene, {{"position", {0, 0, 0}}, {"albedo", "assets/decals/none.png"}},
+                                s::DecalTextureRoots{project, engine})
+                     .has_value());
+    EXPECT_FALSE(s::place_decal(scene, {{"position", {0, 0, 0}}, {"albedo", "../engine/assets/decals/crack.png"}},
+                                s::DecalTextureRoots{project, engine})
+                     .has_value())
+        << "a path leaving the project is refused whatever the fallback holds";
+    std::filesystem::remove_all(base, ec);
+}

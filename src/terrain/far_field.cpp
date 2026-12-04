@@ -5,6 +5,7 @@
 #include <cmath>
 #include <utility>
 
+#include "engine/core/async_lockstep.hpp"
 #include "engine/core/profile.hpp"
 #include "engine/terrain/cdlod.hpp"
 
@@ -82,8 +83,7 @@ std::vector<std::uint32_t> FarFieldStreamer::update(glm::vec2 eye, bool block) {
     std::vector<std::uint32_t> changed;
     if (source_ == nullptr || levels_.empty()) return changed;
     do {
-        if (job_active_ &&
-            (block || job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
+        if (job_active_ && (block || core::async_result_ready(job_, job_polls_))) {
             Heightmap map = job_.get();
             job_active_ = false;
             if (map.valid() && map.resolution == job_placement_.resolution) {
@@ -110,6 +110,7 @@ std::vector<std::uint32_t> FarFieldStreamer::update(glm::vec2 eye, bool block) {
         job_placement_ = desired(*pick, eye);
         cancel_ = make_cancel_token();
         job_ = source_->generate(base_, request_for(job_placement_), cancel_);
+        job_polls_ = 0;
         job_active_ = true;
     } while (block);
     return changed;
