@@ -77,7 +77,7 @@ void enter(AnimStateMachineComponent& sm, Animator& animator, const AnimSmState&
     // Entering a state starts its clip from the beginning, also when the clip
     // is the one already playing (a self-transition, a jump to the current
     // state): a non-looping clip clamped at its end plays again.
-    if (const auto* clip = state_clip(animator, state); clip != nullptr && clip->id() != animator.clip.id()) {
+    if (const auto* clip = state_clip(animator, state); clip != nullptr) {
         animator.clip = *clip;
         animator.time = 0.0F;
     }
@@ -138,8 +138,7 @@ void jump_to_state(AnimStateMachineComponent& sm, std::string_view state) {
 void state_edited(AnimStateMachineComponent& sm, std::string_view edited) {
     // An empty `applied` makes the next update re-apply `current` where
     // state_time says it is (the restore path), not restart it.
-    (void)sm;
-    (void)edited;
+    if (!sm.current.empty() && sm.current == edited) sm.applied.clear();
 }
 
 std::string animator_clip_name(const Animator& animator, std::size_t index) {
@@ -207,7 +206,7 @@ void anim_state_machine_system(entt::registry& registry, float dt) {
             if (const AnimSmState* restored = find_state(sm, sm.current)) resume(sm, animator, *restored);
         }
         // Enter the initial state, or one `current` was set to.
-        if (sm.current.empty() || sm.current != sm.applied) {
+        if (sm.current.empty() || sm.current != sm.applied || sm.reenter) {
             const AnimSmState* target = !sm.current.empty() ? find_state(sm, sm.current) : nullptr;
             if (target == nullptr && !sm.initial.empty()) target = find_state(sm, sm.initial);
             if (target == nullptr) target = &sm.states.front();
