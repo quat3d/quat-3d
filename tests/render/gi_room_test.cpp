@@ -30,6 +30,7 @@
 #include <glm/glm.hpp>
 #include <gtest/gtest.h>
 
+#include "engine/renderer/gi_auto_spacing.hpp"
 #include "render/gi_fixtures.hpp"
 #include "render/gi_surface_lookup.hpp"
 #include "support/box_path_tracer.hpp"
@@ -132,10 +133,10 @@ struct IndirectImage {
 };
 
 std::expected<IndirectImage, Error> render_indirect(quat::test::GpuContext& g, const Scene& scene,
-                                                    int frames) {
+                                                    int frames,
+                                                    r::GiSettings gi = gi_room_gi(true)) {
     auto passes = make_passes(g);
     if (!passes) return std::unexpected(passes.error());
-    r::GiSettings gi = gi_room_gi(true);
     auto on = render(g, *passes, scene, gi_room_sun(), gi, frames);
     if (!on) return std::unexpected(on.error());
     gi.intensity = 0.0F;
@@ -500,20 +501,22 @@ TEST(GpuGiRoom, TheLookupAcrossTheBlendedPaneIsSmooth) {
 // rejected rightly and the near ones must carry the weight. Points within
 // half a probe spacing (0.375 m) of the red wall, the back wall, the green
 // wall, a vertical corner and the floor's edge, against the path tracer on
-// the scene's own settings. The bounds are the pane column's, 0.7 to 1.4 (the
-// floor of 0.7 is what fails when the cap or the remap darken a probe that
-// sees the point), except one corner point's upper bound (below). In the
-// first CI run the six other points read 1.00 to 1.23 of the path tracer.
-// Values are in the failure message only.
-TEST(GpuGiRoom, TheLookupBesideAWallAndInACornerMatchesAPathTracedReference) {
-    QUAT_REQUIRE_GPU(g);
+// given settings. The bounds are the pane column's, 0.7 to 1.4 (the floor
+// of 0.7 is what fails when the cap or the remap darken a probe that sees the
+// point), except one corner point's upper bound. On the scene's settings the
+// six other points read 1.00 to 1.23 of the path tracer. Values are in the
+// failure message only.
+// The table of wall and corner points against the path tracer, on `gi`:
+// the lookup's irradiance within 0.7 to 1.4 of it everywhere, and at the
+// corner's second wall (the row that read 1.72 on the scene's settings)
+// at most `corner_most` times.
+void check_walls(quat::test::GpuContext& g, const r::GiSettings& gi, float corner_most) {
     const occ::Camera cam = gi_room_camera();
-    auto scene = make_scene(*g, gi_room_boxes(), {colors().begin(), colors().end()}, cam);
+    auto scene = make_scene(g, gi_room_boxes(), {colors().begin(), colors().end()}, cam);
     ASSERT_OK(scene);
-    auto passes = make_passes(*g);
+    auto passes = make_passes(g);
     ASSERT_OK(passes);
-    const r::GiSettings gi = gi_room_gi(true);
-    ASSERT_OK(render(*g, *passes, *scene, gi_room_sun(), gi, k_frames));
+    ASSERT_OK(render(g, *passes, *scene, gi_room_sun(), gi, k_frames));
     const r::ProbeCascade& cascade = passes->probes.cascade();
     const r::GpuProbeVolume c = r::make_gpu_probe_volume(cascade, cascade, false, gi, k_frames - 1,
                                                          passes->tracer->hit_distance_error());
@@ -531,11 +534,7 @@ TEST(GpuGiRoom, TheLookupBesideAWallAndInACornerMatchesAPathTracedReference) {
         {"green wall, 0.2 m", {4.8F, 1.5F, 0.5F}, {-1.0F, 0.0F, 0.0F}, 1.4F},
         {"back wall, 0.2 m", {1.0F, 1.5F, -3.8F}, {0.0F, 0.0F, 1.0F}, 1.4F},
         {"corner red / back, 0.2 m", {-4.8F, 1.5F, -3.8F}, {1.0F, 0.0F, 0.0F}, 1.4F},
-        // Read 1.72 of the path tracer in the first CI run (lavapipe), the
-        // others 1.00 to 1.23: a corner 0.2 m from both walls is finer than
-        // the probes (0.75 m). Whether that predates #504 was not measured,
-        // so the bound is the measured value with a margin, not a claim.
-        {"corner red / back, other wall", {-4.8F, 1.5F, -3.8F}, {0.0F, 0.0F, 1.0F}, 1.9F},
+        {"corner red / back, other wall", {-4.8F, 1.5F, -3.8F}, {0.0F, 0.0F, 1.0F}, corner_most},
         {"floor at the red wall, 0.2 m", {-4.8F, 0.1F, 1.5F}, {0.0F, 1.0F, 0.0F}, 1.4F},
     }};
     std::vector<glm::vec3> points;
@@ -545,7 +544,7 @@ TEST(GpuGiRoom, TheLookupBesideAWallAndInACornerMatchesAPathTracedReference) {
         normals.push_back(sp.normal);
     }
     const glm::vec3 view = glm::normalize(glm::vec3(0.0F, 1.5F, 0.0F) - cam.position);
-    auto got = quat::test::gi::gpu_surface(*g, passes->probes, c, points, normals, view);
+    auto got = quat::test::gi::gpu_surface(g, passes->probes, c, points, normals, view);
     ASSERT_OK(got);
     std::string dump;
     char line[200];
@@ -560,11 +559,103 @@ TEST(GpuGiRoom, TheLookupBesideAWallAndInACornerMatchesAPathTracedReference) {
         dump += line;
     }
     for (std::size_t i = 0; i < spots.size(); ++i) {
-        const float have = haves[i];
-        const float want = wants[i];
-        EXPECT_GT(have, 0.7F * want) << spots[i].name << "\n" << dump;
-        EXPECT_LT(have, spots[i].most * want) << spots[i].name << "\n" << dump;
+        EXPECT_GT(haves[i], 0.7F * wants[i]) << spots[i].name << "\n" << dump;
+        EXPECT_LT(haves[i], spots[i].most * wants[i]) << spots[i].name << "\n" << dump;
     }
+}
+
+TEST(GpuGiRoom, TheLookupBesideAWallAndInACornerMatchesAPathTracedReference) {
+    QUAT_REQUIRE_GPU(g);
+    // The corner's second wall read 1.72 here in the first CI run (a corner
+    // 0.2 m from both walls is finer than probes 0.75 m apart): bounded at
+    // the measured value with a margin; the engine's own settings do better
+    // (below).
+    check_walls(*g, gi_room_gi(true), 1.9F);
+}
+
+// The settings the engine picks for gi-room with nothing set per scene
+// (#442): the defaults, the probe spacing chosen from the room's free height
+// (a reproducible run: once, from the first frame's draws), and the
+// settings that only let the test settle in k_frames (hysteresis, one
+// update period) and keep it quick (one cascade: the finest alone lights the
+// room, whose every point it covers).
+struct AutoRoom {
+    r::GiSettings        gi;
+    r::GiSpacingStatus   status;
+};
+
+AutoRoom auto_room_settings(const Scene& scene, const occ::Camera& cam) {
+    r::GiSettings requested; // every default, spacing auto
+    requested.enabled = true;
+    r::GiAutoSpacing chooser;
+    const std::vector<r::DrawItem> items = scene.draws();
+    AutoRoom out;
+    out.gi = chooser.resolve(requested, items, cam.position, /*reproducible=*/true);
+    out.status = chooser.status();
+    out.gi.hysteresis = 0.5F;
+    out.gi.update_period = 1;
+    out.gi.cascades = 1;
+    return out;
+}
+
+TEST(GpuGiRoom, TheEnginePicksTheProbeSpacingOfARoom) {
+    QUAT_REQUIRE_GPU(g);
+    const occ::Camera cam = gi_room_camera();
+    auto scene = make_scene(*g, gi_room_boxes(), {colors().begin(), colors().end()}, cam);
+    ASSERT_OK(scene);
+    const AutoRoom room = auto_room_settings(*scene, cam);
+    EXPECT_TRUE(room.status.automatic);
+    EXPECT_TRUE(room.status.frozen);
+    EXPECT_TRUE(room.status.measured);
+    EXPECT_NEAR(room.status.free_height_m, 3.9F, 0.01F) << "the ceiling's underside 4.0 over the floor's top 0.1";
+    EXPECT_FLOAT_EQ(room.gi.probe_spacing_m, 0.75F);
+    // The same scene gives the same spacing, and settings, every time.
+    const AutoRoom again = auto_room_settings(*scene, cam);
+    EXPECT_FLOAT_EQ(again.gi.probe_spacing_m, room.gi.probe_spacing_m);
+    EXPECT_EQ(again.gi.probes_xz, room.gi.probes_xz);
+    EXPECT_EQ(again.gi.probes_y, room.gi.probes_y);
+}
+
+// #442's acceptance: gi-room on the settings the engine picks reads within
+// IndirectLightMatchesAPathTracedReference's bounds at its points, with no
+// per-scene probe spacing.
+TEST(GpuGiRoom, IndirectLightMatchesAPathTracedReferenceOnTheEnginesAutoSettings) {
+    QUAT_REQUIRE_GPU(g);
+    const occ::Camera cam = gi_room_camera();
+    auto scene = make_scene(*g, gi_room_boxes(), {colors().begin(), colors().end()}, cam);
+    ASSERT_OK(scene);
+    const AutoRoom room = auto_room_settings(*scene, cam);
+    auto img = render_indirect(*g, *scene, k_frames, room.gi);
+    ASSERT_OK(img);
+    const TracedScene traced = gi_room_traced({colors().begin(), colors().end()});
+    std::string dump;
+    char line[200];
+    std::vector<float> haves;
+    std::vector<float> wants;
+    for (const Sample& s : samples()) {
+        haves.push_back(luminance(cache_indirect(*img, cam, s)));
+        wants.push_back(luminance(
+            quat::test::gi::reference_indirect(traced, s.position, s.normal, 20000)));
+        std::snprintf(line, sizeof line, "%-24s cache %.4f reference %.4f ratio %.2f\n", s.name,
+                      haves.back(), wants.back(), haves.back() / wants.back());
+        dump += line;
+    }
+    std::size_t i = 0;
+    for (const Sample& s : samples()) {
+        EXPECT_GT(haves[i], 0.75F * wants[i]) << s.name << "\n" << dump;
+        EXPECT_LT(haves[i], s.most * wants[i]) << s.name << "\n" << dump;
+        ++i;
+    }
+}
+
+// The same on the engine's picks, and the corner's second wall, which read
+// 1.72 on the hand-tuned settings, under 1.33 (#442).
+TEST(GpuGiRoom, TheLookupBesideAWallAndInACornerOnTheEnginesAutoSettings) {
+    QUAT_REQUIRE_GPU(g);
+    const occ::Camera cam = gi_room_camera();
+    auto scene = make_scene(*g, gi_room_boxes(), {colors().begin(), colors().end()}, cam);
+    ASSERT_OK(scene);
+    check_walls(*g, auto_room_settings(*scene, cam).gi, 1.33F);
 }
 
 } // namespace

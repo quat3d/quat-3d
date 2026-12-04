@@ -233,7 +233,7 @@ TEST(GpuGiProbeVolume, WallBaseLightIsContinuous) {
     auto on = render(*g, *passes, *scene, sun, gi, 16);
     ASSERT_OK(on);
     EXPECT_NEAR(passes->tracer->hit_distance_error(),
-                0.5F * passes->tracer->volume(0).voxel_size / gi.probe_spacing_m, 1e-6F);
+                0.5F * passes->tracer->volume(0).voxel_size / gi.spacing_m(), 1e-6F);
     // Pixels along the back wall's base, 3 cm above the floor, between the
     // pillar and the right wall.
     std::vector<float> lum;
