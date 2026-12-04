@@ -1465,6 +1465,27 @@ prunes. Check locally against the branch with
 or run the CI step itself: `REFS_REV=origin/ci-screenshots scripts/ci-look-targets.sh <dir>`
 (the directory needs the run's `results.tsv`).
 
+**Targets are per renderer.** A reference and its bands hold for the
+renderer they were blessed from: an L4 frame differs from lavapipe's by far
+more than any band (a mean difference of 15–65 levels on several scenes). So
+lavapipe's targets are `tests/looks/<scene>.json`, and any other renderer's
+are `tests/looks/<renderer>/<scene>.json` (`nvidia-l4`, …). The renderer
+comes from the run itself, never from a setting:
+- `ci-screenshots.sh` writes `renderer.txt` from its logs' `selected GPU`
+  line (`scripts/renderer_id.py`), the shard merge keeps it (or writes
+  `mixed`), and the publish job stores it with the run and names it in
+  `entry.md`.
+- `ci-look-targets.sh` checks a set only against its renderer's targets. A
+  scene without one there is "no target", which is not a failure, and is
+  never judged by another renderer's. `mixed` or `unknown` fails every look.
+- `bless --renderer nvidia-l4 --run …` writes only that renderer's targets,
+  and refuses a run whose `renderer.txt` names another (a run without one is
+  lavapipe's). A renderer's first target starts from lavapipe's, so regions,
+  relations and hand-set invariants carry over, and every measured value is
+  re-measured.
+- `scripts/compare_png_sets.py --same-renderer` refuses to diff two runs
+  drawn by different renderers.
+
 The packages are pinned with hashes in `scripts/requirements-looks.txt`,
 generated from `scripts/requirements-looks.in` with
 `pip-compile --generate-hashes --allow-unsafe` (pip-tools); change the `.in`
@@ -1826,6 +1847,71 @@ and on any run that did not finish, known failures or not: a signal or abort
 or N different from the count `--gtest_list_tests` gives for the same filter
 in the same container. `tests/scripts/modal_ci_policy_test.py`
 (ctest `modal_ci_policy`) covers the fallback cases and the pacing arithmetic.
+
+**Screenshots on the GPU** (job `modal-screenshots`,
+`tools/modal/ci_screenshots.py`). This job renders CI's whole screenshot
+suite headless on an L4 (`HEADLESS=1 scripts/ci-screenshots.sh`) from a
+bundle `scripts/pack-screenshot-bundle.sh` packs in the job: the tracked
+tree, the game and `cooked/`. The showcase assets and HDRIs come from
+linux-shots' caches (or are fetched on the runner, since the container has
+no network). They go into cached image layers, so an unchanged set is not
+uploaded again. Measured on 2026-12-02: 44 scenes rendered in 169 s, with
+186 s of client wall time and about $0.05 billed. The CI timeout is 360 s,
+for a worst-case reservation of $0.162.
+
+The trust rules, the secrets layout and the fallbacks are `modal-gpu`'s, and
+so are the events: **only the merge queue, master pushes and manual runs**
+render on the GPU. Pull requests always render on the lavapipe shards and
+start no Modal job, whatever `MODAL_SCREENSHOTS` says.
+**Admission first** (job `modal-admission`, right after `changes`): the
+guard's precheck, launching nothing, outputs `granted`. A refused run skips
+`modal-screenshots`, so the lavapipe shards start straight after
+`linux-build`, as with the switch off. Only an admitted run waits for the
+GPU job, whose own check (once its app exists) is binding.
+
+The GPU path counts only when the run finished (exit 0, no timeout) with a
+row for every scene `ci-screenshots.sh --list` names, each `ok`. On the full
+tier, the determinism scenes (`mountain-forest`, `showcase`) are rendered a
+second time in the same container and must match byte for byte (#128, the
+shards' Determinism check). Anything else falls back. Under `replace`, the
+headless check (headless frame = windowed frame on lavapipe, S11.3) runs as
+its own small job, `linux-headless`, alongside the GPU job: the shards that
+carry it as a step don't run there. The repository variable
+`MODAL_SCREENSHOTS` switches all of this:
+
+| `MODAL_SCREENSHOTS` | What runs |
+|---|---|
+| unset / `off` | lavapipe shards only; the job is skipped |
+| `alongside` | both. The GPU PNGs are the `linux-screenshots-modal-<attempt>` artifact, for comparing before the GPU look targets are blessed. When admitted, `linux-shots` waits for the job (a few minutes). |
+| `replace` | the GPU PNGs are uploaded under the shard name and merged, checked and published like the shards, and `linux-headless` runs the headless check. The lavapipe shards run only when admission refused the GPU or the job fell back. |
+
+With `replace`, the lavapipe shards (`linux-shots`) do not run at all when
+the GPU rendered the screenshots; they are the automatic fallback for
+everything else. The job's `path` output is `modal` only after a finished
+run with every scene `ok` *and* a successful upload of its PNGs (its last
+step, `result`). The shards render whenever it is anything else: a refused
+admission (budget, pacing bucket, live runs: the GPU job is then skipped), a
+refusal once its app existed, missing credentials, a Modal error or hang, a
+partial run, a scene that failed on the GPU, a differing second render, a
+failed upload, a crashed job (no output) or a fork's PR (the jobs are
+skipped). `tests/scripts/ci_modal_screenshots_flow_test.py` (ctest
+`ci_modal_screenshots_flow`) evaluates the real `if:` conditions and the
+`linux` aggregate's check for each of these cases and setting.
+`tests/scripts/modal_ci_screenshots_test.py` (ctest `modal_ci_screenshots`)
+runs `ci_screenshots.py` with the real cost guard against a faked Modal
+workspace: the L4 run, the monthly budget, the pacing bucket and the live-run
+cap, a refusal once its app existed, a Modal error, a timeout, a partial run
+(non-zero exit, missing, extra or repeated rows), a failed scene, a
+differing or missing determinism render, missing credentials or bundle, and
+`--admission-only` granting and refusing.
+
+Switch to `alongside` and then `replace` only after the owner has approved
+the GPU's look targets, blessed from a GPU run (`scripts/look_targets.py bless
+--renderer nvidia-l4 --run runs/<key>/<sha>`, written to
+`tests/looks/nvidia-l4/`). Look targets are per renderer (see "Look
+targets"), so GPU captures are never checked against lavapipe's targets.
+Until GPU targets exist, a GPU run checks no looks at all ("no target"),
+however it renders.
 
 **Concurrent runs** (CI's jobs, other sessions) are what the lease admission
 is for: up to 3 at once, each admitted against the runs created before it.

@@ -116,10 +116,11 @@ chain on separate workers; it does not reorder it.
        GPU instead of GitHub's CPU runners.** Phase A: the GPU test suite
        on a Modal L4 in CI now. Phase B: the screenshot suite once S11.3
        lands, with GPU-blessed references (the owner approves the re-bless).
-       It runs on PRs from this repo (never forks), the merge queue and
-       master, with the token in Actions secrets. The cost guard enforces a
-       daily cap ($0.80) and falls back to lavapipe, so budget never blocks
-       a merge.
+       **Owner's allocation (2026-12-02): the merge queue, master pushes and
+       manual runs only; pull requests keep lavapipe** and start no Modal
+       job. The token is in Actions secrets. The cost guard (lease admission
+       over Modal's app list, a token bucket refilling ≈ $0.83/day, the $25
+       monthly cap) falls back to lavapipe, so budget never blocks a merge.
     3. Lavapipe screenshots drop to a small sanity subset on PRs.
   - [x] **S11.6 — Frame-sequence capture** (#455's wind video). `QUAT_SCREENSHOT_SEQUENCE=<first>:<last>`
     with a `QUAT_SCREENSHOT=out/frame_%05d.ppm` pattern writes every frame of the range

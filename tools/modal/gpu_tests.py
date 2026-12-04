@@ -206,11 +206,28 @@ class NotAdmitted(Exception):
     before any container started (about $0)."""
 
 
-def launch(args, bundle: pathlib.Path, checked: "Preflight") -> dict:
-    """Runs the suite once, if admitted again once its app exists (see
-    admission.py). Raises NotAdmitted when refused there."""
-    import asyncio
+# Showcase assets CI restores from its caches (and HDRIs scripts/fetch-hdri.sh
+# downloads): too big to upload per run, so --assets-from bakes them into an
+# image layer that Modal caches by content and rebuilds only when they change.
+SHOWCASE_ASSET_DIRS = ("assets/meshes/polyhaven", "assets/textures/polyhaven",
+                       "assets/hdri/polyhaven", "assets/terrain/sets", "hdri-cache")
 
+
+def bundle_root(bundle: pathlib.Path) -> str:
+    """The checkout path the bundle unpacks at (its manifest's `root`)."""
+    import tarfile
+
+    with tarfile.open(bundle, "r:") as tf:
+        member = tf.extractfile("gpu-tests-bundle.json")
+        if member is None:
+            raise guard.GuardError(f"{bundle}: no gpu-tests-bundle.json")
+        root = json.load(member).get("root", "")
+    if not root.startswith("/") or ".." in root.split("/"):
+        raise guard.GuardError(f"{bundle}: unexpected root {root!r}")
+    return root
+
+
+def _image(bundle: pathlib.Path, assets_from: pathlib.Path | None = None):
     import modal
 
     py = f"{sys.version_info.major}.{sys.version_info.minor}"
@@ -228,11 +245,31 @@ def launch(args, bundle: pathlib.Path, checked: "Preflight") -> dict:
                       "mkdir -p /opt/slang && tar xzf /tmp/slang.tgz -C /opt/slang "
                       "&& rm /tmp/slang.tgz")
         .env({"PATH": "/opt/slang/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"})
-        .add_local_file(bundle, REMOTE_BUNDLE)
-        .add_local_python_source("suite_remote")
     )
+    if assets_from is not None:
+        root = bundle_root(bundle)
+        for rel in SHOWCASE_ASSET_DIRS:
+            local = assets_from / rel
+            if local.is_dir():
+                image = image.add_local_dir(local, f"{root}/{rel}", copy=True)
+    # Per run, mounted (not baked): the bundle and the remote module.
+    return (image.add_local_file(bundle, REMOTE_BUNDLE)
+            .add_local_python_source("suite_remote"))
+
+
+def _run_remote(args, bundle: pathlib.Path, checked: "Preflight", func, *call_args,
+                assets_from: pathlib.Path | None = None) -> dict:
+    """Runs `func` (from suite_remote) once on a single-use GPU container, if
+    admitted again once its app exists (admission.py), and returns its
+    result, streamed back in chunks (suite_remote.stream). Raises
+    NotAdmitted when refused there (the app stops before any container)."""
+    import asyncio
+
+    import modal
+
     app = modal.App(admission.app_name(args.gpu, args.timeout))
-    fn = app.function(image=image, name="run_suite", **function_options(args))(suite_remote.stream)
+    fn = app.function(image=_image(bundle, assets_from), name=func.__name__,
+                      **function_options(args))(suite_remote.stream)
 
     async def run() -> dict:
         async with app.run.aio():
@@ -240,9 +277,7 @@ def launch(args, bundle: pathlib.Path, checked: "Preflight") -> dict:
             # yet: admit against the runs ordered before it, or leave (which
             # stops the app) and fall back.
             await asyncio.to_thread(verify, args, checked, app.app_id)
-            items = [item async for item in fn.remote_gen.aio(
-                "run_suite", guard.gtest_args(args), not args.no_validation, args.timeout,
-                args.capture_frames, args.capture_env)]
+            items = [item async for item in fn.remote_gen.aio(func.__name__, *call_args)]
         return suite_remote.decode_result(items)
 
     # The function timeout does not bound a container that fails to start
@@ -255,6 +290,37 @@ def launch(args, bundle: pathlib.Path, checked: "Preflight") -> dict:
             return asyncio.run(asyncio.wait_for(run(), deadline))
         except TimeoutError as e:
             raise guard.GuardError(f"no result within the {deadline} s client deadline") from e
+
+
+def launch(args, bundle: pathlib.Path, checked: "Preflight") -> dict:
+    """The GPU test suite (and #405's optional headless capture)."""
+    return _run_remote(args, bundle, checked, suite_remote.run_suite, guard.gtest_args(args),
+                       not args.no_validation, args.timeout, args.capture_frames,
+                       args.capture_env)
+
+
+def launch_screenshots(args, bundle: pathlib.Path, checked: "Preflight") -> dict:
+    """CI's screenshot suite, headless, on the GPU (S11.5 phase B)."""
+    assets = pathlib.Path(args.assets_from) if args.assets_from else None
+    return _run_remote(args, bundle, checked, suite_remote.run_screenshots, args.timeout,
+                       args.scenes, args.determinism, assets_from=assets)
+
+
+def unpack_screenshots(result: dict, out: pathlib.Path) -> list[list[str]]:
+    """Writes the returned screenshots/ directory under `out` and returns
+    results.tsv's rows."""
+    import io
+    import tarfile
+
+    out.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(result["output_tar_gz"]), mode="r:gz") as tf:
+        tf.extractall(out, filter="data")
+    table = out / "screenshots" / "results.tsv"
+    if not table.is_file():
+        return []
+    # No header: ci-screenshots.sh truncates the file and appends one row
+    # per scene.
+    return [line.split("\t") for line in table.read_text().splitlines() if line.strip()]
 
 
 def report_capture(capture: dict, out: str) -> int:
@@ -353,6 +419,25 @@ def verify(args, checked: Preflight, app_id: str) -> None:
     print(f"admitted as {app_id} with {ok.ahead} run(s) ahead; {ok.lines[-1]}")
 
 
+def report_screenshots(result: dict, out: pathlib.Path) -> int:
+    if "error" in result:
+        print(f"error: {result['error']}")
+        return 1
+    print(result["log_tail"])
+    rows = unpack_screenshots(result, out)
+    bad = [r for r in rows if len(r) > 1 and r[1] != "ok"]
+    status = "timed out" if result["timed_out"] else f"exit {result['returncode']}"
+    print("=== screenshots summary ===")
+    print(f"bundle sha: {result['sha']}")
+    print(f"ci-screenshots.sh: {status}; {len(rows)} scenes, {len(bad)} not ok; unpack "
+          f"{result['unpack_seconds']} s, render {result['render_seconds']} s, container "
+          f"{result['container_seconds']} s")
+    for r in bad:
+        print(f"  {r[0]}: {r[1]}")
+    print(f"output: {out / 'screenshots'}")
+    return 0 if result["returncode"] == 0 and not result["timed_out"] and not bad else 1
+
+
 def main(argv: list[str]) -> int:
     try:
         args = guard.parse_args(argv)
@@ -371,12 +456,18 @@ def main(argv: list[str]) -> int:
         print("\n".join(checked.lines))
         if args.dry_run:
             return 0
-        result = launch(args, bundle, checked)
+        if args.screenshots:
+            result = launch_screenshots(args, bundle, checked)
+        else:
+            result = launch(args, bundle, checked)
     except (guard.GuardError, NotAdmitted) as e:
         print(f"gpu_tests: {e}", file=sys.stderr)
         return 2
-    status = report(result)
-    status = report_capture(result.get("capture", {}), args.capture_out) or status
+    if args.screenshots:
+        status = report_screenshots(result, pathlib.Path(args.screenshots))
+    else:
+        status = report(result)
+        status = report_capture(result.get("capture", {}), args.capture_out) or status
     leftover = app_still_running(checked.app_id)
     if leftover:
         print(f"WARNING: this run's Modal app is not stopped: {leftover}", file=sys.stderr)
