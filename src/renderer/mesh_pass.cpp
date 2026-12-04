@@ -138,6 +138,7 @@ MeshPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     };
     out.albedo_storage_ = storage_usage(gbuffer_albedo_format);
     out.material_storage_ = storage_usage(gbuffer_material_format);
+    out.emissive_storage_ = storage_usage(gbuffer_emissive_format);
     out.allocator_ = &allocator;
 
     out.db_fns_ = rhi::DescriptorBufferFunctions::load(device.handle());
@@ -328,7 +329,7 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
     targets.clearcoat = graph.create_transient_image("gbuffer_clearcoat",
                                                      gbuffer_clearcoat_format, extent, color_usage);
     targets.emissive = graph.create_transient_image("gbuffer_emissive", gbuffer_emissive_format,
-                                                    extent, color_usage);
+                                                    extent, color_usage | emissive_storage_);
     targets.velocity =
         graph.create_transient_image("gbuffer_velocity", velocity_format, extent, color_usage);
     targets.motion = motion;

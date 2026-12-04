@@ -106,6 +106,7 @@ struct ForwardDecalSurface {
     float     metallic = 0.0F;
     glm::vec3 normal{0.0F, 1.0F, 0.0F}; // unit, world space, as the geometry faces
     float     transmission = 0.0F;      // KHR_materials_transmission factor
+    glm::vec3 emission{0.0F};           // light the decals add (R24.3), HDR units
 };
 
 // What the decal's textures returned at the fragment (white, flat and 1 when
@@ -140,7 +141,9 @@ struct ForwardDecalSamples {
 // "over"): coverage grows to alpha + a (1 - alpha), the colour is the
 // premultiplied blend, and a transmissive surface transmits only where it
 // is uncovered. Roughness, metallic and normal blend toward the decal's as
-// in the deferred pass. `two_sided` as for forward_decal_opacity. Returns
+// in the deferred pass. The emissive channel adds the decal's emissive radiance
+// x its albedo texture's rgb x the opacity to `s.emission` (as the deferred
+// pass adds to the GBuffer's emissive). `two_sided` as for forward_decal_opacity. Returns
 // false when nothing changed.
 bool apply_forward_decal(ForwardDecalSurface& s, const DecalGpu& d, float opacity,
                          const ForwardDecalSamples& samples, bool two_sided);

@@ -13,6 +13,9 @@
 // depth_codec_main runs the relief-depth codec (albedo alpha, #459): each
 // item is [depth_m, alpha, 0, 0] and writes
 // [encode(depth_m) x 255, decode(alpha), 0, 0].
+// receiver_codec_main runs the decal-receiver code (R24.3): each item is
+// [alpha, 0, 0, 0] and writes [is_receiver(alpha), no_receiver_alpha x 255,
+// relief_depth_decode(alpha), ALBEDO_ALPHA_NO_RECEIVER_CODE].
 // fade_main runs the self-shadow's fade (relief_shadow_weight): each item is
 // 2 float4, [depth_m, cos_light, texel_world, pcf_radius] [shadow, 0, 0, 0],
 // and writes [weight, relief_self_shadow(shadow, weight), 0, 0].
@@ -89,6 +92,17 @@ void depth_codec_main(uint3 tid: SV_DispatchThreadID) {
     const float4 in_item = pc.rays[i];
     pc.hits[i] = float4(relief_depth_encode(in_item.x) * 255.0, relief_depth_decode(in_item.y),
                         0.0, 0.0);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void receiver_codec_main(uint3 tid: SV_DispatchThreadID) {
+    const uint i = tid.x;
+    if (i >= pc.count) return;
+    const float alpha = pc.rays[i].x;
+    pc.hits[i] = float4(albedo_alpha_is_receiver(alpha) ? 1.0 : 0.0,
+                        albedo_alpha_no_receiver() * 255.0, relief_depth_decode(alpha),
+                        ALBEDO_ALPHA_NO_RECEIVER_CODE);
 }
 
 [shader("compute")]

@@ -46,6 +46,7 @@ enum Field : std::uint32_t {
     f_diffuse_transmission,
     f_height_scale,
     f_height_reference,
+    f_decal_receiver,
 };
 
 constexpr std::uint32_t bit(Field f) { return 1U << f; }
@@ -92,6 +93,9 @@ constexpr std::array k_fields = {
     MaterialFieldInfo{"height_reference", "relief reference", K::scalar, 0.0F, 1.0F,
                       "Height-map value on the surface: 0 = top (all recessed), 1 = bottom",
                       bit(f_height_reference), false},
+    MaterialFieldInfo{"decal_receiver", "decal receiver", K::scalar, 0.0F, 1.0F,
+                      "1: decals paint this surface; 0: they skip it (characters, foliage)",
+                      bit(f_decal_receiver), false},
 };
 
 [[nodiscard]] Field field_index(const MaterialFieldInfo& field) {
@@ -176,6 +180,8 @@ glm::vec4 material_field_value(const asset::PbrMaterialParams& p, const Material
     case f_diffuse_transmission: return {p.diffuse_transmission, 0.0F, 0.0F, 0.0F};
     case f_height_scale: return {p.parallax.x, 0.0F, 0.0F, 0.0F};
     case f_height_reference: return {p.parallax.y, 0.0F, 0.0F, 0.0F};
+    case f_decal_receiver:
+        return {(p.flags & asset::material_no_decals) != 0 ? 0.0F : 1.0F, 0.0F, 0.0F, 0.0F};
     }
     return glm::vec4(0.0F);
 }
@@ -211,6 +217,13 @@ void set_material_field_value(asset::PbrMaterialParams& p, const MaterialFieldIn
     case f_diffuse_transmission: p.diffuse_transmission = v.x; break;
     case f_height_scale: p.parallax.x = v.x; break;
     case f_height_reference: p.parallax.y = v.x; break;
+    case f_decal_receiver:
+        if (v.x < 0.5F) {
+            p.flags |= asset::material_no_decals;
+        } else {
+            p.flags &= ~static_cast<std::uint32_t>(asset::material_no_decals);
+        }
+        break;
     }
 }
 

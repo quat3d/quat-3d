@@ -256,7 +256,8 @@ public float4 transparent_fragment<D : IForwardDecals>(VsOut input, D decals) {
     const bool glass = (g_params.flags & MATERIAL_TRANSMISSION) != 0;
     const float3 glass_tint = albedo;
     float transmission_factor = g_params.transmission_factor;
-    if (pc.decal_count > 0) {
+    // Materials flagged no_decals (R24.3) take none.
+    if (pc.decal_count > 0 && (g_params.flags & MATERIAL_NO_DECALS) == 0) {
         ForwardDecalSurface s;
         s.albedo = albedo;
         s.alpha = alpha;
@@ -264,6 +265,7 @@ public float4 transparent_fragment<D : IForwardDecals>(VsOut input, D decals) {
         s.metallic = metallic;
         s.normal = world_n;
         s.transmission = transmission_factor;
+        s.emission = float3(0.0, 0.0, 0.0);
         // Blended draws are always drawn two-sided; glass when its material is.
         const bool two_sided = !glass || (g_params.flags & MATERIAL_DOUBLE_SIDED) != 0;
         decals.apply(s, cluster_index_of_world(g_cluster_params, input.world_pos),
@@ -274,6 +276,10 @@ public float4 transparent_fragment<D : IForwardDecals>(VsOut input, D decals) {
         metallic = s.metallic;
         world_n = s.normal;
         transmission_factor = s.transmission;
+        // R24.3: decal emission is light the surface itself sends: it joins the
+        // material's emission (glass: the `own` term the media take; never the
+        // transmitted scene colour, so it is not counted twice).
+        emissive += s.emission;
     }
 
     float3 V = normalize(pc.camera_pos.xyz - input.world_pos);

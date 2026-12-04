@@ -428,7 +428,11 @@ public struct GBufferReliefOut {
 public GBufferReliefOut gbuffer_relief_output(GBufferVsOut input, GBufferRelief relief,
                                               GBufferOut g) {
     GBufferReliefOut o;
-    o.albedo = float4(g.albedo.rgb, relief_depth_encode(relief.depth_m));
+    // A no_decals material keeps the "not a receiver" code (R24.3): the flag
+    // wins over the relief depth, whose only reader is the self-shadow fade.
+    const float alpha = albedo_alpha_is_receiver(g.albedo.a) ? relief_depth_encode(relief.depth_m)
+                                                             : g.albedo.a;
+    o.albedo = float4(g.albedo.rgb, alpha);
     o.normal = g.normal;
     o.material = float4(g.material.rgb, relief_shadow_encode(relief.shadow));
     o.clearcoat = g.clearcoat;
@@ -475,8 +479,11 @@ public GBufferOut gbuffer_pack(GBufferVsOut input, SurfaceSample s, bool front_f
 
     GBufferOut o;
     // Alpha: the relief depth code (lib/relief_shadow.slang), 1.0 = no
-    // relief; gbuffer_relief_output writes the relief's.
-    o.albedo    = float4(saturate(s.albedo), 1.0);
+    // relief; gbuffer_relief_output writes the relief's. A material flagged
+    // MATERIAL_NO_DECALS writes the "not a decal receiver" code instead
+    // (R24.3; gbuffer_relief_output keeps it over the relief depth).
+    const bool receiver = (g_material.params.flags & MATERIAL_NO_DECALS) == 0;
+    o.albedo    = float4(saturate(s.albedo), receiver ? 1.0 : albedo_alpha_no_receiver());
     o.normal    = oct_encode(world_n);
     o.material  = float4(saturate(s.metallic), roughness, saturate(s.occlusion), 1.0);
     o.clearcoat = float2(saturate(s.clearcoat), coat_roughness);

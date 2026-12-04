@@ -29,7 +29,7 @@ constexpr std::array<rhi::BindingRequest, c_count> k_cull_bindings{{
 }};
 
 enum ApplySlot : std::uint8_t {
-    a_frame, a_decals, a_bounds, a_depth, a_albedo, a_normal_in, a_normal, a_material, a_sampler,
+    a_frame, a_decals, a_bounds, a_depth, a_albedo, a_normal_in, a_normal, a_material, a_emissive, a_sampler,
     a_textures, a_count
 };
 constexpr std::array<rhi::BindingRequest, a_count> k_apply_bindings{{
@@ -41,6 +41,7 @@ constexpr std::array<rhi::BindingRequest, a_count> k_apply_bindings{{
     {"g_normal_in", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_normal", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
     {"g_material", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+    {"g_emissive", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
     {"g_sampler", VK_DESCRIPTOR_TYPE_SAMPLER},
     {"g_textures", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
 }};
@@ -75,7 +76,8 @@ DecalPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     // The apply pass rewrites GBuffer formats as storage images (RGBA8 is
     // mandatory; RG16F comes with the extended formats the device requires).
     for (const VkFormat format :
-         {gbuffer_albedo_format, gbuffer_normal_format, gbuffer_material_format}) {
+         {gbuffer_albedo_format, gbuffer_normal_format, gbuffer_material_format,
+          gbuffer_emissive_format}) {
         VkFormatProperties props{};
         vkGetPhysicalDeviceFormatProperties(device.physical_device(), format, &props);
         if ((props.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) == 0) {
@@ -210,6 +212,7 @@ std::expected<bool, core::Error> DecalPass::add_to_graph(rhi::RenderGraph& graph
         .reads(normal_in, rhi::ResourceUsage::sampled_compute)
         .writes(targets.albedo, rhi::ResourceUsage::storage_read_write)
         .writes(targets.material, rhi::ResourceUsage::storage_read_write)
+        .writes(targets.emissive, rhi::ResourceUsage::storage_read_write)
         .writes(normal, rhi::ResourceUsage::storage_write)
         .execute([this, targets, normal_in, normal, extent](rhi::PassContext& ctx) {
             constexpr VkImageLayout rw = VK_IMAGE_LAYOUT_GENERAL;
@@ -220,6 +223,7 @@ std::expected<bool, core::Error> DecalPass::add_to_graph(rhi::RenderGraph& graph
             apply_set_.write_sampled_image(s[a_normal_in], ctx.resolve(normal_in).view, read);
             apply_set_.write_storage_image(s[a_normal], ctx.resolve(normal).view, rw);
             apply_set_.write_storage_image(s[a_material], ctx.resolve(targets.material).view, rw);
+            apply_set_.write_storage_image(s[a_emissive], ctx.resolve(targets.emissive).view, rw);
             apply_->dispatch(ctx.cmd(), apply_set_, nullptr,
                              detail::groups_of(extent.width, decal_tile_size),
                              detail::groups_of(extent.height, decal_tile_size), 1);

@@ -28,10 +28,11 @@ struct ChannelName {
     std::string_view name;
     std::uint32_t    bit;
 };
-constexpr std::array<ChannelName, 4> k_channels{{{"albedo", decal_albedo},
+constexpr std::array<ChannelName, 5> k_channels{{{"albedo", decal_albedo},
                                                   {"normal", decal_normal},
                                                   {"roughness", decal_roughness},
-                                                  {"metallic", decal_metallic}}};
+                                                  {"metallic", decal_metallic},
+                                                  {"emissive", decal_emissive}}};
 
 // Fade distances beyond this are as good as none.
 constexpr float k_max_fade_m = 100000.0F;
@@ -50,7 +51,7 @@ void read_channels(JsonFields& f, std::uint32_t& out) {
     f.known({"channels"});
     const json* v = f.raw("channels");
     if (v == nullptr || v->is_null()) return;
-    const std::string expected = "expected an array of albedo, normal, roughness, metallic";
+    const std::string expected = "expected an array of albedo, normal, roughness, metallic, emissive";
     if (!v->is_array() || v->size() > k_channels.size()) {
         f.fail("channels", expected);
         return;
@@ -90,6 +91,7 @@ std::expected<void, core::Error> register_decal(ComponentRegistry& registry) {
                      {"roughness", d.roughness},
                      {"metallic", d.metallic},
                      {"normal_strength", d.normal_strength},
+                     {"emissive_nits", vec3_json(d.emissive_nits)},
                      {"channels", channels_json(d.channels)},
                      {"angle_fade", {d.angle_fade_start, d.angle_fade_end}},
                      {"edge_fade", d.edge_fade},
@@ -117,6 +119,7 @@ std::expected<void, core::Error> register_decal(ComponentRegistry& registry) {
             f.number("roughness", d.roughness, 0.0F, 1.0F)
                 .number("metallic", d.metallic, 0.0F, 1.0F)
                 .number("normal_strength", d.normal_strength, 0.0F, 4.0F);
+            f.color3("emissive_nits", d.emissive_nits);
             read_channels(f, d.channels);
             glm::vec2 angles(d.angle_fade_start, d.angle_fade_end);
             read_range(f, "angle_fade", angles, 0.0F, 90.0F);

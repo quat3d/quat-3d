@@ -72,12 +72,17 @@ namespace engine::renderer {
 //   - albedo.a: the parallax relief's world depth (#459), read by lighting to
 //     fade the relief self-shadow where the cascades resolve the relief.
 //     Code 255 = no relief (every non-relief writer stores 1.0); codes
-//     128..254 = 1 mm .. 1 m on a log scale. Passes that modify the albedo
+//     128..254 = 1 mm .. 1 m on a log scale; code 127 = no relief and "not a
+//     decal receiver" (R24.3, gbuffer_albedo_alpha_no_receiver). Passes that modify the albedo
 //     after the GBuffer (grass ground, weather, decals) change rgb only and
 //     write alpha back unchanged.
 //   - material.a: coverage (0 = background, >= 0.5 = geometry) carrying the
 //     relief self-shadow on codes 128..255 (R28).
 inline constexpr VkFormat gbuffer_albedo_format    = VK_FORMAT_R8G8B8A8_UNORM;
+// The albedo alpha code of a surface decals skip (R24.3). Mirrors
+// ALBEDO_ALPHA_NO_RECEIVER_CODE in lib/relief_shadow.slang; below the relief
+// range (128..254), so every relief decoder reads it as "no relief".
+inline constexpr std::uint8_t gbuffer_albedo_alpha_no_receiver = 127;
 inline constexpr VkFormat gbuffer_normal_format    = VK_FORMAT_R16G16_SFLOAT;
 inline constexpr VkFormat gbuffer_material_format  = VK_FORMAT_R8G8B8A8_UNORM;
 inline constexpr VkFormat gbuffer_clearcoat_format = VK_FORMAT_R8G8_UNORM;
@@ -320,6 +325,7 @@ private:
     // ground cover (GrassPass) tints the ground's albedo in place.
     VkImageUsageFlags    albedo_storage_ = 0;
     VkImageUsageFlags    material_storage_ = 0; // R14.1: the weather GBuffer pass
+    VkImageUsageFlags    emissive_storage_ = 0; // R24.3: decals add emission in place
 
     rhi::DescriptorBufferFunctions db_fns_{};
     rhi::DescriptorSetLayout       material_layout_;

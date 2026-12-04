@@ -37,6 +37,10 @@ enum MaterialTextureFlags : std::uint32_t {
     // height map is bound (MaterialTextures::height). Relief is drawn while
     // `parallax.x` (the height scale) is also > 0.
     material_has_height             = 1u << 11,
+    // Decals (R24.3) do not paint surfaces with this material: characters,
+    // foliage. The deferred GBuffer marks them in the albedo's alpha
+    // (gbuffer_albedo_alpha_no_receiver), the forward passes test the flag.
+    material_no_decals              = 1u << 12,
 };
 
 // Texture slot indices for the per-slot KHR_texture_transform arrays below.

@@ -31,6 +31,7 @@ import csm; // mul_cols
 import decal;
 import depth_normal;
 import octahedral;
+import relief_shadow; // albedo_alpha_is_receiver (R24.3)
 
 static const uint TILE = 16;
 static const uint GROUP = TILE * TILE;
@@ -49,6 +50,7 @@ Texture2D                        g_depth;
 Texture2D                        g_normal_in;
 [format("rg16f")] RWTexture2D<float2> g_normal;   // every pixel written
 [format("rgba8")] RWTexture2D<float4> g_material; // r metallic, g roughness, b occlusion, a coverage
+[format("rgba16f")] RWTexture2D<float4> g_emissive; // rgb emitted radiance, a diffuse transmission; read-modify-write
 SamplerState                     g_sampler;       // trilinear, anisotropic, clamp to edge
 Texture2D                        g_textures[DECAL_MAX_TEXTURES];
 
@@ -123,9 +125,14 @@ void compute_main(uint3 group : SV_GroupID, uint3 tid : SV_DispatchThreadID,
     }
     float3 n = n0;
     float4 albedo = covered ? g_albedo[coord] : float4(0.0, 0.0, 0.0, 0.0);
+    // R24.3: surfaces flagged no_decals (characters, foliage) carry the "not a
+    // receiver" code in the albedo's alpha (lib/relief_shadow.slang).
+    const bool receiver = albedo_alpha_is_receiver(albedo.a);
     float3 geometric = float3(0.0, 0.0, 0.0); // the depth buffer's normal, built on first use
     bool   have_geometric = false;
     bool   changed = false;
+    float3 emitted = float3(0.0, 0.0, 0.0); // light the decals add (R24.3)
+    bool   emissive_changed = false;
     bool   normal_changed = false;
 
     for (uint w = 0; w < words; ++w) {
@@ -133,7 +140,7 @@ void compute_main(uint3 group : SV_GroupID, uint3 tid : SV_DispatchThreadID,
         while (bits != 0u) {
             const uint bit = firstbitlow(bits);
             bits &= bits - 1u;
-            if (!covered) {
+            if (!covered || !receiver) {
                 continue;
             }
             const uint index = w * 32u + bit;
@@ -161,8 +168,10 @@ void compute_main(uint3 group : SV_GroupID, uint3 tid : SV_DispatchThreadID,
             const uint channels = d.textures.w;
 
             float3 colour = d.color.rgb;
+            float3 tex_rgb = float3(1.0, 1.0, 1.0);
             if (d.textures.x != DECAL_NO_TEXTURE) {
                 const float4 t = sample_slot(d.textures.x, uv, ddx_uv, ddy_uv);
+                tex_rgb = t.rgb;
                 colour *= t.rgb;
                 alpha *= t.a;
             }
@@ -179,6 +188,12 @@ void compute_main(uint3 group : SV_GroupID, uint3 tid : SV_DispatchThreadID,
             if ((channels & DECAL_ALBEDO) != 0u) {
                 albedo.rgb = lerp(albedo.rgb, colour, alpha);
                 changed = true;
+            }
+            if ((channels & DECAL_EMISSIVE) != 0u) {
+                // Added, weighted by the opacity; the albedo texture's colour
+                // (not the tint) shapes it (forward_decal_apply does the same).
+                emitted += d.emissive.rgb * tex_rgb * alpha;
+                emissive_changed = true;
             }
             if ((channels & DECAL_ROUGHNESS) != 0u) {
                 mat.g = lerp(mat.g, roughness, alpha);
@@ -208,6 +223,10 @@ void compute_main(uint3 group : SV_GroupID, uint3 tid : SV_DispatchThreadID,
 
     // Untouched pixels keep the normal bit for bit (no decode / encode round trip).
     g_normal[coord] = normal_changed ? oct_encode(n) : encoded;
+    if (emissive_changed) {
+        const float4 e = g_emissive[coord];
+        g_emissive[coord] = float4(e.rgb + emitted, e.a);
+    }
     if (changed) {
         g_albedo[coord] = saturate(albedo);
         g_material[coord] = saturate(mat);

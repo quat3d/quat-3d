@@ -54,6 +54,10 @@ macro_rules! decal_params {
             /// 0..4, scales the normal map's bumps (default 1).
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub normal_strength: Option<f64>,
+            /// Emitted luminance of the `emissive` channel, cd/m² linear [r, g, b]
+            /// 0..1e6 (default [0, 0, 0]); it adds to the surface's own emission.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub emissive_nits: Option<[f64; 3]>,
             /// `GBuffer` channels written (default albedo, normal, roughness).
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub channels: Option<Vec<DecalChannel>>,
@@ -99,6 +103,8 @@ pub enum DecalChannel {
     Roughness,
     /// Metalness.
     Metallic,
+    /// Emitted light (`emissive_nits`; a glowing sign, lava crack, lit window).
+    Emissive,
 }
 
 decal_params! {
@@ -157,6 +163,19 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn place_params_carry_the_emissive_channel_and_luminance() {
+        let p: DecalPlaceParams = serde_json::from_value(json!({
+            "position": [0, 0, 0], "channels": ["albedo", "emissive"],
+            "emissive_nits": [400, 200, 0]
+        }))
+        .expect("valid");
+        assert_eq!(p.emissive_nits, Some([400.0, 200.0, 0.0]));
+        let back = serde_json::to_value(&p).expect("serialises");
+        assert_eq!(back["channels"], json!(["albedo", "emissive"]));
+        assert_eq!(back["emissive_nits"], json!([400.0, 200.0, 0.0]));
+    }
 
     #[test]
     fn place_params_round_trip_and_refuse_unknown_fields() {

@@ -72,9 +72,10 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   [`docs/volumetrics.md`](docs/volumetrics.md)
 - Deferred decals: paint, cracks, stains, grates and moss projected onto
   any opaque surface inside a box and written into the GBuffer before
-  lighting (albedo, normal, roughness, metallic per channel, with angle and
-  distance fades and a sort order), culled and binned per screen tile on the
-  GPU; placed from scene files, the editor, Lua (`decals`) and MCP
+  lighting (albedo, normal, roughness, metallic and emissive light per
+  channel, with angle and distance fades and a sort order), culled and binned
+  per screen tile on the GPU; a material's `decal_receiver` field (or the
+  material flag `no_decals`) keeps decals off characters and foliage; placed from scene files, the editor, Lua (`decals`) and MCP
   (`decal_place` / `decal_edit` / `decal_remove` / `decal_query`)
 - Weather: wind, cloud cover, rain or snow, wet ground and snow cover, set
   in the editor's Renderer panel, saved with the scene, and scriptable over

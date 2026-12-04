@@ -592,6 +592,9 @@ pub struct MaterialValues {
     /// Height-map value lying on the surface, 0..1: 0 = the map's top (everything recessed), 1 = its bottom.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height_reference: Option<f64>,
+    /// 1 (default): decals paint the surface; 0: they skip it (characters, foliage).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decal_receiver: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -718,6 +721,18 @@ mod tests {
         );
         let empty: MaterialSetParams = serde_json::from_value(json!({"entity": 3})).unwrap();
         assert_eq!(empty.to_engine(), None);
+    }
+
+    #[test]
+    fn material_set_carries_the_decal_receiver_flag() {
+        let p: MaterialSetParams = serde_json::from_value(json!({
+            "entity": "hero", "material": {"decal_receiver": 0}
+        }))
+        .unwrap();
+        assert_eq!(
+            p.to_engine(),
+            Some(json!({"entity": "hero", "material": {"decal_receiver": 0.0}}))
+        );
     }
 
     #[test]

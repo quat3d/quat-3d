@@ -17,10 +17,11 @@ public static const uint DECAL_ALBEDO = 1u;
 public static const uint DECAL_NORMAL = 2u;
 public static const uint DECAL_ROUGHNESS = 4u;
 public static const uint DECAL_METALLIC = 8u;
+public static const uint DECAL_EMISSIVE = 16u; // R24.3
 public static const uint DECAL_MIRRORED = 0x80000000u;
 public static const uint DECAL_NO_TEXTURE = 0xFFFFFFFFu;
 
-// std430; engine::renderer::DecalGpu (160 bytes).
+// std430; engine::renderer::DecalGpu (176 bytes).
 public struct DecalGpu {
     public float4 box_to_world[3]; // rows of the 3x4 affine
     public float4 world_to_box[3]; // rows of its inverse
@@ -28,6 +29,7 @@ public struct DecalGpu {
     public float4 surface;         // x roughness, y metallic, z normal strength, w edge fade
     public float4 fade;            // x cos(angle start), y cos(angle end), z distance (0 none), w length
     public uint4  textures;        // x albedo, y normal, z orm slot; w channels | DECAL_MIRRORED
+    public float4 emissive;        // rgb emitted radiance (HDR units, as the GBuffer emissive target), w unused
 }
 
 // std430; engine::renderer::DecalBoundsGpu (decal_cull.slang's output).

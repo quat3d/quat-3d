@@ -75,6 +75,21 @@ TEST_F(DecalCodec, RoundTripsEveryField) {
     EXPECT_EQ(s::encode_components(r2, e2)["decal"], encoded);
 }
 
+// R24.3: the emissive channel and its luminance round-trip, and a bad
+// luminance names its field.
+TEST_F(DecalCodec, EmissiveChannelAndLuminanceRoundTrip) {
+    ASSERT_OK(apply({{"channels", {"albedo", "emissive"}}, {"emissive_nits", {400.0, 200.0, 0.0}}}));
+    EXPECT_EQ(decal().channels, s::decal_albedo | s::decal_emissive);
+    EXPECT_EQ(decal().emissive_nits, glm::vec3(400.0F, 200.0F, 0.0F));
+    const json encoded = s::encode_components(r, e)["decal"];
+    EXPECT_EQ(encoded["channels"], json({"albedo", "emissive"}));
+    EXPECT_EQ(encoded["emissive_nits"], json({400.0, 200.0, 0.0}));
+    auto bad = apply({{"emissive_nits", {-1.0, 0.0, 0.0}}});
+    ASSERT_FALSE(bad.has_value());
+    EXPECT_NE(bad.error().message.find("emissive_nits"), std::string::npos) << bad.error().message;
+    EXPECT_EQ(s::Decal{}.emissive_nits, glm::vec3(0.0F)) << "default: no glow";
+}
+
 TEST_F(DecalCodec, DefaultsAreUsable) {
     ASSERT_OK(apply(json::object()));
     EXPECT_EQ(decal().channels, s::decal_default_channels);
@@ -92,7 +107,7 @@ TEST_F(DecalCodec, RejectsBadFieldsWithPreciseErrors) {
     expect_error({{"albedo", "../outside.png"}}, "albedo");
     expect_error({{"albedo", "/etc/passwd"}}, "albedo");
     expect_error({{"channels", {"albedo", "albedo"}}}, "channels");
-    expect_error({{"channels", {"emissive"}}}, "channels");
+    expect_error({{"channels", {"glow"}}}, "channels");
     expect_error({{"angle_fade", {80.0, 30.0}}}, "angle_fade");
     expect_error({{"angle_fade", {10.0, 120.0}}}, "angle_fade");
     expect_error({{"opacity", 2.0}}, "opacity");

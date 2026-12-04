@@ -32,6 +32,7 @@ public static const uint MATERIAL_DOUBLE_SIDED = 1u << 7; // glTF doubleSided
 public static const uint MATERIAL_ALPHA_MASK   = 1u << 9; // glTF MASK (lib/alpha_test.slang)
 public static const uint MATERIAL_SEASONAL     = 1u << 10; // seasonal foliage (lib/seasonal.slang)
 public static const uint MATERIAL_HAS_HEIGHT   = 1u << 11; // parallax occlusion (lib/parallax.slang, R28)
+public static const uint MATERIAL_NO_DECALS    = 1u << 12; // decals skip it (R24.3, relief_shadow.slang)
 
 // Texture slot indices for the per-slot KHR_texture_transform arrays. Mirrors
 // engine::asset::MaterialTextureSlot.

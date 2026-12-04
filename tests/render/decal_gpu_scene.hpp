@@ -72,6 +72,14 @@ struct Frame {
     HostImage albedo;
     HostImage material;
     HostImage normal; // RG16F octahedral
+    HostImage emissive; // RGBA16F: rgb emitted radiance, a diffuse transmission
+
+    [[nodiscard]] glm::vec4 emission(std::uint32_t x, std::uint32_t y) const {
+        std::uint16_t h[4];
+        std::memcpy(h, emissive.at(x, y), sizeof(h));
+        return {glm::unpackHalf1x16(h[0]), glm::unpackHalf1x16(h[1]), glm::unpackHalf1x16(h[2]),
+                glm::unpackHalf1x16(h[3])};
+    }
 
     [[nodiscard]] glm::vec2 oct(std::uint32_t x, std::uint32_t y) const {
         std::uint16_t h[2];
@@ -91,8 +99,12 @@ struct Frame {
 class Renderer {
 public:
     // A floor at y = 0 covering the view, with shading normal `normal`.
+    // `floor_flags` are extra asset::MaterialTextureFlags of the floor's material
+    // (e.g. material_no_decals), `floor_emissive` its emitted radiance.
     static std::expected<Renderer, Error> create(quat::test::GpuContext& g,
-                                                 glm::vec3 normal = {0.0F, 1.0F, 0.0F}) {
+                                                 glm::vec3 normal = {0.0F, 1.0F, 0.0F},
+                                                 std::uint32_t floor_flags = 0,
+                                                 glm::vec3 floor_emissive = {0.0F, 0.0F, 0.0F}) {
         Renderer out(g);
         constexpr float h = k_half + 2.0F;
         std::vector<asset::Vertex> verts;
@@ -113,7 +125,8 @@ public:
         p.base_color_factor = {glm::vec3(k_floor_albedo), 1.0F};
         p.metallic_factor = 0.0F;
         p.roughness_factor = k_floor_roughness;
-        p.flags |= asset::material_double_sided;
+        p.flags |= asset::material_double_sided | floor_flags;
+        p.emissive_factor = {floor_emissive, 0.0F};
         auto mat = asset::upload_material(p, asset::MaterialTextures{}, g.allocator, g.transfer);
         if (!mat) return std::unexpected(mat.error());
         out.material_ = std::move(*mat);
@@ -152,16 +165,19 @@ public:
     // gbuffer)` adding the decals after the floor.
     template <class Declare> std::expected<Frame, Error> render_with(Declare&& declare) {
         Frame f;
-        for (const Target target : {Target::albedo, Target::material, Target::normal}) {
+        for (const Target target :
+             {Target::albedo, Target::material, Target::normal, Target::emissive}) {
             auto img = render_target(target, declare);
             if (!img) return std::unexpected(img.error());
-            (target == Target::albedo ? f.albedo : target == Target::material ? f.material : f.normal) =
-                std::move(*img);
+            (target == Target::albedo     ? f.albedo
+             : target == Target::material ? f.material
+             : target == Target::normal   ? f.normal
+                                          : f.emissive) = std::move(*img);
         }
         return f;
     }
 
-    enum class Target : std::uint8_t { albedo, material, normal };
+    enum class Target : std::uint8_t { albedo, material, normal, emissive };
     // One GBuffer target from one graph.
     template <class Declare>
     std::expected<HostImage, Error> render_target(Target target, Declare&& declare) {
@@ -174,8 +190,10 @@ public:
         }
         const rhi::ResourceHandle handle = target == Target::albedo     ? gbuffer->albedo
                                            : target == Target::material ? gbuffer->material
-                                                                        : gbuffer->normal;
-        return quat::test::render_to_host(*g_, graph, handle, k_extent, 4);
+                                           : target == Target::normal   ? gbuffer->normal
+                                                                        : gbuffer->emissive;
+        return quat::test::render_to_host(*g_, graph, handle, k_extent,
+                                          target == Target::emissive ? 8U : 4U);
     }
 
     // Declares the floor's GBuffer, drawn with `view_proj`, in `graph`.
