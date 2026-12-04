@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -27,8 +28,15 @@ namespace asset = engine::asset;
 
 constexpr VkExtent2D k_extent{64, 64};
 
-// The GBuffer depth of `items` under an identity camera, one float per texel.
-std::expected<std::vector<float>, engine::core::Error>
+struct DepthAndAlbedo {
+    std::vector<float>         depth;  // one float per texel
+    std::vector<std::uint32_t> albedo; // RGBA8 per texel, packed little-endian
+};
+
+// The GBuffer depth and albedo of `items` under an identity camera. The albedo
+// tells whether the draw passed the depth test inside the pass, apart from
+// what the depth read-back says.
+std::expected<DepthAndAlbedo, engine::core::Error>
 render_depth(quat::test::GpuContext& g, std::span<const r::DrawItem> items) {
     auto pass = r::MeshPass::create(g.device, g.allocator, g.cache, g.transfer, g.shader_dir);
     if (!pass) return std::unexpected(pass.error());
@@ -38,18 +46,26 @@ render_depth(quat::test::GpuContext& g, std::span<const r::DrawItem> items) {
     if (!targets) return std::unexpected(targets.error());
 
     const VkDeviceSize bytes = static_cast<VkDeviceSize>(k_extent.width) * k_extent.height * 4;
-    auto readback = quat::test::host_readback_buffer(g.allocator, bytes);
+    auto readback = quat::test::host_readback_buffer(g.allocator, 2 * bytes);
     if (!readback) return std::unexpected(readback.error());
     const VkBuffer dst = readback->handle();
     const engine::rhi::ResourceHandle depth = targets->depth;
+    const engine::rhi::ResourceHandle albedo = targets->albedo;
     (void)graph.add_pass("test_depth_readback", engine::rhi::PassType::transfer)
         .reads(depth, engine::rhi::ResourceUsage::transfer_src)
+        .reads(albedo, engine::rhi::ResourceUsage::transfer_src)
         .execute([=](engine::rhi::PassContext& ctx) {
             VkBufferImageCopy region{};
             region.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
             region.imageExtent = {k_extent.width, k_extent.height, 1};
             vkCmdCopyImageToBuffer(ctx.cmd(), ctx.resolve(depth).image,
                                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, 1, &region);
+            VkBufferImageCopy colour{};
+            colour.bufferOffset = bytes;
+            colour.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            colour.imageExtent = {k_extent.width, k_extent.height, 1};
+            vkCmdCopyImageToBuffer(ctx.cmd(), ctx.resolve(albedo).image,
+                                   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, 1, &colour);
         });
     if (auto c = graph.compile(); !c) return std::unexpected(c.error());
     auto done = quat::test::submit_and_wait(g.device, [&](VkCommandBuffer cmd) {
@@ -58,8 +74,13 @@ render_depth(quat::test::GpuContext& g, std::span<const r::DrawItem> items) {
     });
     if (!done) return std::unexpected(done.error());
     if (auto inv = readback->invalidate_mapped(); !inv) return std::unexpected(inv.error());
-    std::vector<float> out(static_cast<std::size_t>(k_extent.width) * k_extent.height);
-    std::memcpy(out.data(), readback->mapped(), bytes);
+    DepthAndAlbedo out;
+    const std::size_t texels = static_cast<std::size_t>(k_extent.width) * k_extent.height;
+    out.depth.resize(texels);
+    out.albedo.resize(texels);
+    const auto* mapped = static_cast<const std::uint8_t*>(readback->mapped());
+    std::memcpy(out.depth.data(), mapped, bytes);
+    std::memcpy(out.albedo.data(), mapped + bytes, bytes);
     return out;
 }
 
@@ -67,10 +88,10 @@ render_depth(quat::test::GpuContext& g, std::span<const r::DrawItem> items) {
 
 TEST(GpuMeshPassDepth, DepthClearsToOne) {
     QUAT_REQUIRE_GPU(g);
-    auto depth = render_depth(*g, {});
-    ASSERT_OK(depth);
-    for (const float d : *depth) {
-        ASSERT_EQ(d, 1.0F) << quat::test::describe_depth(*depth, k_extent);
+    auto out = render_depth(*g, {});
+    ASSERT_OK(out);
+    for (const float d : out->depth) {
+        ASSERT_EQ(d, 1.0F) << quat::test::describe_depth(out->depth, k_extent);
     }
 }
 
@@ -90,14 +111,21 @@ TEST(GpuMeshPassDepth, DrawWritesItsDepthAndTheRestKeepsTheClear) {
     auto material = quat::test::occlusion::upload_grey(*g);
     ASSERT_OK(material);
     const std::array<r::DrawItem, 1> items{{{&*mesh, &*material, glm::mat4(1.0F)}}};
-    auto depth = render_depth(*g, items);
-    ASSERT_OK(depth);
-    const std::string seen = quat::test::describe_depth(*depth, k_extent);
+    auto out = render_depth(*g, items);
+    ASSERT_OK(out);
+    const std::vector<float>& depth = out->depth;
+    std::size_t drawn = 0;
+    for (const std::uint32_t texel : out->albedo) drawn += texel != 0 ? 1 : 0;
+    const std::string seen = quat::test::describe_depth(depth, k_extent) +
+                             "; albedo texels written by the draw: " + std::to_string(drawn);
+    // Whatever the depth read-back holds, the left half must have drawn: that
+    // separates a bad depth clear in the pass from a bad depth read-back.
+    EXPECT_GT(drawn, k_extent.width * k_extent.height / 3) << seen;
     for (std::uint32_t y = 0; y < k_extent.height; ++y) {
         for (std::uint32_t x = 0; x < k_extent.width; ++x) {
             if (x == 31 || x == 32) continue;
             const float want = x < 31 ? 0.5F : 1.0F;
-            ASSERT_EQ((*depth)[static_cast<std::size_t>(y) * k_extent.width + x], want)
+            ASSERT_EQ(depth[static_cast<std::size_t>(y) * k_extent.width + x], want)
                 << "texel (" << x << ", " << y << "); " << seen;
         }
     }
