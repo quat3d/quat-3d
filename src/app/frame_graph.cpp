@@ -14,6 +14,7 @@
 #include "app/frame_renderer.hpp"
 #include "app/frame_deform.hpp"
 #include "app/decal_runtime.hpp"
+#include "app/biome_runtime.hpp"
 #include "app/grass_runtime.hpp"
 #include "app/particle_runtime.hpp"
 #include "app/precipitation_runtime.hpp"
@@ -408,6 +409,11 @@ bool FrameRenderer::record(const FrameInputs& in) {
                     .sun = fs.light, .wind = wind, .casters = fs.shadow_draws,
                     .terrain = in.terrain, .terrain_anchor = in.terrain_anchor,
                     .sim_dt = in.sim_dt, .dt = in.dt, .pre_exposure = pre_exposure_});
+    }
+    // R14.4: biome placement on the terrain's tiles around the camera (the
+    // instances it writes are drawn from R14.4 PR 3).
+    if (in.biome != nullptr) {
+        in.biome->add_to_graph(graph, *in.registry, cam.position, in.terrain, in.terrain_anchor);
     }
     if (in.grass != nullptr) {
         // R14.1 (#255): blades give way where the lighting draws puddles.

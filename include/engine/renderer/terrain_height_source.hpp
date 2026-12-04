@@ -29,6 +29,10 @@ struct TerrainHeightTile {
     // loaded tile (a 1x1 flat, dry image until its bake has run). Standing
     // water (R14.1, lib/standing_water.slang) collects by them.
     VkImageView   attributes = VK_NULL_HANDLE;
+    // RGBA16 UNORM erosion fields of a vista tile (terrain_fields.hpp: flow,
+    // deposition, wear, curvature), texel-aligned with the heights;
+    // VK_NULL_HANDLE on classic tiles, which have none.
+    VkImageView   fields = VK_NULL_HANDLE;
     glm::vec2     origin_xz{0.0F};       // world XZ of the tile's minimum corner
     float         size_m = 0.0F;         // world extent of one side
     float         base_y = 0.0F;         // world Y added to every height

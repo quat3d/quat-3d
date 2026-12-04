@@ -815,6 +815,7 @@ bool Application::run_frame() {
     frame_inputs.debug_lines =
         debug_overlays_.collect(scene_.registry(), &world_.navmesh().mesh, shot_overlays);
     frame_inputs.grass = world_.grass();
+    frame_inputs.biome = world_.biome();
     frame_inputs.decals = world_.decals();
     frame_inputs.particles = world_.particles();
     if (PrecipitationRuntime* precipitation = world_.precipitation()) {

@@ -186,6 +186,20 @@ struct NetStatus {
 // Terrain generation state (terrain.status). Tile counts and bounds are those
 // of the runtime's terrain (the first Terrain entity's); bounds are relative
 // to its anchor (the entity's world position), like terrain_height.
+// The GPU biome placement around the camera (R14.4, biome.status).
+struct BiomeRuntimeStatus {
+    bool          active = false;      // a biome is being placed
+    std::uint32_t jobs = 0;            // resident (block, recipe) jobs
+    std::uint32_t placed = 0;          // jobs whose instances are written
+    std::uint32_t dropped = 0;         // over the instance budget
+    std::uint32_t instances = 0;
+    std::uint32_t chunks = 0;          // taken of budget_chunks
+    std::uint32_t budget_chunks = 0;
+    std::uint32_t chunk_instances = 0;
+    std::uint32_t counting = 0;        // jobs dispatched this frame
+    std::uint32_t writing = 0;
+};
+
 struct TerrainStatus {
     bool          generating = false;  // a tile is being generated / uploaded
     std::uint32_t tiles_loaded = 0;
@@ -311,6 +325,8 @@ struct WorldServices {
     // The resident terrain tiles (world origins, anchor included) for
     // biome.preview; the heightmaps stay valid until the next frame.
     std::function<std::vector<scene::BiomeGround>()>                  terrain_tiles;
+    // The GPU biome placement's state (biome.status); unset without a renderer.
+    std::function<BiomeRuntimeStatus()>                               biome_status;
     // The networked session (net.status, #507). Empty: unavailable.
     std::function<NetStatus()>                                        net_status;
 

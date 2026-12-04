@@ -124,6 +124,7 @@ struct FrameDrawStats;
 namespace quat::app {
 
 class DecalRuntime;
+class BiomeRuntime;
 class GrassRuntime;
 class ParticleRuntime;
 class PrecipitationRuntime;
@@ -293,6 +294,8 @@ struct FrameInputs {
     float                          terrain_snowline = 0.0F;
     // GPU grass around the camera (null: none); `sim_dt` drives its wind.
     GrassRuntime* grass = nullptr;
+    // GPU biome placement around the camera (R14.4; null: none).
+    BiomeRuntime* biome = nullptr;
     float         sim_dt = 0.0F;
     // Deferred decals (R24.1; null: none).
     DecalRuntime* decals = nullptr;
