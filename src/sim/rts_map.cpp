@@ -48,11 +48,12 @@ bool link_key_less(const RtsLink& a, const RtsLink& b) {
 void write_body(const RtsMap& map, ByteWriter& w) {
     w.u32(k_rts_map_magic);
     w.u16(k_rts_map_version);
-    w.u16(0);
+    w.u16(map.flags);
     w.u32(map.width);
     w.u32(map.height);
     w.vec(map.origin);
     for (const std::uint16_t r : map.class_radius_cm) w.u16(r);
+    w.u32(map.max_slope_cm_per_m);
     w.u64(map.source_hash);
     for (const std::uint8_t v : map.pass) w.u8(v);
     for (const std::uint8_t v : map.cost) w.u8(v);
@@ -100,13 +101,14 @@ std::expected<RtsMap, core::Error> parse_rts_map(std::span<const std::byte> byte
     if (r.u32() != k_rts_map_magic) return bad("not an rtsmap file");
     const std::uint16_t version = r.u16();
     if (r.ok() && version != k_rts_map_version) return bad("unsupported version " + std::to_string(version));
-    if (r.u16() != 0U) return bad("reserved field is not zero");
-
     RtsMap map;
+    map.flags = r.u16();
+    if (r.ok() && (map.flags & ~k_rts_map_uses_navmesh) != 0U) return bad("unknown flags");
     map.width = r.u32();
     map.height = r.u32();
     map.origin = r.vec();
     for (std::uint16_t& radius : map.class_radius_cm) radius = r.u16();
+    map.max_slope_cm_per_m = r.u32();
     map.source_hash = r.u64();
     if (!r.ok()) return bad("truncated header");
     if (map.width == 0U || map.height == 0U || map.width > k_rts_max_cells_per_side ||

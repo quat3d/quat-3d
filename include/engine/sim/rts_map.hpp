@@ -17,9 +17,9 @@
 //     and its own xxhash64 (the value lockstep peers compare).
 //
 // File layout (little-endian, ByteWriter's encoding): u32 magic "QRTM",
-// u16 version, u16 0, u32 width, u32 height, i32 origin_x, i32 origin_z
+// u16 version, u16 flags, u32 width, u32 height, i32 origin_x, i32 origin_z
 // (Fix32 raw, metres, the map's minimum corner), 4 x u16 class radius (cm),
-// u64 source_hash, then the grids (u8 pass, u8 cost, i32 height_cm, each
+// u32 max_slope_cm_per_m, u64 source_hash, then the grids (u8 pass, u8 cost, i32 height_cm, each
 // width * height, row-major), u32 portal count + portals, u32 link count +
 // links, and last the u64 xxhash64 of every byte before it. Files are
 // untrusted: parse_rts_map checks every count against the dimensions and the
@@ -39,6 +39,9 @@ namespace engine::sim {
 
 inline constexpr std::uint32_t k_rts_map_magic = 0x4D545251U; // "QRTM"
 inline constexpr std::uint16_t k_rts_map_version = 1;
+// RtsMap::flags: the bake agreed with the navmesh (the stale check then needs
+// it again).
+inline constexpr std::uint16_t k_rts_map_uses_navmesh = 1;
 inline constexpr std::uint32_t k_rts_sector_cells = 32;
 inline constexpr std::uint32_t k_rts_size_classes = 4;
 // 4 km² maps are the design target (§18 Q9): 4096 x 4096 cells.
@@ -82,6 +85,8 @@ struct RtsMap {
     std::uint32_t height = 0; // cells
     FixVec2 origin;           // world position (metres) of the minimum corner
     std::array<std::uint16_t, k_rts_size_classes> class_radius_cm{};
+    std::uint32_t max_slope_cm_per_m = 0;
+    std::uint16_t flags = 0;
     std::uint64_t source_hash = 0;
 
     std::vector<std::uint8_t> pass;       // bit c: passable for size class c
@@ -118,6 +123,9 @@ struct RtsMapBakeParams {
     // Cells steeper than this are impassable: height difference to a
     // 4-neighbour in centimetres per metre (119 is 50 degrees).
     std::uint32_t max_slope_cm_per_m = 119;
+    // The bake agreed with a navmesh (the scene layer decides what that
+    // does); recorded in the map as a flag.
+    bool navmesh = false;
 
     friend bool operator==(const RtsMapBakeParams&, const RtsMapBakeParams&) = default;
 };

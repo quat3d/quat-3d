@@ -231,6 +231,9 @@ TEST(RtsMap, StaleCheckSeesEverySourceChange) {
     edited.params.class_radius_cm[3] = 700;
     EXPECT_TRUE(s::rts_map_is_stale(*map, edited));
     edited = src;
+    edited.params.navmesh = true;
+    EXPECT_TRUE(s::rts_map_is_stale(*map, edited));
+    edited = src;
     edited.params.max_slope_cm_per_m = 80;
     EXPECT_TRUE(s::rts_map_is_stale(*map, edited));
     edited = src;
@@ -306,23 +309,24 @@ TEST(RtsMapParse, LyingHeadersAndCountsAreRefused) {
         return s::parse_rts_map(rehash(copy));
     };
     EXPECT_FALSE(mutate(0, 0x12345678U));          // magic
-    EXPECT_FALSE(mutate(4, 7U));                   // version (and the reserved field)
+    EXPECT_FALSE(mutate(4, 0x00010007U));          // an unknown version and unknown flags
+    EXPECT_FALSE(mutate(4, 0x00020001U));          // unknown flags
     EXPECT_FALSE(mutate(8, 0xFFFFFFFFU));          // width: absurd, would overflow a size
     EXPECT_FALSE(mutate(8, 5000U));                // width beyond the cap
     EXPECT_FALSE(mutate(12, 0U));                  // height zero
     EXPECT_FALSE(mutate(16, 0x7FFFFFFFU));         // origin outside the world
-    // The portal count follows the grids: header 8 + 4 + 4 + 8 + 8 + 8 + 8 = 48.
-    const std::size_t counts = 40U + 8U + 64U * 64U * 6U;
+    // The portal count follows the grids: the header is 8 + 8 + 8 + 8 + 4 + 8 = 44 bytes.
+    const std::size_t counts = 44U + 64U * 64U * 6U;
     EXPECT_FALSE(mutate(counts, 0xFFFFFFFFU));     // more portals than bytes
     EXPECT_FALSE(mutate(counts, 1U));              // fewer than the file holds: trailing bytes
     // A portal on a sector that does not exist.
     EXPECT_FALSE(mutate(counts + 4U, 99U));
     // A pass byte with a bit beyond the size classes; a cost of zero.
     auto copy = good;
-    copy[48] = static_cast<std::byte>(0x80);
+    copy[44] = static_cast<std::byte>(0x80);
     EXPECT_FALSE(s::parse_rts_map(rehash(copy)));
     copy = good;
-    copy[48 + 64 * 64] = static_cast<std::byte>(0);
+    copy[44 + 64 * 64] = static_cast<std::byte>(0);
     EXPECT_FALSE(s::parse_rts_map(rehash(copy)));
     EXPECT_FALSE(s::parse_rts_map({}));
 }
@@ -336,8 +340,8 @@ TEST(RtsMapGolden, BakedMapHashesMatchOnEveryPlatform) {
     const s::RtsMapSource src = golden_source();
     auto map = s::bake_rts_map(src);
     ASSERT_OK(map);
-    constexpr std::uint64_t k_source_hash = 0x60ff1eaff43ff30cULL;
-    constexpr std::uint64_t k_map_hash = 0x5855eb915d19c11bULL;
+    constexpr std::uint64_t k_source_hash = 0x3f611329742c1241ULL;
+    constexpr std::uint64_t k_map_hash = 0x364537b1a4e304aeULL;
     constexpr std::size_t k_portals = 80;
     constexpr std::size_t k_links = 144;
     EXPECT_EQ(map->portals.size(), k_portals);

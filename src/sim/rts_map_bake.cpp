@@ -260,6 +260,7 @@ std::uint64_t rts_map_source_hash(const RtsMapSource& s) {
     w.vec(s.origin);
     for (const std::uint16_t r : s.params.class_radius_cm) w.u16(r);
     w.u32(s.params.max_slope_cm_per_m);
+    w.u8(s.params.navmesh ? 1U : 0U);
     for (const std::int32_t v : s.height_cm) w.i32(v);
     for (const std::uint8_t v : s.blocked) w.u8(v != 0U ? 1U : 0U);
     return core::xxhash64(w.bytes());
@@ -272,6 +273,8 @@ std::expected<RtsMap, core::Error> bake_rts_map(const RtsMapSource& s) {
     map.height = s.height;
     map.origin = s.origin;
     map.class_radius_cm = s.params.class_radius_cm;
+    map.max_slope_cm_per_m = s.params.max_slope_cm_per_m;
+    map.flags = s.params.navmesh ? k_rts_map_uses_navmesh : 0;
     map.source_hash = rts_map_source_hash(s);
     map.height_cm = s.height_cm;
     const std::size_t cells = map.cell_count();

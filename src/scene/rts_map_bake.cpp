@@ -133,6 +133,7 @@ std::expected<sim::RtsMapSource, core::Error> gather_rts_map_source(entt::regist
     if (!fx || !fz) return std::unexpected(core::Error{"rtsmap: the origin is outside the simulation's range"});
     src.origin = {*fx, *fz};
     src.params = settings.params;
+    src.params.navmesh = settings.navmesh != nullptr && settings.navmesh->valid();
     if (width > sim::k_rts_max_cells_per_side || height > sim::k_rts_max_cells_per_side) {
         return std::unexpected(core::Error{"rtsmap: " + std::to_string(width) + " x " + std::to_string(height) +
                                            " cells is over the limit of " +
