@@ -11,19 +11,33 @@
 #include "engine/scene/scatter_domains.hpp"
 #include "engine/terrain/heightmap.hpp"
 #include "scatter_random.hpp"
+#include "terrain/det_float.hpp"
 
 namespace engine::scene {
 
 namespace {
 
 using scatter_detail::cos_deg;
-using scatter_detail::tilt_from_y;
 using scatter_detail::yaw_quat;
 
 constexpr float k_max_cell_m = 10000.0F;
 // Salts that keep the hash streams of one cell apart.
 constexpr std::uint32_t k_salt_candidate = 0x9E3779B9U;
 constexpr std::uint32_t k_salt_cluster = 0x7F4A7C15U;
+
+using terrain::detf::rcp;
+using terrain::detf::rsqrt;
+
+// scatter_detail::tilt_from_y with the normalisation as rsqrt: the shortest
+// arc taking +Y to the unit vector `up`.
+glm::quat tilt_from_y(const glm::vec3& up) {
+    const float w = 1.0F + up.y;
+    if (w < 1e-6F) return {0.0F, 1.0F, 0.0F, 0.0F}; // u = -Y: half turn about X
+    const float x = up.z;
+    const float z = -up.x;
+    const float inv = rsqrt(w * w + x * x + z * z);
+    return {w * inv, x * inv, 0.0F, z * inv};
+}
 
 // [0, 1) from the top 24 bits of a hash word (exact in a float).
 float unit(std::uint32_t bits) {
@@ -46,8 +60,8 @@ float range_weight(glm::vec4 r, float v) {
     const float min = r.x;
     const float max = r.y;
     const float soft = r.z;
-    if (v < min) return soft > 0.0F ? smoothstep01((v - (min - soft)) / soft) : 0.0F;
-    if (v > max) return soft > 0.0F ? 1.0F - smoothstep01((v - max) / soft) : 0.0F;
+    if (v < min) return soft > 0.0F ? smoothstep01((v - (min - soft)) * rcp(soft)) : 0.0F;
+    if (v > max) return soft > 0.0F ? 1.0F - smoothstep01((v - max) * rcp(soft)) : 0.0F;
     return 1.0F;
 }
 
@@ -59,11 +73,11 @@ float slope_weight(glm::vec4 c, float soft, float cos_slope) {
     const float c_max = c.y;
     if (cos_slope > c_min) { // shallower than min (unreachable when min is 0)
         if (!(soft > 0.0F)) return 0.0F;
-        return 1.0F - smoothstep01((cos_slope - c_min) / std::max(c.z - c_min, 1e-6F));
+        return 1.0F - smoothstep01((cos_slope - c_min) * rcp(std::max(c.z - c_min, 1e-6F)));
     }
     if (cos_slope < c_max) {
         if (!(soft > 0.0F)) return 0.0F;
-        return 1.0F - smoothstep01((c_max - cos_slope) / std::max(c_max - c.w, 1e-6F));
+        return 1.0F - smoothstep01((c_max - cos_slope) * rcp(std::max(c_max - c.w, 1e-6F)));
     }
     return 1.0F;
 }
@@ -76,7 +90,7 @@ glm::vec2 bearing(float deg) {
 
 // Smooth value noise in [0, 1] of feature size `scale` at `xz`.
 float cluster_noise(std::uint32_t seed, std::uint32_t key, float scale, glm::vec2 xz) {
-    const glm::vec2 p = xz / scale;
+    const glm::vec2 p = xz * rcp(scale);
     const float fx = std::floor(p.x);
     const float fz = std::floor(p.y);
     const auto ix = static_cast<std::int32_t>(fx);
@@ -138,7 +152,14 @@ BiomeGroundSample biome_sample_ground(const BiomeGround& tile, glm::vec2 xz) {
     const terrain::Heightmap& map = *tile.map;
     const glm::vec2 local = xz - glm::vec2(tile.origin.x, tile.origin.z);
     g.height = tile.origin.y + map.sample(local.x, local.y);
-    g.normal = map.normal(local.x, local.y);
+    // Heightmap::normal's central differences, normalised with rsqrt.
+    const float step = map.metres_per_texel();
+    const float hl = map.sample(local.x - step, local.y);
+    const float hr = map.sample(local.x + step, local.y);
+    const float hd = map.sample(local.x, local.y - step);
+    const float hu = map.sample(local.x, local.y + step);
+    const glm::vec3 n(hl - hr, 2.0F * step, hd - hu);
+    g.normal = n * rsqrt((n.x * n.x + n.y * n.y) + n.z * n.z);
     if (map.fields.valid() && map.fields.resolution == map.resolution) {
         const float inv = 1.0F / map.metres_per_texel();
         const float top = static_cast<float>(map.resolution - 1);
@@ -159,6 +180,9 @@ BiomeRecipeConstants biome_recipe_constants(const BiomeRecipe& r, std::uint32_t 
     c.priority = r.priority;
     c.clearance = biome_clearance(r);
     const auto flag = [&](bool on, std::uint32_t bit) { c.flags |= on ? bit : 0U; };
+    // Soft bands and falloffs divide (as rcp, which needs a normal float):
+    // anything below FLT_MIN-ish is a hard edge.
+    const auto band = [](float v) { return v > 1e-30F ? v : 0.0F; };
     flag(r.enabled && r.density > 0.0F, C::placeable);
     flag(r.height.enabled, C::height);
     flag(r.slope.enabled, C::slope);
@@ -168,20 +192,20 @@ BiomeRecipeConstants biome_recipe_constants(const BiomeRecipe& r, std::uint32_t 
     flag(r.deposition.enabled, C::deposition);
     flag(r.wear.enabled, C::wear);
     flag(r.curvature.enabled, C::curvature);
-    flag(r.cluster.strength > 0.0F && r.cluster.scale_m > 0.0F, C::cluster);
+    flag(r.cluster.strength > 0.0F && r.cluster.scale_m > 1e-30F, C::cluster);
     flag(r.random_yaw, C::random_yaw);
     c.cluster_scale = r.cluster.scale_m;
-    c.height_range = {r.height.min, r.height.max, r.height.soft, std::clamp(r.cluster.strength, 0.0F, 1.0F)};
+    c.height_range = {r.height.min, r.height.max, band(r.height.soft), std::clamp(r.cluster.strength, 0.0F, 1.0F)};
     c.slope_cos = {cos_deg(r.slope.min), cos_deg(r.slope.max), cos_deg(std::max(r.slope.min - r.slope.soft, 0.0F)),
                    cos_deg(std::min(r.slope.max + r.slope.soft, 90.0F))};
     const glm::vec2 facing = bearing(r.aspect.facing_deg);
-    c.aspect_rule = {facing.x, facing.y, r.aspect.min_alignment, r.aspect.soft};
-    c.tree_line_rule = {cos_deg(r.aspect.flat_deg), r.tree_line.altitude_m, r.tree_line.falloff_m,
+    c.aspect_rule = {facing.x, facing.y, r.aspect.min_alignment, band(r.aspect.soft)};
+    c.tree_line_rule = {cos_deg(r.aspect.flat_deg), r.tree_line.altitude_m, band(r.tree_line.falloff_m),
                         r.tree_line.aspect_shift_m};
     const glm::vec2 warm = bearing(r.tree_line.warm_deg);
     c.warm_scale = {warm.x, warm.y, r.scale_range.x, r.scale_range.y};
-    c.look = {std::clamp(r.align_to_normal, 0.0F, 1.0F), r.base_offset, r.slope.soft, 0.0F};
-    const auto range = [](const BiomeRange& f) { return glm::vec4(f.min, f.max, f.soft, 0.0F); };
+    c.look = {std::clamp(r.align_to_normal, 0.0F, 1.0F), r.base_offset, band(r.slope.soft), 0.0F};
+    const auto range = [&](const BiomeRange& f) { return glm::vec4(f.min, f.max, band(f.soft), 0.0F); };
     c.fields = {range(r.flow), range(r.deposition), range(r.wear), range(r.curvature)};
     return c;
 }
@@ -194,23 +218,24 @@ float biome_weight(const BiomeRecipeConstants& r, std::uint32_t seed, glm::vec2 
     if ((r.flags & C::slope) != 0U) w *= slope_weight(r.slope_cos, r.look.z, cos_slope);
     // The downhill direction on XZ (the normal leans downhill).
     const glm::vec2 lean(g.normal.x, g.normal.z);
-    const float lean_len = std::sqrt(lean.x * lean.x + lean.y * lean.y);
-    const glm::vec2 downhill = lean_len > 1e-6F ? lean / lean_len : glm::vec2(0.0F);
+    const float lean2 = lean.x * lean.x + lean.y * lean.y;
+    const glm::vec2 downhill = lean2 > 1e-12F ? lean * rsqrt(lean2) : glm::vec2(0.0F);
     if ((r.flags & C::aspect) != 0U && cos_slope < r.tree_line_rule.x) {
         const float align = downhill.x * r.aspect_rule.x + downhill.y * r.aspect_rule.y;
         const float min_alignment = r.aspect_rule.z;
         const float soft = r.aspect_rule.w;
         if (align < min_alignment) {
-            w *= soft > 0.0F ? smoothstep01((align - (min_alignment - soft)) / soft) : 0.0F;
+            w *= soft > 0.0F ? smoothstep01((align - (min_alignment - soft)) * rcp(soft)) : 0.0F;
         }
     }
     if ((r.flags & C::tree_line) != 0U) {
-        const float sin_slope = std::sqrt(std::max(1.0F - cos_slope * cos_slope, 0.0F));
+        const float sin2 = 1.0F - cos_slope * cos_slope;
+        const float sin_slope = sin2 > 1e-30F ? sin2 * rsqrt(sin2) : 0.0F;
         const float facing_warm = downhill.x * r.warm_scale.x + downhill.y * r.warm_scale.y;
         const float line = r.tree_line_rule.y + r.tree_line_rule.w * facing_warm * sin_slope;
         if (g.height >= line) return 0.0F;
         const float falloff = r.tree_line_rule.z;
-        if (falloff > 0.0F) w *= 1.0F - smoothstep01((g.height - (line - falloff)) / falloff);
+        if (falloff > 0.0F) w *= 1.0F - smoothstep01((g.height - (line - falloff)) * rcp(falloff));
     }
     if (g.has_fields) {
         if ((r.flags & C::flow) != 0U) w *= range_weight(r.fields[0], g.fields.x);
@@ -240,7 +265,8 @@ bool placeable(const Biome& biome, std::uint32_t index, const BiomeGround& tile)
            placeable(biome.recipes[index]);
 }
 
-std::int32_t cell_index(float v, float cell) { return static_cast<std::int32_t>(std::floor(v / cell)); }
+// floor(v / cell), the division as rcp (the shader's biome_cell_index).
+std::int32_t cell_index(float v, float cell) { return static_cast<std::int32_t>(std::floor(v * rcp(cell))); }
 
 struct Candidate {
     glm::vec2  xz{0.0F};
@@ -388,8 +414,9 @@ BiomePlacement biome_placement(const BiomeRecipeConstants& r, std::uint32_t inde
     p.recipe = index;
     p.scale = r.warm_scale.z + (r.warm_scale.w - r.warm_scale.z) * unit(d.x);
     const float a = r.look.x;
-    const glm::vec3 up = scatter_detail::unit_or(
-        glm::vec3(0.0F, 1.0F, 0.0F) + (normal - glm::vec3(0.0F, 1.0F, 0.0F)) * a, glm::vec3(0.0F, 1.0F, 0.0F));
+    const glm::vec3 v = glm::vec3(0.0F, 1.0F, 0.0F) + (normal - glm::vec3(0.0F, 1.0F, 0.0F)) * a;
+    const float l2 = (v.x * v.x + v.y * v.y) + v.z * v.z;
+    const glm::vec3 up = l2 > 1e-12F ? v * rsqrt(l2) : glm::vec3(0.0F, 1.0F, 0.0F);
     const glm::quat yaw = (r.flags & BiomeRecipeConstants::random_yaw) != 0U ? yaw_quat(unit(d.y))
                                                                             : glm::quat(1.0F, 0.0F, 0.0F, 0.0F);
     p.rotation = tilt_from_y(up) * yaw;
