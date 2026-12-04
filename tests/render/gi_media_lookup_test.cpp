@@ -496,9 +496,10 @@ TEST(GpuGiMediaLookup, InactiveProbesMomentsFollowTheirFixedRays) {
 // 0.1 m lower (y 2.8, 2.7) read 0.2 %. Fix: hit distances clamp at one cell
 // diagonal (gi_probe_blend.slang) and the Chebyshev variance is capped at
 // 0.3 of the mean and its bound remapped by Lauritzen's light-bleeding
-// reduction (probe_chebyshev). The 2 % bound is a margin, not a measurement:
-// the post-fix value of the point at y 2.9 was never logged (arithmetic from
-// the moments gives about 0.8 %); tests/renderer/probe_ambient_test.cpp
+// reduction (probe_chebyshev). The 2 % bound is a margin over the arithmetic
+// from the moments (about 0.8 % at y 2.9); the measured share of each point
+// is recorded as the test property roof_medium_share_<i> (CI results, and the
+// PR body); tests/renderer/probe_ambient_test.cpp
 // guards the other side (a visible point keeps its probe).
 TEST(GpuGiMediaLookup, AClosedRoomsMediumSeesNoSkyThroughTheRoof) {
     QUAT_REQUIRE_GPU(g);
@@ -543,6 +544,7 @@ TEST(GpuGiMediaLookup, AClosedRoomsMediumSeesNoSkyThroughTheRoof) {
                           k, w.x, w.y, w.z, w.w, d.x, d.y, d.z, d.w);
             dump += line;
         }
+        RecordProperty("roof_medium_share_" + std::to_string(i), std::to_string(under / sky));
         EXPECT_LT(under, 0.02F * sky) << "point " << i << "\n" << dump;
     }
 }

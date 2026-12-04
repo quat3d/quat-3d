@@ -221,6 +221,12 @@ public float probe_volume_coverage(ProbeVolumeConstants c, float3 position) {
     return covered;
 }
 
+// The two constants of the visibility term's Chebyshev bound (#504, tuned:
+// the comments in probe_chebyshev give the numbers). Mirrored by
+// probe_chebyshev in src/renderer/probe_ambient.cpp.
+static const float probe_visibility_spread_of_mean = 0.3;
+static const float probe_visibility_bleed_amount = 0.5;
+
 // DDGI's visibility of a probe from a point `dist` m away, given the
 // probe's distance moments (mean, mean^2) toward that point: Chebyshev's
 // bound on the share of the probe's view in that direction that reaches
@@ -244,13 +250,19 @@ public float probe_chebyshev(ProbeVolumeConstants c, int level, float dist, floa
     // 0.3 is tuned, not derived. In a model of a lobe over one plane (45 to
     // 75 degrees, 8 to 16 degrees of blur: tests/renderer/
     // probe_ambient_test.cpp) sigma / mean runs 0.16 to 0.53; with this cap
-    // and the remap below, a point ON the plane keeps weight 0.9 or more (0.56
-    // at 75 degrees with 16 of blur) and one a metre behind it falls under
+    // and the remap below, a point ON the plane keeps weight 0.9 or more
+    // (except 0.56 at 75 degrees with 16 of blur) and one a metre behind it falls under
     // 0.01. The #504 roof probe (mean 1.98, sigma 1.08, 0.35 m short of the
     // point) weighed 0.74 uncapped, 0.48 / 0.31 / 0.12 / 0.002 capped at
     // 0.5 / 0.4 / 0.3 / 0.2 of the mean, all with the remap at 0.5.
-    const float spread_of_mean = 0.3;
-    float spread = max(spread_of_mean * moments.x, error);
+    // A sweep of the CPU mirror over cap 0.3 / 0.4 / 0.5 and remap 0.4 / 0.5 /
+    // 0.6 is in the #597 body: no corner of it is a cliff for the grazing
+    // case (75 degrees, 16 of blur: 0.48 to 0.81), while the roof probe's
+    // weight runs 0.05 to 0.55. The roof's share of the sky scales with that
+    // weight (0.117 gave an estimated 0.8 % against the test's 2 %): caps of
+    // 0.4 and 0.5 leave 0.31 and 0.48, an estimated 2 to 3 %, so 0.3 is the
+    // largest of the three with a margin.
+    float spread = max(probe_visibility_spread_of_mean * moments.x, error);
     float variance = clamp(abs(moments.x * moments.x - moments.y), error * error, spread * spread);
     float d = dist - moments.x;
     float chebyshev = variance / (variance + d * d);
@@ -261,8 +273,7 @@ public float probe_chebyshev(ProbeVolumeConstants c, int level, float dist, floa
     // stands one standard deviation past the mean (the bound is 0.5 there);
     // Lauritzen suggests 0.2 to 0.6. The #504 roof probe's weight at amounts
     // 0 / 0.3 / 0.5 / 0.7 (spread cap 0.3): 0.41 / 0.26 / 0.12 / 0.003.
-    const float bleed_amount = 0.5;
-    chebyshev = saturate((chebyshev - bleed_amount) / (1.0 - bleed_amount));
+    chebyshev = saturate((chebyshev - probe_visibility_bleed_amount) / (1.0 - probe_visibility_bleed_amount));
     return max(chebyshev * chebyshev * chebyshev, 0.0);
 }
 

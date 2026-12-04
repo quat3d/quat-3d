@@ -489,17 +489,75 @@ TEST(GpuGiRoom, TheLookupAcrossTheBlendedPaneIsSmooth) {
         worst = std::max(worst, std::max(lum[i], lum[i - 1]) / std::max(std::min(lum[i], lum[i - 1]), 1e-6F));
     }
     RecordProperty("worst_step", std::to_string(worst));
-    // How the bounds were set. The 1.04 step: the first CI dump of this test
-    // (lavapipe, old code, no mask) had a smooth field below the band moving
-    // 0.2 to 1.5 % per 0.025 m sample, and a jump from 0.0 to 0.012 at the
-    // band, so 4 % sits above the smooth field's step and far below a band.
-    // The 0.7 to 1.4 ratio: the same dump read 0.98 to 1.35 times the path
-    // tracer (20000 paths, a few percent of noise at these values) where
-    // probes were active; the mask makes the whole column read like that, so
-    // the band is the active probes' own error plus noise. The merged test's
-    // own values are only known to pass these bounds (it is green in CI); a
-    // dark band reads ratio 0 and fails the lower one.
+    // The field changes by a few percent over 0.025 m; a step across a probe
+    // row is several times that.
     EXPECT_LT(worst, 1.04F) << "largest step between samples 0.025 m apart\n" << dump;
+}
+
+// The opposite failure from a leak (#504, the roof's moments): a visibility
+// term that rejects probes which do see the point leaves a lookup too dark
+// beside a wall and in a corner, where the probes on the wall's far side are
+// rejected rightly and the near ones must carry the weight. Points within
+// half a probe spacing (0.375 m) of the red wall, the back wall, the green
+// wall, a vertical corner and the floor's edge, against the path tracer on
+// the scene's own settings. The bounds are the pane column's: 0.7 to 1.4
+// (the floor of 0.7 is what fails when the cap or the remap darken a probe
+// that sees the point). Values are in the failure message only.
+TEST(GpuGiRoom, TheLookupBesideAWallAndInACornerMatchesAPathTracedReference) {
+    QUAT_REQUIRE_GPU(g);
+    const occ::Camera cam = gi_room_camera();
+    auto scene = make_scene(*g, gi_room_boxes(), {colors().begin(), colors().end()}, cam);
+    ASSERT_OK(scene);
+    auto passes = make_passes(*g);
+    ASSERT_OK(passes);
+    const r::GiSettings gi = gi_room_gi(true);
+    ASSERT_OK(render(*g, *passes, *scene, gi_room_sun(), gi, k_frames));
+    const r::ProbeCascade& cascade = passes->probes.cascade();
+    const r::GpuProbeVolume c = r::make_gpu_probe_volume(cascade, cascade, false, gi, k_frames - 1,
+                                                         passes->tracer->hit_distance_error());
+    const TracedScene traced = gi_room_traced({colors().begin(), colors().end()});
+    struct Spot {
+        const char* name;
+        glm::vec3 position;
+        glm::vec3 normal;
+    };
+    // The room's inside is x -5 to 5, z -4 to 4, y 0.1 to 4 (gi_room_boxes).
+    const std::array<Spot, 7> spots{{
+        {"red wall, 0.2 m", {-4.8F, 1.5F, 1.0F}, {1.0F, 0.0F, 0.0F}},
+        {"red wall, 0.35 m", {-4.65F, 2.5F, 2.5F}, {1.0F, 0.0F, 0.0F}},
+        {"green wall, 0.2 m", {4.8F, 1.5F, 0.5F}, {-1.0F, 0.0F, 0.0F}},
+        {"back wall, 0.2 m", {1.0F, 1.5F, -3.8F}, {0.0F, 0.0F, 1.0F}},
+        {"corner red / back, 0.2 m", {-4.8F, 1.5F, -3.8F}, {1.0F, 0.0F, 0.0F}},
+        {"corner red / back, other wall", {-4.8F, 1.5F, -3.8F}, {0.0F, 0.0F, 1.0F}},
+        {"floor at the red wall, 0.2 m", {-4.8F, 0.1F, 1.5F}, {0.0F, 1.0F, 0.0F}},
+    }};
+    std::vector<glm::vec3> points;
+    std::vector<glm::vec3> normals;
+    for (const Spot& sp : spots) {
+        points.push_back(sp.position);
+        normals.push_back(sp.normal);
+    }
+    const glm::vec3 view = glm::normalize(glm::vec3(0.0F, 1.5F, 0.0F) - cam.position);
+    auto got = quat::test::gi::gpu_surface(*g, passes->probes, c, points, normals, view);
+    ASSERT_OK(got);
+    std::string dump;
+    char line[200];
+    std::vector<float> haves;
+    std::vector<float> wants;
+    for (std::size_t i = 0; i < spots.size(); ++i) {
+        haves.push_back(luminance((*got)[i].irradiance));
+        wants.push_back(luminance(
+            quat::test::gi::reference_indirect(traced, points[i], normals[i], 20000)));
+        std::snprintf(line, sizeof line, "%-30s cache %.4f reference %.4f ratio %.2f cov %.2f\n",
+                      spots[i].name, haves[i], wants[i], haves[i] / wants[i], (*got)[i].coverage);
+        dump += line;
+    }
+    for (std::size_t i = 0; i < spots.size(); ++i) {
+        const float have = haves[i];
+        const float want = wants[i];
+        EXPECT_GT(have, 0.7F * want) << spots[i].name << "\n" << dump;
+        EXPECT_LT(have, 1.4F * want) << spots[i].name << "\n" << dump;
+    }
 }
 
 } // namespace

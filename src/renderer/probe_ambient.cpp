@@ -81,22 +81,26 @@ glm::vec2 sample_moments(const ProbeMomentAtlas& atlas, const glm::vec2& uv) {
     return glm::mix(a, b, t.y);
 }
 
+// The visibility term's two constants, as lib/probe_volume.slang names them.
+constexpr float probe_visibility_spread_of_mean = 0.3F;
+constexpr float probe_visibility_bleed_amount = 0.5F;
+
 float probe_chebyshev(const GpuProbeVolume& c, int level, float dist, const glm::vec2& moments) {
     if (dist <= moments.x) return 1.0F;
     const float error = c.blend.z * c.levels[static_cast<std::size_t>(level)].spacing.x;
     // Mirrors lib/probe_volume.slang (its comment has the reasoning and the
     // numbers): the spread of a lobe's hits capped at 0.3 of their mean
     // (#504), never below the tracer's error.
-    constexpr float spread_of_mean = 0.3F;
-    const float spread = std::max(spread_of_mean * moments.x, error);
+    const float spread = std::max(probe_visibility_spread_of_mean * moments.x, error);
     const float variance =
         std::clamp(std::abs(moments.x * moments.x - moments.y), error * error, spread * spread);
     const float d = dist - moments.x;
     float chebyshev = variance / (variance + d * d);
     // Light-bleeding reduction, as lib/probe_volume.slang (Lauritzen, GPU Gems 3
     // ch. 8, sec. 8.4.3).
-    constexpr float bleed_amount = 0.5F;
-    chebyshev = std::clamp((chebyshev - bleed_amount) / (1.0F - bleed_amount), 0.0F, 1.0F);
+    chebyshev = std::clamp((chebyshev - probe_visibility_bleed_amount) /
+                               (1.0F - probe_visibility_bleed_amount),
+                           0.0F, 1.0F);
     return std::max(chebyshev * chebyshev * chebyshev, 0.0F);
 }
 
