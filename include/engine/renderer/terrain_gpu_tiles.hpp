@@ -45,6 +45,24 @@ class PipelineCache;
 
 namespace engine::renderer {
 
+// Whether two vista requests refine with the same kernels' inputs, so one
+// exactness probe speaks for both (GpuTileSource's guard keys on this). It
+// compares what the kernels consume, not a list of fields: the VistaShape
+// that terrain::vista_shape derives (every TerrainParams field it reads ends
+// up in it, and its defaulted == picks up members added later), the noise
+// seed the kernels read directly, and the world (VistaParams, defaulted ==).
+// The tile's position and its erosion are not part of it.
+[[nodiscard]] bool same_vista_shape(const terrain::TerrainParams& a,
+                                    const terrain::TerrainParams& b);
+
+// The tile a vista exactness probe runs at for requests of `params`' shape:
+// a corner tile of the world, at negative world coordinates and straddling
+// the world map's edge, so the probe exercises negative lattice coordinates
+// and the clamped lookups outside the map as well as the interior ones, not
+// only the origin tile a first request usually is. The probe is the base
+// (no erosion) of that tile.
+[[nodiscard]] terrain::TerrainParams vista_probe_params(const terrain::TerrainParams& params);
+
 class GpuTileSource final : public terrain::TileGenerator {
 public:
     // Frames a delivered tile image waits to be adopted before it is freed.
@@ -110,7 +128,9 @@ public:
     [[nodiscard]] bool gpu_edits_enabled() const { return gpu_edits_enabled_; }
 
     // Vista exactness guard (#425): the first vista request also synthesises
-    // one un-eroded base tile on the GPU and on a CPU worker, and vista
+    // one un-eroded base tile (vista_probe_params: a corner tile of the
+    // world, at negative world coordinates, on the world map's edge) on the
+    // GPU and on a CPU worker, and vista
     // results are held until the two have been compared bit for bit. The
     // vista kernels reproduce the CPU reference exactly only where the
     // driver honours strict float, and on CI's MoltenVK device the gully

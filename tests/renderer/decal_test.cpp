@@ -273,3 +273,49 @@ TEST(Decal, SelectionSortsByOrderThenSceneOrderAndKeepsTheNearest) {
     // The two nearest, still in draw order.
     EXPECT_EQ(r::select_decals(c, {0, 0, 0}, 2), (std::vector<std::uint32_t>{1, 0}));
 }
+
+// With the view, the cap is spent on decals that can be seen: 1100 decals
+// behind the camera are nearer than the 400 in front of it, so the nearest
+// 1024 would all be behind it.
+TEST(Decal, FrustumCullsBeforeTheCap) {
+    const glm::mat4 view = glm::lookAt(glm::vec3(0.0F), glm::vec3(0.0F, 0.0F, -1.0F),
+                                       glm::vec3(0.0F, 1.0F, 0.0F));
+    glm::mat4 proj = glm::perspective(glm::radians(60.0F), 1.0F, 0.1F, 100.0F);
+    proj[1][1] *= -1.0F;
+    const r::DecalView decal_view{proj * view, glm::vec2(64.0F)};
+    std::vector<r::DecalCandidate> c;
+    for (std::uint32_t i = 0; i < 1500; ++i) {
+        const bool behind = i < 1100;
+        const float x = static_cast<float>(i % 20) * 0.5F - 5.0F;
+        const float z = behind ? 5.0F + static_cast<float>(i) * 0.01F
+                               : -20.0F - static_cast<float>(i - 1100) * 0.1F;
+        c.push_back({decal(box({x, 0.0F, z}, {1, 1, 1})), 0, i});
+    }
+    const std::vector<std::uint32_t> blind = r::select_decals(c, {0, 0, 0});
+    ASSERT_EQ(blind.size(), std::size_t{r::decal_max_count});
+    EXPECT_LT(blind.back(), 1100U) << "without the view the budget goes to decals behind the camera";
+    const std::vector<std::uint32_t> seen =
+        r::select_decals(c, {0, 0, 0}, r::decal_max_count, &decal_view);
+    ASSERT_EQ(seen.size(), std::size_t{400});
+    for (const std::uint32_t i : seen) EXPECT_GE(i, 1100U);
+}
+
+TEST(Decal, ViewDropsOnlyWhatTheGpuCullWould) {
+    const glm::mat4 view = glm::lookAt(glm::vec3(0.0F, 0.0F, 10.0F), glm::vec3(0.0F),
+                                       glm::vec3(0.0F, 1.0F, 0.0F));
+    glm::mat4 proj = glm::perspective(glm::radians(60.0F), 1.0F, 0.1F, 100.0F);
+    proj[1][1] *= -1.0F;
+    const r::DecalView decal_view{proj * view, glm::vec2(64.0F)};
+    const std::vector<r::DecalCandidate> c{
+        {decal(box({0, 0, 0}, {2, 2, 2})), 0, 0},
+        {decal(box({500, 0, 0}, {2, 2, 2})), 0, 1},  // far to the side
+        {decal(box({0, 0, 40}, {2, 2, 2})), 0, 2}};  // behind the camera
+    EXPECT_EQ(r::select_decals(c, {0, 0, 10}, r::decal_max_count, &decal_view),
+              (std::vector<std::uint32_t>{0}));
+    EXPECT_EQ(r::select_decals(c, {0, 0, 10}).size(), 3U) << "no view: only the cap and the fade";
+    for (const r::DecalCandidate& cand : c) {
+        const bool kept = !r::decal_bounds_empty(
+            r::decal_screen_bounds(cand.gpu, decal_view.view_proj, decal_view.extent, {0, 0, 10}));
+        EXPECT_EQ(kept, cand.sequence == 0U);
+    }
+}

@@ -12,9 +12,16 @@
 // sRGB, normal and ORM maps as linear.
 //
 // Files decode on worker threads; poll() (main thread, once a frame) uploads
-// the finished ones and, about once a second, reloads files that changed on
-// disk. Replaced textures are released a few frames later, so a frame in
-// flight never samples a destroyed view.
+// the finished ones and, when hot reload is on (set_hot_reload: editor
+// builds only), reloads files that changed on disk, about once a second.
+// Replaced textures are released a few frames later, so a frame in flight
+// never samples a destroyed view. A texture that neither slots() nor
+// keep_alive() has named in `evict_after_frames` frames is dropped the same
+// way (#469), so a long session does not keep every texture it ever named;
+// the caller keeps alive the textures of every live decal, drawn or not, so
+// one that is merely out of view (or culled) is never evicted and does not
+// pop in when it returns. The frame count is begin_frame()'s: call it every
+// frame.
 //
 // Per frame: begin_frame(), then slots() for each decal, then views() is the
 // slot table DecalPass binds. A decal draws only once every texture it names
@@ -83,8 +90,24 @@ public:
     void set_roots(const std::filesystem::path& project_root,
                    const std::filesystem::path& engine_root);
 
-    // Clears this frame's slot table.
+    // Watches the loaded files for changes (a stat per texture about once a
+    // second, `interval` apart) and reloads those that changed. Off by
+    // default: hot reload is for editor builds.
+    void set_hot_reload(bool enabled, std::chrono::milliseconds interval = std::chrono::seconds(1)) {
+        hot_reload_ = enabled;
+        recheck_interval_ = interval;
+    }
+    // Frames a texture may go unasked-for before it is dropped (default
+    // k_default_evict_frames). Dropped textures are loaded again when a decal
+    // names them.
+    void set_evict_after_frames(std::uint64_t frames) { evict_after_ = frames; }
+    static constexpr std::uint64_t k_default_evict_frames = 1800; // 30 s at 60 fps
+
+    // Clears this frame's slot table and advances the frame count.
     void begin_frame();
+    // Marks a decal's textures as in use this frame without putting them in
+    // the table or starting a load (a decal the view culls still owns them).
+    void keep_alive(std::string_view albedo, std::string_view normal, std::string_view orm);
     // The slots of one decal's albedo, normal map and ORM in this frame's
     // table (decal_no_texture for an empty path), all added together or none:
     // a miss when one of them is loading or failed, or when they do not fit
@@ -117,6 +140,7 @@ private:
         std::shared_ptr<asset::TextureAsset> texture;
         std::string error;
         std::string stamp; // size and time of the file the load started from
+        std::uint64_t last_asked = 0; // frame_ when a decal last named it
     };
     using Key = std::pair<std::string, DecalTextureKind>;
 
@@ -139,6 +163,10 @@ private:
     std::map<Key, std::uint32_t> frame_slots_;
     std::vector<VkImageView> views_;
     bool overflowed_ = false;
+    bool hot_reload_ = false;
+    std::chrono::milliseconds recheck_interval_ = std::chrono::seconds(1);
+    std::uint64_t evict_after_ = k_default_evict_frames;
+    std::uint64_t frame_ = 0; // begin_frame() count
     std::chrono::steady_clock::time_point next_check_{};
     // Replaced textures and the polls left before they are released.
     std::vector<std::pair<int, std::shared_ptr<asset::TextureAsset>>> retired_;
