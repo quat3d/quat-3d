@@ -539,6 +539,7 @@ values. Unknown fields are errors (they name the known fields).
 | `editor.select` | `{entity: id \| name \| null, frame?=false}` | `{entity, name?, camera?}`: selects it (null deselects); `frame` moves the viewport camera as `camera.frame` does and returns it; a camera that cannot move fails the call and keeps the old selection (editor builds only) |
 | `render.screenshot` *(deferred)* | `{max_size?=1024, camera?:{position?, look_at? \| yaw_deg?/pitch_deg?, frame?, fov_deg?, near?, far?}, overlays?:[colliders \| navmesh \| joints \| routes]}` | `{mime:"image/png", width, height, data:<base64>}` |
 | `view.record` *(deferred)* | `{count, stride?=1, directory, prefix?="frame_", format?="png"\|"ppm"}` | `{directory, files:["<directory>/<prefix>00000.png", ...], count, stride, first_frame, width, height, format, bytes}` (see "Recording frames") |
+| `view.record_cancel` | — | `{cancelled}`: ends the running or waiting `view.record` (which answers with a "cancelled" error); `false` when none ran |
 | `asset.list` | `{kind?: model\|animation\|texture\|hdri\|audio\|scene\|data\|shader\|script\|lut\|font\|text\|other\|any, under?, glob?, limit?=1000}` | `{assets:[{path, kind, bytes, animations?}], searched:[folders], truncated?, unchecked?}` |
 | `asset.list_models` | — | `{models:[project-relative paths of .gltf/.glb]}` (the models-only form of `asset.list`) |
 | `asset.spawn_model` | `{path, name?, parent?, components?}` | `{roots:[ids], animator?: id, clips?: [names]}` |
@@ -593,7 +594,7 @@ viewport's size, not downscaled; enabled `debug.overlays` are drawn.
 |---|---|
 | `count` | Frames to write, 1..3600 (required; the same limit as `QUAT_SCREENSHOT_SEQUENCE`). |
 | `stride` | Capture every nth rendered frame, 1..600 (default 1). `count * stride` may span at most 216000 rendered frames (an hour at 60 fps). |
-| `directory` | Required. Relative to the project root, like every request path: an absolute path, a `..` escape or a symlink leading out is refused. Created if missing; an existing file of that name is refused. |
+| `directory` | Required. Relative to the project root, like every request path: an absolute path, a `..` escape or a symlink leading out is refused. Created if missing (by the first confined write); an existing file of that name is refused. `"."` (the root itself) is refused. |
 | `prefix` | File-name start, 1..64 characters of `[A-Za-z0-9_.-]`, not starting with `.` (default `frame_`). |
 | `format` | `"png"` (default, 8-bit RGB) or `"ppm"` (binary P6, as `QUAT_SCREENSHOT`). |
 
@@ -610,11 +611,25 @@ counter when the first frame was captured), `width`, `height`, `format` and
 `bytes` (the sum of the files' sizes). A client therefore waits `count * stride`
 frames: quat-mcp's `view_record` sizes its wait to the recording (at least
 `count * stride` frames at 10 fps), and a raw client needs a read timeout past
-that. If the connection drops, the recording still finishes and its files stay.
-There is no progress method; the files appear as the frames land.
+that. There is no progress method; the files appear as the frames land.
 
 Behaviour worth knowing:
 
+- **Confinement holds at write time.** The request's directory is confined when
+  it is read, and every file is also written through `core::write_confined`
+  (#385): the walk from the project root follows no link out of it and creates
+  missing folders itself, so a folder swapped for a symlink after the request,
+  or a link already in the folder, never sends a file outside the root (a link
+  at a file's own name is replaced, not written through), and Windows reserved
+  names are refused. A refused write fails the recording (see Failures).
+- **It cannot wedge the endpoint.** A recording ends with an error reply when no
+  viewport frame renders for 10 s (a minimised window, a stalled loop; also for
+  one still waiting for its first frame), when it outlives its deadline (30 s
+  plus one second per rendered frame it spans), when the view is resized (the
+  images would differ in size), when a write fails, or on `view.record_cancel`.
+  When the requesting client disconnects the recording is dropped and the
+  endpoint freed (files written so far stay). Copies still in flight are
+  collected by the frames that follow before their buffers are released.
 - **One recording at a time.** A request while one waits for its first frame
   or runs is refused at once (`failed`: "a recording is already running").
 - **Live frames.** The recording starts on the next rendered viewport frame and
@@ -629,8 +644,8 @@ Behaviour worth knowing:
   converted and written on a worker thread (at most 4 in flight). The last
   frame is collected when the frames after it wait their fences, so the reply
   comes about two frames after the last captured one.
-- **Checks when the first frame arrives:** the frame must be 8-bit RGBA/BGRA,
-  the directory must be creatable, and the disk must have room for
+- **Checks when the first frame arrives:** the frame must be 8-bit RGBA/BGRA
+  and the disk must have room (in the nearest existing folder) for
   `count` x width x height x 3 bytes (a PPM; a noisy PNG is no smaller). A
   recording that fails then replies with the reason and leaves the recorder free.
 - **Failures:** a frame that cannot be written (disk full, file locked) is

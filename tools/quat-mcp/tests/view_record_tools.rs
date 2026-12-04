@@ -27,6 +27,7 @@ fn handler(method: &str, params: &Value) -> Action {
             "count": params["count"], "stride": params["stride"].as_u64().unwrap_or(1),
             "first_frame": 12, "width": 1280, "height": 720, "format": "png", "bytes": 4096,
         })),
+        "view.record_cancel" => Action::Reply(json!({"cancelled": true})),
         _ => Action::Error(-32601, format!("unknown method '{method}'")),
     }
 }
@@ -95,6 +96,17 @@ async fn view_record_sends_the_engine_fields_and_returns_the_reply() {
         engine.last_params("view.record"),
         Some(json!({"count": 1, "directory": "out"}))
     );
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn view_record_cancel_calls_the_engine() {
+    let engine = MockEngine::start(None, handler).await;
+    let client = connect(&engine.addr_string()).await;
+    let r = call(&client, "view_record_cancel", json!({})).await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert!(text(&r).contains("\"cancelled\":true"), "{}", text(&r));
+    assert!(engine.methods().contains(&"view.record_cancel".to_owned()));
     client.cancel().await.unwrap();
 }
 

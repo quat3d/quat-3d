@@ -418,6 +418,7 @@ struct RemoteBridge::Impl {
         s.record_frames = [this](const remote::RecordRequest& req, remote::Responder r) {
             recorder.request(req, std::move(r));
         };
+        s.cancel_record = [this] { return recorder.cancel(); };
         s.pick = [this](const remote::PickRequest& req, remote::PickReply reply) {
             picks.request(req, std::move(reply));
         };

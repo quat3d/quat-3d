@@ -12,7 +12,7 @@ orchestrator's docs PR.
 ## Summary
 
 - **Strict parity is close to complete.**
-  - Every remote method has a typed quat-mcp tool (133 tools in 24 groups),
+  - Every remote method has a typed quat-mcp tool (134 tools in 24 groups),
     and `engine_call` reaches anything else.
   - Every scene-JSON codec can be read and written through
     `scene.get` / `scene.update`, except the glTF-owned `mesh` (not
@@ -37,7 +37,7 @@ orchestrator's docs PR.
 | Profile | 4 | `profile.*` |
 | Physics and events | 10 | `physics.*`, `character.move`, `events.poll` |
 | Input and camera rig | 8 | `input.*`, `camera.rig.*` |
-| World | 13 | `environment.*`, `world.*`, `terrain.status`, `camera.*`, `render.screenshot`, `view.record`, `asset.*` |
+| World | 14 | `environment.*`, `world.*`, `terrain.status`, `camera.*`, `render.screenshot`, `view.record` / `view.record_cancel`, `asset.*` |
 | Terrain | 7 | `terrain.get/set`, `terrain.edit.*` |
 | Scatter, spline, geometry | 18 | `scatter.*`, `spline.*`, `geometry.*`, `mesh.dynamic.*` |
 | Weather, season, time, ocean | 11 | `weather.*`, `season.*`, `time.*`, `ocean.*` |

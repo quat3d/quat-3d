@@ -60,14 +60,22 @@ public:
     parse(std::string_view range, const std::filesystem::path& pattern);
 
     // A runtime recording (view.record): `count` frames from frame `first`,
-    // every `stride`th one, written to `directory`/`<prefix>NNNNN.<ext>`
-    // numbered 0, 1, 2... by position (not by frame index). The caller has
-    // validated the arguments (count 1..k_max_sequence_frames, stride >= 1,
-    // a prefix that is a plain file-name fragment).
+    // every `stride`th one, written to `<root>/<directory>/<prefix>NNNNN.<ext>`
+    // numbered 0, 1, 2... by position (not by frame index). `directory` is
+    // relative to `root` (the project root). Every file is written through
+    // core::write_confined, which walks from `root` without following a link
+    // out of it, so a directory swapped for a symlink after the request was
+    // checked is refused at write time (#385). The caller has validated the
+    // arguments (count 1..k_max_sequence_frames, stride >= 1, a prefix that
+    // is a plain file-name fragment).
     [[nodiscard]] static CaptureSequence make(std::uint64_t first, std::uint64_t count,
                                               std::uint64_t stride,
-                                              const std::filesystem::path& directory,
-                                              std::string_view prefix, CaptureFormat format);
+                                              const std::filesystem::path& root,
+                                              std::string_view directory, std::string_view prefix,
+                                              CaptureFormat format);
+    // The root the files are confined to (empty: paths are plain, as for
+    // QUAT_SCREENSHOT_SEQUENCE). path_for() is then relative to it.
+    [[nodiscard]] const std::filesystem::path& confine_root() const { return confine_root_; }
 
     [[nodiscard]] std::uint64_t first() const { return first_; }
     // The last captured frame (the range's end for a stride of 1).
@@ -93,6 +101,7 @@ private:
     std::uint64_t number_base_ = 0; // file number of the first frame (0: by position)
     CaptureFormat format_ = CaptureFormat::ppm;
     std::filesystem::path directory_;
+    std::filesystem::path confine_root_;
     std::string   prefix_; // the pattern around its conversion, UTF-8
     std::string   suffix_;
     std::uint32_t width_ = 0;
@@ -125,10 +134,10 @@ write_ppm(const std::filesystem::path& path, VkExtent2D extent, bool bgra,
           const std::uint8_t* texels);
 [[nodiscard]] bool is_bgra(VkFormat format);
 
-// Writes tightly packed 4-byte texels (BGRA when `bgra`) to `path` in some
-// image format. Called on a worker thread.
-using ImageWriteFn = std::function<std::expected<void, engine::core::Error>(
-    const std::filesystem::path& path, VkExtent2D extent, bool bgra, const std::uint8_t* texels)>;
+// Encodes tightly packed 4-byte texels (BGRA when `bgra`) as an image file's
+// bytes. Called on a worker thread.
+using ImageEncodeFn = std::function<std::expected<std::vector<std::byte>, engine::core::Error>(
+    VkExtent2D extent, bool bgra, const std::uint8_t* texels)>;
 
 class CaptureSequenceWriter {
 public:
@@ -141,7 +150,10 @@ public:
     // The encoder a CaptureFormat::png sequence writes with. It lives with the
     // remote-control code (engine_remote's PNG encoder), which the shipping
     // player does not link; PPM needs none.
-    void set_png_writer(ImageWriteFn writer) { png_writer_ = std::move(writer); }
+    void set_png_encoder(ImageEncodeFn encoder) { png_encoder_ = std::move(encoder); }
+    // Collects the file writes that have already finished, without waiting
+    // (a write that failed shows in failed() at once, not when flush() joins).
+    void reap_ready();
 
     // Adds the copy of frame `frame` (when it is in the range) to `cmd`, which
     // runs on frame slot `slot`. False when the frame is outside the range or
@@ -182,7 +194,7 @@ private:
     std::uint64_t                                             written_ = 0;
     std::uint64_t                                             failed_ = 0;
     VkExtent2D                                                extent_{0, 0};
-    ImageWriteFn                                              png_writer_;
+    ImageEncodeFn                                             png_encoder_;
 };
 
 } // namespace quat::app

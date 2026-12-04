@@ -23,9 +23,21 @@
 // Window-free and Vulkan-instance-free in its logic (it needs a command buffer
 // and an allocator only to record copies), so the GPU tests drive it with a
 // small frame loop on a surface-less device.
+//
+// A recording never wedges the endpoint: it ends with an error reply when no
+// viewport frame arrives for k_stall_timeout (a minimised window, a stalled
+// loop), when it outlives its overall deadline, when the requesting client
+// disconnects (nobody is waiting; no reply is sent), when the view is resized
+// (the files would differ in size), when a file cannot be written, or when
+// cancel() is called (view.record_cancel).
 
+#include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
+#include <string>
+#include <vector>
 
 #include <vulkan/vulkan.h>
 
@@ -38,8 +50,15 @@ namespace quat::app {
 
 class FrameRecorder {
 public:
-    // `slots`: frames in flight (sizes the readback ring).
-    explicit FrameRecorder(std::uint32_t slots);
+    using Clock = std::chrono::steady_clock;
+    // How long a recording may go without a viewport frame.
+    static constexpr std::chrono::seconds k_stall_timeout{10};
+    // The overall deadline: this plus a second per rendered frame it spans.
+    static constexpr std::chrono::seconds k_deadline_base{30};
+
+    // `slots`: frames in flight (sizes the readback ring). `now` is the clock
+    // the deadlines use (tests pass their own).
+    explicit FrameRecorder(std::uint32_t slots, std::function<Clock::time_point()> now = {});
     // Answers a recording still running with an error.
     ~FrameRecorder();
     FrameRecorder(const FrameRecorder&) = delete;
@@ -57,34 +76,53 @@ public:
                 const ReadbackSource& src, engine::rhi::GpuAllocator& allocator);
     // After `slot`'s fence has signalled: starts writing the frame it copied.
     void on_slot_complete(std::uint32_t slot);
-    // Once per frame: replies for a recording whose last frame has landed.
+    // Once per frame (also when no frame rendered): replies for a recording
+    // whose last frame has landed, and ends one that stalled, ran past its
+    // deadline or lost its client.
     void service();
+    // Ends the waiting or running recording with a "cancelled" error reply;
+    // false when there was none. Frames already written stay.
+    bool cancel();
 
     // True from request() until the reply.
-    [[nodiscard]] bool busy() const { return waiting_.has_value() || writer_ != nullptr; }
+    [[nodiscard]] bool busy() const { return waiting_.has_value() || active_.has_value(); }
 
 private:
     struct Waiting {
         engine::remote::RecordRequest request;
         engine::remote::Responder     responder;
+        Clock::time_point             since;
     };
     struct Active {
         engine::remote::RecordRequest request;
         engine::remote::Responder     responder;
         std::uint64_t                 first_frame = 0; // the frame counter at the start
         std::uint64_t                 seen = 0;        // viewport frames since the start
-        bool                          last_recorded = false;
+        bool                          last_recorded = false; // nothing more is captured
+        VkExtent2D                    extent{0, 0};          // of the first frame
+        Clock::time_point             deadline;
+        std::chrono::seconds          budget{0}; // the deadline's length, for the message
+        std::string                   abort; // why it ends early (empty: it does not)
     };
 
     // Starts the waiting request on a frame of `src`; false (and the request
     // answered) when it cannot run.
     [[nodiscard]] bool arm(std::uint64_t frame, const ReadbackSource& src);
     void finish();
+    // Ends the recording now with `why` as the error (an empty `why` for a
+    // client that went away: no reply). Captured copies still in flight are
+    // collected by the frames that follow.
+    void abort_active(const std::string& why);
 
+    std::function<Clock::time_point()>     now_;
+    Clock::time_point                      last_frame_;
     std::uint32_t                          slots_;
     std::optional<Waiting>                 waiting_;
     std::optional<Active>                  active_;
     std::unique_ptr<CaptureSequenceWriter> writer_;
+    // A writer whose recording ended while copies were still in flight: kept
+    // until its slots are collected (the GPU may still write their buffers).
+    std::vector<std::unique_ptr<CaptureSequenceWriter>> drains_;
 };
 
 } // namespace quat::app

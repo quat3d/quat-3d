@@ -51,6 +51,8 @@ protected:
     // After the server (destroyed first): a parked Responder answers "dropped"
     // while the server still exists.
     std::unique_ptr<FrameRecorder>           recorder;
+    // The recorder's deadlines read this clock: tests move it instead of waiting.
+    FrameRecorder::Clock::time_point         clock_now = FrameRecorder::Clock::now();
     engine::remote::detail::Socket           sock;
     std::string                              inbuf;
     int                                      next_id = 1;
@@ -65,9 +67,10 @@ protected:
         auto listened = engine::remote::RpcServer::listen(config);
         ASSERT_OK(listened);
         server.emplace(std::move(*listened));
-        recorder = std::make_unique<FrameRecorder>(2);
+        recorder = std::make_unique<FrameRecorder>(2, [this] { return clock_now; });
         engine::remote::WorldServices s;
         s.project_root = [this] { return root_.path(); };
+        s.cancel_record = [this] { return recorder && recorder->cancel(); };
         s.record_frames = [this](const RecordRequest& r, Responder responder) {
             seen.push_back(r);
             if (fake) {
@@ -228,6 +231,12 @@ TEST_F(ViewRecord, DirectoryStaysInsideTheProjectRoot) {
     EXPECT_TRUE(seen.empty());
 }
 
+TEST_F(ViewRecord, TheProjectRootItselfIsRefusedWithAFolderWording) {
+    const std::string message = error_of({{"count", 1}, {"directory", "."}}, k_invalid_params);
+    EXPECT_NE(message.find("below the project root"), std::string::npos) << message;
+    EXPECT_EQ(message.find("file path"), std::string::npos) << message;
+}
+
 TEST_F(ViewRecord, DirectoryThatIsAFileIsRefused) {
     {
         std::ofstream out(root_.path() / "not_a_dir");
@@ -257,6 +266,56 @@ TEST_F(ViewRecord, ASecondRecordingIsRefusedWhileOneRuns) {
     EXPECT_EQ(dropped["id"], first);
 }
 
+TEST_F(ViewRecord, ARecordingThatNeverGetsAFrameTimesOut) {
+    const int id = send("view.record", {{"count", 4}, {"directory", "a"}});
+    ASSERT_TRUE(wait_until_busy());
+    clock_now += FrameRecorder::k_stall_timeout + std::chrono::seconds(1);
+    recorder->service(); // the frame loop's per-frame call; no frame has rendered
+    const Json reply = read_reply();
+    ASSERT_TRUE(reply.contains("error")) << reply.dump();
+    EXPECT_EQ(reply["id"], id);
+    EXPECT_EQ(reply["error"]["code"], k_failed);
+    EXPECT_NE(reply["error"]["message"].get<std::string>().find("no frame was rendered"),
+              std::string::npos)
+        << reply.dump();
+    EXPECT_FALSE(recorder->busy()) << "the endpoint is free again";
+    EXPECT_FALSE(fs::exists(root_.path() / "a"));
+}
+
+TEST_F(ViewRecord, CancelEndsTheRecordingAndSaysSo) {
+    EXPECT_EQ(rpc("view.record_cancel", Json::object())["result"]["cancelled"], false)
+        << "nothing to cancel";
+    const int first = send("view.record", {{"count", 4}, {"directory", "a"}});
+    ASSERT_TRUE(wait_until_busy());
+    // The cancelled request's error and the cancel's result arrive in either order.
+    const int cancel_id = send("view.record_cancel", Json::object());
+    Json      cancel;
+    Json      reply;
+    for (int i = 0; i < 2; ++i) {
+        const Json got = read_reply();
+        ASSERT_TRUE(got.is_object()) << "reply " << i << " is missing";
+        (got["id"] == cancel_id ? cancel : reply) = got;
+    }
+    ASSERT_TRUE(cancel.contains("result")) << cancel.dump();
+    EXPECT_EQ(cancel["result"]["cancelled"], true);
+    ASSERT_TRUE(reply.contains("error")) << reply.dump();
+    EXPECT_EQ(reply["id"], first);
+    EXPECT_NE(reply["error"]["message"].get<std::string>().find("cancelled"), std::string::npos);
+    EXPECT_FALSE(recorder->busy());
+}
+
+TEST_F(ViewRecord, ADisconnectedClientReleasesTheRecorder) {
+    send("view.record", {{"count", 4}, {"directory", "a"}});
+    ASSERT_TRUE(wait_until_busy());
+    sock = engine::remote::detail::Socket{}; // the client goes away
+    for (int i = 0; i < 2000 && recorder->busy(); ++i) {
+        server->poll(); // notices the closed connection
+        recorder->service();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_FALSE(recorder->busy()) << "nobody is waiting for the recording";
+}
+
 // ---- a real recording (GPU) --------------------------------------------------------
 
 constexpr VkFormat      k_format = VK_FORMAT_B8G8R8A8_UNORM; // the swapchain's usual
@@ -273,6 +332,9 @@ protected:
     std::optional<engine::rhi::GpuImage> image;
     bool                                 image_used = false;
     std::uint64_t                        frame = 0;
+    // The size the recorder is told the frame has (a test changes it to model a
+    // resize; the image itself keeps its size, and no copy is recorded then).
+    VkExtent2D                           reported_extent = k_extent;
 
     // Renders one frame like the frame loop does: the image is cleared to a
     // colour of the frame's number, and the recorder adds its copy. The
@@ -315,7 +377,7 @@ protected:
             quat::app::ReadbackSource src;
             src.image = image->handle();
             src.format = k_format;
-            src.extent = k_extent;
+            src.extent = reported_extent;
             src.layout = layout;
             recorder->record(cmd, slot, frame, src, g.allocator);
         }));
@@ -418,6 +480,95 @@ TEST_F(GpuViewRecord, PpmWithAStrideWritesEveryNthFrameAtTheExpectedSize) {
         EXPECT_EQ(bytes[first_pixel + 1], 128) << name;
     }
     EXPECT_FALSE(fs::exists(root_.path() / "rec/ppm/clip_00003.ppm"));
+}
+
+TEST_F(GpuViewRecord, AStalledRecordingEndsWithAnErrorAndALaterOneSucceeds) {
+    QUAT_REQUIRE_GPU(g);
+    make_image(*g);
+    // No frame at all: the request times out and frees the recorder.
+    const int idle = send("view.record", {{"count", 2}, {"directory", "rec/none"}});
+    ASSERT_TRUE(wait_until_busy());
+    clock_now += FrameRecorder::k_stall_timeout + std::chrono::seconds(1);
+    recorder->service();
+    Json reply = read_reply();
+    ASSERT_TRUE(reply.contains("error")) << reply.dump();
+    EXPECT_EQ(reply["id"], idle);
+
+    // The frame loop stops part-way through a recording.
+    const int stalled = send("view.record", {{"count", 5}, {"directory", "rec/stall"}});
+    ASSERT_TRUE(wait_until_busy());
+    render_frame(*g);
+    render_frame(*g);
+    clock_now += FrameRecorder::k_stall_timeout + std::chrono::seconds(1);
+    recorder->service();
+    reply = read_reply();
+    ASSERT_TRUE(reply.contains("error")) << reply.dump();
+    EXPECT_EQ(reply["id"], stalled);
+    EXPECT_NE(reply["error"]["message"].get<std::string>().find("no frame was rendered for"),
+              std::string::npos)
+        << reply.dump();
+    EXPECT_FALSE(recorder->busy());
+
+    // A later recording works.
+    const int later = send("view.record", {{"count", 2}, {"directory", "rec/later"}});
+    ASSERT_TRUE(wait_until_busy());
+    reply = record_until_reply(*g, later, 8);
+    ASSERT_TRUE(reply.contains("result")) << reply.dump();
+    EXPECT_EQ(reply["result"]["files"].size(), 2U);
+}
+
+TEST_F(GpuViewRecord, ResizingTheViewMidRecordingEndsItWithAnError) {
+    QUAT_REQUIRE_GPU(g);
+    make_image(*g);
+    const int id = send("view.record", {{"count", 4}, {"directory", "rec/resize"}});
+    ASSERT_TRUE(wait_until_busy());
+    render_frame(*g);
+    reported_extent = {k_extent.width + 8, k_extent.height};
+    const Json reply = record_until_reply(*g, id, 4);
+    ASSERT_TRUE(reply.contains("error")) << reply.dump();
+    EXPECT_NE(reply["error"]["message"].get<std::string>().find("resized"), std::string::npos)
+        << reply.dump();
+    EXPECT_FALSE(recorder->busy());
+}
+
+// Confinement holds when the files are written, not only when the request is
+// read: a directory swapped for a symlink in between, and a symlink already in
+// the directory, are never followed out of the project root.
+TEST_F(GpuViewRecord, FilesAreNeverWrittenThroughASymlinkOutOfTheRoot) {
+    QUAT_REQUIRE_GPU(g);
+    make_image(*g);
+    const quat::test::TempDir outside("view-record-outside");
+    std::error_code           ec;
+    fs::create_directories(root_.path() / "rec", ec);
+
+    // 1. The directory is swapped for a link to the outside after the request.
+    const int swapped = send("view.record", {{"count", 2}, {"directory", "rec/swap"}});
+    ASSERT_TRUE(wait_until_busy());
+    fs::create_directory_symlink(outside.path(), root_.path() / "rec" / "swap", ec);
+    if (ec) GTEST_SKIP() << "cannot create symlinks here: " << ec.message();
+    Json reply = record_until_reply(*g, swapped, 12);
+    ASSERT_TRUE(reply.contains("error")) << reply.dump();
+    EXPECT_EQ(reply["error"]["code"], k_failed);
+    EXPECT_TRUE(fs::is_empty(outside.path())) << "nothing was written outside the root";
+    EXPECT_FALSE(recorder->busy());
+
+    // 2. A link already at a file's name is replaced, not written through.
+    const fs::path victim = outside.path() / "victim.txt";
+    {
+        std::ofstream out(victim);
+        out << "keep";
+    }
+    fs::create_directories(root_.path() / "rec" / "real", ec);
+    fs::create_symlink(victim, root_.path() / "rec" / "real" / "frame_00000.png", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    const int linked = send("view.record", {{"count", 1}, {"directory", "rec/real"}});
+    ASSERT_TRUE(wait_until_busy());
+    reply = record_until_reply(*g, linked, 8);
+    ASSERT_TRUE(reply.contains("result")) << reply.dump();
+    EXPECT_EQ(read_file(victim), (std::vector<std::uint8_t>{'k', 'e', 'e', 'p'}))
+        << "the file the link pointed at is untouched";
+    EXPECT_FALSE(fs::is_symlink(root_.path() / "rec" / "real" / "frame_00000.png"));
+    EXPECT_GT(fs::file_size(root_.path() / "rec" / "real" / "frame_00000.png"), 8U);
 }
 
 } // namespace

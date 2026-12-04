@@ -166,6 +166,12 @@ impl QuatServer {
         }
     }
 
+    #[doc = include_str!("../../content/tools/view_record_cancel.md")]
+    #[tool]
+    async fn view_record_cancel(&self) -> CallToolResult {
+        self.run("view.record_cancel", None).await
+    }
+
     // ---- assets -----------------------------------------------------------
 
     #[doc = include_str!("../../content/tools/asset_list.md")]
@@ -218,6 +224,7 @@ pub(super) const POLICIES: &[Policy] = &[
     write("camera_frame", "Frame entities", Camera, true),
     read("screenshot", "Screenshot", Camera),
     write("view_record", "Record frames", Camera, false).large(),
+    write("view_record_cancel", "Cancel recording", Camera, true),
     read("asset_list", "List assets", Asset).large(),
     read("asset_list_models", "List models", Asset),
     write("asset_reload", "Reload model from disk", Asset, true),

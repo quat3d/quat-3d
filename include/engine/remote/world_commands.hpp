@@ -244,7 +244,8 @@ enum class RecordFormat : std::uint8_t { png, ppm };
 struct RecordRequest {
     std::uint32_t         count = 1;
     std::uint32_t         stride = 1;
-    std::filesystem::path directory;          // absolute, confined to the project root
+    std::filesystem::path project_root;       // the files are written confined to it
+    std::filesystem::path directory;          // absolute, below project_root (space checks)
     std::string           directory_relative; // the same, as the client wrote it (normalised)
     std::string           prefix = "frame_";  // file names are <prefix>00000.<ext>
     RecordFormat          format = RecordFormat::png;
@@ -324,6 +325,9 @@ struct WorldServices {
     // one is on disk (or at once with an error: a recording is already
     // running, or the frames cannot be captured).
     std::function<void(const RecordRequest& request, Responder responder)> record_frames;
+    // view.record_cancel: ends the running or waiting recording (its own reply
+    // is an error saying it was cancelled); false when none was running.
+    std::function<bool()> cancel_record;
     // render.pick (#333): picks on the next rendered frame and calls `reply`
     // (main thread) once its readback landed; unset without a renderer.
     std::function<void(const PickRequest& request, PickReply reply)> pick;

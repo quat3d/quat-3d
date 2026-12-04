@@ -56,7 +56,14 @@ void view_record(Context& ctx, const Json& params, Responder responder) {
     // absolute path, no `..`, no symlink out) and normalises it.
     auto directory = project_path(ctx, f, "directory", relative);
     if (!directory) {
-        responder.reply(std::unexpected(directory.error()));
+        RpcError error = directory.error();
+        // confine_to_root words this for files; here it names a folder.
+        if (error.message.find("project root") != std::string::npos &&
+            error.message.find("not the project root") != std::string::npos) {
+            error.message = "directory: name a folder below the project root (e.g. \"captures\"); "
+                            "the project root itself is not allowed";
+        }
+        responder.reply(std::unexpected(std::move(error)));
         return;
     }
     if (auto ok = finish(f); !ok) {
@@ -83,6 +90,7 @@ void view_record(Context& ctx, const Json& params, Responder responder) {
         responder.reply(bad_params("directory: '" + relative + "' exists and is not a directory"));
         return;
     }
+    request.project_root = ctx.services.project_root();
     request.directory = std::move(*directory);
     request.directory_relative = std::move(relative);
     if (!ctx.services.record_frames) {
@@ -90,6 +98,13 @@ void view_record(Context& ctx, const Json& params, Responder responder) {
         return;
     }
     ctx.services.record_frames(request, std::move(responder));
+}
+
+RpcResult view_record_cancel(Context& ctx, const Json& params) {
+    core::JsonFields f(params, "");
+    if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
+    if (!ctx.services.cancel_record) return unavailable("rendering (view.record)");
+    return Json{{"cancelled", ctx.services.cancel_record()}};
 }
 
 } // namespace
@@ -105,6 +120,10 @@ void register_view_record_commands(RpcServer& server, const ContextPtr& ctx) {
         "recording takes count x stride frames. One recording at a time (the second is refused). "
         "Pair with debug.pause / debug.step for deterministic frames.",
         [ctx](const Json& p, Responder r) { view_record(*ctx, p, std::move(r)); });
+    server.add_method("view.record_cancel",
+                      "Stop the running (or waiting) view.record: {} -> {cancelled}. The "
+                      "recording's own request answers with an error; files already written stay.",
+                      [ctx](const Json& p) { return view_record_cancel(*ctx, p); });
 }
 
 } // namespace engine::remote::world
