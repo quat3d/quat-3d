@@ -485,14 +485,16 @@ TEST(GpuGiRoom, TheLookupAcrossTheBlendedPaneIsSmooth) {
     }
     RecordProperty("worst_step", std::to_string(worst));
     std::printf("[ PANE ] largest step between samples 0.025 m apart: %.3f\n", worst);
-    // Bounds, from the first CI dump of this test (lavapipe): the field moves
-    // 0.2 to 1.5 % per 0.025 m step along the column (0.0147 to 0.0197 over
-    // 1.4 m, the sample after the old step included), so 4 % is two to
-    // twenty times a step of the smooth field; the old code's jump was from 0
-    // to 0.012. The reference is a 20000-path trace (its noise is a few
-    // percent at these values), the cache read 0.98 to 1.35 times it below
-    // y 1.45 with the old probes; 0.7 to 1.4 holds that with room for the
-    // noise and fails a dark band (ratio 0) or a doubled one.
+    // How the bounds were set. The 1.04 step: the first CI dump of this test
+    // (lavapipe, old code, no mask) had a smooth field below the band moving
+    // 0.2 to 1.5 % per 0.025 m sample, and a jump from 0.0 to 0.012 at the
+    // band, so 4 % sits above the smooth field's step and far below a band.
+    // The 0.7 to 1.4 ratio: the same dump read 0.98 to 1.35 times the path
+    // tracer (20000 paths, a few percent of noise at these values) where
+    // probes were active; the mask makes the whole column read like that, so
+    // the band is the active probes' own error plus noise. The merged test's
+    // own values are only known to pass these bounds (it is green in CI); a
+    // dark band reads ratio 0 and fails the lower one.
     EXPECT_LT(worst, 1.04F);
 }
 
