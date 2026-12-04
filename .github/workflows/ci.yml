@@ -894,7 +894,7 @@ jobs:
         id: shots
         continue-on-error: true
         env:
-          KEEP_PPM: mountain-forest showcase vista editor-inspector noon
+          KEEP_PPM: mountain-forest showcase scatter-curves vista editor-inspector noon
           QUAT_PIPELINE_CACHE_DIR: ${{ runner.temp }}/pipeline-cache
           # Manual comparison runs only (#367); empty otherwise.
           QUAT_TONEMAP: ${{ github.event_name == 'workflow_dispatch' && inputs.tonemap || '' }}
@@ -932,7 +932,9 @@ jobs:
       # fixed 1/60 s (QUAT_MAX_FRAMES), so a second render of these scenes
       # must be bit-identical to the Screenshots step's. mountain-forest has
       # the most time-driven content (grass wind, foliage, clouds); showcase
-      # is the control. Each shard re-renders the ones it rendered, with the
+      # is the control; scatter-curves draws thousands of GPU-culled
+      # instances, whose order in the draw must not depend on how the device
+      # schedules the cull workgroups (#599). Each shard re-renders the ones it rendered, with the
       # same binary on the same runner (both sit in the last shard today).
       # Fails the job; the PPMs are uploaded for diffing. Full tier only
       # (merge queue, master, ci:full): a PR that breaks determinism is
@@ -947,7 +949,7 @@ jobs:
           # The scenes must exist in the table: a renamed or removed one
           # would otherwise leave every shard with nothing to compare.
           all=$(env -u SHARD scripts/ci-screenshots.sh --list)
-          for scene in mountain-forest showcase vista; do
+          for scene in mountain-forest showcase scatter-curves vista; do
             if ! grep -qxF "$scene" <<<"$all"; then
               echo "::error title=Determinism check::$scene is not a scene of scripts/ci-screenshots.sh"
               exit 1
@@ -955,7 +957,7 @@ jobs:
           done
           mine=$(scripts/ci-screenshots.sh --list)
           scenes=""
-          for scene in mountain-forest showcase vista; do
+          for scene in mountain-forest showcase scatter-curves vista; do
             if grep -qxF "$scene" <<<"$mine"; then scenes="$scenes $scene"; fi
           done
           scenes="${scenes# }"
@@ -1989,8 +1991,6 @@ jobs:
           QUAT_TEST_PROGRESS: 1
           QUAT_TEST_TIMEOUT: 700
           QUAT_VALIDATION: 1
-          QUAT_DIAG_CRASH_DIR: ${{ github.workspace }}\diag-crash
-          GTEST_CATCH_EXCEPTIONS: 0
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
         run: |
@@ -2004,40 +2004,6 @@ jobs:
           $seconds = [int]$clock.Elapsed.TotalSeconds
           Write-Output "::notice title=Windows GPU shard ${env:SHARD}/${env:SHARDS}::${seconds} s (ctest exit ${code})"
           exit $code
-
-      # TEMPORARY (#620 diagnostic)
-      - name: Page-heap the Play/Stop test
-        if: always() && matrix.shard == 2
-        continue-on-error: true
-        env:
-          QUAT_DIAG_CRASH_DIR: ${{ github.workspace }}\diag-crash-pageheap
-          QUAT_VALIDATION: 1
-        run: |
-          $ifeo = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\engine_tests.exe'
-          New-Item -Path $ifeo -Force | Out-Null
-          New-ItemProperty -Path $ifeo -Name GlobalFlag -PropertyType DWord -Value 0x02000000 -Force | Out-Null
-          New-ItemProperty -Path $ifeo -Name PageHeapFlags -PropertyType DWord -Value 0x3 -Force | Out-Null
-          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows\bin;$env:PATH"
-          .\build\windows-release\tests\engine_tests.exe --gtest_filter='GpuDecals.TheRecordCacheFollowsAPlayStopRestore' --gtest_repeat=10 --gtest_catch_exceptions=0 --gtest_brief=1
-          Remove-Item -Path $ifeo -Recurse -Force
-          if (Test-Path diag-crash-pageheap) { Get-ChildItem diag-crash-pageheap | ForEach-Object { Write-Output "== $($_.Name)"; Get-Content $_.FullName } }
-
-      - name: Repeat the decal tests
-        if: always() && matrix.shard == 2
-        continue-on-error: true
-        env:
-          QUAT_DIAG_CRASH_DIR: ${{ github.workspace }}\diag-crash
-          QUAT_VALIDATION: 1
-        run: |
-          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows\bin;$env:PATH"
-          .\build\windows-release\tests\engine_tests.exe --gtest_filter='GpuDecals.*' --gtest_repeat=50 --gtest_catch_exceptions=0 --gtest_brief=1
-          .\build\windows-release\tests\engine_tests.exe --gtest_filter='GpuDecals.TheRecordCacheFollowsAPlayStopRestore' --gtest_repeat=300 --gtest_catch_exceptions=0 --gtest_brief=1
-          .\build\windows-release\tests\engine_tests.exe --gtest_filter='GpuDecalClusters.*:GpuDecals.*:GpuDecalTextures.*' --gtest_shuffle --gtest_repeat=30 --gtest_catch_exceptions=0 --gtest_brief=1
-
-      - name: Show crash reports
-        if: always()
-        run: |
-          if (Test-Path diag-crash) { Get-ChildItem diag-crash | ForEach-Object { Write-Output "== $($_.Name)"; Get-Content $_.FullName } }
 
       - name: Upload logs on failure
         if: failure()

@@ -20,7 +20,6 @@
 
 #include <gtest/gtest.h>
 
-#include "engine/core/crash_report.hpp"
 #include "support/gpu_context.hpp"
 #include "support/test_watchdog.hpp"
 
@@ -44,13 +43,6 @@ int main(int argc, char** argv) {
     // Synchronization validation runs inside the validation layer.
     options.validation = options.validation || options.sync_validation;
 
-    // TEMPORARY (#620 diagnostic): a crash report with a stack for the Windows run.
-    if (const char* dir = std::getenv("QUAT_DIAG_CRASH_DIR")) {
-        engine::core::CrashReportConfig config;
-        config.directory = dir;
-        config.build_id = "engine_tests diag";
-        (void)engine::core::install_crash_handler(config);
-    }
     quat::test::install_test_watchdog(quat::test::watchdog_config_from(argc, argv));
     const int result = RUN_ALL_TESTS();
     // Destroying the device reports leaked objects; those messages arrive

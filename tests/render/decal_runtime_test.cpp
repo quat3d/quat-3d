@@ -7,7 +7,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <cstdio>
 #include <expected>
 #include <filesystem>
 #include <fstream>
@@ -240,7 +239,10 @@ TEST(GpuDecals, TheRecordCacheFollowsAPlayStopRestore) {
     sc::Scene scene;
     const glm::mat4 world = box({0.0F, 0.0F, 0.0F}, {6.0F, 1.0F, 6.0F});
     const entt::entity e = scene.create_entity("mark");
-    scene.registry().emplace<sc::Transform>(e, world, world);
+    // create_entity gave it a Transform already: emplacing a second one is
+    // undefined behaviour (a duplicate entry in the pool, which crashed the
+    // restore's clear on Windows, #620), so the pose is assigned.
+    scene.registry().get<sc::Transform>(e) = sc::Transform{world, world};
     sc::Decal& d = scene.registry().emplace<sc::Decal>(e);
     d.roughness = 0.2F;
     d.channels = sc::decal_albedo | sc::decal_roughness;
@@ -258,16 +260,6 @@ TEST(GpuDecals, TheRecordCacheFollowsAPlayStopRestore) {
     const sc::SceneSnapshot before_play = sc::capture_scene(scene);
     scene.registry().get<sc::Decal>(e).roughness = 0.8F; // edited while playing
     EXPECT_NEAR(roughness_now(), 204, 1);
-    {   // TEMPORARY (#620 diagnostic): clear the pools one by one, naming each first.
-        std::vector<entt::sparse_set*> pools;
-        for (auto&& [id, st] : scene.registry().storage()) pools.push_back(&st);
-        for (std::size_t i = pools.size(); i != 0; --i) {
-            std::fprintf(stderr, "[diag620] clear %zu/%zu %s size=%zu\n", i, pools.size(),
-                         std::string(pools[i - 1]->info().name()).c_str(), pools[i - 1]->size());
-            std::fflush(stderr);
-            pools[i - 1]->clear();
-        }
-    }
     sc::restore_scene(scene, before_play); // Stop: same entities, the old look
     EXPECT_TRUE(scene.registry().all_of<sc::Decal>(e));
     EXPECT_NEAR(roughness_now(), 51, 1) << "the cache rebuilt the record for the restored look";
