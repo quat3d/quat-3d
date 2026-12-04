@@ -476,6 +476,7 @@ void Application::init_scripts() {
     services.rts_map_terrain = [this] { return remote_->rts_map_terrain(); };
     // Script breakpoints and watches (#331) stop the game by pausing it.
     services.sim_clock = &remote_->sim_clock();
+    services.engine_root = data_root();
     world_.init_scripts(project_root(), std::move(services));
     // Start in Play (the transition runs on the first frame) for QUAT_PLAY=1
     // and, without the editor, for a QUAT_SCENE game. The showcase, glTF and
@@ -582,6 +583,7 @@ void Application::connect_remote() {
 #endif
     remote_targets.shader_reload = shader_reload_.get(); // A6: shader.create / update compile
     remote_targets.project_root = project_root();
+    remote_targets.engine_root = data_root();
     // Game projects (P4): project.info / project.build; shipping packages
     // keep the endpoint closed whatever QUAT_REMOTE says.
     remote_targets.allow_endpoint = config_.remote_allowed;
