@@ -71,6 +71,11 @@ private:
     RtsMapBakeSettings settings_;
     sim::RtsMapSource source_;
     std::vector<RtsMapBlocker> blockers_;
+    // A bucket per sector listing the blockers whose footprint can reach one
+    // of its cells, in blocker order (the exact box test still decides): a
+    // cell meets a handful of blockers, not all of them.
+    std::vector<std::vector<std::uint32_t>> buckets_;
+    std::uint32_t bucket_columns_ = 0;
     std::uint64_t stamp_ = 0;
     std::uint32_t row_ = 0;
     std::uint32_t restarts_ = 0;

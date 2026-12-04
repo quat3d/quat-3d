@@ -101,6 +101,44 @@ std::expected<std::int32_t, core::Error> centimetres(float metres) {
 
 } // namespace
 
+// Fills the per-sector buckets (see RtsMapGatherer::buckets_): the grid index
+// ported from #627's bake. Conservative by a metre each side; blockers whose
+// footprint is not finite reach no cell centre and are left out.
+void fill_buckets(const std::vector<RtsMapBlocker>& blockers, glm::vec2 origin, std::uint32_t width,
+                  std::uint32_t height, std::vector<std::vector<std::uint32_t>>& buckets,
+                  std::uint32_t& columns) {
+    columns = (width + sim::k_rts_sector_cells - 1U) / sim::k_rts_sector_cells;
+    const std::uint32_t rows = (height + sim::k_rts_sector_cells - 1U) / sim::k_rts_sector_cells;
+    buckets.assign(static_cast<std::size_t>(columns) * rows, {});
+    const auto range = [](float lo_m, float hi_m, float o, std::uint32_t cells, std::int64_t& lo, std::int64_t& hi) {
+        // Cell centres lie at o + i + 0.5.
+        lo = static_cast<std::int64_t>(std::floor(static_cast<double>(lo_m) - static_cast<double>(o))) - 1;
+        hi = static_cast<std::int64_t>(std::ceil(static_cast<double>(hi_m) - static_cast<double>(o))) + 1;
+        if (hi < 0 || lo > static_cast<std::int64_t>(cells) - 1) return false;
+        lo = std::max<std::int64_t>(lo, 0);
+        hi = std::min<std::int64_t>(hi, static_cast<std::int64_t>(cells) - 1);
+        return true;
+    };
+    for (std::uint32_t i = 0; i < blockers.size(); ++i) {
+        const RtsMapBlocker& b = blockers[i];
+        if (!std::isfinite(b.min_xz.x) || !std::isfinite(b.min_xz.y) || !std::isfinite(b.max_xz.x) ||
+            !std::isfinite(b.max_xz.y)) {
+            continue;
+        }
+        std::int64_t x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+        if (!range(b.min_xz.x, b.max_xz.x, origin.x, width, x0, x1) ||
+            !range(b.min_xz.y, b.max_xz.y, origin.y, height, y0, y1)) {
+            continue;
+        }
+        const auto sector = static_cast<std::int64_t>(sim::k_rts_sector_cells);
+        for (std::int64_t by = y0 / sector; by <= y1 / sector; ++by) {
+            for (std::int64_t bx = x0 / sector; bx <= x1 / sector; ++bx) {
+                buckets[static_cast<std::size_t>(by) * columns + static_cast<std::size_t>(bx)].push_back(i);
+            }
+        }
+    }
+}
+
 std::uint64_t rts_map_scene_stamp(entt::registry& registry, const RtsMapGatherView& view) {
     // Everything a gather reads, as the engine has it right now: the tiles
     // (where they are, how big, their edit revision), the static boxes and
@@ -196,6 +234,7 @@ std::expected<void, core::Error> RtsMapGatherer::begin(entt::registry& registry,
     origin_z_ = origin.y;
     stamp_ = rts_map_scene_stamp(registry, view);
     blockers_ = static_blockers(registry);
+    fill_buckets(blockers_, origin, width, height, buckets_, bucket_columns_);
     return {};
 }
 
@@ -217,9 +256,7 @@ std::expected<bool, core::Error> RtsMapGatherer::step(entt::registry& registry, 
     const std::vector<TileRect> tiles = tile_rects(view.tiles);
     const std::uint32_t width = source_.width;
     const std::uint32_t end_row = std::min(source_.height, row_ + std::max<std::uint32_t>(max_rows, 1U));
-    // O(cells x blockers): an offline bake, run once per map in the editor or
-    // over MCP, spread over frames by the job; a coarse blocker grid is the
-    // fix if a map ever needs thousands of colliders (#611).
+    // Each cell meets only the blockers of its sector's bucket (#611).
     for (std::uint32_t y = row_; y < end_row; ++y) {
         for (std::uint32_t x = 0; x < width; ++x) {
             const std::size_t i = static_cast<std::size_t>(y) * width + x;
@@ -237,7 +274,10 @@ std::expected<bool, core::Error> RtsMapGatherer::step(entt::registry& registry, 
             const auto cm = centimetres(ground);
             if (!cm) return std::unexpected(cm.error());
             source_.height_cm[i] = *cm;
-            for (const RtsMapBlocker& b : blockers_) {
+            const auto& candidates =
+                buckets_[static_cast<std::size_t>(y / sim::k_rts_sector_cells) * bucket_columns_ + x / sim::k_rts_sector_cells];
+            for (const std::uint32_t bi : candidates) {
+                const RtsMapBlocker& b = blockers_[bi];
                 if (cx < b.min_xz.x || cx > b.max_xz.x || cz < b.min_xz.y || cz > b.max_xz.y) continue;
                 for (const float probe : k_blocker_probe_heights) {
                     if (inside(b, glm::vec3(cx, ground + probe, cz))) {
