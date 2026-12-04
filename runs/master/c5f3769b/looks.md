@@ -1,29 +1,29 @@
 ### Look targets
 
-Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bless: docs/DEVELOPMENT.md, "Look targets").
+Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bless: docs/DEVELOPMENT.md, "Look targets").
 
 | Scene | Look | Checks | FLIP mean | Failed |
 |---|---|---|---|---|
-| `showcase-editor` | pass | 11/11 | 0.0000 | - |
-| `editor-inspector` | pass | 11/11 | 0.0000 | - |
-| `showcase` | pass | 11/11 | 0.0020 | - |
+| `showcase-editor` | pass | 11/11 | 0.0007 | - |
+| `editor-inspector` | pass | 11/11 | 0.0008 | - |
+| `showcase` | pass | 11/11 | 0.0018 | - |
 | `terrain` | pass | 11/11 | 0.0019 | - |
 | `physics` | pass | 11/11 | 0.0037 | - |
-| `cinematic` | pass | 27/27 | 0.0040 | - |
-| `sunrise` | pass | 11/11 | 0.0025 | - |
-| `noon` | pass | 11/11 | 0.0017 | - |
-| `sunset` | pass | 11/11 | 0.0059 | - |
+| `cinematic` | pass | 27/27 | 0.0000 | - |
+| `sunrise` | pass | 11/11 | 0.0022 | - |
+| `noon` | pass | 11/11 | 0.0016 | - |
+| `sunset` | pass | 11/11 | 0.0042 | - |
 | `twilight` | pass | 15/15 | 0.0017 | - |
-| `night` | pass | 12/12 | 0.0008 | - |
-| `editor-time-of-day` | pass | 11/11 | 0.0000 | - |
+| `night` | pass | 12/12 | 0.0020 | - |
+| `editor-time-of-day` | pass | 11/11 | 0.0015 | - |
 | `showcase-hdri` | pass | 11/11 | 0.0028 | - |
-| `mountain-forest` | pass | 12/12 | 0.0026 | - |
+| `mountain-forest` | pass | 12/12 | 0.0000 | - |
 | `clouds-clear` | pass | 24/24 | 0.0037 | - |
 | `clouds-cumulus` | pass | 24/24 | 0.0039 | - |
 | `clouds-overcast` | pass | 21/21 | 0.0036 | - |
 | `clouds-sunset` | pass | 24/24 | 0.0032 | - |
 | `clouds-inside-layer` | pass | 19/19 | 0.0029 | - |
-| `foggy-valley` | pass | 11/11 | 0.0019 | - |
+| `foggy-valley` | pass | 11/11 | 0.0034 | - |
 | `vista-haze-noon` | pass | 26/26 | 0.0035 | - |
 | `vista-haze-sunset` | pass | 30/30 | 0.0025 | - |
 | `ocean-afternoon` | pass | 11/11 | 0.0049 | - |
@@ -33,6 +33,7 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 | `terrain-materials` | pass | 13/13 | 0.0050 | - |
 | `terrain-forest` | pass | 11/11 | 0.0031 | - |
 | `gi-room` | no target | 0/0 | - | - |
+| `decals-courtyard` | pass | 38/38 | 0.0281 | - |
 | `gi-room-off` | no target | 0/0 | - | - |
 | `gi-room-media` | no target | 0/0 | - | - |
 | `gi-room-media-off` | no target | 0/0 | - | - |
@@ -40,28 +41,30 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 | `snowfall` | pass | 21/21 | 0.0011 | - |
 | `storm-lightning` | pass | 11/11 | 0.0016 | - |
 | `procedural-village` | pass | 11/11 | 0.0023 | - |
-| `horizon` | pass | 11/11 | 0.0042 | - |
-| `terrain-edits` | pass | 11/11 | 0.0028 | - |
-| `season-spring` | pass | 22/22 | 0.0030 | - |
-| `season-summer` | pass | 23/23 | 0.0028 | - |
-| `season-autumn` | pass | 22/22 | 0.0038 | - |
-| `season-winter` | pass | 20/20 | 0.0038 | - |
+| `horizon` | pass | 11/11 | 0.0068 | - |
+| `terrain-edits` | pass | 11/11 | 0.0044 | - |
+| `season-spring` | pass | 22/22 | 0.0000 | - |
+| `season-summer` | pass | 23/23 | 0.0000 | - |
+| `season-autumn` | pass | 22/22 | 0.0000 | - |
+| `season-winter` | pass | 20/20 | 0.0000 | - |
 | `follow-wall` | no target | 0/0 | - | - |
 | `scatter-curves` | pass | 11/11 | 0.0032 | - |
 | `morph-birds` | no target | 0/0 | - | - |
+| `foliage-backlit` | pass | 11/11 | 0.0000 | - |
 | `parallax-courtyard` | pass | 11/11 | 0.0122 | - |
 | `parallax-courtyard-off` | pass | 11/11 | 0.0035 | - |
 | `parallax-closeup` | pass | 11/11 | 0.0167 | - |
 | `parallax-closeup-off` | pass | 11/11 | 0.0031 | - |
-| `vista` | pass | 23/23 | 0.0058 | - |
-| `vista-valley` | pass | 29/29 | 0.0046 | - |
+| `foliage-frontlit` | pass | 11/11 | 0.0000 | - |
+| `vista` | pass | 23/23 | 0.0056 | - |
+| `vista-valley` | pass | 29/29 | 0.0048 | - |
 
 <details><summary><code>showcase-editor</code>: 11/11</summary>
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0000 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0000 | <= 0.2500 | ok |
+| `reference.flip_mean` | 0.0007 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0128 | <= 0.2500 | ok |
 | `global.mean_luma` | 68.16 | [64.79, 71.53] | ok |
 | `global.median_luma` | 28.08 | [26.58, 29.58] | ok |
 | `global.p5_luma` | 20.00 | [16.00, 24.00] | ok |
@@ -78,9 +81,9 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0000 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0000 | <= 0.2500 | ok |
-| `global.mean_luma` | 70.94 | [67.42, 74.46] | ok |
+| `reference.flip_mean` | 0.0008 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0130 | <= 0.2500 | ok |
+| `global.mean_luma` | 70.93 | [67.42, 74.46] | ok |
 | `global.median_luma` | 28.08 | [26.58, 29.58] | ok |
 | `global.p5_luma` | 20.00 | [16.00, 24.00] | ok |
 | `global.p95_luma` | 144.14 | [136.49, 151.79] | ok |
@@ -96,12 +99,12 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0020 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0150 | <= 0.2500 | ok |
+| `reference.flip_mean` | 0.0018 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0128 | <= 0.2500 | ok |
 | `global.mean_luma` | 140.85 | [133.95, 147.75] | ok |
 | `global.median_luma` | 142.80 | [135.95, 149.65] | ok |
-| `global.p5_luma` | 121.68 | [116.09, 127.29] | ok |
-| `global.p95_luma` | 153.20 | [145.53, 160.85] | ok |
+| `global.p5_luma` | 121.69 | [116.09, 127.29] | ok |
+| `global.p95_luma` | 153.19 | [145.53, 160.85] | ok |
 | `global.clipped` | 0.0000 | [-0.0100, 0.0100] | ok |
 | `global.crushed` | 0.0000 | [-0.0100, 0.0100] | ok |
 | `global.contrast` | 0.0615 | [0.0515, 0.0715] | ok |
@@ -115,7 +118,7 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 | Check | Measured | Band | |
 |---|---|---|---|
 | `reference.flip_mean` | 0.0019 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0131 | <= 0.2500 | ok |
+| `reference.flip_p99` | 0.0127 | <= 0.2500 | ok |
 | `global.mean_luma` | 138.81 | [132.00, 145.62] | ok |
 | `global.median_luma` | 156.80 | [149.06, 164.54] | ok |
 | `global.p5_luma` | 83.33 | [79.33, 87.33] | ok |
@@ -150,32 +153,32 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0040 | <= 0.0150 | ok |
-| `reference.flip_p99` | 0.0165 | <= 0.1200 | ok |
-| `global.mean_luma` | 117.08 | [113.61, 120.55] | ok |
-| `global.median_luma` | 90.90 | [88.27, 93.53] | ok |
-| `global.p5_luma` | 25.56 | [23.17, 27.97] | ok |
+| `reference.flip_mean` | 0.0000 | <= 0.0150 | ok |
+| `reference.flip_p99` | 0.0000 | <= 0.1200 | ok |
+| `global.mean_luma` | 117.10 | [113.63, 120.57] | ok |
+| `global.median_luma` | 90.91 | [88.28, 93.54] | ok |
+| `global.p5_luma` | 25.55 | [23.15, 27.95] | ok |
 | `global.p95_luma` | 245.28 | [237.90, 252.66] | ok |
-| `global.clipped` | 0.0122 | [0.0062, 0.0182] | ok |
+| `global.clipped` | 0.0121 | [0.0061, 0.0181] | ok |
 | `global.crushed` | 0.0024 | [-0.0036, 0.0084] | ok |
-| `global.contrast` | 0.2870 | [0.2692, 0.3050] | ok |
-| `global.chroma` | 16.60 | [15.70, 17.50] | ok |
-| `global.noise` | 12.98 | [10.99, 14.97] | ok |
-| `regions.sun.mean_luma` | 191.48 | [183.34, 199.64] | ok |
+| `global.contrast` | 0.2870 | [0.2691, 0.3049] | ok |
+| `global.chroma` | 16.62 | [15.72, 17.52] | ok |
+| `global.noise` | 12.99 | [11.00, 14.98] | ok |
+| `regions.sun.mean_luma` | 191.44 | [183.29, 199.59] | ok |
 | `regions.sun.chroma` | 10.12 | [8.62, 11.62] | ok |
-| `regions.sun.colour_delta_e` | 0.0047 | [0.0000, 3.00] | ok |
-| `regions.sky.mean_luma` | 123.57 | [118.60, 128.52] | ok |
+| `regions.sun.colour_delta_e` | 0.0041 | [0.0000, 3.00] | ok |
+| `regions.sky.mean_luma` | 123.51 | [118.55, 128.47] | ok |
 | `regions.sky.chroma` | 12.95 | [11.45, 14.45] | ok |
-| `regions.sky.colour_delta_e` | 0.0111 | [0.0000, 4.00] | ok |
-| `regions.treeline.mean_luma` | 182.41 | [174.86, 189.96] | ok |
+| `regions.sky.colour_delta_e` | 0.0010 | [0.0000, 4.00] | ok |
+| `regions.treeline.mean_luma` | 182.37 | [174.82, 189.92] | ok |
 | `regions.treeline.chroma` | 7.79 | [6.29, 9.29] | ok |
-| `regions.treeline.colour_delta_e` | 0.0078 | [0.0000, 4.00] | ok |
-| `regions.foreground.mean_luma` | 55.95 | [53.93, 57.95] | ok |
-| `regions.foreground.chroma` | 22.67 | [20.80, 24.54] | ok |
-| `regions.foreground.colour_delta_e` | 0.0040 | [0.0000, 3.00] | ok |
-| `regions.foreground.hue` | 108.81 | [100.00, 140.00] | ok |
-| `relations[0] (sun - foreground mean_luma)` | 135.53 | >= 100.00 | ok |
-| `relations[1] (treeline - foreground mean_luma)` | 126.47 | >= 80.00 | ok |
+| `regions.treeline.colour_delta_e` | 0.0058 | [0.0000, 4.00] | ok |
+| `regions.foreground.mean_luma` | 56.02 | [54.01, 58.03] | ok |
+| `regions.foreground.chroma` | 22.70 | [20.83, 24.57] | ok |
+| `regions.foreground.colour_delta_e` | 0.0032 | [0.0000, 3.00] | ok |
+| `regions.foreground.hue` | 108.74 | [100.00, 140.00] | ok |
+| `relations[0] (sun - foreground mean_luma)` | 135.42 | >= 100.00 | ok |
+| `relations[1] (treeline - foreground mean_luma)` | 126.34 | >= 80.00 | ok |
 | `relations[2] (sun - sky lab_b)` | 5.27 | >= 4.00 | ok |
 
 </details>
@@ -184,15 +187,15 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0025 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0110 | <= 0.2500 | ok |
+| `reference.flip_mean` | 0.0022 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0103 | <= 0.2500 | ok |
 | `global.mean_luma` | 117.58 | [111.52, 123.64] | ok |
 | `global.median_luma` | 124.48 | [118.65, 130.31] | ok |
 | `global.p5_luma` | 67.12 | [62.26, 71.98] | ok |
-| `global.p95_luma` | 179.56 | [169.86, 189.26] | ok |
+| `global.p95_luma` | 179.59 | [169.86, 189.26] | ok |
 | `global.clipped` | 0.0000 | [-0.0100, 0.0100] | ok |
 | `global.crushed` | 0.0000 | [-0.0100, 0.0100] | ok |
-| `global.contrast` | 0.1277 | [0.1166, 0.1388] | ok |
+| `global.contrast` | 0.1278 | [0.1166, 0.1388] | ok |
 | `global.chroma` | 20.40 | [18.90, 21.90] | ok |
 | `global.noise` | 2.46 | [1.96, 2.96] | ok |
 
@@ -202,8 +205,8 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0017 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0168 | <= 0.2500 | ok |
+| `reference.flip_mean` | 0.0016 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0152 | <= 0.2500 | ok |
 | `global.mean_luma` | 137.60 | [130.69, 144.51] | ok |
 | `global.median_luma` | 139.80 | [132.90, 146.70] | ok |
 | `global.p5_luma` | 119.12 | [113.47, 124.77] | ok |
@@ -220,16 +223,16 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0059 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0334 | <= 0.2500 | ok |
-| `global.mean_luma` | 120.86 | [114.65, 127.09] | ok |
+| `reference.flip_mean` | 0.0042 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0177 | <= 0.2500 | ok |
+| `global.mean_luma` | 120.87 | [114.65, 127.09] | ok |
 | `global.median_luma` | 117.13 | [111.62, 122.64] | ok |
 | `global.p5_luma` | 70.47 | [65.72, 75.22] | ok |
 | `global.p95_luma` | 217.04 | [205.44, 228.64] | ok |
 | `global.clipped` | 0.0001 | [-0.0099, 0.0101] | ok |
 | `global.crushed` | 0.0000 | [-0.0100, 0.0100] | ok |
 | `global.contrast` | 0.1461 | [0.1301, 0.1621] | ok |
-| `global.chroma` | 20.92 | [19.21, 22.63] | ok |
+| `global.chroma` | 20.91 | [19.21, 22.63] | ok |
 | `global.noise` | 2.17 | [1.67, 2.67] | ok |
 
 </details>
@@ -260,18 +263,18 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0008 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0091 | <= 0.2500 | ok |
-| `global.mean_luma` | 25.64 | [24.14, 27.14] | ok |
+| `reference.flip_mean` | 0.0020 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0156 | <= 0.2500 | ok |
+| `global.mean_luma` | 25.63 | [24.14, 27.14] | ok |
 | `global.median_luma` | 4.93 | [3.43, 6.43] | ok |
 | `global.p5_luma` | 0.9278 | [-3.07, 4.93] | ok |
 | `global.p95_luma` | 71.00 | [67.00, 75.00] | ok |
 | `global.clipped` | 0.0000 | [-0.0100, 0.0100] | ok |
-| `global.crushed` | 0.4562 | [0.3402, 0.5722] | ok |
+| `global.crushed` | 0.4571 | [0.3402, 0.5722] | ok |
 | `global.contrast` | 0.1153 | [0.1047, 0.1259] | ok |
-| `global.chroma` | 0.5113 | [-0.9885, 2.01] | ok |
+| `global.chroma` | 0.5116 | [-0.9885, 2.01] | ok |
 | `global.noise` | 1.65 | [1.15, 2.15] | ok |
-| `regions.ground.mean_luma` | 2.54 | >= 2.00 | ok |
+| `regions.ground.mean_luma` | 2.55 | >= 2.00 | ok |
 
 </details>
 
@@ -279,12 +282,12 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0000 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0000 | <= 0.2500 | ok |
+| `reference.flip_mean` | 0.0015 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0165 | <= 0.2500 | ok |
 | `global.mean_luma` | 62.71 | [59.51, 65.91] | ok |
 | `global.median_luma` | 28.08 | [26.58, 29.58] | ok |
 | `global.p5_luma` | 20.00 | [16.00, 24.00] | ok |
-| `global.p95_luma` | 153.42 | [144.75, 162.09] | ok |
+| `global.p95_luma` | 153.41 | [144.75, 162.09] | ok |
 | `global.clipped` | 0.0001 | [-0.0099, 0.0101] | ok |
 | `global.crushed` | 0.0000 | [-0.0100, 0.0100] | ok |
 | `global.contrast` | 0.1963 | [0.1758, 0.2168] | ok |
@@ -298,8 +301,8 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 | Check | Measured | Band | |
 |---|---|---|---|
 | `reference.flip_mean` | 0.0028 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0197 | <= 0.2500 | ok |
-| `global.mean_luma` | 135.96 | [129.16, 142.76] | ok |
+| `reference.flip_p99` | 0.0201 | <= 0.2500 | ok |
+| `global.mean_luma` | 135.97 | [129.16, 142.76] | ok |
 | `global.median_luma` | 180.09 | [171.09, 189.09] | ok |
 | `global.p5_luma` | 25.43 | [21.43, 29.43] | ok |
 | `global.p95_luma` | 183.23 | [174.07, 192.39] | ok |
@@ -315,18 +318,18 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0026 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0119 | <= 0.2500 | ok |
-| `global.mean_luma` | 128.72 | [125.90, 135.18] | ok |
-| `global.median_luma` | 132.42 | [124.74, 140.10] | ok |
-| `global.p5_luma` | 27.11 | [23.11, 31.11] | ok |
-| `global.p95_luma` | 238.97 | [228.37, 249.57] | ok |
+| `reference.flip_mean` | 0.0000 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0000 | <= 0.2500 | ok |
+| `global.mean_luma` | 128.77 | [125.90, 135.23] | ok |
+| `global.median_luma` | 132.51 | [124.83, 140.19] | ok |
+| `global.p5_luma` | 27.33 | [23.33, 31.33] | ok |
+| `global.p95_luma` | 239.11 | [228.51, 249.71] | ok |
 | `global.clipped` | 0.0000 | [-0.0100, 0.0100] | ok |
 | `global.crushed` | 0.0000 | [-0.0100, 0.0100] | ok |
-| `global.contrast` | 0.2651 | [0.2391, 0.2911] | ok |
-| `global.chroma` | 23.41 | [21.35, 25.47] | ok |
-| `global.noise` | 8.67 | [5.90, 11.44] | ok |
-| `regions.snowcaps.near_white` | 0.2874 | [0.1870, 0.3870] | ok |
+| `global.contrast` | 0.2655 | [0.2395, 0.2915] | ok |
+| `global.chroma` | 23.34 | [21.28, 25.40] | ok |
+| `global.noise` | 8.60 | [5.83, 11.37] | ok |
+| `regions.snowcaps.near_white` | 0.2891 | [0.1891, 0.3891] | ok |
 
 </details>
 
@@ -481,8 +484,8 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0019 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0108 | <= 0.2500 | ok |
+| `reference.flip_mean` | 0.0034 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0238 | <= 0.2500 | ok |
 | `global.mean_luma` | 133.98 | [127.21, 140.73] | ok |
 | `global.median_luma` | 148.83 | [141.61, 156.05] | ok |
 | `global.p5_luma` | 41.83 | [37.83, 45.83] | ok |
@@ -682,6 +685,51 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 
 </details>
 
+<details><summary><code>decals-courtyard</code>: 38/38</summary>
+
+| Check | Measured | Band | |
+|---|---|---|---|
+| `reference.flip_mean` | 0.0281 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.1995 | <= 0.2500 | ok |
+| `global.mean_luma` | 144.77 | [137.68, 152.18] | ok |
+| `global.median_luma` | 120.98 | [115.62, 127.78] | ok |
+| `global.p5_luma` | 117.98 | [112.77, 124.63] | ok |
+| `global.p95_luma` | 209.43 | [198.93, 219.93] | ok |
+| `global.clipped` | 0.0000 | [-0.0100, 0.0100] | ok |
+| `global.crushed` | 0.0000 | [-0.0100, 0.0100] | ok |
+| `global.contrast` | 0.1555 | [0.1391, 0.1701] | ok |
+| `global.chroma` | 6.63 | [5.16, 8.16] | ok |
+| `global.noise` | 2.81 | [2.02, 3.37] | ok |
+| `regions.moss.mean_luma` | 91.60 | [88.02, 95.36] | ok |
+| `regions.moss.colour_delta_e` | 0.0596 | [0.0000, 4.00] | ok |
+| `regions.moss.hue` | 127.71 | [110.00, 145.00] | ok |
+| `regions.wall.mean_luma` | 187.53 | [180.08, 195.08] | ok |
+| `regions.wall.colour_delta_e` | 0.2033 | [0.0000, 3.00] | ok |
+| `regions.grate.mean_luma` | 72.49 | [69.64, 75.44] | ok |
+| `regions.grate.colour_delta_e` | 0.0968 | [0.0000, 4.00] | ok |
+| `regions.oil.mean_luma` | 90.39 | [86.93, 94.17] | ok |
+| `regions.oil.colour_delta_e` | 0.0863 | [0.0000, 4.00] | ok |
+| `regions.crate_side.mean_luma` | 121.75 | [117.10, 126.86] | ok |
+| `regions.crate_side.chroma` | 35.89 | >= 25.00 | ok |
+| `regions.crate_side.colour_delta_e` | 0.0852 | [0.0000, 3.00] | ok |
+| `regions.arrow_head.mean_luma` | 214.71 | [206.32, 223.52] | ok |
+| `regions.arrow_head.colour_delta_e` | 0.0641 | [0.0000, 3.00] | ok |
+| `regions.arrow_shaft.mean_luma` | 201.66 | [193.91, 210.07] | ok |
+| `regions.arrow_shaft.colour_delta_e` | 0.0914 | [0.0000, 3.00] | ok |
+| `regions.crack.mean_luma` | 100.55 | [96.46, 104.50] | ok |
+| `regions.crack.colour_delta_e` | 0.1772 | [0.0000, 4.00] | ok |
+| `regions.floor.mean_luma` | 120.41 | [115.85, 125.51] | ok |
+| `regions.floor.colour_delta_e` | 0.1154 | [0.0000, 3.00] | ok |
+| `relations[0] (moss - wall chroma)` | 15.22 | >= 10.00 | ok |
+| `relations[1] (floor - grate mean_luma)` | 47.92 | >= 30.00 | ok |
+| `relations[2] (floor - oil mean_luma)` | 30.02 | >= 18.00 | ok |
+| `relations[3] (crate_side - oil mean_luma)` | 31.36 | >= 20.00 | ok |
+| `relations[4] (arrow_head - floor mean_luma)` | 94.30 | >= 60.00 | ok |
+| `relations[5] (arrow_shaft - floor mean_luma)` | 81.25 | >= 55.00 | ok |
+| `relations[6] (floor - crack mean_luma)` | 19.86 | >= 12.00 | ok |
+
+</details>
+
 <details><summary><code>rain-third-person</code>: 11/11</summary>
 
 | Check | Measured | Band | |
@@ -768,8 +816,8 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0042 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0150 | <= 0.2500 | ok |
+| `reference.flip_mean` | 0.0068 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0213 | <= 0.2500 | ok |
 | `global.mean_luma` | 137.51 | [130.77, 144.25] | ok |
 | `global.median_luma` | 134.67 | [127.69, 141.65] | ok |
 | `global.p5_luma` | 71.44 | [67.44, 75.44] | ok |
@@ -777,7 +825,7 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 | `global.clipped` | 0.0000 | [-0.0100, 0.0100] | ok |
 | `global.crushed` | 0.0000 | [-0.0100, 0.0100] | ok |
 | `global.contrast` | 0.1701 | [0.1535, 0.1867] | ok |
-| `global.chroma` | 15.26 | [13.52, 17.00] | ok |
+| `global.chroma` | 15.27 | [13.52, 17.00] | ok |
 | `global.noise` | 7.20 | [5.13, 9.27] | ok |
 
 </details>
@@ -786,15 +834,15 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0028 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0145 | <= 0.2500 | ok |
+| `reference.flip_mean` | 0.0044 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0164 | <= 0.2500 | ok |
 | `global.mean_luma` | 136.47 | [129.82, 143.12] | ok |
 | `global.median_luma` | 139.89 | [133.07, 146.71] | ok |
-| `global.p5_luma` | 48.42 | [44.42, 52.42] | ok |
+| `global.p5_luma` | 48.49 | [44.42, 52.42] | ok |
 | `global.p95_luma` | 224.58 | [214.14, 234.74] | ok |
 | `global.clipped` | 0.0000 | [-0.0100, 0.0100] | ok |
 | `global.crushed` | 0.0000 | [-0.0100, 0.0100] | ok |
-| `global.contrast` | 0.1920 | [0.1733, 0.2105] | ok |
+| `global.contrast` | 0.1919 | [0.1733, 0.2105] | ok |
 | `global.chroma` | 30.19 | [27.02, 33.36] | ok |
 | `global.noise` | 13.16 | [9.48, 16.84] | ok |
 
@@ -804,27 +852,27 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0030 | <= 0.0150 | ok |
-| `reference.flip_p99` | 0.0145 | <= 0.1200 | ok |
+| `reference.flip_mean` | 0.0000 | <= 0.0150 | ok |
+| `reference.flip_p99` | 0.0000 | <= 0.1200 | ok |
 | `global.mean_luma` | 140.46 | [136.34, 144.58] | ok |
 | `global.median_luma` | 129.20 | [125.34, 133.06] | ok |
-| `global.p5_luma` | 39.27 | [36.87, 41.67] | ok |
+| `global.p5_luma` | 39.35 | [36.95, 41.75] | ok |
 | `global.p95_luma` | 230.28 | [223.14, 237.42] | ok |
 | `global.clipped` | 0.0000 | [-0.0060, 0.0060] | ok |
 | `global.crushed` | 0.0000 | [-0.0060, 0.0060] | ok |
-| `global.contrast` | 0.3007 | [0.2843, 0.3171] | ok |
-| `global.chroma` | 6.75 | [5.85, 7.65] | ok |
-| `global.noise` | 4.32 | [3.48, 5.16] | ok |
-| `regions.sky.mean_luma` | 228.54 | [220.36, 236.72] | ok |
-| `regions.sky.chroma` | 1.34 | [-0.1611, 2.84] | ok |
-| `regions.sky.colour_delta_e` | 0.0050 | [0.0000, 4.00] | ok |
-| `regions.peaks.mean_luma` | 122.29 | [116.28, 128.30] | ok |
+| `global.contrast` | 0.3008 | [0.2844, 0.3172] | ok |
+| `global.chroma` | 6.74 | [5.84, 7.64] | ok |
+| `global.noise` | 4.30 | [3.46, 5.14] | ok |
+| `regions.sky.mean_luma` | 228.57 | [220.39, 236.75] | ok |
+| `regions.sky.chroma` | 1.34 | [-0.1624, 2.84] | ok |
+| `regions.sky.colour_delta_e` | 0.0066 | [0.0000, 4.00] | ok |
+| `regions.peaks.mean_luma` | 122.34 | [116.33, 128.35] | ok |
 | `regions.peaks.chroma` | 2.61 | [1.11, 4.11] | ok |
-| `regions.peaks.colour_delta_e` | 0.0040 | [0.0000, 4.00] | ok |
-| `regions.ground.mean_luma` | 78.82 | [76.53, 81.11] | ok |
-| `regions.ground.chroma` | 15.57 | [13.44, 17.70] | ok |
-| `regions.ground.colour_delta_e` | 0.0067 | [0.0000, 3.00] | ok |
-| `regions.ground.hue` | 117.32 | [110.00, 145.00] | ok |
+| `regions.peaks.colour_delta_e` | 0.0026 | [0.0000, 4.00] | ok |
+| `regions.ground.mean_luma` | 78.86 | [76.57, 81.15] | ok |
+| `regions.ground.chroma` | 15.58 | [13.45, 17.71] | ok |
+| `regions.ground.colour_delta_e` | 0.0031 | [0.0000, 3.00] | ok |
+| `regions.ground.hue` | 117.33 | [110.00, 145.00] | ok |
 | `relations[0] (peaks / ground mean_luma)` | 1.55 | >= 1.20 | ok |
 
 </details>
@@ -833,29 +881,29 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0028 | <= 0.0150 | ok |
-| `reference.flip_p99` | 0.0120 | <= 0.1200 | ok |
-| `global.mean_luma` | 132.67 | [128.72, 136.62] | ok |
-| `global.median_luma` | 142.61 | [138.18, 147.04] | ok |
-| `global.p5_luma` | 57.44 | [55.04, 59.84] | ok |
+| `reference.flip_mean` | 0.0000 | <= 0.0150 | ok |
+| `reference.flip_p99` | 0.0000 | <= 0.1200 | ok |
+| `global.mean_luma` | 132.79 | [128.84, 136.74] | ok |
+| `global.median_luma` | 142.92 | [138.49, 147.35] | ok |
+| `global.p5_luma` | 58.42 | [56.02, 60.82] | ok |
 | `global.p95_luma` | 189.53 | [183.66, 195.40] | ok |
 | `global.clipped` | 0.0000 | [-0.0060, 0.0060] | ok |
 | `global.crushed` | 0.0000 | [-0.0060, 0.0060] | ok |
-| `global.contrast` | 0.1651 | [0.1535, 0.1767] | ok |
-| `global.chroma` | 23.59 | [22.26, 24.92] | ok |
-| `global.noise` | 6.41 | [5.23, 7.59] | ok |
-| `regions.sky.mean_luma` | 147.71 | [141.52, 153.90] | ok |
-| `regions.sky.chroma` | 30.59 | [27.64, 33.54] | ok |
-| `regions.sky.colour_delta_e` | 0.0029 | [0.0000, 3.00] | ok |
-| `regions.sky.hue` | 261.97 | [245.00, 275.00] | ok |
-| `regions.peaks.mean_luma` | 161.31 | [154.76, 167.86] | ok |
-| `regions.peaks.chroma` | 11.06 | [9.56, 12.56] | ok |
-| `regions.peaks.colour_delta_e` | 0.0056 | [0.0000, 4.00] | ok |
-| `regions.ground.mean_luma` | 83.18 | [80.36, 86.00] | ok |
-| `regions.ground.chroma` | 29.87 | [27.27, 32.47] | ok |
-| `regions.ground.colour_delta_e` | 0.0048 | [0.0000, 3.00] | ok |
-| `regions.ground.hue` | 115.33 | [100.00, 135.00] | ok |
-| `relations[0] (peaks - ground mean_luma)` | 78.13 | >= 60.00 | ok |
+| `global.contrast` | 0.1647 | [0.1531, 0.1763] | ok |
+| `global.chroma` | 23.57 | [22.24, 24.90] | ok |
+| `global.noise` | 6.37 | [5.19, 7.55] | ok |
+| `regions.sky.mean_luma` | 147.89 | [141.70, 154.08] | ok |
+| `regions.sky.chroma` | 30.56 | [27.61, 33.51] | ok |
+| `regions.sky.colour_delta_e` | 0.0017 | [0.0000, 3.00] | ok |
+| `regions.sky.hue` | 261.91 | [245.00, 275.00] | ok |
+| `regions.peaks.mean_luma` | 161.46 | [154.91, 168.01] | ok |
+| `regions.peaks.chroma` | 11.04 | [9.54, 12.54] | ok |
+| `regions.peaks.colour_delta_e` | 0.0028 | [0.0000, 4.00] | ok |
+| `regions.ground.mean_luma` | 83.62 | [80.80, 86.44] | ok |
+| `regions.ground.chroma` | 30.01 | [27.41, 32.61] | ok |
+| `regions.ground.colour_delta_e` | 0.0043 | [0.0000, 3.00] | ok |
+| `regions.ground.hue` | 115.26 | [100.00, 135.00] | ok |
+| `relations[0] (peaks - ground mean_luma)` | 77.84 | >= 60.00 | ok |
 
 </details>
 
@@ -863,9 +911,9 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0038 | <= 0.0150 | ok |
-| `reference.flip_p99` | 0.0146 | <= 0.1200 | ok |
-| `global.mean_luma` | 129.66 | [125.83, 133.49] | ok |
+| `reference.flip_mean` | 0.0000 | <= 0.0150 | ok |
+| `reference.flip_p99` | 0.0000 | <= 0.1200 | ok |
+| `global.mean_luma` | 129.65 | [125.82, 133.48] | ok |
 | `global.median_luma` | 146.26 | [141.89, 150.63] | ok |
 | `global.p5_luma` | 18.12 | [15.72, 20.52] | ok |
 | `global.p95_luma` | 200.98 | [194.92, 207.04] | ok |
@@ -873,18 +921,18 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 | `global.crushed` | 0.0009 | [-0.0051, 0.0069] | ok |
 | `global.contrast` | 0.2435 | [0.2293, 0.2577] | ok |
 | `global.chroma` | 7.50 | [6.60, 8.40] | ok |
-| `global.noise` | 2.57 | [1.85, 3.28] | ok |
-| `regions.sky.mean_luma` | 150.11 | [144.97, 155.25] | ok |
+| `global.noise` | 2.56 | [1.84, 3.27] | ok |
+| `regions.sky.mean_luma` | 150.10 | [144.96, 155.24] | ok |
 | `regions.sky.chroma` | 8.40 | <= 15.00 | ok |
-| `regions.sky.colour_delta_e` | 0.0073 | [0.0000, 4.00] | ok |
-| `regions.peaks.mean_luma` | 187.75 | [180.43, 195.07] | ok |
+| `regions.sky.colour_delta_e` | 0.0048 | [0.0000, 4.00] | ok |
+| `regions.peaks.mean_luma` | 187.74 | [180.42, 195.06] | ok |
 | `regions.peaks.chroma` | 6.88 | [5.38, 8.38] | ok |
-| `regions.peaks.colour_delta_e` | 0.0042 | [0.0000, 4.00] | ok |
+| `regions.peaks.colour_delta_e` | 0.0065 | [0.0000, 4.00] | ok |
 | `regions.ground.mean_luma` | 49.13 | [47.13, 51.13] | ok |
 | `regions.ground.chroma` | 7.73 | [6.23, 9.23] | ok |
 | `regions.ground.red_minus_green` | 3.90 | >= -3.00 | ok |
-| `regions.ground.colour_delta_e` | 0.0049 | [0.0000, 3.00] | ok |
-| `regions.ground.hue` | 94.67 | [75.00, 115.00] | ok |
+| `regions.ground.colour_delta_e` | 0.0053 | [0.0000, 3.00] | ok |
+| `regions.ground.hue` | 94.66 | [75.00, 115.00] | ok |
 
 </details>
 
@@ -892,8 +940,8 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0038 | <= 0.0150 | ok |
-| `reference.flip_p99` | 0.0134 | <= 0.1200 | ok |
+| `reference.flip_mean` | 0.0000 | <= 0.0150 | ok |
+| `reference.flip_p99` | 0.0000 | <= 0.1200 | ok |
 | `global.mean_luma` | 138.58 | [134.45, 142.71] | ok |
 | `global.median_luma` | 140.05 | [136.09, 144.01] | ok |
 | `global.p5_luma` | 104.48 | [101.64, 107.32] | ok |
@@ -905,13 +953,13 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 | `global.noise` | 3.46 | [2.64, 4.28] | ok |
 | `regions.sky.mean_luma` | 152.69 | [147.94, 157.44] | ok |
 | `regions.sky.chroma` | 6.80 | <= 15.00 | ok |
-| `regions.sky.colour_delta_e` | 0.0063 | [0.0000, 3.00] | ok |
+| `regions.sky.colour_delta_e` | 0.0060 | [0.0000, 3.00] | ok |
 | `regions.peaks.mean_luma` | 159.79 | [153.32, 166.26] | ok |
 | `regions.peaks.chroma` | 7.33 | [5.83, 8.83] | ok |
-| `regions.peaks.colour_delta_e` | 0.0067 | [0.0000, 4.00] | ok |
+| `regions.peaks.colour_delta_e` | 0.0037 | [0.0000, 4.00] | ok |
 | `regions.ground.mean_luma` | 111.11 | [106.00, 116.22] | ok |
 | `regions.ground.chroma` | 6.56 | <= 12.00 | ok |
-| `regions.ground.colour_delta_e` | 0.0043 | [0.0000, 3.00] | ok |
+| `regions.ground.colour_delta_e` | 0.0050 | [0.0000, 3.00] | ok |
 
 </details>
 
@@ -920,16 +968,34 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 | Check | Measured | Band | |
 |---|---|---|---|
 | `reference.flip_mean` | 0.0032 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0224 | <= 0.2500 | ok |
-| `global.mean_luma` | 136.24 | [129.66, 142.82] | ok |
+| `reference.flip_p99` | 0.0215 | <= 0.2500 | ok |
+| `global.mean_luma` | 136.23 | [129.66, 142.82] | ok |
 | `global.median_luma` | 138.94 | [132.23, 145.65] | ok |
 | `global.p5_luma` | 93.75 | [89.29, 98.21] | ok |
-| `global.p95_luma` | 146.13 | [139.06, 153.16] | ok |
+| `global.p95_luma` | 146.10 | [139.06, 153.16] | ok |
 | `global.clipped` | 0.0000 | [-0.0100, 0.0100] | ok |
 | `global.crushed` | 0.0000 | [-0.0100, 0.0100] | ok |
 | `global.contrast` | 0.0691 | [0.0591, 0.0791] | ok |
-| `global.chroma` | 52.07 | [47.02, 57.14] | ok |
+| `global.chroma` | 52.08 | [47.02, 57.14] | ok |
 | `global.noise` | 5.20 | [3.79, 6.61] | ok |
+
+</details>
+
+<details><summary><code>foliage-backlit</code>: 11/11</summary>
+
+| Check | Measured | Band | |
+|---|---|---|---|
+| `reference.flip_mean` | 0.0000 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0000 | <= 0.2500 | ok |
+| `global.mean_luma` | 134.16 | [127.45, 140.87] | ok |
+| `global.median_luma` | 161.67 | [153.59, 169.75] | ok |
+| `global.p5_luma` | 26.01 | [22.01, 30.01] | ok |
+| `global.p95_luma` | 239.26 | [227.26, 251.26] | ok |
+| `global.clipped` | 0.0010 | [-0.0090, 0.0110] | ok |
+| `global.crushed` | 0.0001 | [-0.0099, 0.0101] | ok |
+| `global.contrast` | 0.2924 | [0.2632, 0.3216] | ok |
+| `global.chroma` | 16.92 | [15.23, 18.61] | ok |
+| `global.noise` | 4.77 | [3.58, 5.96] | ok |
 
 </details>
 
@@ -1005,14 +1071,32 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 
 </details>
 
+<details><summary><code>foliage-frontlit</code>: 11/11</summary>
+
+| Check | Measured | Band | |
+|---|---|---|---|
+| `reference.flip_mean` | 0.0000 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0000 | <= 0.2500 | ok |
+| `global.mean_luma` | 133.90 | [127.20, 140.60] | ok |
+| `global.median_luma` | 133.19 | [126.53, 139.85] | ok |
+| `global.p5_luma` | 38.45 | [34.45, 42.45] | ok |
+| `global.p95_luma` | 225.58 | [214.28, 236.88] | ok |
+| `global.clipped` | 0.0000 | [-0.0100, 0.0100] | ok |
+| `global.crushed` | 0.0001 | [-0.0099, 0.0101] | ok |
+| `global.contrast` | 0.2060 | [0.1854, 0.2266] | ok |
+| `global.chroma` | 26.52 | [23.87, 29.17] | ok |
+| `global.noise` | 6.51 | [4.88, 8.14] | ok |
+
+</details>
+
 <details><summary><code>vista</code>: 23/23</summary>
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0058 | <= 0.0150 | ok |
-| `reference.flip_p99` | 0.0193 | <= 0.1200 | ok |
+| `reference.flip_mean` | 0.0056 | <= 0.0150 | ok |
+| `reference.flip_p99` | 0.0188 | <= 0.1200 | ok |
 | `global.mean_luma` | 140.76 | [136.61, 144.91] | ok |
-| `global.median_luma` | 128.45 | [124.44, 132.48] | ok |
+| `global.median_luma` | 128.44 | [124.44, 132.48] | ok |
 | `global.p5_luma` | 80.39 | [77.96, 82.80] | ok |
 | `global.p95_luma` | 224.70 | [218.78, 230.62] | ok |
 | `global.clipped` | 0.0000 | [-0.0060, 0.0060] | ok |
@@ -1022,16 +1106,16 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 | `global.noise` | 5.67 | [4.64, 6.70] | ok |
 | `regions.sky.mean_luma` | 128.40 | [123.10, 133.70] | ok |
 | `regions.sky.chroma` | 25.24 | [22.43, 28.05] | ok |
-| `regions.sky.colour_delta_e` | 0.0041 | [0.0000, 3.00] | ok |
-| `regions.sky.hue` | 274.92 | [255.00, 285.00] | ok |
+| `regions.sky.colour_delta_e` | 0.0045 | [0.0000, 3.00] | ok |
+| `regions.sky.hue` | 274.93 | [255.00, 285.00] | ok |
 | `regions.far_range.mean_luma` | 147.96 | [141.57, 154.33] | ok |
 | `regions.far_range.chroma` | 8.43 | [6.93, 9.93] | ok |
-| `regions.far_range.colour_delta_e` | 0.0050 | [0.0000, 4.00] | ok |
+| `regions.far_range.colour_delta_e` | 0.0025 | [0.0000, 4.00] | ok |
 | `regions.near_slopes.mean_luma` | 111.39 | [106.53, 116.25] | ok |
-| `regions.near_slopes.chroma` | 22.52 | [20.69, 24.35] | ok |
-| `regions.near_slopes.colour_delta_e` | 0.0018 | [0.0000, 3.00] | ok |
+| `regions.near_slopes.chroma` | 22.51 | [20.69, 24.35] | ok |
+| `regions.near_slopes.colour_delta_e` | 0.0028 | [0.0000, 3.00] | ok |
 | `regions.near_slopes.hue` | 102.70 | [90.00, 120.00] | ok |
-| `relations[0] (far_range - near_slopes lab_b)` | -25.51 | <= -15.00 | ok |
+| `relations[0] (far_range - near_slopes lab_b)` | -25.50 | <= -15.00 | ok |
 
 </details>
 
@@ -1039,11 +1123,11 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0046 | <= 0.0150 | ok |
-| `reference.flip_p99` | 0.0157 | <= 0.1200 | ok |
+| `reference.flip_mean` | 0.0048 | <= 0.0150 | ok |
+| `reference.flip_p99` | 0.0160 | <= 0.1200 | ok |
 | `global.mean_luma` | 144.79 | [140.58, 149.00] | ok |
 | `global.median_luma` | 129.79 | [125.70, 133.88] | ok |
-| `global.p5_luma` | 88.32 | [85.77, 90.87] | ok |
+| `global.p5_luma` | 88.36 | [85.77, 90.87] | ok |
 | `global.p95_luma` | 228.63 | [222.57, 234.69] | ok |
 | `global.clipped` | 0.0000 | [-0.0060, 0.0060] | ok |
 | `global.crushed` | 0.0000 | [-0.0060, 0.0060] | ok |
@@ -1052,21 +1136,21 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 | `global.noise` | 3.15 | [2.56, 3.74] | ok |
 | `regions.sky.mean_luma` | 93.57 | [88.75, 98.37] | ok |
 | `regions.sky.chroma` | 32.63 | [29.39, 35.87] | ok |
-| `regions.sky.colour_delta_e` | 0.0021 | [0.0000, 3.00] | ok |
+| `regions.sky.colour_delta_e` | 0.0041 | [0.0000, 3.00] | ok |
 | `regions.sky.hue` | 275.41 | [255.00, 285.00] | ok |
 | `regions.far_range.mean_luma` | 100.01 | [95.92, 104.10] | ok |
 | `regions.far_range.chroma` | 11.02 | [8.93, 13.11] | ok |
-| `regions.far_range.colour_delta_e` | 0.0058 | [0.0000, 4.00] | ok |
-| `regions.far_range.hue` | 278.61 | [255.00, 290.00] | ok |
+| `regions.far_range.colour_delta_e` | 0.0092 | [0.0000, 4.00] | ok |
+| `regions.far_range.hue` | 278.59 | [255.00, 290.00] | ok |
 | `regions.valley_floor.mean_luma` | 123.27 | [117.88, 128.66] | ok |
 | `regions.valley_floor.chroma` | 38.68 | [34.72, 42.64] | ok |
-| `regions.valley_floor.colour_delta_e` | 0.0032 | [0.0000, 3.00] | ok |
+| `regions.valley_floor.colour_delta_e` | 0.0018 | [0.0000, 3.00] | ok |
 | `regions.valley_floor.hue` | 97.81 | [85.00, 110.00] | ok |
 | `regions.near_cloud.mean_luma` | 201.34 | [195.60, 207.08] | ok |
 | `regions.near_cloud.chroma` | 3.81 | [2.21, 5.41] | ok |
-| `regions.near_cloud.colour_delta_e` | 0.0037 | [0.0000, 4.00] | ok |
+| `regions.near_cloud.colour_delta_e` | 0.0042 | [0.0000, 4.00] | ok |
 | `regions.cloud_specks.speckle` | 0.0000 | <= 0.0020 | ok |
-| `regions.cloud_specks.flip_p99` | 0.0159 | <= 0.0500 | ok |
+| `regions.cloud_specks.flip_p99` | 0.0149 | <= 0.0500 | ok |
 | `relations[0] (far_range - valley_floor lab_b)` | -48.14 | <= -30.00 | ok |
 
 </details>
