@@ -103,6 +103,13 @@ std::expected<std::int32_t, core::Error> centimetres(float metres) {
 std::expected<sim::RtsMapSource, core::Error> gather_rts_map_source(entt::registry& registry,
                                                                     std::span<const NavTerrainTile> terrain,
                                                                     const RtsMapBakeSettings& settings) {
+    for (const NavTerrainTile& t : terrain) {
+        // A tile's size comes from a heightmap that may hold anything.
+        if (t.map != nullptr && t.map->valid() &&
+            !(std::isfinite(t.map->tile_size_m) && t.map->tile_size_m > 0.0F && t.map->tile_size_m <= 1.0e6F)) {
+            return std::unexpected(core::Error{"rtsmap: a terrain tile's size is not a finite length in metres"});
+        }
+    }
     const std::vector<TileRect> tiles = tile_rects(terrain);
     glm::vec2 origin(0.0F);
     std::uint32_t width = settings.width;
@@ -151,6 +158,10 @@ std::expected<sim::RtsMapSource, core::Error> gather_rts_map_source(entt::regist
     src.height_cm.assign(cells, 0);
     src.blocked.assign(cells, 0);
 
+    // O(cells x blockers): an offline bake, run once per map in the editor or
+    // over MCP, never per frame, so the CPU loop stands (CLAUDE.md "GPU compute
+    // first" applies to per-frame work); a coarse blocker grid is the fix if a
+    // map ever needs thousands of colliders.
     const std::vector<Blocker> blockers = static_blockers(registry);
     const bool has_navmesh = settings.navmesh != nullptr && settings.navmesh->valid();
     for (std::uint32_t y = 0; y < height; ++y) {

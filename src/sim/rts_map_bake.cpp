@@ -152,7 +152,10 @@ void sector_dijkstra(const RtsMap& map, std::uint32_t size_class, std::uint32_t 
     }
 }
 
-void build_portals(RtsMap& map) {
+} // namespace
+
+std::vector<RtsPortal> derive_rts_portals(const RtsMap& map) {
+    std::vector<RtsPortal> portals;
     const std::uint32_t sxn = map.sectors_x();
     const std::uint32_t syn = map.sectors_y();
     for (std::uint32_t sy = 0; sy < syn; ++sy) {
@@ -165,7 +168,7 @@ void build_portals(RtsMap& map) {
                     std::uint32_t run_len = 0;
                     const auto flush = [&] {
                         if (run_len > 0U) {
-                            map.portals.push_back({sector, edge, c, static_cast<std::uint16_t>(run_start),
+                            portals.push_back({sector, edge, c, static_cast<std::uint16_t>(run_start),
                                                    static_cast<std::uint16_t>(run_len)});
                         }
                         run_len = 0;
@@ -193,7 +196,10 @@ void build_portals(RtsMap& map) {
             }
         }
     }
+    return portals;
 }
+
+namespace {
 
 void build_links(RtsMap& map) {
     const std::uint32_t sector_count = map.sectors_x() * map.sectors_y();
@@ -315,7 +321,7 @@ std::expected<RtsMap, core::Error> bake_rts_map(const RtsMapSource& s) {
             if (obstacle[i] == 0U && d2[i] * 10000 >= r * r) map.pass[i] = static_cast<std::uint8_t>(map.pass[i] | (1U << c));
         }
     }
-    build_portals(map);
+    map.portals = derive_rts_portals(map);
     build_links(map);
     return map;
 }

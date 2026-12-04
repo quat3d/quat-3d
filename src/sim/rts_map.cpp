@@ -163,6 +163,12 @@ std::expected<RtsMap, core::Error> parse_rts_map(std::span<const std::byte> byte
         if (i > 0U && !portal_key_less(map.portals[i - 1U], p)) return bad("portals are not in order");
     }
 
+    // The portals are a pure function of the grid: a file whose portals differ
+    // (a run past passable cells, a missing or extra run, a duplicate, another
+    // order) was not baked from its own grid, and the path finder indexes with
+    // them.
+    if (map.portals != derive_rts_portals(map)) return bad("the portals do not match the grid");
+
     const std::uint32_t link_count = r.u32();
     if (!r.ok() || link_count > r.remaining() / k_link_bytes) return bad("link count exceeds the file");
     map.links.resize(link_count);

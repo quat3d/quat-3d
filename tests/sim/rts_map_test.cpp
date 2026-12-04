@@ -352,6 +352,49 @@ TEST(RtsMapParse, PortalRunsStayInsideTheMapInPartialSectors) {
     EXPECT_TRUE(s::parse_rts_map(good));
 }
 
+namespace {
+
+// Writes a baked map after `edit` changed its in-memory portals or links, so
+// the file is internally hashed but inconsistent with its own grid.
+template <typename Edit>
+std::vector<std::byte> crafted(Edit edit) {
+    s::RtsMapSource src = flat_source(64, 64);
+    block_rect(src, 30, 8, 34, 24); // two portal runs on sector 0's east edge
+    auto map = s::bake_rts_map(src);
+    EXPECT_TRUE(map.has_value());
+    edit(*map);
+    return s::write_rts_map(*map);
+}
+
+} // namespace
+
+TEST(RtsMapParse, EveryInconsistentPortalOrLinkIsRefused) {
+    EXPECT_TRUE(s::parse_rts_map(crafted([](s::RtsMap&) {})));
+    // Portals.
+    EXPECT_FALSE(s::parse_rts_map(crafted([](s::RtsMap& m) { std::swap(m.portals[0], m.portals[1]); })));
+    EXPECT_FALSE(s::parse_rts_map(crafted([](s::RtsMap& m) { m.portals.insert(m.portals.begin() + 1, m.portals[0]); })));
+    EXPECT_FALSE(s::parse_rts_map(crafted([](s::RtsMap& m) { m.portals.erase(m.portals.begin()); })));
+    EXPECT_FALSE(s::parse_rts_map(crafted([](s::RtsMap& m) { m.portals[0].length = 31; }))); // runs over the wall
+    EXPECT_FALSE(s::parse_rts_map(crafted([](s::RtsMap& m) { m.portals[0].start = 1; })));   // shifted run
+    EXPECT_FALSE(s::parse_rts_map(crafted([](s::RtsMap& m) { m.portals[0].size_class = 3; })));
+    EXPECT_FALSE(s::parse_rts_map(crafted([](s::RtsMap& m) { m.portals[0].sector = 3; })));  // leaves the map
+    EXPECT_FALSE(s::parse_rts_map(crafted([](s::RtsMap& m) { m.portals[0].edge = 2; })));
+    // Links.
+    EXPECT_FALSE(s::parse_rts_map(crafted([](s::RtsMap& m) { std::swap(m.links[0], m.links[1]); })));
+    EXPECT_FALSE(s::parse_rts_map(crafted([](s::RtsMap& m) { m.links.insert(m.links.begin() + 1, m.links[0]); })));
+    EXPECT_FALSE(s::parse_rts_map(crafted([](s::RtsMap& m) { std::swap(m.links[0].a, m.links[0].b); })));
+    EXPECT_FALSE(s::parse_rts_map(crafted([](s::RtsMap& m) { m.links[0].b = 100000; })));
+    EXPECT_FALSE(s::parse_rts_map(crafted([](s::RtsMap& m) { m.links[0].sector = 3; }))); // not a sector its portals touch
+    EXPECT_FALSE(s::parse_rts_map(crafted([](s::RtsMap& m) {
+        // A link joining portals of different size classes.
+        std::uint32_t other = 0;
+        for (std::uint32_t i = 0; i < m.portals.size(); ++i) {
+            if (m.portals[i].sector == m.links[0].sector && m.portals[i].size_class != m.portals[m.links[0].a].size_class) other = i;
+        }
+        m.links[0].b = std::max(other, m.links[0].a + 1U);
+    })));
+}
+
 // The cross-platform determinism check (docs/design/rts.md §4.5): a map
 // baked from integer sources hashes to the same values on Linux (clang,
 // libc++), Windows (MSVC) and macOS (Apple clang, arm64). The values were
