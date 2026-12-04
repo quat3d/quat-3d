@@ -95,15 +95,16 @@ TEST(GpuMeshPassDepth, DepthClearsToOne) {
     }
 }
 
-// One draw at z = 0.5 over the left half (x in [-1, 0]): its texels hold 0.5,
+namespace {
+
+// One draw at depth `z` over the left half (x in [-1, 0]): its texels hold `z`,
 // the rest keep the clear. Columns 31 and 32 straddle the edge and are skipped.
-TEST(GpuMeshPassDepth, DrawWritesItsDepthAndTheRestKeepsTheClear) {
-    QUAT_REQUIRE_GPU(g);
+void expect_left_half_drawn(quat::test::GpuContext* g, float z) {
     std::array<asset::Vertex, 4> verts{};
-    verts[0].position = {-1.0F, -1.0F, 0.5F};
-    verts[1].position = {0.0F, -1.0F, 0.5F};
-    verts[2].position = {0.0F, 1.0F, 0.5F};
-    verts[3].position = {-1.0F, 1.0F, 0.5F};
+    verts[0].position = {-1.0F, -1.0F, z};
+    verts[1].position = {0.0F, -1.0F, z};
+    verts[2].position = {0.0F, 1.0F, z};
+    verts[3].position = {-1.0F, 1.0F, z};
     for (asset::Vertex& v : verts) v.normal = {0.0F, 0.0F, 1.0F};
     const std::array<std::uint32_t, 6> indices{0, 1, 2, 0, 2, 3};
     auto mesh = quat::test::upload_mesh(*g, verts, indices);
@@ -124,9 +125,21 @@ TEST(GpuMeshPassDepth, DrawWritesItsDepthAndTheRestKeepsTheClear) {
     for (std::uint32_t y = 0; y < k_extent.height; ++y) {
         for (std::uint32_t x = 0; x < k_extent.width; ++x) {
             if (x == 31 || x == 32) continue;
-            const float want = x < 31 ? 0.5F : 1.0F;
+            const float want = x < 31 ? z : 1.0F;
             ASSERT_EQ(depth[static_cast<std::size_t>(y) * k_extent.width + x], want)
                 << "texel (" << x << ", " << y << "); " << seen;
         }
     }
+}
+
+} // namespace
+
+TEST(GpuMeshPassDepth, DrawAtDepthZeroWritesItsDepth) {
+    QUAT_REQUIRE_GPU(g);
+    expect_left_half_drawn(g, 0.0F);
+}
+
+TEST(GpuMeshPassDepth, DrawAtDepthHalfWritesItsDepthAndTheRestKeepsTheClear) {
+    QUAT_REQUIRE_GPU(g);
+    expect_left_half_drawn(g, 0.5F);
 }
