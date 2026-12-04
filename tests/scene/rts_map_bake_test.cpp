@@ -94,6 +94,14 @@ TEST(RtsMapScene, SceneWithoutTerrainNeedsASize) {
     EXPECT_FALSE(scene::gather_rts_map_source(registry, {}, big));
 }
 
+TEST(RtsMapScene, AHugeTileIsRefusedNotUndefined) {
+    entt::registry registry;
+    terrain::Heightmap map = ramp_tile();
+    map.tile_size_m = 1.0e30F;
+    const scene::NavTerrainTile tile{&map, glm::vec3(0.0F)};
+    EXPECT_FALSE(scene::gather_rts_map_source(registry, std::span(&tile, 1), {}));
+}
+
 TEST(RtsMapScene, CellsOffTheTerrainAreBlocked) {
     entt::registry registry;
     const terrain::Heightmap map = ramp_tile();
