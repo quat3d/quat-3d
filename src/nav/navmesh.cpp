@@ -107,6 +107,26 @@ std::expected<NavMesh, core::Error> NavMesh::build(std::span<const glm::vec3> ve
         cfg.detailSampleDist = 6.0F * cfg.cs;
         rcCalcGridSize(cfg.bmin, cfg.bmax, cfg.cs, &cfg.width, &cfg.height);
     }
+    // Recast stores span heights in 13 bits (RC_SPAN_MAX_HEIGHT cells above
+    // bmin.y) and silently clamps anything taller onto the top layer, which
+    // flattens peaks into a walkable plateau (#466). Treat the vertical axis
+    // like x/z: coarsen the cell height (1% margin against rounding) and
+    // re-derive everything in cell units. When the agent's step height is
+    // smaller than the coarsened cell, no climb can be represented: fail.
+    // (Tall worlds belong in tiles, see #219.)
+    const float extent_y = bmax.y - bmin.y;
+    if (extent_y / cfg.ch > static_cast<float>(RC_SPAN_MAX_HEIGHT)) {
+        cfg.ch = extent_y / static_cast<float>(RC_SPAN_MAX_HEIGHT) * 1.01F;
+        if (cfg.ch > params.agent_max_climb) {
+            return fail("navmesh: vertical extent of " + std::to_string(extent_y) +
+                        " m needs a cell height of " + std::to_string(cfg.ch) +
+                        " m, above the agent's max climb of " +
+                        std::to_string(params.agent_max_climb) + " m; bake in tiles");
+        }
+        cfg.walkableHeight = static_cast<int>(std::ceil(params.agent_height / cfg.ch));
+        cfg.walkableClimb = static_cast<int>(std::floor(params.agent_max_climb / cfg.ch));
+        cfg.detailSampleMaxError = cfg.ch;
+    }
     // The inter-cell step test must agree with the slope limit at the chosen
     // cell size: neighbouring cells on a max-slope incline rise cs*tan(slope).
     // Without this, coarsened terrain bakes disconnect every hillside and only
