@@ -10,12 +10,15 @@
 // separating-axis test of a parallelepiped against a box (Gottschalk et al.
 // 1996; Ericson 2005, 4.4.1): the three view axes, the decal's three face
 // normals and the nine cross products of its edges with the view axes. The
-// output is the same compact (offset, count) grid + index list, counted
-// first, reserved with one atomic, then written in ascending decal order —
-// the decals' draw order. CPU reference: engine/renderer/decal_clusters.hpp.
+// output is one bit per decal per cluster plus the cluster's hit count
+// (lib/decal_cluster.slang): every pair is tested exactly once, and
+// decal_cluster_pack.slang turns the masks into the compact (offset, count)
+// grid + index list, in cluster order and ascending decal order (the decals'
+// draw order). CPU reference: engine/renderer/decal_clusters.hpp.
 
 import clustered_lights;
 import decal;
+import decal_cluster;
 
 static const uint GROUP = 64;
 
@@ -23,9 +26,7 @@ ConstantBuffer<ClusterParams>    g_params;
 ConstantBuffer<DecalFrame>       g_frame;
 StructuredBuffer<DecalGpu>       g_decals;
 StructuredBuffer<DecalBoundsGpu> g_bounds;
-RWStructuredBuffer<uint2>        g_grid;    // per cluster: offset, count
-RWStructuredBuffer<uint>         g_indices; // decal indices
-RWStructuredBuffer<uint>         g_counter; // [0] = indices requested
+RWStructuredBuffer<uint>         g_masks;   // see lib/decal_cluster.slang
 
 // One decal's box in view space: centre (w = 1 when it is visible, 0 when
 // it bins nowhere) and its three full edge vectors.
@@ -133,7 +134,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID, uint local : SV_GroupIndex) {
     const uint cluster_total = p.dims.x * p.dims.y * p.dims.z;
     const uint cluster = tid.x;
     const bool active = cluster < cluster_total;
-    const uint count = uint(g_frame.extent.z);
+    const uint count = min(uint(g_frame.extent.z), DECAL_CLUSTER_MASK_WORDS * 32);
 
     float3 box_min = float3(0.0, 0.0, 0.0);
     float3 box_max = float3(0.0, 0.0, 0.0);
@@ -143,50 +144,34 @@ void compute_main(uint3 tid : SV_DispatchThreadID, uint local : SV_GroupIndex) {
         cluster_aabb(p, c, box_min, box_max);
     }
 
-    // Pass 1: count. Every thread loads (inactive ones too) so the barriers
-    // stay uniform across the group.
+    // Every thread loads (inactive ones too) so the barriers stay uniform
+    // across the group. A batch starts on a multiple of GROUP = 64 decals, so
+    // it fills exactly two mask words.
     uint hits = 0;
     for (uint base = 0; base < count; base += GROUP) {
         load_batch(p, base, local, count);
         GroupMemoryBarrierWithGroupSync();
         const uint n = min(GROUP, count - base);
         if (active) {
+            uint lo = 0;
+            uint hi = 0;
             for (uint j = 0; j < n; ++j) {
                 if (overlaps(j, box_min, box_max)) {
+                    if (j < 32) {
+                        lo |= 1u << j;
+                    } else {
+                        hi |= 1u << (j - 32);
+                    }
                     ++hits;
                 }
             }
-        }
-        GroupMemoryBarrierWithGroupSync();
-    }
-
-    uint offset = 0;
-    if (active && hits > 0) {
-        InterlockedAdd(g_counter[0], hits, offset);
-    }
-    // The list holds as many indices as the bound buffer
-    // (engine::renderer::max_cluster_decal_indices): its length is read from
-    // the buffer, so no constant here can drift from the C++ allocation.
-    uint capacity = 0;
-    uint stride = 0;
-    g_indices.GetDimensions(capacity, stride);
-    const uint stored = offset >= capacity ? 0 : min(hits, capacity - offset);
-
-    // Pass 2: write the indices in ascending (draw) order.
-    uint written = 0;
-    for (uint base = 0; base < count; base += GROUP) {
-        load_batch(p, base, local, count);
-        GroupMemoryBarrierWithGroupSync();
-        const uint n = min(GROUP, count - base);
-        for (uint j = 0; j < n && written < stored; ++j) {
-            if (overlaps(j, box_min, box_max)) {
-                g_indices[offset + written] = base + j;
-                ++written;
-            }
+            const uint word = base / 32;
+            g_masks[decal_cluster_mask_index(cluster, word)] = lo;
+            g_masks[decal_cluster_mask_index(cluster, word + 1)] = hi;
         }
         GroupMemoryBarrierWithGroupSync();
     }
     if (active) {
-        g_grid[cluster] = uint2(offset, stored);
+        g_masks[decal_cluster_hits_index(cluster_total, cluster)] = hits;
     }
 }

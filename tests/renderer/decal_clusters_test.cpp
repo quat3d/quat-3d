@@ -201,6 +201,65 @@ TEST(DecalClusters, KeepsTheDrawOrderInEveryCluster) {
     EXPECT_GT(total, 0U);
 }
 
+// ---- packing past the capacity -----------------------------------------------
+
+TEST(DecalClusters, PackLaysTheListsOutInClusterOrder) {
+    const std::vector<std::vector<std::uint32_t>> lists{{0, 2}, {}, {1, 2, 3}, {0}};
+    const r::PackedClusterDecals packed = r::pack_cluster_decal_lists(lists, 100);
+    EXPECT_EQ(packed.grid, (std::vector<std::uint32_t>{0, 2, 2, 0, 2, 3, 5, 1}));
+    EXPECT_EQ(packed.indices, (std::vector<std::uint32_t>{0, 2, 1, 2, 3, 0}));
+    EXPECT_EQ(packed.requested, 6U);
+    EXPECT_FALSE(packed.truncated());
+}
+
+TEST(DecalClusters, PackTruncatesTheLastClustersAndKeepsEarlierOnesWhole) {
+    // Capacity 8: the first two lists fit (3 + 4), the third keeps one of its
+    // five entries, the fourth starts past the end and is empty — and a cluster
+    // after it still starts where the untruncated lists would have put it.
+    const std::vector<std::vector<std::uint32_t>> lists{
+        {0, 1, 2}, {3, 4, 5, 6}, {7, 8, 9, 10, 11}, {12, 13}, {}, {14}};
+    const r::PackedClusterDecals packed = r::pack_cluster_decal_lists(lists, 8);
+    EXPECT_EQ(packed.grid, (std::vector<std::uint32_t>{0, 3, 3, 4, 7, 1, 12, 0, 14, 0, 14, 0}));
+    EXPECT_EQ(packed.indices, (std::vector<std::uint32_t>{0, 1, 2, 3, 4, 5, 6, 7}));
+    EXPECT_EQ(packed.requested, 15U);
+    EXPECT_TRUE(packed.truncated());
+    // Every stored range lies inside the capacity and the stored lists are
+    // exactly the leading entries of the requested ones.
+    for (std::size_t c = 0; c < lists.size(); ++c) {
+        const std::uint32_t offset = packed.grid[c * 2];
+        const std::uint32_t count = packed.grid[c * 2 + 1];
+        ASSERT_LE(offset + count, 8U) << "cluster " << c;
+        for (std::uint32_t k = 0; k < count; ++k) {
+            EXPECT_EQ(packed.indices[offset + k], lists[c][k]) << "cluster " << c;
+        }
+    }
+}
+
+TEST(DecalClusters, PackIsTheSameForTheSameLists) {
+    // No dependence on anything but the lists: the truncation is a function of
+    // cluster order, so a frame that bins the same way truncates the same way.
+    std::mt19937 rng(7);
+    std::vector<std::vector<std::uint32_t>> lists(r::cluster_count);
+    for (auto& l : lists) {
+        const std::uint32_t n = rng() % 80U;
+        for (std::uint32_t i = 0; i < n; ++i) l.push_back(i * 3U);
+    }
+    const r::PackedClusterDecals a = r::pack_cluster_decal_lists(lists);
+    const r::PackedClusterDecals b = r::pack_cluster_decal_lists(lists);
+    EXPECT_TRUE(a.truncated()) << "the fixture should overflow the capacity";
+    EXPECT_EQ(a.grid, b.grid);
+    EXPECT_EQ(a.indices, b.indices);
+    EXPECT_EQ(a.indices.size(), std::size_t{r::max_cluster_decal_indices});
+    // Past the first cluster that does not fit whole, every list is empty.
+    bool cut = false;
+    for (std::size_t c = 0; c < lists.size(); ++c) {
+        const std::uint32_t count = a.grid[c * 2 + 1];
+        if (cut) EXPECT_EQ(count, 0U) << "cluster " << c;
+        if (count < lists[c].size()) cut = true;
+    }
+    EXPECT_TRUE(cut);
+}
+
 // ---- forward apply ----------------------------------------------------------
 
 // A 2 m x 2 m decal, 1 m deep, projecting straight down onto y = 0.

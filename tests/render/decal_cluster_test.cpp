@@ -215,30 +215,95 @@ TEST(GpuDecalClusters, NoDecalsNoClusters) {
     EXPECT_FALSE(none->declared);
 }
 
-TEST(GpuDecalClusters, OverflowIsClampedToTheIndexCapacity) {
+// Every decal covers the whole view: each cluster asks for all of them.
+[[nodiscard]] std::vector<r::DecalGpu> everywhere(std::size_t n) {
+    std::vector<r::DecalGpu> decals;
+    const glm::mat4 huge = glm::scale(glm::mat4(1.0F), glm::vec3(500.0F));
+    for (std::size_t i = 0; i < n; ++i) decals.push_back(*r::make_decal_gpu(huge, {}));
+    return decals;
+}
+
+// Past the index capacity the first clusters (in cluster order) keep their
+// lists, whatever order the GPU's groups run in: the grid and the lists are
+// exactly the CPU reference's.
+TEST(GpuDecalClusters, OverflowTruncatesTheLastClustersLikeTheCpuReference) {
     QUAT_REQUIRE_GPU(g);
     auto rnd = Renderer::create(*g);
     ASSERT_OK(rnd);
     auto lights = r::LightCullPass::create(g->device, g->allocator, g->cache, g->shader_dir);
     ASSERT_OK(lights);
-    // Every decal covers the whole view: each cluster asks for all of them.
-    std::vector<r::DecalGpu> decals;
-    const glm::mat4 huge = glm::scale(glm::mat4(1.0F), glm::vec3(500.0F));
-    for (std::uint32_t i = 0; i < r::decal_max_count; ++i) {
-        decals.push_back(*r::make_decal_gpu(huge, {}));
-    }
+    const std::vector<r::DecalGpu> decals = everywhere(r::decal_max_count);
     auto got = run(*g, *rnd, *lights, decals);
     ASSERT_OK(got);
     ASSERT_TRUE(got->declared);
-    std::uint64_t stored = 0;
-    for (std::uint32_t c = 0; c < r::cluster_count; ++c) {
+
+    std::vector<std::uint32_t> all(r::decal_max_count);
+    for (std::uint32_t i = 0; i < r::decal_max_count; ++i) all[i] = i;
+    const std::vector<std::vector<std::uint32_t>> lists(r::cluster_count, all);
+    const r::PackedClusterDecals expected = r::pack_cluster_decal_lists(lists);
+    ASSERT_TRUE(expected.truncated());
+    ASSERT_EQ(expected.indices.size(), std::size_t{r::max_cluster_decal_indices});
+    EXPECT_EQ(got->grid, expected.grid);
+    EXPECT_TRUE(std::equal(expected.indices.begin(), expected.indices.end(), got->indices.begin()));
+
+    // The same frame again: the same clusters lose their entries.
+    auto again = run(*g, *rnd, *lights, decals);
+    ASSERT_OK(again);
+    EXPECT_EQ(again->grid, got->grid);
+    EXPECT_EQ(again->indices, got->indices);
+}
+
+// Clusters with different counts (the full-view decals plus scattered ones):
+// what overflows is the tail of the cluster order, the lists stay ascending,
+// and a repeat of the frame changes nothing.
+TEST(GpuDecalClusters, OverflowKeepsAPrefixOfTheClusterOrder) {
+    QUAT_REQUIRE_GPU(g);
+    auto rnd = Renderer::create(*g);
+    ASSERT_OK(rnd);
+    auto lights = r::LightCullPass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(lights);
+    // 32 full-view decals alone fill the capacity exactly; the scattered ones
+    // push it over and make the clusters' counts differ.
+    std::vector<r::DecalGpu> decals = everywhere(32);
+    const std::vector<r::DecalGpu> more = scattered(900, 3.0F, 5);
+    decals.insert(decals.end(), more.begin(), more.end());
+    auto got = run(*g, *rnd, *lights, decals);
+    ASSERT_OK(got);
+    ASSERT_TRUE(got->declared);
+
+    // offset[c + 1] - offset[c] is cluster c's untruncated count: a cluster is
+    // whole when it stores all of them, and once one is cut, every later one
+    // is empty.
+    bool cut = false;
+    std::uint32_t distinct_counts = 0;
+    std::uint32_t last_count = 0;
+    for (std::uint32_t c = 0; c + 1 < r::cluster_count; ++c) {
         const std::uint32_t offset = got->grid[c * 2];
-        const std::uint32_t count = got->grid[c * 2 + 1];
-        EXPECT_LE(count, r::decal_max_count);
-        if (count > 0) EXPECT_LE(offset + count, r::max_cluster_decal_indices);
-        stored += count;
+        const std::uint32_t stored = got->grid[c * 2 + 1];
+        const std::uint32_t requested = got->grid[(c + 1) * 2] - offset;
+        ASSERT_GE(got->grid[(c + 1) * 2], offset) << "offsets only grow, cluster " << c;
+        ASSERT_LE(stored, requested) << "cluster " << c;
+        if (cut) {
+            EXPECT_EQ(stored, 0U) << "cluster " << c << " follows a truncated one";
+        } else {
+            EXPECT_EQ(stored, std::min(requested, r::max_cluster_decal_indices - offset))
+                << "cluster " << c;
+            cut = stored < requested;
+        }
+        if (requested != last_count) ++distinct_counts;
+        last_count = requested;
+        if (stored > 0) {
+            const std::vector<std::uint32_t> list = got->list(c);
+            EXPECT_TRUE(std::is_sorted(list.begin(), list.end())) << "cluster " << c;
+        }
     }
-    EXPECT_EQ(stored, r::max_cluster_decal_indices);
+    EXPECT_TRUE(cut) << "the fixture should overflow the capacity";
+    EXPECT_GT(distinct_counts, 8U) << "the clusters' counts should differ";
+
+    auto again = run(*g, *rnd, *lights, decals);
+    ASSERT_OK(again);
+    EXPECT_EQ(again->grid, got->grid);
+    EXPECT_EQ(again->indices, got->indices);
 }
 
 // The forward-decal block's set and slots come from the shader's reflection

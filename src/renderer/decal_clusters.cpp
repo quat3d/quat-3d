@@ -89,6 +89,23 @@ assign_decals_to_clusters(const ClusterParams& params, std::span<const DecalGpu>
     return out;
 }
 
+PackedClusterDecals pack_cluster_decal_lists(std::span<const std::vector<std::uint32_t>> lists,
+                                             std::uint32_t capacity) {
+    PackedClusterDecals out;
+    out.grid.reserve(lists.size() * 2);
+    std::uint32_t offset = 0;
+    for (const std::vector<std::uint32_t>& list : lists) {
+        const auto count = static_cast<std::uint32_t>(list.size());
+        const std::uint32_t stored = offset >= capacity ? 0U : std::min(count, capacity - offset);
+        out.grid.push_back(offset);
+        out.grid.push_back(stored);
+        out.indices.insert(out.indices.end(), list.begin(), list.begin() + stored);
+        offset += count;
+    }
+    out.requested = offset;
+    return out;
+}
+
 namespace {
 
 // The normal the decal is applied against: a two-sided surface turns the
