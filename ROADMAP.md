@@ -531,7 +531,7 @@ JSON-RPC over loopback TCP to the engine.
     Rousiers 2014). No new MCP knob: the weather tools drive wetness and the
     puddle level follows. Placed meshes keep the noise field (a concavity
     bake from the rain-occlusion map is a follow-up).
-  - [ ] **R14.2 Foliage wind and shading.** Main + detail wind bending after
+  - [x] **R14.2 Foliage wind and shading.** Main + detail wind bending after
     Sousa (GPU Gems 3 ch. 16): a cantilever main bend with length
     preservation, drag ~ speed² and a natural-frequency sway (Zioma, GPU
     Gems 3 ch. 6), then branch and leaf-edge flutter phased by continuous
