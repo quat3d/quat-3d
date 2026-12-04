@@ -166,8 +166,9 @@ public:
     create_staging_buffer(VkDeviceSize size, VkBufferUsageFlags usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
 
     // Colour and depth attachment images (usage COLOR_ATTACHMENT or
-    // DEPTH_STENCIL_ATTACHMENT) get a VkDeviceMemory of their own, the usual
-    // advice for render targets (see create_image_from).
+    // DEPTH_STENCIL_ATTACHMENT) and every depth-format image get a
+    // VkDeviceMemory of their own, the usual advice for render targets (see
+    // create_image_from).
     //
     // `array_layers`/`flags` support cubemaps (6 layers +
     // VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) and other layered images.
