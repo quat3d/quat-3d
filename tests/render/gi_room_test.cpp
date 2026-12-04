@@ -565,6 +565,9 @@ TEST(GpuGiRoom, TheLookupBesideAWallAndInACornerMatchesAPathTracedReference) {
         EXPECT_GT(have, 0.7F * want) << spots[i].name << "\n" << dump;
         EXPECT_LT(have, spots[i].most * want) << spots[i].name << "\n" << dump;
     }
+    // DIAGNOSTIC (#442, expected red): the table whatever it reads, on the
+    // shaders before #504 (master with #597's three source files reverted).
+    ADD_FAILURE() << "corner diagnostic, before #504\n" << dump;
 }
 
 } // namespace
