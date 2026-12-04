@@ -22,6 +22,7 @@
 #include <vulkan/vulkan.h>
 
 #include "engine/renderer/decal.hpp"
+#include "engine/renderer/decal_cache.hpp"
 #include "engine/renderer/decal_pass.hpp"
 #include "engine/renderer/decal_textures.hpp"
 #include "engine/renderer/light_cull_pass.hpp"
@@ -89,6 +90,7 @@ private:
     bool                                failed_ = false; // creation failed: decals stay off
     std::filesystem::path               project_root_;
     std::filesystem::path               engine_root_;
+    engine::renderer::DecalGpuCache               gpu_cache_;  // per-entity records (#469)
     std::vector<engine::renderer::DecalCandidate> candidates_; // per-frame scratch
     std::vector<entt::entity>                     entities_;   // parallel to candidates_
     std::vector<engine::renderer::DecalGpu>       list_;       // draw order

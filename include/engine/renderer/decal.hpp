@@ -90,6 +90,8 @@ struct DecalLook {
     std::uint32_t albedo_slot = decal_no_texture;
     std::uint32_t normal_slot = decal_no_texture;
     std::uint32_t orm_slot = decal_no_texture;
+
+    [[nodiscard]] bool operator==(const DecalLook&) const = default;
 };
 
 // The record for the decal whose box `world` places. Values are clamped to
@@ -157,12 +159,22 @@ struct DecalCandidate {
     std::uint32_t sequence = 0; // entity order, the tie-break
 };
 
+// The view a frame's decals are drawn in: with it, select_decals drops the
+// decals the GPU cull would drop anyway (outside the frustum; decal_screen_bounds
+// is the same test) before the cap, so the budget is spent on decals that
+// can be seen.
+struct DecalView {
+    glm::mat4 view_proj{1.0F}; // as the GBuffer was drawn (jittered)
+    glm::vec2 extent{1.0F};    // render extent, pixels
+};
+
 // The frame's decals in draw order, as indices into `candidates`: those past
-// their fade distance are dropped, at most `max_count` remain (the nearest
-// to `camera` when there are more), sorted by (sort_order, sequence), so
-// later entries draw on top.
+// their fade distance (and, with `view`, outside its frustum) are dropped, at
+// most `max_count` remain (the nearest to `camera` when there are more),
+// sorted by (sort_order, sequence), so later entries draw on top.
 [[nodiscard]] std::vector<std::uint32_t> select_decals(std::span<const DecalCandidate> candidates,
                                                        const glm::vec3& camera,
-                                                       std::size_t max_count = decal_max_count);
+                                                       std::size_t max_count = decal_max_count,
+                                                       const DecalView* view = nullptr);
 
 } // namespace engine::renderer

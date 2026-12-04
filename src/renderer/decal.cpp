@@ -224,7 +224,8 @@ DecalBoundsGpu decal_screen_bounds(const DecalGpu& d, const glm::mat4& view_proj
 bool decal_bounds_empty(const DecalBoundsGpu& b) { return b.rect.x > b.rect.z || b.rect.y > b.rect.w; }
 
 std::vector<std::uint32_t> select_decals(std::span<const DecalCandidate> candidates,
-                                         const glm::vec3& camera, std::size_t max_count) {
+                                         const glm::vec3& camera, std::size_t max_count,
+                                         const DecalView* view) {
     struct Kept {
         const DecalCandidate* c;
         std::uint32_t index;
@@ -235,6 +236,10 @@ std::vector<std::uint32_t> select_decals(std::span<const DecalCandidate> candida
     for (std::size_t i = 0; i < candidates.size(); ++i) {
         const DecalCandidate& c = candidates[i];
         if (decal_distance_fade(c.gpu, camera) <= 0.0F) continue;
+        if (view != nullptr &&
+            decal_bounds_empty(decal_screen_bounds(c.gpu, view->view_proj, view->extent, camera))) {
+            continue; // the GPU cull would drop it: do not let it take a slot
+        }
         kept.push_back({&c, static_cast<std::uint32_t>(i), box_distance(c.gpu, camera)});
     }
     if (kept.size() > max_count) {

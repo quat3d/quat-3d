@@ -60,16 +60,23 @@ void DecalRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t s
     const auto view = registry.view<const sc::Transform, const sc::Decal>();
     if (view.begin() == view.end() || failed_ || slot >= passes_.size()) return;
 
-    // The scene's decals, culled by distance and ordered for drawing.
+    // The scene's decals, culled by distance and frustum and ordered for
+    // drawing. Their GPU records are rebuilt only when their transform or
+    // look changed (the matrix inverse per decal per frame was the cost).
     candidates_.clear();
     entities_.clear();
     for (const auto [e, t, d] : view.each()) {
-        auto gpu = r::make_decal_gpu(t.world, decal_look(d));
-        if (!gpu) continue; // a degenerate box covers nothing
-        candidates_.push_back({*gpu, d.sort_order, static_cast<std::uint32_t>(entt::to_integral(e))});
+        const auto key = static_cast<std::uint32_t>(entt::to_integral(e));
+        const r::DecalGpu* gpu = gpu_cache_.get(key, t.world, decal_look(d));
+        if (gpu == nullptr) continue; // a degenerate box covers nothing
+        candidates_.push_back({*gpu, d.sort_order, key});
         entities_.push_back(e);
     }
-    const std::vector<std::uint32_t> order = r::select_decals(candidates_, camera);
+    gpu_cache_.end_frame();
+    const r::DecalView decal_view{view_proj, glm::vec2(static_cast<float>(extent.width),
+                                                       static_cast<float>(extent.height))};
+    const std::vector<std::uint32_t> order =
+        r::select_decals(candidates_, camera, r::decal_max_count, &decal_view);
     if (order.empty()) return;
 
     // First use: the texture cache and this slot's pass.
