@@ -630,6 +630,16 @@ Behaviour worth knowing:
   When the requesting client disconnects the recording is dropped and the
   endpoint freed (files written so far stay). Copies still in flight are
   collected by the frames that follow before their buffers are released.
+- **The frame loop never waits for the files.** The file writes run on worker
+  threads; the frame that captures the last frame does not join them. The
+  reply goes out from the first frame after the last write finished (the
+  recorder polls them once per frame), and an aborted recording's writes are
+  collected the same way.
+- **A recording the disk cannot hold is refused** when it arms (before the first
+  copy), using the free space of the nearest existing folder at 3 bytes per
+  pixel per frame; a frame format other than 8-bit RGBA/BGRA is refused too.
+  Frames rendered for a screenshot's own camera or overlays are not viewport
+  frames: they are neither captured nor counted.
 - **One recording at a time.** A request while one waits for its first frame
   or runs is refused at once (`failed`: "a recording is already running").
 - **Live frames.** The recording starts on the next rendered viewport frame and

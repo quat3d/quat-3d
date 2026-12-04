@@ -12,7 +12,9 @@
 // so it has the same ring of per-slot readback buffers and worker-thread file
 // writes as QUAT_SCREENSHOT_SEQUENCE and never stalls the GPU: the last frame
 // is collected when the frames after it wait their slots' fences, which the
-// frame loop does anyway.
+// frame loop does anyway, and the reply waits for the last file writes by
+// polling them once per frame, not by joining them (a recording's end is not
+// a hitch of the frame that ends it).
 //
 // Unlike QUAT_SCREENSHOT_SEQUENCE the frames are live, interactive ones (own
 // pacing, pause / step / time scale apply): the n-th captured frame is the
@@ -33,6 +35,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -56,9 +59,15 @@ public:
     // The overall deadline: this plus a second per rendered frame it spans.
     static constexpr std::chrono::seconds k_deadline_base{30};
 
+    // Bytes free on the volume holding `path` (an existing folder), or nullopt
+    // when that cannot be told.
+    using FreeSpaceFn = std::function<std::optional<std::uint64_t>(const std::filesystem::path&)>;
+
     // `slots`: frames in flight (sizes the readback ring). `now` is the clock
-    // the deadlines use (tests pass their own).
-    explicit FrameRecorder(std::uint32_t slots, std::function<Clock::time_point()> now = {});
+    // the deadlines use, `free_space` the disk-space query of arm() and
+    // `png_encoder` the PNG writer of the files (tests pass their own).
+    explicit FrameRecorder(std::uint32_t slots, std::function<Clock::time_point()> now = {},
+                           FreeSpaceFn free_space = {}, ImageEncodeFn png_encoder = {});
     // Answers a recording still running with an error.
     ~FrameRecorder();
     FrameRecorder(const FrameRecorder&) = delete;
@@ -74,6 +83,13 @@ public:
     // recording's first_frame).
     void record(VkCommandBuffer cmd, std::uint32_t slot, std::uint64_t frame,
                 const ReadbackSource& src, engine::rhi::GpuAllocator& allocator);
+    // The frame loop's hook (RemoteBridge::record_capture): record() for a
+    // viewport frame. A frame rendered for a screenshot's own camera or
+    // overlays (`renders_for_request`) is not one: it is neither captured nor
+    // counted. Nothing is recorded without a frame counter.
+    void record_viewport_frame(VkCommandBuffer cmd, std::uint32_t slot,
+                               const std::uint64_t* frame_counter, bool renders_for_request,
+                               const ReadbackSource& src, engine::rhi::GpuAllocator& allocator);
     // After `slot`'s fence has signalled: starts writing the frame it copied.
     void on_slot_complete(std::uint32_t slot);
     // Once per frame (also when no frame rendered): replies for a recording
@@ -115,6 +131,8 @@ private:
     void abort_active(const std::string& why);
 
     std::function<Clock::time_point()>     now_;
+    FreeSpaceFn                            free_space_;
+    ImageEncodeFn                          png_encoder_;
     Clock::time_point                      last_frame_;
     std::uint32_t                          slots_;
     std::optional<Waiting>                 waiting_;
