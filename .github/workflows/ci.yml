@@ -1989,6 +1989,8 @@ jobs:
           QUAT_TEST_PROGRESS: 1
           QUAT_TEST_TIMEOUT: 700
           QUAT_VALIDATION: 1
+          QUAT_DIAG_CRASH_DIR: ${{ github.workspace }}\diag-crash
+          GTEST_CATCH_EXCEPTIONS: 0
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
         run: |
@@ -2002,6 +2004,12 @@ jobs:
           $seconds = [int]$clock.Elapsed.TotalSeconds
           Write-Output "::notice title=Windows GPU shard ${env:SHARD}/${env:SHARDS}::${seconds} s (ctest exit ${code})"
           exit $code
+
+      # TEMPORARY (#620 diagnostic)
+      - name: Show crash reports
+        if: always()
+        run: |
+          if (Test-Path diag-crash) { Get-ChildItem diag-crash | ForEach-Object { Write-Output "== $($_.Name)"; Get-Content $_.FullName } }
 
       - name: Upload logs on failure
         if: failure()
