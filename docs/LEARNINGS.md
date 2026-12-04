@@ -1320,3 +1320,18 @@ the queue is empty, or land them first and only then start the others' CI.
 - **Orchestration** (2026-12-03):
   - An approval relayed from another session is not the user's approval in the receiving session. Workers refuse it, and the classifier refuses the orchestrator's attempt to stretch an owner rule (the bless branch). Ask the owner to act in the worker's session, or to state the exception explicitly.
   - GitHub's `mergeable_state` reads `unknown` while it recomputes after master moves. A watchdog that compares states must keep the last known value through `unknown`, or every restart re-reports old conflicts.
+- **Orchestration** (2026-12-04 night):
+  - A cancelled duplicate of a required check masks an earlier success (#453). The PR's `pull_request` run was cancelled by concurrency after a dispatched run had passed `quat-mcp (Rust fmt, clippy, tests)`; GitHub counts the newest check run of each name, so the PR read `blocked` with every check green. → Re-run just the cancelled job (`POST actions/jobs/<id>/rerun`), not the whole run (that would include the Modal job).
+  - Before relaying a follow-up, check which worker owns the PR (#407 went to the #554 worker first, which refused it as outside its brief). → Keep a PR → session map in the orchestrator notes; look the owner up in `list_sessions` rather than guessing from the track name.
+  - Hand the reviewer's cheap non-blocking findings back to the worker before queueing (#524: a descriptor buffer allocated every frame, a shader capacity literal duplicated from C++). Fixing them cost one CI cycle; the rest goes to one follow-up issue.
+- **Bisecting a GPU regression through CI** (#554):
+  - `gpu_tests.py`'s cost guard only accepts bundles from `push`, `pull_request` and `merge_group` runs, not `workflow_dispatch`. Don't bypass it with `--bundle`.
+  - A `pull_request` run builds `refs/pull/N/merge`, the head merged into the base. Bisecting against master would pull today's master (and the bug) into every point. → Open a scratch draft PR whose base branch sits at the bisect point (or its parent), and check `<merge>^{tree}` equals the point's tree before spending Modal.
+  - Points older than the bundle-upload change need it cherry-picked; check that the tree differs only in those CI files.
+  - `workflow_dispatch` runs the `modal-gpu` job (about $0.035) on any branch whose `ci.yml` has it; count it against the worker's cap.
+  - Narrow the symptom first: three ~$0.01 runs separated "draw path broken" from "depth cleared to 0" (z = 0 draws, z = 0.5 is rejected, an empty pass reads 0).
+- **Worker lessons:**
+  - #558: test timing arithmetic with an injected clock that the test advances; never spin and compare wall-clock durations on shared runners.
+  - #557: a red-run mutation that leaves a parameter unused fails the `-Werror` build instead of the test. Reference every parameter in the mutation. Before starting a review follow-up, diff its list against master; most of #515's points were already fixed.
+  - #453: an async resource that defines a draw's shape (a decal's albedo alpha) must gate the draw until it is resident, not fall back to a neutral value. After merging master, list the API or security migrations it brought and check the branch's new code follows them (#385's `read_confined`). A new top-level asset folder shifts every editor screenshot.
+  - #453: a push that resolves a merge conflict may start no `pull_request` CI run. Check `actions/runs?head_sha=` within ~10 min and dispatch `ci.yml` if none appears; never push an empty commit or close and reopen the PR.
