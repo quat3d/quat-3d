@@ -798,7 +798,7 @@ float RemoteBridge::advance_sim(float real_dt) {
 
 engine::scene::RtsMapTerrain RemoteBridge::rts_map_terrain() {
 #if defined(QUAT_SHIPPING)
-    return {}; // the bridge holds the world handles and is compiled out: no map bake from Lua here
+    return {}; // not reached: Application sets no provider in shipping builds
 #else
     return impl_->rts_map_terrain();
 #endif
