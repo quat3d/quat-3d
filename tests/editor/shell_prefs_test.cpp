@@ -86,7 +86,7 @@ TEST(EditorPrefs, MalformedFlagsPanelsAndThemesAreIgnored) {
         EXPECT_FALSE(sh::parse_pref_line(bad, p)) << bad;
     }
     EXPECT_FALSE(p.light_theme);
-    for (const bool open : p.panel_open) EXPECT_TRUE(open) << "a non-closable panel stays open";
+    EXPECT_EQ(p.panel_open, sh::default_prefs().panel_open) << "a malformed line changes nothing";
     EXPECT_TRUE(sh::parse_pref_line("Panel=Console,0\r", p)) << "CRLF files parse";
     EXPECT_FALSE(p.panel_open[static_cast<std::size_t>(sh::Panel::console)]);
 }

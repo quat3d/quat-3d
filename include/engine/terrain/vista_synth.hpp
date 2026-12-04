@@ -47,6 +47,10 @@ struct VistaShape {
     // Band limit: detail octaves and gully octaves shorter than this are
     // left out (0 on tiles; a far-field lattice sets about two of its texels).
     float min_wavelength_m = 0.0F;
+
+    // Every member, so a field added later is part of the comparison without
+    // anyone remembering to list it (the vista exactness guard keys on it).
+    friend bool operator==(const VistaShape&, const VistaShape&) = default;
 };
 [[nodiscard]] VistaShape vista_shape(const TerrainParams& params, const WorldMap& world);
 

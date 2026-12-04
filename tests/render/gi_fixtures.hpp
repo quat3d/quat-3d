@@ -127,6 +127,8 @@ inline std::expected<Passes, Error> make_passes(quat::test::GpuContext& g) {
 // The lit HDR of the last of `frames` frames (and of the one before it), GI
 // on with `gi`, or one frame with GI off. `voxel_draws` replaces the
 // scene's draws in the voxel scene (geometry only the tracer sees).
+// `lit_boxes`: world boxes of surfaces the cache lights that the voxel
+// scene does not hold (probes beside them stay on, GiLitBox).
 struct Frames {
     quat::test::HostImage last;
     quat::test::HostImage previous;
@@ -136,7 +138,8 @@ inline std::expected<Frames, Error> render(quat::test::GpuContext& g, Passes& p,
                                     const r::DirectionalLightParams& light,
                                     const r::GiSettings& gi, int frames,
                                     std::span<const r::TerrainHeightTile> terrain = {},
-                                    const r::InstancedDrawList* voxel_draws = nullptr) {
+                                    const r::InstancedDrawList* voxel_draws = nullptr,
+                                    std::span<const r::GiLitBox> lit_boxes = {}) {
     const std::vector<r::DrawItem> items = scene.draws();
     const r::InstancedDrawList batched = r::batch_draws(items);
     r::GiLighting gl;
@@ -160,7 +163,8 @@ inline std::expected<Frames, Error> render(quat::test::GpuContext& g, Passes& p,
             if (auto v = p.tracer->prepare(graph, 0, grid, in); !v) {
                 return std::unexpected(v.error());
             }
-            auto view = p.probes.update(graph, 0, gi, *p.tracer, gl, static_cast<std::uint32_t>(f));
+            auto view = p.probes.update(graph, 0, gi, *p.tracer, gl, static_cast<std::uint32_t>(f),
+                                        false, lit_boxes);
             if (!view) return std::unexpected(view.error());
             tuning.gi = *view;
         }
