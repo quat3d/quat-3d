@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 #include <vulkan/vulkan.h>
 
+#include "engine/renderer/mesh_pass.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
@@ -240,4 +241,80 @@ TEST(GpuClearSemantics, DepthLoadOpClearToOneOfASampledImage) {
 TEST(GpuClearSemantics, DepthLoadOpClearToHalfOfASampledImage) {
     QUAT_REQUIRE_GPU(g);
     expect_depth_load_op_clear(*g, k_depth_usage | VK_IMAGE_USAGE_SAMPLED_BIT, k_clear);
+}
+
+// The GBuffer pass's attachments exactly (six colour formats, D32 sampled and
+// readable), cleared to 1.0, no draw and no cull pass: tells whether the
+// attachment set or the MeshPass's own work (cull compute, indirect draws)
+// makes the depth read zero.
+TEST(GpuClearSemantics, DepthClearToOneBesideSixGBufferColourAttachments) {
+    QUAT_REQUIRE_GPU(g);
+    namespace r = engine::renderer;
+    rhi::TransientImagePool pool(g->device, g->allocator);
+    rhi::RenderGraph graph(pool);
+    const VkImageUsageFlags colour_usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                           VK_IMAGE_USAGE_SAMPLED_BIT |
+                                           VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    std::array<rhi::ResourceHandle, 6> colours{};
+    for (std::size_t i = 0; i < colours.size(); ++i) {
+        colours[i] = graph.create_transient_image("probe_colour", r::gbuffer_color_formats[i],
+                                                  k_extent, colour_usage);
+    }
+    const rhi::ResourceHandle depth = graph.create_transient_image(
+        "probe_depth", r::gbuffer_depth_format, k_extent,
+        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+            VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+    auto pass = graph.add_pass("probe_gbuffer", rhi::PassType::graphics);
+    for (const rhi::ResourceHandle c : colours) pass.writes(c, rhi::ResourceUsage::color_attachment);
+    pass.writes(depth, rhi::ResourceUsage::depth_attachment)
+        .execute([colours, depth](rhi::PassContext& ctx) {
+            std::array<VkRenderingAttachmentInfo, 6> attachments{};
+            for (std::size_t i = 0; i < attachments.size(); ++i) {
+                attachments[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+                attachments[i].imageView = ctx.resolve(colours[i]).view;
+                attachments[i].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                attachments[i].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+                attachments[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                attachments[i].clearValue.color = {{0.0F, 0.0F, 0.0F, 0.0F}};
+            }
+            VkRenderingAttachmentInfo d{};
+            d.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            d.imageView = ctx.resolve(depth).view;
+            d.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+            d.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            d.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            d.clearValue.depthStencil = {1.0F, 0};
+            VkRenderingInfo info{};
+            info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+            info.renderArea = {{0, 0}, k_extent};
+            info.layerCount = 1;
+            info.colorAttachmentCount = 6;
+            info.pColorAttachments = attachments.data();
+            info.pDepthAttachment = &d;
+            vkCmdBeginRendering(ctx.cmd(), &info);
+            vkCmdEndRendering(ctx.cmd());
+        });
+    const VkDeviceSize bytes = static_cast<VkDeviceSize>(k_extent.width) * k_extent.height * 4;
+    auto readback = quat::test::host_readback_buffer(g->allocator, bytes);
+    ASSERT_OK(readback);
+    const VkBuffer dst = readback->handle();
+    (void)graph.add_pass("probe_readback", rhi::PassType::transfer)
+        .reads(depth, rhi::ResourceUsage::transfer_src)
+        .execute([=](rhi::PassContext& ctx) {
+            VkBufferImageCopy region{};
+            region.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+            region.imageExtent = {k_extent.width, k_extent.height, 1};
+            vkCmdCopyImageToBuffer(ctx.cmd(), ctx.resolve(depth).image,
+                                   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, 1, &region);
+        });
+    ASSERT_TRUE(graph.compile().has_value());
+    auto done = quat::test::submit_and_wait(g->device, [&](VkCommandBuffer cmd) {
+        graph.execute(cmd);
+        quat::test::transfer_to_host_barrier(cmd);
+    });
+    ASSERT_OK(done);
+    ASSERT_OK(readback->invalidate_mapped());
+    std::vector<std::uint8_t> out(static_cast<std::size_t>(bytes));
+    std::memcpy(out.data(), readback->mapped(), out.size());
+    expect_all_depth(out, 1.0F);
 }
