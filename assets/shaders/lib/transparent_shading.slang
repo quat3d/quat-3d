@@ -34,11 +34,13 @@ import media;
 import probe_volume;
 import gi_lookup;
 import forward_decal; // R24.2
+import csm; // issue #487: the sun's cascaded shadow map
+import post_common; // interleaved_gradient_noise (the filter's rotation)
 
 // Prefiltered specular cubemap mip count - 1. Must match ibl_pass.cpp.
 static const float PREFILTER_MAX_LOD = 4.0;
 
-// Mirrors engine::renderer::TransparentPushConstants (144 bytes). Each
+// Mirrors engine::renderer::TransparentPushConstants (176 bytes). Each
 // back-to-front sorted object is a single-instance draw reading its transform
 // through the instance buffer, like the GBuffer pass (R9.1).
 struct PushConstants {
@@ -50,6 +52,9 @@ struct PushConstants {
     float4   light_direction; // xyz = to light, w = the HDR pre-exposure (R22.2.1)
     float4   light_color;     // rgb, w intensity
     float4   ambient;         // rgb, w unused
+    float4   csm_filter;      // PCF radius, tan(sun size), normal bias, depth bias
+    float4   csm_misc;        // x sun shadow mode (0 none, 1 CSM, 2 + translucent tint),
+                              // y filter noise offset per frame
 }
 [[vk::push_constant]] PushConstants pc;
 
@@ -67,6 +72,13 @@ TextureCube  g_prefiltered;
 Texture2D    g_brdf_lut;
 SamplerState g_ibl_sampler;
 Texture2D    g_thickness;     // KHR_materials_volume (G channel)
+// The sun's cascaded shadow map (issue #487), as the lighting pass binds it;
+// fallbacks are bound and never read while csm_misc.x is 0.
+Texture2DArray                g_shadow_map;
+Texture2DArray                g_shadow_transmittance;
+SamplerComparisonState        g_shadow_cmp;
+SamplerState                  g_shadow_point;
+StructuredBuffer<CascadeData> g_cascades;
 // Clustered lights (light_cull.slang output; dims.w = 0 when there are none).
 ConstantBuffer<ClusterParams> g_cluster_params;
 StructuredBuffer<GpuLight>    g_lights;
@@ -82,6 +94,24 @@ ConstantBuffer<ProbeVolumeConstants> g_gi_volume;
 Texture2D                     g_gi_irradiance;
 Texture2D                     g_gi_visibility;
 Texture2D                     g_gi_probe_data;
+
+// The sun reaching `world_pos` through the cascaded shadow map (rgb: tinted by
+// translucent casters): the lighting pass's lookup (lib/csm.slang
+// csm_sun_visibility) with the same cascade selection, PCF / PCSS filter and
+// normal offset. `n` faces the sun's side of a pane when lit from it. The
+// lighting pass's contact-shadow march needs the opaque depth and is not part
+// of this lookup.
+float3 sun_visibility(VsOut input, float3 n, float3 to_light) {
+    if (pc.csm_misc.x < 0.5) {
+        return float3(1.0, 1.0, 1.0);
+    }
+    float view_dist = mul(pc.view_proj, float4(input.world_pos, 1.0)).w;
+    float noise = interleaved_gradient_noise(input.clip.xy + pc.csm_misc.y);
+    uint cascade;
+    return csm_sun_visibility(g_cascades[0], g_shadow_map, g_shadow_cmp, g_shadow_point,
+                              g_shadow_transmittance, pc.csm_misc.x, pc.csm_filter,
+                              input.world_pos, n, to_light, view_dist, noise, cascade);
+}
 
 // The cache's indirect light around `n` at `p` over `fallback`.
 GiSample gi_at(float3 p, float3 n, float3 view_dir, float3 fallback) {
@@ -286,6 +316,12 @@ public float4 transparent_fragment<D : IForwardDecals>(VsOut input, D decals) {
     // GBuffer pass) so glass highlights and reflections don't sparkle.
     roughness = pbr_specular_aa(world_n, roughness);
 
+    // The sun through the cascaded shadow map, as the opaque lighting takes
+    // it (issue #487): an occluder between the sun and this surface blocks
+    // (or, if translucent, tints) its direct light. Every sun term below
+    // takes it; the clustered lights and the IBL are unaffected.
+    const float3 sun_vis = sun_visibility(input, world_n, L);
+
     if (glass) {
         float ndotv = max(dot(world_n, V), 1e-4);
         // Dielectric reflectance from the real index of refraction.
@@ -343,10 +379,10 @@ public float4 transparent_fragment<D : IForwardDecals>(VsOut input, D decals) {
         float3 sun_spec = pbr_d_ggx(max(dot(world_n, h), 0.0), a) *
                           pbr_v_smith(ndotv, ndotl, a) *
                           pbr_f_schlick(max(dot(V, h), 0.0), f0) * ndotl *
-                          pc.light_color.rgb * pc.light_color.w;
+                          pc.light_color.rgb * pc.light_color.w * sun_vis;
         float3 sun_diffuse = glass_reflected_diffuse(world_n, V, L, albedo, metallic, f0,
                                                      1.0 - transmission_factor) *
-                             pc.light_color.rgb * pc.light_color.w;
+                             pc.light_color.rgb * pc.light_color.w * sun_vis;
 
         // The non-transmitted fraction shades as regular dielectric diffuse.
         float3 diffuse = gi.irradiance * albedo * occ;
@@ -377,7 +413,7 @@ public float4 transparent_fragment<D : IForwardDecals>(VsOut input, D decals) {
     float3 lit = (pbr_surface_brdf(world_n, V, L, albedo, metallic, roughness,
                                    1.0 - transmission) +
                   diffuse_transmission(world_n, V, L, albedo * (1.0 - metallic), transmission)) *
-                 pc.light_color.rgb * pc.light_color.w;
+                 pc.light_color.rgb * pc.light_color.w * sun_vis;
     lit += clustered_lighting(input.world_pos, world_n, V, albedo, metallic, roughness,
                               float3(0.04, 0.04, 0.04), false, transmission);
     float3 ambient = gi_at(input.world_pos, world_n, -V, pc.ambient.rgb).irradiance * albedo * occ;

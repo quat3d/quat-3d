@@ -71,6 +71,9 @@ public:
     [[nodiscard]] VkImage handle() const { return image_; }
     [[nodiscard]] VkFormat format() const { return format_; }
     [[nodiscard]] VkExtent3D extent() const { return extent_; }
+    // The VMA allocation behind the image (vmaGetAllocationInfo: the memory
+    // block and offset it was bound at); for diagnostics and tests.
+    [[nodiscard]] VmaAllocation allocation() const { return allocation_; }
 
 private:
     friend class GpuAllocator;
@@ -162,6 +165,10 @@ public:
     [[nodiscard]] std::expected<GpuBuffer, core::Error>
     create_staging_buffer(VkDeviceSize size, VkBufferUsageFlags usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
 
+    // Colour and depth attachment images (usage COLOR_ATTACHMENT or
+    // DEPTH_STENCIL_ATTACHMENT) get a VkDeviceMemory of their own, the usual
+    // advice for render targets (see create_image_from).
+    //
     // `array_layers`/`flags` support cubemaps (6 layers +
     // VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) and other layered images.
     // `view_formats` (with VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT in `flags`) lists

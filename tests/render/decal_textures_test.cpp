@@ -89,6 +89,35 @@ TEST(GpuDecalTextures, AskedForTexturesAreNeverDropped) {
     EXPECT_EQ(t.status(k_path, r::DecalTextureKind::albedo)->state, r::DecalTextureState::loaded);
 }
 
+// An evicted texture is not destroyed at once: a frame in flight may still
+// sample its view, so it is retired for k_retire_polls polls (like a texture
+// a hot reload replaced).
+TEST(GpuDecalTextures, AnEvictedTextureIsReleasedOnlyAfterTheRetirePolls) {
+    QUAT_REQUIRE_GPU(g);
+    quat::test::TempDir project("decal-textures");
+    write_png(project.path() / k_path, 4, 200);
+    r::DecalTextures t(g->allocator, g->transfer);
+    t.set_roots(project.path(), {});
+    t.set_evict_after_frames(2);
+    (void)asked_and_ready(t);
+    (void)t.wait();
+    ASSERT_TRUE(asked_and_ready(t));
+    EXPECT_EQ(t.retired_count(), 0U);
+    // Idle until the poll that drops it.
+    for (int i = 0; i < 10 && t.status(k_path, r::DecalTextureKind::albedo).has_value(); ++i) {
+        t.begin_frame();
+        (void)t.poll();
+    }
+    ASSERT_FALSE(t.status(k_path, r::DecalTextureKind::albedo).has_value());
+    EXPECT_EQ(t.retired_count(), 1U) << "dropped, but kept for the frames in flight";
+    for (int i = 0; i < r::DecalTextures::k_retire_polls - 1; ++i) {
+        (void)t.poll();
+        EXPECT_EQ(t.retired_count(), 1U) << "poll " << i + 1;
+    }
+    (void)t.poll();
+    EXPECT_EQ(t.retired_count(), 0U) << "released after " << r::DecalTextures::k_retire_polls << " polls";
+}
+
 // A decal the view culls asks for nothing, but still owns its textures: the
 // caller keeps them alive, and they outlast any number of idle frames. A
 // path nobody has asked for is not loaded by it.

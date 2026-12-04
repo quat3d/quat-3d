@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <string>
 
 #include <glm/glm.hpp>
 #include <gtest/gtest.h>
@@ -20,6 +21,7 @@
 #include "render/occlusion_fixtures.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
+#include "support/readback_report.hpp"
 
 namespace {
 
@@ -127,8 +129,9 @@ TEST(GpuHiZ, MipZeroIsTheDepthBuffer) {
         geometry += depth[i] < 1.0F ? 1 : 0;
     }
     // The fixture must cover part of the screen, not all or none of it.
-    EXPECT_GT(geometry, 100);
-    EXPECT_LT(geometry, static_cast<int>(depth.size()) - 100);
+    const std::string seen = quat::test::describe_depth(depth, k_extent);
+    EXPECT_GT(geometry, 100) << seen;
+    EXPECT_LT(geometry, static_cast<int>(depth.size()) - 100) << seen;
 }
 
 TEST(GpuHiZ, EachLevelIsMinMaxOfTheLevelBelow) {

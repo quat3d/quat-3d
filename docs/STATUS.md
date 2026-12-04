@@ -24,7 +24,7 @@ The owner's release plan, re-ordered on 2026-11-29. Do not re-litigate it withou
 | Release | Theme | Contents |
 |---|---|---|
 | **v0.3.0** | vistas and weather | clouds v2 + AP + froxel fog, vista terrain, aerial perspective at range, weather, packaging fixes, world-clock SDK views |
-| v0.4.0 | lighting and world | R15 GI, R16 water, R14 foliage, R24 decals, #212 / #246, #192, asset and texture import via MCP, look-target CI |
+| v0.4.0 | lighting and world | **Scope locked by the owner 2026-12-04 ~16:00:** the in-flight work (#455 R14.2, #553 PBR Neutral, #569 transparent CSM, #588/#597 GI thin surfaces and roof leak, #594 L4 GPU tests, #600/#601 capture determinism, #587 RTS map, #592/#602 decals) plus R15.2.1 (rest: ocean, precipitation, particles, fog, #598), R15.2.5 (probe spacing, #442), R24.3 (decal receivers + emissive), #192 (terrain texture calibration), R14.4 (GPU density placement + biome recipes over MCP). R15.2.4 (real-GPU timings) joins only if the owner runs the RTX 3070 timings. Already done: R14.1/R14.2, R15.1, R16.1–R16.3, R24.1/R24.2, #212/#246, asset import over MCP (#293), look-target CI (#322). |
 | v0.5.0 | editor | E1, E2, E3, E8 |
 | v0.6.0 | shipping a game: **an RTS skirmish** | G21 RTS building blocks + the G21.5 sample skirmish, G6.1 in-game UI, G20 window and display modes (incl. starting a scene fullscreen), G11, P7, P8.1 |
 
