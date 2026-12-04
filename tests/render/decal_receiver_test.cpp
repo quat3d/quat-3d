@@ -1,8 +1,8 @@
 // Decal receivers and emissive decals in the deferred GBuffer (R24.3):
-//  - The "not a decal receiver" code (127) in the GBuffer albedo's alpha is
-//    written for materials flagged no_decals, is never read as relief depth,
-//    and makes DecalPass skip the pixel; every relief code (128..254) and
-//    255 (no relief) still takes decals, and the alpha is kept.
+//  - The no-decals bit of the shading-model target's alpha byte
+//    (lib/shading_model.slang) is written for materials flagged no_decals and
+//    makes DecalPass skip the pixel; every other byte (model bits included)
+//    still takes decals; the relief depth in the albedo's alpha is untouched.
 //  - The emissive channel adds light to the GBuffer's emissive target,
 //    weighted by the opacity, only inside the box, only on receivers, and
 //    leaves the target's alpha (diffuse transmission) alone.
@@ -49,24 +49,26 @@ using namespace quat::test::decal_scene;
 
 constexpr std::uint32_t k_paint = r::decal_channel_albedo | r::decal_channel_roughness;
 
-// The albedo target after DecalPass, its alpha cleared to `code` beforehand
-// (as a relief or no-receiver writer would have left it).
-[[nodiscard]] std::expected<HostImage, Error> albedo_with_alpha(Renderer& rnd, const r::DecalGpu& d,
-                                                               std::uint8_t code) {
+// The albedo target after DecalPass, the shading-model target's alpha byte
+// cleared to `byte` beforehand (as a foliage or no-decals writer would have
+// left it).
+[[nodiscard]] std::expected<HostImage, Error> albedo_with_shading_byte(Renderer& rnd,
+                                                                      const r::DecalGpu& d,
+                                                                      std::uint8_t byte) {
     return rnd.render_target(Renderer::Target::albedo, [&](rhi::RenderGraph& graph,
                                                            r::GBufferTargets& gbuffer)
                                                            -> std::expected<void, Error> {
-        const rhi::ResourceHandle albedo = gbuffer.albedo;
-        (void)graph.add_pass("albedo_alpha", rhi::PassType::graphics)
-            .writes(albedo, rhi::ResourceUsage::color_attachment)
-            .execute([albedo, code](rhi::PassContext& ctx) {
+        const rhi::ResourceHandle shading = gbuffer.clearcoat;
+        (void)graph.add_pass("shading_byte", rhi::PassType::graphics)
+            .writes(shading, rhi::ResourceUsage::color_attachment)
+            .execute([shading, byte](rhi::PassContext& ctx) {
                 VkRenderingAttachmentInfo a{};
                 a.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-                a.imageView = ctx.resolve(albedo).view;
+                a.imageView = ctx.resolve(shading).view;
                 a.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
                 a.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
                 a.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-                a.clearValue.color = {{0.2F, 0.2F, 0.2F, static_cast<float>(code) / 255.0F}};
+                a.clearValue.color = {{0.0F, 0.0F, 0.0F, static_cast<float>(byte) / 255.0F}};
                 VkRenderingInfo info{};
                 info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
                 info.renderArea = {{0, 0}, k_extent};
@@ -90,24 +92,24 @@ constexpr std::uint32_t k_paint = r::decal_channel_albedo | r::decal_channel_rou
 
 } // namespace
 
-// The code in the albedo's alpha, pinned both ways: 127 is never read as
-// relief and is the only code decals skip; relief codes and "no relief"
-// receive them, and the alpha comes back unchanged.
-TEST(GpuDecalReceivers, TheAlphaCodeSkipsOnlyTheNoReceiverCode) {
+// The shading-model byte, pinned both ways: only the no-decals bit (4) makes
+// DecalPass skip a pixel, whatever the model bits say; the albedo's alpha (the
+// relief depth) is left as it was.
+TEST(GpuDecalReceivers, OnlyTheNoDecalsBitSkipsAPixel) {
     QUAT_REQUIRE_GPU(g);
     auto rnd = Renderer::create(*g);
     ASSERT_OK(rnd);
     const r::DecalGpu d = decal(box({0, 0, 0}, {6, 1, 6}), look_of(k_paint));
     const glm::uvec2 c = pixel_at(0.1F, 0.1F);
-    for (const int code : {127, 128, 129, 190, 253, 254, 255}) {
-        SCOPED_TRACE("alpha code " + std::to_string(code));
-        auto img = albedo_with_alpha(*rnd, d, static_cast<std::uint8_t>(code));
+    for (int byte = 0; byte < 8; ++byte) {
+        SCOPED_TRACE("shading byte " + std::to_string(byte));
+        auto img = albedo_with_shading_byte(*rnd, d, static_cast<std::uint8_t>(byte));
         ASSERT_OK(img);
         const glm::ivec4 px = img->rgba8(c.x, c.y);
-        EXPECT_EQ(px.a, code) << "the alpha is written back unchanged";
-        if (code == r::gbuffer_albedo_alpha_no_receiver) {
-            EXPECT_EQ(px.r, 51) << "a non-receiver keeps its colour (0.2)";
-            EXPECT_EQ(px.g, 51);
+        EXPECT_EQ(px.a, 255) << "the relief code is untouched";
+        if ((byte & r::gbuffer_shading_no_decals) != 0) {
+            EXPECT_EQ(px.r, 76) << "a non-receiver keeps the floor's colour (0.3)";
+            EXPECT_EQ(px.g, 76);
         } else {
             EXPECT_EQ(px.r, 255) << "a receiver takes the opaque red decal";
             EXPECT_EQ(px.g, 0);
@@ -115,38 +117,47 @@ TEST(GpuDecalReceivers, TheAlphaCodeSkipsOnlyTheNoReceiverCode) {
     }
 }
 
-// The same code from the shader's side: the Slang constant is the C++ one,
-// and the codec reads 127 as "not a receiver" and "no relief", every code in
-// 128..255 as a receiver (a relief depth in 128..254).
-TEST(GpuDecalReceivers, TheCodeIsMirroredAndNeverReadAsRelief) {
+// The same byte from the shader's side: the Slang constants are the C++
+// ones, and every byte decodes to its model bits and receiver flag, also when
+// the float is a quarter code above the byte (what the GBuffer writes) or
+// stored by either neighbouring rounding.
+TEST(GpuDecalReceivers, TheShadingByteCodecIsExactAndMirrored) {
     QUAT_REQUIRE_GPU(g);
     std::vector<glm::vec4> in;
-    for (int code = 0; code <= 255; ++code) {
-        in.emplace_back(static_cast<float>(code) / 255.0F, 0.0F, 0.0F, 0.0F);
+    for (int byte = 0; byte < 256; ++byte) {
+        in.emplace_back(static_cast<float>(byte) / 255.0F, 0.0F, 0.0F, 0.0F);
+        in.emplace_back((static_cast<float>(byte) + 0.25F) / 255.0F, 0.0F, 0.0F, 0.0F);
     }
-    auto out = quat::test::parallax::run_probe_entry(*g, "receiver_codec_main", in, in.size(), 1);
+    for (int model = 0; model < 2; ++model) {
+        for (int no_decals = 0; no_decals < 2; ++no_decals) {
+            in.emplace_back(0.0F, static_cast<float>(model), static_cast<float>(no_decals), 0.0F);
+        }
+    }
+    auto out = quat::test::parallax::run_probe_entry(*g, "shading_codec_main", in, in.size(), 2);
     ASSERT_OK(out);
-    for (int code = 0; code <= 255; ++code) {
-        SCOPED_TRACE("alpha code " + std::to_string(code));
-        const glm::vec4 o = (*out)[static_cast<std::size_t>(code)];
-        EXPECT_EQ(o.x, code == 127 ? 0.0F : 1.0F) << "is_receiver";
-        EXPECT_EQ(o.w, static_cast<float>(r::gbuffer_albedo_alpha_no_receiver))
-            << "the Slang constant is the C++ one";
-        const bool relief = code >= 128 && code <= 254;
-        EXPECT_EQ(o.z > 0.0F, relief) << "relief_depth_decode: 127 and 255 are no relief";
+    for (std::size_t i = 0; i < 512; ++i) {
+        const int byte = static_cast<int>(i / 2);
+        SCOPED_TRACE("byte " + std::to_string(byte) + (i % 2 != 0 ? " + 0.25" : ""));
+        const glm::vec4 o = (*out)[i * 2];
+        EXPECT_EQ(o.z, static_cast<float>(byte)) << "exact byte decode";
+        EXPECT_EQ(o.x, static_cast<float>(byte & r::gbuffer_shading_model_mask));
+        EXPECT_EQ(o.y, (byte & r::gbuffer_shading_no_decals) != 0 ? 0.0F : 1.0F);
     }
-    // What the GBuffer writes (a quarter code above the code) reads back as it.
-    const glm::vec4 written = (*out)[0];
-    EXPECT_NEAR(written.y, static_cast<float>(r::gbuffer_albedo_alpha_no_receiver) + 0.25F, 1e-3F);
-    // A coverage test (>= 0.5) is not the way to read this target's alpha:
-    // 127 is the one code below it that a covered pixel can hold, so
-    // readers that need coverage use the material target (a < 0.5).
-    EXPECT_LT(static_cast<float>(r::gbuffer_albedo_alpha_no_receiver) / 255.0F, 0.5F);
+    EXPECT_EQ((*out)[1].x, static_cast<float>(r::gbuffer_shading_model_mask));
+    EXPECT_EQ((*out)[1].y, static_cast<float>(r::gbuffer_shading_no_decals));
+    // Encoding: the byte, a quarter code above it.
+    std::size_t item = 512;
+    for (int model = 0; model < 2; ++model) {
+        for (int no_decals = 0; no_decals < 2; ++no_decals, ++item) {
+            const int byte = model | (no_decals != 0 ? r::gbuffer_shading_no_decals : 0);
+            EXPECT_NEAR((*out)[item * 2].w, static_cast<float>(byte) + 0.25F, 1e-3F);
+        }
+    }
 }
 
-// A material flagged no_decals is drawn with the code, and the decal pass
+// A material flagged no_decals is drawn with the bit, and the decal pass
 // leaves every GBuffer target of it as the floor was drawn.
-TEST(GpuDecalReceivers, NoDecalsMaterialIsDrawnWithTheCodeAndNotPainted) {
+TEST(GpuDecalReceivers, NoDecalsMaterialIsDrawnWithTheBitAndNotPainted) {
     QUAT_REQUIRE_GPU(g);
     auto skipping = Renderer::create(*g, {0.0F, 1.0F, 0.0F}, asset::material_no_decals);
     auto receiving = Renderer::create(*g);
@@ -164,8 +175,9 @@ TEST(GpuDecalReceivers, NoDecalsMaterialIsDrawnWithTheCodeAndNotPainted) {
     ASSERT_OK(base_receiver);
     ASSERT_OK(painted);
     const glm::uvec2 c = pixel_at(0.1F, 0.1F);
-    EXPECT_EQ(base->albedo.rgba8(c.x, c.y).a, r::gbuffer_albedo_alpha_no_receiver);
-    EXPECT_EQ(base_receiver->albedo.rgba8(c.x, c.y).a, 255) << "a receiver: no relief code";
+    EXPECT_EQ(base->shading.rgba8(c.x, c.y).a, r::gbuffer_shading_no_decals);
+    EXPECT_EQ(base_receiver->shading.rgba8(c.x, c.y).a, 0) << "a receiver: standard model";
+    EXPECT_EQ(base->albedo.rgba8(c.x, c.y).a, 255) << "the relief code is untouched";
     for (std::uint32_t y = 0; y < 64; ++y) {
         for (std::uint32_t x = 0; x < 64; ++x) {
             ASSERT_TRUE(same_pixel(base->albedo, skipped->albedo, x, y)) << x << "," << y;

@@ -29,7 +29,7 @@ constexpr std::array<rhi::BindingRequest, c_count> k_cull_bindings{{
 }};
 
 enum ApplySlot : std::uint8_t {
-    a_frame, a_decals, a_bounds, a_depth, a_albedo, a_normal_in, a_normal, a_material, a_emissive, a_sampler,
+    a_frame, a_decals, a_bounds, a_depth, a_shading, a_albedo, a_normal_in, a_normal, a_material, a_emissive, a_sampler,
     a_textures, a_count
 };
 constexpr std::array<rhi::BindingRequest, a_count> k_apply_bindings{{
@@ -37,6 +37,7 @@ constexpr std::array<rhi::BindingRequest, a_count> k_apply_bindings{{
     {"g_decals", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_bounds", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_depth", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_shading", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_albedo", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
     {"g_normal_in", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_normal", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
@@ -209,6 +210,7 @@ std::expected<bool, core::Error> DecalPass::add_to_graph(rhi::RenderGraph& graph
     (void)graph.add_pass("decal_apply", rhi::PassType::compute)
         .reads(bounds, rhi::ResourceUsage::buffer_read_compute)
         .reads(targets.depth, rhi::ResourceUsage::sampled_compute)
+        .reads(targets.clearcoat, rhi::ResourceUsage::sampled_compute)
         .reads(normal_in, rhi::ResourceUsage::sampled_compute)
         .writes(targets.albedo, rhi::ResourceUsage::storage_read_write)
         .writes(targets.material, rhi::ResourceUsage::storage_read_write)
@@ -219,6 +221,7 @@ std::expected<bool, core::Error> DecalPass::add_to_graph(rhi::RenderGraph& graph
             constexpr VkImageLayout read = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             const auto& s = apply_->slots;
             apply_set_.write_sampled_image(s[a_depth], ctx.resolve(targets.depth).view, read);
+            apply_set_.write_sampled_image(s[a_shading], ctx.resolve(targets.clearcoat).view, read);
             apply_set_.write_storage_image(s[a_albedo], ctx.resolve(targets.albedo).view, rw);
             apply_set_.write_sampled_image(s[a_normal_in], ctx.resolve(normal_in).view, read);
             apply_set_.write_storage_image(s[a_normal], ctx.resolve(normal).view, rw);

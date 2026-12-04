@@ -524,7 +524,7 @@ TEST(GpuGrass, DrawWritesBladesIntoTheGBuffer) {
     std::uint64_t r_sum = 0;
     std::uint64_t g_sum = 0;
     // Blades shade as thin foliage (lib/shading_model.slang): the model
-    // target's a >= 0.5 and no canopy extinction (b = 0).
+    // target's model bits = foliage and no canopy extinction (b = 0).
     const auto* model = static_cast<const std::uint8_t*>(model_readback->mapped());
     std::size_t thin_foliage = 0;
     for (std::uint32_t y = 0; y < extent.height; ++y) {
@@ -537,7 +537,7 @@ TEST(GpuGrass, DrawWritesBladesIntoTheGBuffer) {
                     ++ground_covered;
                     const std::uint8_t* m =
                         model + (static_cast<std::size_t>(y) * extent.width + x) * 4;
-                    thin_foliage += m[3] >= 128 && m[2] <= 1 ? 1U : 0U;
+                    thin_foliage += (m[3] & 3) == 1 && m[2] <= 1 ? 1U : 0U;
                     r_sum += p[0];
                     g_sum += p[1];
                 }

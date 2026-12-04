@@ -73,26 +73,31 @@ namespace engine::renderer {
 //   - albedo.a: the parallax relief's world depth (#459), read by lighting to
 //     fade the relief self-shadow where the cascades resolve the relief.
 //     Code 255 = no relief (every non-relief writer stores 1.0); codes
-//     128..254 = 1 mm .. 1 m on a log scale; code 127 = no relief and "not a
-//     decal receiver" (R24.3, gbuffer_albedo_alpha_no_receiver). Passes that modify the albedo
+//     128..254 = 1 mm .. 1 m on a log scale. Passes that modify the albedo
 //     after the GBuffer (grass ground, weather, decals) change rgb only and
 //     write alpha back unchanged.
 //   - material.a: coverage (0 = background, >= 0.5 = geometry) carrying the
 //     relief self-shadow on codes 128..255 (R28).
 //   - clearcoat (RGBA8, the shading-model target; lib/shading_model.slang):
-//     a = shading model (< 0.5 standard, >= 0.5 foliage, R14.2); standard:
-//     rg = coat strength and roughness; foliage: rg = forward scatter and
-//     wrap, b = sqrt(canopy extinction / 10).
+//     a = a byte of bit fields (shading_alpha_encode / shading_code_decode,
+//     read back exactly): bits 0..1 the shading model (R14.2: 0 standard,
+//     1 foliage), bit 2 no-decals (R24.3). standard: rg = coat strength and
+//     roughness; foliage: rg = forward scatter and wrap, b = sqrt(canopy
+//     extinction / 10).
+//     Writers: gbuffer_pack (mesh pass; relief output passes it through),
+//     terrain.slang (0: standard, receives decals), grass.slang (foliage).
+//     Readers: lighting.slang (model, coat, foliage lobe), decal_apply.slang
+//     (no-decals bit). Encode / decode only through lib/shading_model.slang.
 inline constexpr VkFormat gbuffer_albedo_format    = VK_FORMAT_R8G8B8A8_UNORM;
-// The albedo alpha code of a surface decals skip (R24.3). Mirrors
-// ALBEDO_ALPHA_NO_RECEIVER_CODE in lib/relief_shadow.slang; below the relief
-// range (128..254), so every relief decoder reads it as "no relief".
-inline constexpr std::uint8_t gbuffer_albedo_alpha_no_receiver = 127;
 inline constexpr VkFormat gbuffer_normal_format    = VK_FORMAT_R16G16_SFLOAT;
 inline constexpr VkFormat gbuffer_material_format  = VK_FORMAT_R8G8B8A8_UNORM;
 // The shading-model target (lib/shading_model.slang): rg clearcoat or the
 // foliage lobe, b foliage canopy extinction, a shading model (R14.2).
 inline constexpr VkFormat gbuffer_clearcoat_format = VK_FORMAT_R8G8B8A8_UNORM;
+// The target's alpha byte (R24.3); mirror SHADING_MODEL_MASK / SHADING_NO_DECALS
+// in lib/shading_model.slang.
+inline constexpr std::uint8_t gbuffer_shading_model_mask = 3;
+inline constexpr std::uint8_t gbuffer_shading_no_decals = 4;
 inline constexpr VkFormat gbuffer_emissive_format  = VK_FORMAT_R16G16B16A16_SFLOAT;
 inline constexpr VkFormat gbuffer_depth_format     = VK_FORMAT_D32_SFLOAT;
 

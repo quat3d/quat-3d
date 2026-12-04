@@ -31,7 +31,7 @@ import csm; // mul_cols
 import decal;
 import depth_normal;
 import octahedral;
-import relief_shadow; // albedo_alpha_is_receiver (R24.3)
+import shading_model; // shading_receives_decals (R24.3)
 
 static const uint TILE = 16;
 static const uint GROUP = TILE * TILE;
@@ -47,6 +47,7 @@ StructuredBuffer<DecalGpu>       g_decals;
 StructuredBuffer<DecalBoundsGpu> g_bounds;
 Texture2D                        g_depth;
 [format("rgba8")] RWTexture2D<float4> g_albedo;   // read-modify-write in place
+Texture2D                        g_shading; // GBuffer shading-model target (lib/shading_model.slang)
 Texture2D                        g_normal_in;
 [format("rg16f")] RWTexture2D<float2> g_normal;   // every pixel written
 [format("rgba8")] RWTexture2D<float4> g_material; // r metallic, g roughness, b occlusion, a coverage
@@ -125,9 +126,9 @@ void compute_main(uint3 group : SV_GroupID, uint3 tid : SV_DispatchThreadID,
     }
     float3 n = n0;
     float4 albedo = covered ? g_albedo[coord] : float4(0.0, 0.0, 0.0, 0.0);
-    // R24.3: surfaces flagged no_decals (characters, foliage) carry the "not a
-    // receiver" code in the albedo's alpha (lib/relief_shadow.slang).
-    const bool receiver = albedo_alpha_is_receiver(albedo.a);
+    // R24.3: surfaces flagged no_decals (characters, foliage) carry the
+    // no-decals bit in the shading-model target (lib/shading_model.slang).
+    const bool receiver = !covered || shading_receives_decals(g_shading.Load(int3(coord, 0)));
     float3 geometric = float3(0.0, 0.0, 0.0); // the depth buffer's normal, built on first use
     bool   have_geometric = false;
     bool   changed = false;

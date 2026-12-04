@@ -883,9 +883,9 @@ JSON-RPC over loopback TCP to the engine.
     without decals. *(needs R24.1, R10.1)*
   - [x] **R24.3 Decal receivers and emissive decals.** A receiver mask so
     characters and dynamic objects passing through a decal box are not
-    painted: albedo alpha code 127 (`ALBEDO_ALPHA_NO_RECEIVER_CODE`, no
-    GBuffer bandwidth; relief decoders already read it as no relief), written
-    for materials flagged `no_decals` and set per material or per entity
+    painted: a no-decals bit (`SHADING_NO_DECALS`) in the alpha byte of the
+    GBuffer's shading-model target (`lib/shading_model.slang`: model in the
+    low bits, exact byte decode), written for materials flagged `no_decals` and set per material or per entity
     through the `decal_receiver` material field (scene JSON, remote, MCP,
     editor); forward-shaded transparents and glass honour the flag. An
     `emissive` decal channel (`emissive_nits`, shaped by the albedo texture)

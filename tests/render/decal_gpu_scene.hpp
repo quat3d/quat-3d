@@ -72,6 +72,7 @@ struct Frame {
     HostImage albedo;
     HostImage material;
     HostImage normal; // RG16F octahedral
+    HostImage shading;  // RGBA8 shading-model target: a = model | no-decals bit (R24.3)
     HostImage emissive; // RGBA16F: rgb emitted radiance, a diffuse transmission
 
     [[nodiscard]] glm::vec4 emission(std::uint32_t x, std::uint32_t y) const {
@@ -166,18 +167,20 @@ public:
     template <class Declare> std::expected<Frame, Error> render_with(Declare&& declare) {
         Frame f;
         for (const Target target :
-             {Target::albedo, Target::material, Target::normal, Target::emissive}) {
+             {Target::albedo, Target::material, Target::normal, Target::emissive,
+              Target::shading}) {
             auto img = render_target(target, declare);
             if (!img) return std::unexpected(img.error());
             (target == Target::albedo     ? f.albedo
              : target == Target::material ? f.material
              : target == Target::normal   ? f.normal
+             : target == Target::shading  ? f.shading
                                           : f.emissive) = std::move(*img);
         }
         return f;
     }
 
-    enum class Target : std::uint8_t { albedo, material, normal, emissive };
+    enum class Target : std::uint8_t { albedo, material, normal, emissive, shading };
     // One GBuffer target from one graph.
     template <class Declare>
     std::expected<HostImage, Error> render_target(Target target, Declare&& declare) {
@@ -191,6 +194,7 @@ public:
         const rhi::ResourceHandle handle = target == Target::albedo     ? gbuffer->albedo
                                            : target == Target::material ? gbuffer->material
                                            : target == Target::normal   ? gbuffer->normal
+                                           : target == Target::shading  ? gbuffer->clearcoat
                                                                         : gbuffer->emissive;
         return quat::test::render_to_host(*g_, graph, handle, k_extent,
                                           target == Target::emissive ? 8U : 4U);

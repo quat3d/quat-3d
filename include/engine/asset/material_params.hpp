@@ -43,7 +43,7 @@ enum MaterialTextureFlags : std::uint32_t {
     material_foliage                = 1u << 12,
     // Decals (R24.3) do not paint surfaces with this material: characters,
     // foliage. The deferred GBuffer marks them in the albedo's alpha
-    // (gbuffer_albedo_alpha_no_receiver), the forward passes test the flag.
+    // (the no-decals bit of the shading-model byte), the forward passes test the flag.
     material_no_decals              = 1u << 13,
 };
 

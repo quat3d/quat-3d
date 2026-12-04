@@ -46,26 +46,8 @@ public float relief_shadow_decode(float alpha) {
 // alpha >= 0.5, which tests and tools read as coverage):
 //   255       no relief (every non-relief writer stores 1.0)
 //   128..254  D on a log scale, 1 mm (128) .. 1 m (254), ~5.6 % per code
-//   127       no relief, and decals skip the surface (R24.3: characters,
-//             foliage, materials flagged no_decals); the highest code below
-//             the relief range, so relief_depth_decode reads it as no relief
 // Writers after the GBuffer (grass ground tint, weather, decals) modify rgb
-// and write the alpha back unchanged. Mirrors
-// engine::renderer::gbuffer_albedo_alpha_no_receiver (mesh_pass.hpp).
-
-// The code that marks a surface decals must not paint.
-public static const float ALBEDO_ALPHA_NO_RECEIVER_CODE = 127.0;
-
-// The alpha to write for a surface decals skip (a quarter code above, as the
-// relief codes, so float -> UNORM rounding keeps it).
-public float albedo_alpha_no_receiver() {
-    return (ALBEDO_ALPHA_NO_RECEIVER_CODE + 0.25) / 255.0;
-}
-
-// Whether the surface a stored albedo alpha describes takes decals.
-public bool albedo_alpha_is_receiver(float alpha) {
-    return floor(alpha * 255.0 + 0.5) != ALBEDO_ALPHA_NO_RECEIVER_CODE;
-}
+// and write the alpha back unchanged.
 
 static const float RELIEF_DEPTH_MIN_M = 0.001;
 static const float RELIEF_DEPTH_MAX_M = 1.0;
