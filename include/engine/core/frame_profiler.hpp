@@ -189,7 +189,7 @@ public:
     struct Config {
         std::uint32_t window = 240;          // frames of rolling statistics
         std::uint32_t scope_capacity = 8192; // scope records per frame
-        ProfileClock  clock;                 // default: steady_clock (tests inject one)
+        ProfileClock  clock = {};            // default: steady_clock (tests inject one)
     };
 
     FrameProfiler() : FrameProfiler(Config{}) {}
