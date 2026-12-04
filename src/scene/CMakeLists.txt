@@ -88,6 +88,7 @@ add_library(engine_scene STATIC
     ocean.cpp
     ocean_api.cpp
     ocean_buoyancy.cpp
+    decal_api.cpp
     season_json.cpp
     season_api.cpp
     season_view.cpp

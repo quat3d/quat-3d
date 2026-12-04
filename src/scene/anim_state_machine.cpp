@@ -64,18 +64,27 @@ state_clip(const Animator& animator, const AnimSmState& state) {
 // transition (an entry without one keeps the Animator's own).
 void enter(AnimStateMachineComponent& sm, Animator& animator, const AnimSmState& state,
            const AnimSmTransition* via) {
+    // Re-entering the state that is playing (a self-transition, a jump to the
+    // current state) restarts its clip; a different state that shares the
+    // clip carries on from where the clip is.
+    const bool restart = sm.applied == state.name;
     sm.current = state.name;
     sm.applied = state.name;
     sm.state_time = 0.0F;
+    sm.reenter = false;
     if (via != nullptr) {
         animator.blend_mode = via->blend;
         animator.blend_time = via->duration;
     }
     animator.speed = state.speed;
     animator.looping = state.looping;
-    if (const auto* clip = state_clip(animator, state); clip != nullptr && clip->id() != animator.clip.id()) {
+    // A different clip starts from its beginning; the same clip does only
+    // when the state itself is re-entered (a non-looping clip clamped at its
+    // end plays again).
+    if (const auto* clip = state_clip(animator, state); clip != nullptr) {
+        const bool changed = clip->id() != animator.clip.id();
         animator.clip = *clip;
-        animator.time = 0.0F;
+        if (changed || restart) animator.time = 0.0F;
     }
 }
 
@@ -124,6 +133,17 @@ bool set_parameter(AnimStateMachineComponent& sm, std::string_view name, float v
     if (it == sm.parameters.end() || it->name != name) return false;
     it->value = value;
     return true;
+}
+
+void jump_to_state(AnimStateMachineComponent& sm, std::string_view state) {
+    sm.current = std::string(state);
+    sm.reenter = true;
+}
+
+void state_edited(AnimStateMachineComponent& sm, std::string_view edited) {
+    // An empty `applied` makes the next update re-apply `current` where
+    // state_time says it is (the restore path), not restart it.
+    if (!sm.current.empty() && sm.current == edited) sm.applied.clear();
 }
 
 std::string animator_clip_name(const Animator& animator, std::size_t index) {
@@ -191,7 +211,7 @@ void anim_state_machine_system(entt::registry& registry, float dt) {
             if (const AnimSmState* restored = find_state(sm, sm.current)) resume(sm, animator, *restored);
         }
         // Enter the initial state, or one `current` was set to.
-        if (sm.current.empty() || sm.current != sm.applied) {
+        if (sm.current.empty() || sm.current != sm.applied || sm.reenter) {
             const AnimSmState* target = !sm.current.empty() ? find_state(sm, sm.current) : nullptr;
             if (target == nullptr && !sm.initial.empty()) target = find_state(sm, sm.initial);
             if (target == nullptr) target = &sm.states.front();

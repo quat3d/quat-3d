@@ -9,7 +9,8 @@
 # Copies every shard's PNGs and logs, and writes OUT_DIR/results.tsv with the
 # scene rows in scene-table order (`ci-screenshots.sh --list`), then any other
 # rows the shards reported, OUT_DIR/luma.tsv and OUT_DIR/summary.md (the
-# shards' summaries, with each failed scene's log tail, in shard order). A
+# shards' summaries, with each failed scene's log tail, in shard order) and
+# OUT_DIR/renderer.txt (the shards' renderer, or `mixed`). A
 # scene no shard reported gets a "no result" row, so the capture checks fail
 # for it and the published entry shows it as not rendered instead of leaving
 # it out, which read like "no change" (#355). When no shard reported anything
@@ -34,6 +35,7 @@ unreported="$(mktemp)"
 trap 'rm -f "$all" "$unreported"' EXIT
 : >"$OUT/luma.tsv"
 : >"$OUT/summary.md"
+: >"$OUT/meta.txt"
 shopt -s nullglob
 for dir in "$@"; do
   if [ ! -f "$dir/results.tsv" ]; then
@@ -43,6 +45,7 @@ for dir in "$@"; do
   fi
   cat "$dir/results.tsv" >>"$all"
   [ -f "$dir/luma.tsv" ] && cat "$dir/luma.tsv" >>"$OUT/luma.tsv"
+  [ -f "$dir/meta.txt" ] && { echo "[$(basename "$dir")]"; cat "$dir/meta.txt"; } >>"$OUT/meta.txt"
   [ -f "$dir/summary.md" ] && { cat "$dir/summary.md"; echo; } >>"$OUT/summary.md"
   for f in "$dir"/*.png "$dir"/*.log; do
     cp -- "$f" "$OUT/"
@@ -72,5 +75,11 @@ scenes="$(env -u SHARD -u SCENES "$ROOT/scripts/ci-screenshots.sh" --list)" ||
 if [ -s "$unreported" ]; then
   { echo "### Scenes no shard reported"; echo; cat "$unreported"; echo; } >>"$OUT/summary.md"
 fi
+# One renderer for the merged set, or `mixed` (scripts/renderer_id.py), which
+# the look targets refuse: shards on different renderers can't share targets.
+renderer_files=()
+for dir in "$@"; do renderer_files+=("$dir/renderer.txt"); done
+python3 "$ROOT/scripts/renderer_id.py" merge "${renderer_files[@]}" >"$OUT/renderer.txt" ||
+  echo unknown >"$OUT/renderer.txt"
 echo "ci-screenshots-merge: $(wc -l <"$OUT/results.tsv") rows from $# shard(s) into $OUT"
 exit "$status"

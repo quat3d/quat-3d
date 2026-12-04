@@ -31,6 +31,7 @@ add_executable(engine_tests
     ${PROJECT_SOURCE_DIR}/src/app/model_reload.cpp # asset.reload keys (#514)
     ${PROJECT_SOURCE_DIR}/src/app/module_methods.cpp # G17.1 (app layer, remote-only)
     ${PROJECT_SOURCE_DIR}/src/app/pick_requests.cpp # render.pick's queue and deadline (#333)
+    ${PROJECT_SOURCE_DIR}/src/app/frame_recorder.cpp # view.record: the recording state machine (#545)
     ${PROJECT_SOURCE_DIR}/src/app/screenshot_capture.cpp # which frame a screenshot is taken from (#510)
     ${ENGINE_TEST_SOURCES})
 # SDL3: the fly-look tests (#235) build SDL events and run the camera's event
@@ -107,7 +108,7 @@ set(ENGINE_GPU_SMOKE_SUITES
     GpuDevicePresent GpuRhi GpuAllocator GpuDescriptorBuffer
     GpuDeviceDebugMessages
     GpuRenderGraph GpuTransientPool
-    GpuSkinning GpuCsm GpuGBuffer GpuLighting GpuAtmosphere GpuParticleDraw
+    GpuSkinning GpuCsm GpuGBuffer GpuGBufferVaryings GpuLighting GpuAtmosphere GpuParticleDraw
     GpuBloom GpuTonemap GpuImGuiPass GpuTerrainPass GpuInstanceCull
     GpuMaterialShader GpuRenderScene GpuWetGBuffer)
 if(NOT ENGINE_EDITOR)
@@ -256,6 +257,10 @@ if(Python3_Interpreter_FOUND)
     # pacing cap (tools/modal/ci_policy.py, gpu_guard.py); no network.
     add_test(NAME modal_ci_policy
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_ci_policy_test.py)
+    # ci_gpu.py's failure paths: an error that quotes the credentials reaches
+    # neither the log, the summary nor the annotation (#565).
+    add_test(NAME modal_ci_gpu
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_ci_gpu_test.py)
     # Who may start a Modal run: lease admission over the app list, the
     # token-bucket pacing, per-app reconciliation, deadlines (admission.py).
     add_test(NAME modal_admission
@@ -274,6 +279,28 @@ if(Python3_Interpreter_FOUND)
     # include directories, so a path the target can't resolve fails (#241).
     add_test(NAME check_compile_include_paths
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_compile_test.py)
+    # CI's Modal screenshot job: path=modal or the lavapipe fallback for each
+    # outcome (L4 ok, budget or pacing cap, Modal error, failed scene).
+    add_test(NAME modal_ci_screenshots
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_ci_screenshots_test.py)
+    # One scene as a video on the GPU (tools/modal/frame_sequence.py, #455):
+    # the scene environment, the ffmpeg encode on fake frames, the CLI against
+    # the real cost guard, the shared launch path and the ffmpeg image layer.
+    add_test(NAME modal_frame_sequence
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_frame_sequence_test.py)
+    # Which screenshot jobs run per MODAL_SCREENSHOTS setting and Modal
+    # outcome: ci.yml's real conditions (S11.5 phase B).
+    add_test(NAME ci_modal_screenshots_flow
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci_modal_screenshots_flow_test.py)
+    # Without PyYAML the test can't read ci.yml: reported as skipped.
+    set_tests_properties(ci_modal_screenshots_flow PROPERTIES SKIP_RETURN_CODE 77)
+    # GPU vs lavapipe screenshot sets, scene by scene (S11.5 phase B).
+    # Which renderer drew a screenshot set (look targets and publishing are
+    # per renderer: tests/looks/<renderer>/).
+    add_test(NAME renderer_id_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/renderer_id.py --self-test)
+    add_test(NAME compare_png_sets_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/compare_png_sets.py --self-test)
     # ci.yml's Windows jobs: the GPU suite's shards, the required check
     # names and the aggregate job that needs every shard.
     add_test(NAME ci_windows_shards

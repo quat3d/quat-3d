@@ -21,6 +21,7 @@ add_library(engine_renderer STATIC
     non_finite_counters.cpp
     mesh_pass.cpp
     mesh_pass_pick.cpp
+    mesh_pass_pipelines.cpp
     material_pipelines.cpp
     lighting_pass.cpp
     probe_ambient.cpp
@@ -82,6 +83,12 @@ add_library(engine_renderer STATIC
     terrain_material_gpu.cpp
     standing_water.cpp
     weather_gbuffer_pass.cpp
+    decal.cpp
+    decal_cluster_pass.cpp
+    forward_decal_binding.cpp
+    decal_clusters.cpp
+    decal_pass.cpp
+    decal_textures.cpp
     terrain_pass.cpp
     terrain_pass_material.cpp
     terrain_textures.cpp

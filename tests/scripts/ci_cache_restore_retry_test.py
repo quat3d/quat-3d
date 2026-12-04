@@ -249,8 +249,15 @@ class Users(unittest.TestCase):
                         self.assertEqual(step.get("uses"), LOCAL, f"{job}: {step.get('name')}")
 
     def test_the_cooked_model_restores_use_the_wrapper(self):
-        users = [s for _, steps in all_steps(load(CI)) for s in steps if s.get("uses") == LOCAL]
-        self.assertEqual(len(users), 3)
+        users = [(job, s) for job, steps in all_steps(load(CI)) for s in steps
+                 if s.get("uses") == LOCAL]
+        # linux-build, linux-tests and linux-shots, plus the jobs that render
+        # the same scenes elsewhere (S11.5 phase B): linux-headless and
+        # modal-screenshots.
+        self.assertEqual(sorted(job for job, _ in users),
+                         sorted(["linux-build", "linux-tests", "linux-shots",
+                                 "linux-headless", "modal-screenshots"]))
+        users = [s for _, s in users]
         for step in users:
             self.assertEqual(step["with"]["label"], "showcase cooked models")
             # Keyed on the quat-cook binary: a cooker change is a genuine,
@@ -296,7 +303,8 @@ class Bounded(unittest.TestCase):
 
     def test_the_showcase_wrapper_calls_are_bounded_by_their_worst_case(self):
         calls = [s for _, steps in all_steps(load(CI)) for s in steps if s.get("uses") == LOCAL]
-        self.assertEqual(len(calls), 3)
+        # The five cooked-model restores (see test_the_cooked_model_restores_use_the_wrapper).
+        self.assertEqual(len(calls), 5)
         for step in calls:
             self.assertIs(step.get("continue-on-error"), True)
             worst = 3 * self.MAX_STEP_MINUTES + 2 * self.WAIT_SECONDS / 60

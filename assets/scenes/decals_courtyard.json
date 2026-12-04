@@ -1,0 +1,302 @@
+{
+  "version": 2,
+  "entities": [
+    {
+      "name": "sun",
+      "parent": -1,
+      "dir_light": {
+        "direction": [
+          -0.45,
+          -0.75,
+          -0.48
+        ],
+        "color": [
+          1.0,
+          0.96,
+          0.9
+        ],
+        "intensity": 3.0
+      }
+    },
+    {
+      "name": "camera",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0.0,
+          5.2,
+          8.2
+        ],
+        "look_at": [
+          0.0,
+          0.4,
+          -0.6
+        ]
+      },
+      "camera": {
+        "fov_deg": 62,
+        "near": 0.05,
+        "far": 300,
+        "active": true
+      }
+    },
+    {
+      "name": "ground",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          -0.5,
+          0
+        ],
+        "scale": [
+          40,
+          1,
+          40
+        ]
+      },
+      "primitive": {
+        "shape": "cube",
+        "color": "#5b5a57",
+        "roughness": 0.92
+      }
+    },
+    {
+      "name": "back_wall",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          2.0,
+          -5.2
+        ],
+        "scale": [
+          14,
+          4,
+          0.4
+        ]
+      },
+      "primitive": {
+        "shape": "cube",
+        "color": "#a39783",
+        "roughness": 0.9
+      }
+    },
+    {
+      "name": "crate",
+      "parent": -1,
+      "transform": {
+        "position": [
+          2.4,
+          0.5,
+          0.6
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "primitive": {
+        "shape": "cube",
+        "color": "#7b5a3c",
+        "roughness": 0.85
+      }
+    },
+    {
+      "name": "crack",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0.2,
+          0.0,
+          2.4
+        ],
+        "scale": [
+          3.4,
+          0.3,
+          3.4
+        ]
+      },
+      "decal": {
+        "albedo": "assets/decals/crack_albedo.png",
+        "normal_map": "assets/decals/crack_normal.png",
+        "channels": [
+          "albedo",
+          "normal"
+        ],
+        "normal_strength": 1.5,
+        "sort_order": 0
+      }
+    },
+    {
+      "name": "arrow",
+      "parent": -1,
+      "transform": {
+        "position": [
+          -1.4,
+          0.0,
+          2.2
+        ],
+        "scale": [
+          1.4,
+          0.4,
+          2.8
+        ],
+        "rotation": [
+          0,
+          -20,
+          0
+        ]
+      },
+      "decal": {
+        "albedo": "assets/decals/arrow_albedo.png",
+        "orm": "assets/decals/arrow_orm.png",
+        "channels": [
+          "albedo",
+          "roughness"
+        ],
+        "sort_order": 1
+      }
+    },
+    {
+      "name": "oil_stain",
+      "parent": -1,
+      "transform": {
+        "position": [
+          2.2,
+          0.0,
+          0.9
+        ],
+        "scale": [
+          2.4,
+          1.2,
+          2.4
+        ]
+      },
+      "decal": {
+        "albedo": "assets/decals/oil_stain_albedo.png",
+        "orm": "assets/decals/oil_stain_orm.png",
+        "channels": [
+          "albedo",
+          "roughness"
+        ],
+        "angle_fade": [
+          50,
+          70
+        ]
+      }
+    },
+    {
+      "name": "grate",
+      "parent": -1,
+      "transform": {
+        "position": [
+          -0.9,
+          0.0,
+          -1.3
+        ],
+        "scale": [
+          1.5,
+          0.3,
+          1.5
+        ]
+      },
+      "decal": {
+        "albedo": "assets/decals/grate_albedo.png",
+        "normal_map": "assets/decals/grate_normal.png",
+        "orm": "assets/decals/grate_orm.png",
+        "channels": [
+          "albedo",
+          "normal",
+          "roughness",
+          "metallic"
+        ],
+        "metallic": 1.0
+      }
+    },
+    {
+      "name": "moss",
+      "parent": -1,
+      "transform": {
+        "position": [
+          -3.2,
+          1.6,
+          -5.0
+        ],
+        "scale": [
+          3.2,
+          0.6,
+          2.4
+        ],
+        "rotation": [
+          90,
+          0,
+          0
+        ]
+      },
+      "decal": {
+        "albedo": "assets/decals/moss_albedo.png",
+        "orm": "assets/decals/moss_orm.png",
+        "channels": [
+          "albedo",
+          "roughness"
+        ]
+      }
+    },
+    {
+      "name": "glass_pane",
+      "parent": -1,
+      "transform": {
+        "position": [
+          -3.4,
+          1.1,
+          0.9
+        ],
+        "scale": [
+          1.8,
+          2.2,
+          0.05
+        ]
+      },
+      "primitive": {
+        "shape": "cube",
+        "color": "#e8f0f4",
+        "roughness": 0.04
+      },
+      "material": {
+        "transmission": 1.0,
+        "ior": 1.5,
+        "roughness": 0.04,
+        "metallic": 0.0
+      }
+    },
+    {
+      "name": "pane_sticker",
+      "parent": -1,
+      "transform": {
+        "position": [
+          -3.4,
+          1.2,
+          0.9
+        ],
+        "scale": [
+          1.1,
+          0.3,
+          1.3
+        ],
+        "rotation": [
+          90,
+          0,
+          0
+        ]
+      },
+      "decal": {
+        "albedo": "assets/decals/arrow_albedo.png",
+        "channels": [
+          "albedo"
+        ]
+      }
+    }
+  ]
+}

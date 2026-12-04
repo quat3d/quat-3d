@@ -25,6 +25,8 @@
 #                    warns about ok rows near their timeout, #355) and
 #                    ci-publish-screenshots.sh
 #   summary.md       the results table, with the log tail of every failure
+#   renderer.txt     which renderer drew the frames (scripts/renderer_id.py:
+#                    lavapipe, nvidia-l4, ...), from the logs
 # summary.md is also appended to $GITHUB_STEP_SUMMARY when set. Exits 1 when
 # any scene failed.
 #
@@ -150,7 +152,7 @@ summary="$OUT/summary.md"
 {
   echo "## Screenshots"
   echo
-  echo "Rendered on lavapipe $mode_note (\`scripts/ci-screenshots.sh\`, ${TIMEOUT} s timeout per scene unless a scene sets more)."
+  echo "Rendered $mode_note (\`scripts/ci-screenshots.sh\`, ${TIMEOUT} s timeout per scene unless a scene sets more); the renderer is below."
   echo
   echo "Host: ${host_cpu} (lavapipe JIT code depends on the CPU; compare it when a row moves by a few levels with no render change)."
   echo
@@ -343,6 +345,21 @@ if ! order_reason="$(python3 "$ROOT/scripts/check_capture_order.py" "$OUT/luma.t
   echo "| \`time-of-day-order\` | $status | 0 s | — |" >>"$summary"
   failed=1
 fi
+
+# Which renderer drew these frames, from the logs' "selected GPU" line
+# (scripts/renderer_id.py): look targets and publishing are per renderer
+# (tests/looks/<renderer>/, review of #407 C4).
+renderer="$(python3 "$ROOT/scripts/renderer_id.py" logs "$OUT")" || renderer=unknown
+echo "$renderer" >"$OUT/renderer.txt"
+printf '\nRenderer: `%s`\n' "$renderer" >>"$summary"
+
+# meta.txt: which runner rendered this shard, so a row that differs between runs
+# of one commit can be traced to its CPU or lavapipe/LLVM build.
+{
+  printf 'shard\t%s\n' "${SHARD:-all}"
+  printf 'cpu\t%s\n' "$(grep -m1 '^model name' /proc/cpuinfo 2>/dev/null | sed 's/^[^:]*: *//')"
+  printf 'gpu\t%s\n' "$(grep -h -m1 '^\[rhi\] driver:' "$OUT"/*.log 2>/dev/null | head -1 | sed 's/^\[rhi\] driver: //')"
+} >"$OUT/meta.txt"
 
 [ -n "$failures" ] && printf '%s\n' "$failures" >>"$summary"
 [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$summary" >>"$GITHUB_STEP_SUMMARY"

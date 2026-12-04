@@ -455,6 +455,7 @@ shading, `stream_radius` resizes the streaming window keeping loaded tiles,
 `gpu` picks the generator of the next tile), `net_replicated`,
 `fog_volume` (a local fog volume placed by the transform: `shape` box/ellipsoid,
 `density` 0..1 /m, `albedo`, `edge_fade` 0..1, `height_falloff` 0..20),
+`decal` (a deferred box-projected decal placed by the transform; see "Decals" below),
 `ocean` (the scene's FFT ocean, one per scene; see "Ocean" below),
 `buoyancy` (floats the entity's dynamic rigid body on the ocean; see "Ocean"
 below: `hull` collider/box, `half_extents` (the box hull), `resolution_m`
@@ -537,6 +538,8 @@ values. Unknown fields are errors (they name the known fields).
 | `editor.selection.get` | — | `{entity: id \| null, name?}`: what the person has selected in the editor (editor builds only; elsewhere `unavailable` "unavailable in this build") |
 | `editor.select` | `{entity: id \| name \| null, frame?=false}` | `{entity, name?, camera?}`: selects it (null deselects); `frame` moves the viewport camera as `camera.frame` does and returns it; a camera that cannot move fails the call and keeps the old selection (editor builds only) |
 | `render.screenshot` *(deferred)* | `{max_size?=1024, camera?:{position?, look_at? \| yaw_deg?/pitch_deg?, frame?, fov_deg?, near?, far?}, overlays?:[colliders \| navmesh \| joints \| routes]}` | `{mime:"image/png", width, height, data:<base64>}` |
+| `view.record` *(deferred)* | `{count, stride?=1, directory, prefix?="frame_", format?="png"\|"ppm"}` | `{directory, files:["<directory>/<prefix>00000.png", ...], count, stride, first_frame, width, height, format, bytes}` (see "Recording frames") |
+| `view.record_cancel` | — | `{cancelled}`: ends the running or waiting `view.record` (which answers with a "cancelled" error); `false` when none ran |
 | `asset.list` | `{kind?: model\|animation\|texture\|hdri\|audio\|scene\|data\|shader\|script\|lut\|font\|text\|other\|any, under?, glob?, limit?=1000}` | `{assets:[{path, kind, bytes, animations?}], searched:[folders], truncated?, unchecked?}` |
 | `asset.list_models` | — | `{models:[project-relative paths of .gltf/.glb]}` (the models-only form of `asset.list`) |
 | `asset.spawn_model` | `{path, name?, parent?, components?}` | `{roots:[ids], animator?: id, clips?: [names]}` |
@@ -577,6 +580,80 @@ Methods that need something only the full application has (camera,
 screenshot, clouds, glTF spawn, play/stop, save/load, nav bake, and the
 debugging services: log, clock, physics world, navmesh) return
 `unavailable` when the engine runs without it (e.g. in tests).
+
+## Recording frames (A14, #545)
+
+`view.record` writes a run of rendered frames as numbered image files: the
+remote counterpart of `QUAT_SCREENSHOT_SEQUENCE` (`src/app/capture_sequence.hpp`),
+for motion a single screenshot cannot show (an animation, a fall, wind, a
+camera move). The images are the scene view that `render.screenshot` captures
+without a camera (the editor viewport without UI, else the window), at the
+viewport's size, not downscaled; enabled `debug.overlays` are drawn.
+
+| Param | Meaning |
+|---|---|
+| `count` | Frames to write, 1..3600 (required; the same limit as `QUAT_SCREENSHOT_SEQUENCE`). |
+| `stride` | Capture every nth rendered frame, 1..600 (default 1). `count * stride` may span at most 216000 rendered frames (an hour at 60 fps). |
+| `directory` | Required. Relative to the project root, like every request path: an absolute path, a `..` escape or a symlink leading out is refused. Created if missing (by the first confined write); an existing file of that name is refused. `"."` (the root itself) is refused. |
+| `prefix` | File-name start, 1..64 characters of `[A-Za-z0-9_.-]`, not starting with `.` (default `frame_`). |
+| `format` | `"png"` (default, 8-bit RGB) or `"ppm"` (binary P6, as `QUAT_SCREENSHOT`). |
+
+Files are `<prefix>NNNNN.<ext>` (five digits), numbered from 0 by position in
+the recording; with a `stride` the numbers stay consecutive, so a video
+encoder reads them as they are (`ffmpeg -framerate 30 -i frame_%05d.png
+out.mp4`). Existing files of the same names are overwritten.
+
+**The reply is deferred.** A recording spans frames, and handlers run once per
+frame, so `view.record` parks its responder as `render.screenshot` and
+`debug.step` do and answers when the last file is written: `files` (project
+relative paths, in order), `count`, `stride`, `first_frame` (the engine's frame
+counter when the first frame was captured), `width`, `height`, `format` and
+`bytes` (the sum of the files' sizes). A client therefore waits `count * stride`
+frames: quat-mcp's `view_record` sizes its wait to the recording (at least
+`count * stride` frames at 10 fps), and a raw client needs a read timeout past
+that. There is no progress method; the files appear as the frames land.
+
+Behaviour worth knowing:
+
+- **Confinement holds at write time.** The request's directory is confined when
+  it is read, and every file is also written through `core::write_confined`
+  (#385): the walk from the project root follows no link out of it and creates
+  missing folders itself, so a folder swapped for a symlink after the request,
+  or a link already in the folder, never sends a file outside the root (a link
+  at a file's own name is replaced, not written through), and Windows reserved
+  names are refused. A refused write fails the recording (see Failures).
+- **It cannot wedge the endpoint.** A recording ends with an error reply when no
+  viewport frame renders for 10 s (a minimised window, a stalled loop; also for
+  one still waiting for its first frame), when it outlives its deadline (30 s
+  plus one second per rendered frame it spans), when the view is resized (the
+  images would differ in size), when a write fails, or on `view.record_cancel`.
+  When the requesting client disconnects the recording is dropped and the
+  endpoint freed (files written so far stay). Copies still in flight are
+  collected by the frames that follow before their buffers are released.
+- **One recording at a time.** A request while one waits for its first frame
+  or runs is refused at once (`failed`: "a recording is already running").
+- **Live frames.** The recording starts on the next rendered viewport frame and
+  captures at the engine's own pace; pause, `debug.step` and `debug.time_scale`
+  apply. Frame k is not guaranteed identical to a single capture of that frame
+  (that needs the fixed-dt `QUAT_SCREENSHOT_SEQUENCE` run). Pair it with
+  `debug.pause` and `debug.step` for reproducible frames. A frame rendered for
+  a `render.screenshot` with its own camera or overlays is skipped and not
+  counted.
+- **No GPU stall.** It reuses `CaptureSequenceWriter`: each frame-in-flight slot
+  owns a readback buffer that is read after the slot's fence, and the file is
+  converted and written on a worker thread (at most 4 in flight). The last
+  frame is collected when the frames after it wait their fences, so the reply
+  comes about two frames after the last captured one.
+- **Checks when the first frame arrives:** the frame must be 8-bit RGBA/BGRA
+  and the disk must have room (in the nearest existing folder) for
+  `count` x width x height x 3 bytes (a PPM; a noisy PNG is no smaller). A
+  recording that fails then replies with the reason and leaves the recorder free.
+- **Failures:** a frame that cannot be written (disk full, file locked) is
+  counted; the reply is an error naming how many of the frames were written,
+  and the log has the reasons. The files that were written stay.
+- If the engine shuts down first, the request is answered with an error.
+
+quat-mcp: `view_record` takes the same fields and returns the reply as JSON.
 
 ## Viewport picking (A14.1)
 
@@ -721,7 +798,10 @@ An `anim_state_machine` component (on a model root, beside its `animator`)
 is authored like any component, through `scene.update`; its format is in
 the components reference (quat-mcp `content/components.md`). In play mode
 it switches the animator's clips when its transitions' conditions over
-named parameters hold. These methods are the gameplay-time reads and
+named parameters hold; entering a state starts its clip from the beginning,
+also when a self-transition or `animation.set_params {state}` names the state
+already running (a hard restart: the blend applies to a change of clip). These
+methods are the gameplay-time reads and
 writes, as Lua's `e:set_anim_param` does them. The audio mix is scene data
 (a versioned `"audio_mix"` block in scene files, reverted on Stop like the
 rest of the scene) that the audio system applies every frame.
@@ -816,7 +896,10 @@ sim_time_s}`. `engine.info` also reports `paused`.
   waiting requests are accepted (beyond that a request fails with `failed`
   and queues nothing).
   `debug.resume` drops pending steps (their `debug.step`
-  replies then complete). Every simulation system advances by the same
+  replies then complete), and so does a script breakpoint or watch stop:
+  a run that ended with fewer steps than requested replies with
+  `cut_short: true` and `steps_missed` (how many never ran) next to the
+  clock state (#511). Every simulation system advances by the same
   simulated time: real frame time beyond 0.25 s (a hitch) is dropped for
   all of them, a step's `dt` is at most 1/15 s (what one physics update —
   8 fixed 1/120 s substeps — simulates exactly; `debug.step` refuses a
@@ -1459,6 +1542,10 @@ fails with `failed` ("scripts run in play mode"); without a script runtime,
 A breakpoint or watch stops the game: the simulation clock pauses at the end
 of the frame where it fired (a callback cannot be suspended mid-frame), so
 `debug.resume` continues and `debug.step` advances frame by frame. A stop
+drops the steps a `debug.step` had queued behind it (that call replies with
+`cut_short: true`), and breakpoints fire only in simulated frames: a line
+that `script.call` or `script.eval` runs while the game is paused is not a
+hit. A stop
 notes a `script_stopped` scene event (`events.poll`); `script.debug` says
 where. Mechanics and guarantees are in
 [scripting.md](scripting.md#breakpoints-and-watches).
@@ -2137,6 +2224,59 @@ keys mark them as R16.1, so they float their `half_extents` box
 | `ocean.height` | `{x, z}` or `{points: [[x, z], ...]}` (at most 1024) | `{height}` or `{heights: [...]}`: the surface's world y from the CPU reference (every cascade) |
 | `ocean.velocity` | `{x, z}` or `{points: [[x, z], ...]}` (at most 1024) | `{velocity: [x, y, z]}` or `{velocities: [...]}`: the water's orbital velocity (m/s, world) at the surface, from the CPU reference (every cascade) |
 | `ocean.buoyancy` | `{entity}` (id or unique name) | the last physics tick of its `buoyancy` body: `entity`, `simulated` (false, with `hull` null, before one), `step`, `hull` `{triangles, vertices, volume_m3, area_m2, length_m}`, `submerged_volume_m3`, `submerged_fraction`, `wetted_area_m2`, `centre_of_buoyancy`, `hydrostatic_force`, `drag_force` (with `slamming_force`, its water-entry part), `water_velocity` (mean over the wetted hull), `added_mass_kg`, and the `force` / `torque` the water applied (N, N m, world). Fails without a `buoyancy` component |
+
+## Decals (ROADMAP R24.1)
+
+Deferred box-projected decals (the `decal` component; Kim, SIGGRAPH 2012):
+paint, dirt, cracks, signs, footprints. A decal is the unit box its entity's
+transform places (scale x = width, z = height, y = how far it projects); it
+projects along the box's -Y onto every opaque surface inside it and writes
+the GBuffer's albedo, normal, roughness and metallic there before the wet
+surfaces, GTAO, SSR and the lighting, so it is lit, shadowed, wet and
+reflected with the surface. Culled on the GPU and applied per 16x16 screen
+tile (`DecalPass`), at most 1024 per frame (the nearest) and 64 distinct
+textures in view. A decal draws only once every texture it names has loaded:
+while one is loading it is skipped. When one fails (a wrong path, a broken
+image, or a path through a link out of the project: reads are confined to
+it, #385) it stays hidden, and the log says once which file failed and why.
+A decal whose textures would pass the 64 is skipped too, with one warning.
+Transparent and glass surfaces, which never write the GBuffer, take the same
+decals in the forward pass (R24.2): the decals are binned into the light
+clusters and painted on before lighting, the albedo as an opaque layer (a
+sticker on glass stops it transmitting there). A blended surface takes a
+decal on whichever face looks at the projector; single-sided glass only on
+its front.
+
+Placement (the `decal.*` methods, world space): `position` (the box centre on
+the surface, required by `decal.place`), `normal` (the surface's normal:
+the box's +Y; default [0, 1, 0]), `size` ([width, height] m or one number,
+0.01..1000; default 1), `depth` (m, default 0.5), `rotation_deg` (a turn
+about the normal, -360..360). With no turn the texture's top edge faces -Z on
+floors and ceilings and up on walls (|normal.y| < 0.7).
+
+Fields: `albedo`, `normal_map`, `orm` (project-relative .png / .jpg / .jpeg /
+.ktx2; the decal.* methods check each names an image file in the project;
+the albedo's alpha is the decal's shape even when the albedo channel is off;
+the orm is glTF-packed: G roughness, B metallic), `color` (tint: `"#rrggbb"`
+or linear [r, g, b]), `opacity` (0..1), `roughness` / `metallic` (0..1:
+factors on the orm texture, or the values without one), `normal_strength`
+(0..4), `channels` (any of `albedo`, `normal`, `roughness`, `metallic`;
+default the first three), `angle_fade` ([start, end] degrees, 0..90,
+default [60, 80]: full opacity on surfaces tilted less than start from the
+projector, none past end), `edge_fade` (0..1 of the depth fading toward the
+box's faces, default 0.1), `sort_order` (integer; higher draws on top, equal
+orders in entity order), `fade_distance` (m; not drawn beyond it, 0 = always)
+and `fade_length` (m faded over before it, default 5).
+
+A decal report is `{entity, name, position, normal, size, depth,
+rotation_deg, decal: {fields}}`.
+
+| Method | Params | Result |
+|---|---|---|
+| `decal.place` | placement + any field + `name?` (default "decal") | the new decal's report; a root entity; all or nothing |
+| `decal.edit` | `{entity, ...}`: any placement field (the others keep their value) or field | its report; all or nothing |
+| `decal.remove` | `{entity, keep_entity?}` | `{removed, destroyed}`: the entity goes too when only its transform and name are left and it has no children (unless `keep_entity`) |
+| `decal.query` | `{entity}`, `{at: [x, y, z]}` (boxes containing the point), `{near: [x, y, z], radius?}` (default 10 m) or `{}`; `limit?` (1..4096, default 256) | `{decals: [report...], total}` in draw order; `total` counts matches before the limit |
 
 ## Crash reports (ROADMAP A14.2)
 

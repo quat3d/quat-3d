@@ -1,8 +1,9 @@
 // FrameRenderer, per frame: gathers the ticked scene into draw lists and builds
 // the render graph. Pass order (graph declaration order):
 //   sky-view LUT update, HDRI bake or dynamic IBL step, wind field, GBuffer,
-//   terrain, grass, background velocity, Hi-Z, cascaded shadows (GPU fit +
-//   cascades), GTAO, screen-space reflections, light culling, cloud shadow
+//   terrain, grass, decals, wet surfaces, background velocity, Hi-Z, cascaded
+//   shadows (GPU fit + cascades), GTAO, screen-space reflections, light
+//   culling, cloud shadow
 //   map, lighting, volumetrics (aerial perspective, clouds, fog), transparent,
 //   particles, reflection colour copy (all at
 //   the render extent), upscaler (render -> display extent), depth of field,
@@ -12,6 +13,7 @@
 
 #include "app/frame_renderer.hpp"
 #include "app/frame_deform.hpp"
+#include "app/decal_runtime.hpp"
 #include "app/grass_runtime.hpp"
 #include "app/particle_runtime.hpp"
 #include "app/precipitation_runtime.hpp"
@@ -400,6 +402,13 @@ bool FrameRenderer::record(const FrameInputs& in) {
                                fs.jittered_vp, cam, in.terrain, in.terrain_anchor, in.sim_dt,
                                wind, water);
     }
+    // R24.1: deferred decals into the GBuffer, after every opaque writer and
+    // before the wet surfaces (a decal on wet ground gets wet with it),
+    // GTAO, SSR and the lighting.
+    if (in.decals != nullptr) {
+        in.decals->add_to_graph(graph, frame_, *in.registry, *gbuffer, render_extent,
+                                fs.jittered_vp, fs.jittered_inv_vp, cam.position);
+    }
     // R14.1: wet ground into the GBuffer, after every opaque writer and
     // before GTAO and the screen-space reflections, so they and the lighting
     // see the puddles' still water. On the terrain tiles nearest the camera
@@ -542,10 +551,15 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // against the opaque GBuffer depth.
     if (!fs.transparent_draws.empty()) {
         fr.transparent.set_pre_exposure(pre_exposure_);
+        // R24.2: the frame's decals binned into the same clusters paint them.
+        const engine::renderer::ClusteredDecals decals =
+            in.decals != nullptr ? in.decals->add_cluster_cull(graph, frame_, clustered)
+                                 : engine::renderer::ClusteredDecals{};
         if (auto r = fr.transparent.add_to_graph(graph, *hdr, gbuffer->depth, render_extent,
                                                  fs.jittered_vp, fs.light, cam.position,
                                                  fs.transparent_draws, ibl_views, clustered,
-                                                 settings.ibl.intensity, frame_media(), tuning.gi);
+                                                 settings.ibl.intensity, frame_media(), tuning.gi,
+                                                 decals);
             !r) {
             std::fprintf(stderr, "[fatal] transparent pass: %s\n", r.error().message.c_str());
             return false;

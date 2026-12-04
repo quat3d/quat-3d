@@ -80,6 +80,10 @@ struct AnimStateMachineComponent {
     // scene just loaded or restored — the machine resumes `current` where
     // state_time says it was.
     std::string applied;
+    // Runtime (not serialized): enter `current` on the next update even when
+    // it is the state already playing, so a jump to the current state, or a
+    // self-transition, starts its clip over. Set by jump_to_state.
+    bool reenter = false;
 };
 
 // Authoring limits (codec and remote).
@@ -97,6 +101,18 @@ inline constexpr std::size_t k_anim_sm_max_name = 64;
                                                     std::string_view name);
 // Sets an existing parameter; false when the machine declares none by that name.
 bool set_parameter(AnimStateMachineComponent& sm, std::string_view name, float value);
+
+// Jumps the machine to `state` on its next update, as the remote API and Lua
+// do: a state other than the current one is entered as usual, and the
+// current state is entered again, restarting its clip (a hard restart: the
+// Animator's blend applies to a change of clip, so a clip re-entered while it
+// plays is cut back to its start). The caller checks the state exists.
+void jump_to_state(AnimStateMachineComponent& sm, std::string_view state);
+
+// After an edit to state `edited` (clip, speed, looping): when it is the
+// running state, its settings reach the Animator on the next update (the
+// state keeps its time). Nothing for any other state.
+void state_edited(AnimStateMachineComponent& sm, std::string_view edited);
 
 // An Animator clip's name as the animator codec writes it: the glTF name, or
 // "#<index>" when unnamed (or not loaded yet).

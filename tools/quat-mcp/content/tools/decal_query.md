@@ -1,0 +1,3 @@
+Find decals, in the order they draw (lowest `sort_order` first; later ones paint over earlier ones): `{entity}` for one, `{at: [x, y, z]}` for those whose box contains the point (what is painted on a `render_pick` hit), `{near: [x, y, z], radius}` for those within `radius` metres (default 10), or `{}` for all; `limit` caps the list (default 256).
+
+Returns `{decals: [{entity, name, position, normal, size, depth, rotation_deg, decal: {albedo, normal_map, orm, color, opacity, roughness, metallic, normal_strength, channels, angle_fade, edge_fade, sort_order, fade_distance, fade_length}}], total}` — `total` counts every match before the limit.

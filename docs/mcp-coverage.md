@@ -12,7 +12,7 @@ orchestrator's docs PR.
 ## Summary
 
 - **Strict parity is close to complete.**
-  - Every remote method has a typed quat-mcp tool (132 tools in 24 groups),
+  - Every remote method has a typed quat-mcp tool (134 tools in 24 groups),
     and `engine_call` reaches anything else.
   - Every scene-JSON codec can be read and written through
     `scene.get` / `scene.update`, except the glTF-owned `mesh` (not
@@ -37,7 +37,7 @@ orchestrator's docs PR.
 | Profile | 4 | `profile.*` |
 | Physics and events | 10 | `physics.*`, `character.move`, `events.poll` |
 | Input and camera rig | 8 | `input.*`, `camera.rig.*` |
-| World | 12 | `environment.*`, `world.*`, `terrain.status`, `camera.*`, `render.screenshot`, `asset.*` |
+| World | 14 | `environment.*`, `world.*`, `terrain.status`, `camera.*`, `render.screenshot`, `view.record` / `view.record_cancel`, `asset.*` |
 | Terrain | 7 | `terrain.get/set`, `terrain.edit.*` |
 | Scatter, spline, geometry | 18 | `scatter.*`, `spline.*`, `geometry.*`, `mesh.dynamic.*` |
 | Weather, season, time, ocean | 11 | `weather.*`, `season.*`, `time.*`, `ocean.*` |
@@ -53,6 +53,11 @@ orchestrator's docs PR.
   each script's status.
 - **Screenshots.** From the editor camera or an explicit one. They never
   include UI or overlays (#277).
+- **Recordings.** `view_record` writes up to 3600 consecutive (or every nth)
+  rendered frames as numbered PNG or PPM files under the project root and
+  replies with the file list, size and total bytes when the last is on disk
+  (#545). It is the remote form of `QUAT_SCREENSHOT_SEQUENCE`; frames are live,
+  so pair it with `debug_pause` / `debug_step` for reproducible ones.
 - **Profiling.** Per-zone CPU/GPU p95 for every system, multi-frame
   captures, counters, GPU memory.
 - **State.**

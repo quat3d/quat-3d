@@ -9,6 +9,6 @@ When the game stops, `events_poll` reports a `script_stopped` event and `script_
 - `debug_step {"frames": 1}` to run one more frame (the breakpoint fires again if its line runs),
 - `debug_resume` to continue.
 
-Only the first hit of a frame stops it; a breakpoint's `hits` counts every time its line ran. Breakpoints slow scripts slightly while any are set (every script line is checked), so remove them when done.
+Breakpoints fire only in simulated frames: a line that `script_call` or `script_eval` runs while the game is paused is not a hit. A stop drops steps still queued by `debug_step` (its reply says `cut_short`). Only the first hit of a frame stops it; a breakpoint's `hits` counts every time its line ran. Breakpoints slow scripts slightly while any are set (every script line is checked), so remove them when done.
 
 Returns `{breakpoint: {id, file, line, condition?, hits}, breakpoints}`, or `{removed, breakpoints}`. Errors name the problem: an unknown file, a line past the end, a condition that is not a Lua expression.

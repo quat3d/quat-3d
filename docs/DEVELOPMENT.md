@@ -886,9 +886,13 @@ Gates and policies:
   scripts use 1/15 s, the span their frame counts were tuned for), and its
   auto exposure settles every frame (`QUAT_SETTLE_EXPOSURE`). The
   simulation, wind, weather, water, clouds, the material clock and TAA
-  history follow that frame clock. Asynchronous work finishes in wall-clock
+  history follow that frame clock (`capture_frame_dt()` is the one place a
+  frame's dt is chosen: a fixed-dt run never reads the measured frame time).
+  Each CI shard also publishes `meta.txt` (runner CPU model, lavapipe / LLVM
+  build) so a row that differs between runs of one commit can be traced to its
+  runner. Asynchronous work finishes in wall-clock
   time instead (terrain tiles, the vista, the far field, terrain texture
-  sets, particle flipbooks), so a capture **settles** first
+  sets, particle flipbooks, decal textures), so a capture **settles** first
   (`src/app/capture_settle.hpp`, #408 / #409 / #215). When the next frame
   would be the captured one and that work is still pending, the app keeps
   rendering it with simulation and render time frozen. Only terrain tile
@@ -912,6 +916,36 @@ Gates and policies:
   (`scripts/compare_ppm.py`); on failure the PPMs are uploaded as
   `linux-determinism-<shard index>`. New per-frame state must read the frame
   `dt`, not a clock.
+- **Frame sequences (#455; with `QUAT_HEADLESS=1` too):** `QUAT_SCREENSHOT_SEQUENCE=<first>:<last>`
+  with `QUAT_SCREENSHOT=<dir>/frame_%05d.ppm` writes every frame of the
+  inclusive range, numbered by frame index, and ends the run after `last`
+  (`max_frames = last + 1`; `QUAT_MAX_FRAMES` may be set but must equal
+  that). The index is the one `QUAT_MAX_FRAMES` counts, so frame k is the
+  single capture of `QUAT_MAX_FRAMES=k+1`, byte for byte under the same
+  `QUAT_FIXED_DT`. `app_config.cpp` parses and validates it
+  (`CaptureSequence::parse`: decimal indices, `first <= last`, at most 3600
+  frames and index 10^9, exactly one `%0<N>d`, N = 1..9, in the file name;
+  anything else sets `AppConfig::config_error` and `Application::run` exits
+  1 with the reason before opening a window, instead of capturing something
+  else). Capture reuses the single capture's copy (`record_readback_copy`)
+  and PPM writer (`write_ppm`); `CaptureSequenceWriter` keeps one
+  host-visible buffer per frame slot, takes a slot's pixels right after the
+  fence wait the frame loop already makes, and converts and writes on worker
+  threads (four in flight at most), so only the last frame waits for the GPU,
+  as a single capture does. The settle wait (above) runs before the first
+  frame of the range only; holding mid-range would freeze the motion being
+  recorded. So "frame k equals the single capture of `QUAT_MAX_FRAMES=k+1`"
+  holds when nothing asynchronous is pending (always the case with
+  `QUAT_SETTLE_TIMEOUT_S=0` and a scene that has finished loading): a single
+  capture settles before frame k, and a hold advances the render-frame index
+  (TAA jitter) that the sequence's frame k does not see. A missing output
+  directory is refused at config time (the engine does not create it), and
+  a run in which any frame could not be written exits 1 (`wrote N frames (M
+  failed)`). `scripts/ci-sequence-check.sh` runs all of this end to end
+  through `Application` in CI (headless, `noon`: files 0..3, frame 3 byte-equal
+  to the `QUAT_MAX_FRAMES=4` capture, both refusals). PPM, not PNG: the PNG encoder lives in the remote library, which
+  shipping players do not link. Turn the frames into a video with
+  `ffmpeg -framerate 60 -i out/frame_%05d.ppm -pix_fmt yuv420p out.mp4`.
 - **Docs-only pull requests:** pushes skip CI by path, but every pull
   request starts a run, so the required checks always report (branch
   protection and the merge queue wait for them). Its `changes` job
@@ -1439,6 +1473,27 @@ prunes. Check locally against the branch with
 or run the CI step itself: `REFS_REV=origin/ci-screenshots scripts/ci-look-targets.sh <dir>`
 (the directory needs the run's `results.tsv`).
 
+**Targets are per renderer.** A reference and its bands hold for the
+renderer they were blessed from: an L4 frame differs from lavapipe's by far
+more than any band (a mean difference of 15–65 levels on several scenes). So
+lavapipe's targets are `tests/looks/<scene>.json`, and any other renderer's
+are `tests/looks/<renderer>/<scene>.json` (`nvidia-l4`, …). The renderer
+comes from the run itself, never from a setting:
+- `ci-screenshots.sh` writes `renderer.txt` from its logs' `selected GPU`
+  line (`scripts/renderer_id.py`), the shard merge keeps it (or writes
+  `mixed`), and the publish job stores it with the run and names it in
+  `entry.md`.
+- `ci-look-targets.sh` checks a set only against its renderer's targets. A
+  scene without one there is "no target", which is not a failure, and is
+  never judged by another renderer's. `mixed` or `unknown` fails every look.
+- `bless --renderer nvidia-l4 --run …` writes only that renderer's targets,
+  and refuses a run whose `renderer.txt` names another (a run without one is
+  lavapipe's). A renderer's first target starts from lavapipe's, so regions,
+  relations and hand-set invariants carry over, and every measured value is
+  re-measured.
+- `scripts/compare_png_sets.py --same-renderer` refuses to diff two runs
+  drawn by different renderers.
+
 The packages are pinned with hashes in `scripts/requirements-looks.txt`,
 generated from `scripts/requirements-looks.in` with
 `pip-compile --generate-hashes --allow-unsafe` (pip-tools); change the `.in`
@@ -1687,6 +1742,26 @@ takes 18 s of container time (15 s of tests, 14 s for the 30-frame capture).
 Remote control (`profile_capture` over `QUAT_REMOTE`) works headless too; a
 runner mode that drives it on Modal is a follow-up.
 
+**A short video of one scene** (`tools/modal/frame_sequence.py`, #455):
+renders a CI screenshot row headless on the GPU for a frame range at a fixed
+step, using the engine's frame-sequence capture (`QUAT_SCREENSHOT_SEQUENCE`,
+#546). The container encodes the frames with ffmpeg (installed in an image
+layer that only sequence runs use; the function still runs with
+`block_network`) and returns only `sequence.mp4` and `strip.png` (four frames
+across the range). `sequence.json` records the run. The bundle is
+`scripts/pack-screenshot-bundle.sh`'s, built from a checkout whose game has
+both features. The run goes through the same cost guard and launch path as
+the test and screenshot runs:
+
+```sh
+python3 tools/modal/frame_sequence.py --bundle shots-bundle.tar --assets-from . \
+  --scene mountain-forest --range 30:209 --fps 30 --out modal-video
+```
+
+`--range 30:209` at 30 fps is 6 s of game time, starting a second in so that
+animation (wind) is already running. `--window-size WxH` overrides the
+scene's size. Without `--timeout` it reserves 360 s, about $0.16 at L4 rates.
+
 **Cost guard: lease admission** (`tools/modal/admission.py`, pricing in
 `tools/modal/gpu_guard.py`). The owner's Modal plan includes a **$30 monthly
 allowance** that resets on the 1st. Modal's own app list is the shared lease
@@ -1800,6 +1875,71 @@ and on any run that did not finish, known failures or not: a signal or abort
 or N different from the count `--gtest_list_tests` gives for the same filter
 in the same container. `tests/scripts/modal_ci_policy_test.py`
 (ctest `modal_ci_policy`) covers the fallback cases and the pacing arithmetic.
+
+**Screenshots on the GPU** (job `modal-screenshots`,
+`tools/modal/ci_screenshots.py`). This job renders CI's whole screenshot
+suite headless on an L4 (`HEADLESS=1 scripts/ci-screenshots.sh`) from a
+bundle `scripts/pack-screenshot-bundle.sh` packs in the job: the tracked
+tree, the game and `cooked/`. The showcase assets and HDRIs come from
+linux-shots' caches (or are fetched on the runner, since the container has
+no network). They go into cached image layers, so an unchanged set is not
+uploaded again. Measured on 2026-12-02: 44 scenes rendered in 169 s, with
+186 s of client wall time and about $0.05 billed. The CI timeout is 360 s,
+for a worst-case reservation of $0.162.
+
+The trust rules, the secrets layout and the fallbacks are `modal-gpu`'s, and
+so are the events: **only the merge queue, master pushes and manual runs**
+render on the GPU. Pull requests always render on the lavapipe shards and
+start no Modal job, whatever `MODAL_SCREENSHOTS` says.
+**Admission first** (job `modal-admission`, right after `changes`): the
+guard's precheck, launching nothing, outputs `granted`. A refused run skips
+`modal-screenshots`, so the lavapipe shards start straight after
+`linux-build`, as with the switch off. Only an admitted run waits for the
+GPU job, whose own check (once its app exists) is binding.
+
+The GPU path counts only when the run finished (exit 0, no timeout) with a
+row for every scene `ci-screenshots.sh --list` names, each `ok`. On the full
+tier, the determinism scenes (`mountain-forest`, `showcase`) are rendered a
+second time in the same container and must match byte for byte (#128, the
+shards' Determinism check). Anything else falls back. Under `replace`, the
+headless check (headless frame = windowed frame on lavapipe, S11.3) runs as
+its own small job, `linux-headless`, alongside the GPU job: the shards that
+carry it as a step don't run there. The repository variable
+`MODAL_SCREENSHOTS` switches all of this:
+
+| `MODAL_SCREENSHOTS` | What runs |
+|---|---|
+| unset / `off` | lavapipe shards only; the job is skipped |
+| `alongside` | both. The GPU PNGs are the `linux-screenshots-modal-<attempt>` artifact, for comparing before the GPU look targets are blessed. When admitted, `linux-shots` waits for the job (a few minutes). |
+| `replace` | the GPU PNGs are uploaded under the shard name and merged, checked and published like the shards, and `linux-headless` runs the headless check. The lavapipe shards run only when admission refused the GPU or the job fell back. |
+
+With `replace`, the lavapipe shards (`linux-shots`) do not run at all when
+the GPU rendered the screenshots; they are the automatic fallback for
+everything else. The job's `path` output is `modal` only after a finished
+run with every scene `ok` *and* a successful upload of its PNGs (its last
+step, `result`). The shards render whenever it is anything else: a refused
+admission (budget, pacing bucket, live runs: the GPU job is then skipped), a
+refusal once its app existed, missing credentials, a Modal error or hang, a
+partial run, a scene that failed on the GPU, a differing second render, a
+failed upload, a crashed job (no output) or a fork's PR (the jobs are
+skipped). `tests/scripts/ci_modal_screenshots_flow_test.py` (ctest
+`ci_modal_screenshots_flow`) evaluates the real `if:` conditions and the
+`linux` aggregate's check for each of these cases and setting.
+`tests/scripts/modal_ci_screenshots_test.py` (ctest `modal_ci_screenshots`)
+runs `ci_screenshots.py` with the real cost guard against a faked Modal
+workspace: the L4 run, the monthly budget, the pacing bucket and the live-run
+cap, a refusal once its app existed, a Modal error, a timeout, a partial run
+(non-zero exit, missing, extra or repeated rows), a failed scene, a
+differing or missing determinism render, missing credentials or bundle, and
+`--admission-only` granting and refusing.
+
+Switch to `alongside` and then `replace` only after the owner has approved
+the GPU's look targets, blessed from a GPU run (`scripts/look_targets.py bless
+--renderer nvidia-l4 --run runs/<key>/<sha>`, written to
+`tests/looks/nvidia-l4/`). Look targets are per renderer (see "Look
+targets"), so GPU captures are never checked against lavapipe's targets.
+Until GPU targets exist, a GPU run checks no looks at all ("no target"),
+however it renders.
 
 **Concurrent runs** (CI's jobs, other sessions) are what the lease admission
 is for: up to 3 at once, each admitted against the runs created before it.

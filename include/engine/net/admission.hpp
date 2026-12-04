@@ -17,7 +17,12 @@
 //      then be the eviction victim.
 //   2. Per-address cap: at most max_per_address connections from one IPv4
 //      address, in any state (address_limit).
-//   3. Eviction instead of refusal: when every slot is taken, the oldest
+//   3. Pending cap (#523): at most effective_max_pending() unauthenticated
+//      connections at once, so the long auth deadline cannot let idle
+//      half-open peers fill the host while it is not yet full. Over the cap
+//      the newcomer is handled like case 4: it evicts the oldest
+//      unauthenticated connection past its grace, else is refused.
+//   4. Eviction instead of refusal: when every slot is taken, the oldest
 //      unauthenticated connection whose grace has run out is closed
 //      (evicted) to make room. Grace is measured in host-observed time
 //      (#445): a connection is eligible only once the *previous* host poll
@@ -141,6 +146,10 @@ private:
     };
 
     [[nodiscard]] bool limited(std::uint32_t address) const;
+    // The oldest unauthenticated connection past its eviction grace
+    // (connections_.end(): none).
+    [[nodiscard]] std::unordered_map<ConnectionKey, Connection>::const_iterator
+    oldest_evictable() const;
     void prune_backoff(double now);
     void back_off(std::uint32_t address, double origin, double now);
     // Whether `c` may be evicted now (see eviction in the header comment).
