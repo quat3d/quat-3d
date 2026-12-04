@@ -12,6 +12,7 @@
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
+#include "csm_binding.hpp"
 #include "forward_decal_binding.hpp"
 #include "gi_binding.hpp"
 #include "media_binding.hpp"
@@ -35,6 +36,8 @@ constexpr VkShaderStageFlags kMaterialStages = VK_SHADER_STAGE_FRAGMENT_BIT;
 // lib/gi_lookup.slang's gi_surface). The media's IBL cube is the one the
 // volumetrics lit the fog with, so it is a binding of its own: the glass's
 // IBL is this call's `ibl`, whatever the media hold.
+// #487: the sun's cascaded shadow map (g_shadow_map, g_shadow_transmittance, the
+// comparison and point samplers, g_cascades: lib/csm.slang's csm_sun_visibility).
 // R24.2: the clustered decals' g_fdecal block (lib/forward_decal_set.slang)
 // is the pipeline layout's set 1, after these; forward_decal_layout checks
 // the shader puts it there and takes its slots from reflection too.
@@ -45,7 +48,8 @@ enum Slot : std::size_t {
     s_scene_color, s_scene_sampler, s_irradiance, s_prefiltered, s_brdf_lut, s_ibl_sampler,
     s_thickness, s_cluster_params, s_lights, s_cluster_grid, s_cluster_indices, s_media,
     s_media_ap, s_media_fog, s_media_transmittance, s_media_irradiance, s_gi_volume,
-    s_gi_irradiance, s_gi_visibility, s_gi_probe_data, s_count
+    s_gi_irradiance, s_gi_visibility, s_gi_probe_data, s_shadow_map, s_shadow_transmittance,
+    s_shadow_cmp, s_shadow_point, s_cascades, s_count
 };
 constexpr std::array<rhi::BindingRequest, s_count> kResources{{
     {"g_params", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
@@ -75,6 +79,11 @@ constexpr std::array<rhi::BindingRequest, s_count> kResources{{
     {"g_gi_irradiance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_gi_visibility", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_gi_probe_data", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_shadow_map", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_shadow_transmittance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_shadow_cmp", VK_DESCRIPTOR_TYPE_SAMPLER},
+    {"g_shadow_point", VK_DESCRIPTOR_TYPE_SAMPLER},
+    {"g_cascades", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
 }};
 
 // Where transparent.slang takes the media (MediaBinding writes them).
@@ -82,6 +91,12 @@ constexpr std::array<rhi::BindingRequest, s_count> kResources{{
 media_slots_of(const std::array<std::uint32_t, s_count>& sl) {
     return {sl[s_media], sl[s_media_ap], sl[s_media_fog], sl[s_media_transmittance],
             sl[s_media_irradiance]};
+}
+
+// Where transparent.slang takes the sun's shadows (CsmBinding writes them).
+[[nodiscard]] detail::CsmSlots csm_slots_of(const std::array<std::uint32_t, s_count>& sl) {
+    return {sl[s_shadow_map], sl[s_shadow_transmittance], sl[s_shadow_cmp], sl[s_shadow_point],
+            sl[s_cascades]};
 }
 
 // Where transparent.slang takes the radiance cache (GiBinding writes it).
@@ -139,6 +154,9 @@ TransparentPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     auto gi = detail::GiBinding::create(device, allocator);
     if (!gi) return std::unexpected(gi.error());
     out.gi_ = std::move(*gi);
+    auto csm = detail::CsmBinding::create(device, allocator);
+    if (!csm) return std::unexpected(csm.error());
+    out.csm_ = std::move(*csm);
 
     // R24.2: the decal variant indexes the decal textures per fragment
     // (NonUniformResourceIndex); without that feature the pass draws without
@@ -298,9 +316,10 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
                               const glm::vec3& camera_pos, std::span<const DrawItem> draws,
                               IblViewSet ibl, const ClusteredLights& lights,
                               float ibl_intensity, const FrameMedia& media,
-                              const RadianceCacheView& gi, const ClusteredDecals& decals) {
+                              const RadianceCacheView& gi, const ClusteredDecals& decals,
+                              const ForwardSunShadows& sun) {
     return add_to_graph(graph, hdr, depth, extent, view_proj, light, camera_pos,
-                        unbatched_draws(draws), ibl, lights, ibl_intensity, media, gi, decals);
+                        unbatched_draws(draws), ibl, lights, ibl_intensity, media, gi, decals, sun);
 }
 
 std::expected<void, core::Error>
@@ -310,7 +329,8 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
                               const glm::vec3& camera_pos, const InstancedDrawList& list,
                               IblViewSet ibl, const ClusteredLights& lights,
                               float ibl_intensity, const FrameMedia& media,
-                              const RadianceCacheView& gi, const ClusteredDecals& decals) {
+                              const RadianceCacheView& gi, const ClusteredDecals& decals,
+                              const ForwardSunShadows& sun) {
     frame_descriptors_.clear();
     frame_draws_.clear();
 
@@ -435,6 +455,11 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
     push.light_direction = glm::vec4(glm::vec3(light.direction), pre_exposure_);
     push.light_color = light.color;
     push.ambient = glm::vec4(glm::vec3(light.ambient), 0.0F);
+    // #487: the sun's CSM, the lighting pass's filter and noise sequence.
+    const detail::CsmFrame csm = csm_->prepare(graph, sun.shadows);
+    push.csm_filter = detail::CsmBinding::filter_of(sun.csm);
+    push.csm_misc = glm::vec4(csm.mode, detail::CsmBinding::noise_offset(sun.frame_index), 0.0F,
+                              0.0F);
 
     // Snapshot the opaque HDR into the persistent scene-colour image and build
     // its blurred mip chain, so transmissive (glass) surfaces can sample what is
@@ -519,16 +544,21 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
     // Cluster lists written by the cull compute pass, read per fragment.
     read_clustered_lights(pass, lights, rhi::ResourceUsage::buffer_read_fragment);
     if (with_decals) read_clustered_decals(pass, decals);
+    // The shadow map and cascades are read per fragment; the graph orders the
+    // pass after the cascades' writers and barriers them for the fragment stage.
+    detail::CsmBinding::declare(pass, csm, rhi::ResourceUsage::sampled,
+                                rhi::ResourceUsage::buffer_read_fragment);
     if (with_media) detail::MediaBinding::declare(pass, media_frame, rhi::ResourceUsage::sampled);
     detail::GiBinding::declare(pass, gi, gi_slots_of(slots_), rhi::ResourceUsage::sampled);
-    pass.execute([this, hdr, depth, extent, push, with_media, media_frame,
-                  gi](rhi::PassContext& ctx) {
+    pass.execute([this, hdr, depth, extent, push, with_media, media_frame, gi,
+                  csm](rhi::PassContext& ctx) {
         const VkCommandBuffer cmd = ctx.cmd();
         for (rhi::DescriptorBuffer& d : frame_descriptors_) {
             if (with_media) {
                 detail::MediaBinding::write_volumes(d, media_slots_of(slots_), media_frame, ctx);
             }
             gi_->write(d, gi_slots_of(slots_), gi, ctx);
+            csm_->write(d, csm_slots_of(slots_), csm, ctx);
         }
         const rhi::ResourceBinding color = ctx.resolve(hdr);
         const rhi::ResourceBinding depth_b = ctx.resolve(depth);
