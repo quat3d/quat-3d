@@ -351,6 +351,19 @@ GpuAllocator::create_image_from(VkImageCreateInfo info, std::span<const VkFormat
 
     VmaAllocationCreateInfo alloc_info{};
     alloc_info.usage = VMA_MEMORY_USAGE_AUTO;
+    // Render targets get their own VkDeviceMemory. VMA's usage guide advises
+    // dedicated allocations for large, frequently resized render targets, and
+    // NVIDIA's Vulkan guidance for resources written as attachments. Measured
+    // on an NVIDIA L4 (Modal, gVisor + nvproxy, driver 620.70): a D32 depth
+    // image suballocated at offset 26624 of a block shared with six colour
+    // targets read back zeros after LOAD_OP_CLEAR to 1.0, at offset 0 or in a
+    // block of its own it read 1.0 (issue #554); the ranges VMA chose never
+    // overlapped. Sizes here are the driver's VkMemoryRequirements.
+    constexpr VkImageUsageFlags attachment_usage =
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    if ((info.usage & attachment_usage) != 0) {
+        alloc_info.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+    }
 
     GpuImage image;
     if (VkResult r = vmaCreateImage(allocator_, &info, &alloc_info, &image.image_,

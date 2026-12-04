@@ -61,11 +61,19 @@ submit_and_wait(const engine::rhi::Device& device, Record&& record) {
     submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
     submit.commandBufferInfoCount = 1;
     submit.pCommandBufferInfos = &cmd_info;
-    const VkResult r = vkQueueSubmit2(device.graphics_queue(), 1, &submit, VK_NULL_HANDLE);
-    if (r == VK_SUCCESS) vkQueueWaitIdle(device.graphics_queue());
+    VkResult r = vkQueueSubmit2(device.graphics_queue(), 1, &submit, VK_NULL_HANDLE);
+    const char* stage = "vkQueueSubmit2";
+    if (r == VK_SUCCESS) {
+        // A lost device or a timed-out submission surfaces here; ignoring it
+        // lets a test read back memory the GPU never wrote (all zeros).
+        r = vkQueueWaitIdle(device.graphics_queue());
+        stage = "vkQueueWaitIdle";
+    }
     vkDestroyCommandPool(device.handle(), pool, nullptr);
     if (r != VK_SUCCESS) {
-        return std::unexpected(engine::core::Error{"test submit: vkQueueSubmit2 failed"});
+        return std::unexpected(engine::core::Error{std::string("test submit: ") + stage +
+                                                   " failed (VkResult " +
+                                                   std::to_string(static_cast<int>(r)) + ")"});
     }
     return {};
 }
