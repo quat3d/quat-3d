@@ -8,10 +8,12 @@
 
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -595,4 +597,73 @@ TEST(GpuClearSemantics, DepthClearToOneBesideOneUnsampledColourAttachmentThrough
                          ProbeShape{.colours = 1, .colour_sampled = false,
                                     .depth_usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
                                                    VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
+}
+
+namespace {
+
+[[nodiscard]] std::string describe_barrier(const VkImageMemoryBarrier2& b) {
+    return "image " + std::to_string(reinterpret_cast<std::uintptr_t>(b.image)) + " aspect 0x" +
+           std::to_string(b.subresourceRange.aspectMask) + " layout " +
+           std::to_string(b.oldLayout) + " -> " + std::to_string(b.newLayout) + " src stage 0x" +
+           std::to_string(b.srcStageMask) + " access 0x" + std::to_string(b.srcAccessMask) +
+           " dst stage 0x" + std::to_string(b.dstStageMask) + " access 0x" +
+           std::to_string(b.dstAccessMask);
+}
+
+} // namespace
+
+// The barriers the graph plans for the colour + depth probe (no GPU work run):
+// the gbuffer pass moves the depth from UNDEFINED, and the read-back pass must
+// move it on from DEPTH_ATTACHMENT_OPTIMAL, never from UNDEFINED, which would
+// discard the clear on a driver that compresses depth. Valid on every driver.
+TEST(GpuClearSemantics, TheGraphNeverReadsBackDepthThroughAnUndefinedTransition) {
+    QUAT_REQUIRE_GPU(g);
+    namespace r = engine::renderer;
+    for (const std::size_t colours : {std::size_t{0}, std::size_t{1}, std::size_t{6}}) {
+        rhi::TransientImagePool pool(g->device, g->allocator);
+        rhi::RenderGraph graph(pool);
+        std::array<rhi::ResourceHandle, 6> colour{};
+        for (std::size_t i = 0; i < colours; ++i) {
+            colour[i] = graph.create_transient_image(
+                "probe_colour", r::gbuffer_color_formats[i], k_extent,
+                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                    VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+        }
+        const rhi::ResourceHandle depth = graph.create_transient_image(
+            "probe_depth", r::gbuffer_depth_format, k_extent,
+            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+        auto pass = graph.add_pass("probe_gbuffer", rhi::PassType::graphics);
+        for (std::size_t i = 0; i < colours; ++i) {
+            pass.writes(colour[i], rhi::ResourceUsage::color_attachment);
+        }
+        pass.writes(depth, rhi::ResourceUsage::depth_attachment).execute([](rhi::PassContext&) {});
+        (void)graph.add_pass("probe_readback", rhi::PassType::transfer)
+            .reads(depth, rhi::ResourceUsage::transfer_src)
+            .execute([](rhi::PassContext&) {});
+        ASSERT_TRUE(graph.compile().has_value());
+
+        std::string dump;
+        for (const char* name : {"probe_gbuffer", "probe_readback"}) {
+            for (const VkImageMemoryBarrier2& b : graph.planned_barriers(name)) {
+                dump += std::string(name) + ": " + describe_barrier(b) + "\n";
+            }
+        }
+        std::fprintf(stderr, "[barriers, %zu colour attachment(s)]\n%s", colours, dump.c_str());
+        std::size_t depth_barriers = 0;
+        for (const char* name : {"probe_gbuffer", "probe_readback"}) {
+            for (const VkImageMemoryBarrier2& b : graph.planned_barriers(name)) {
+                if ((b.subresourceRange.aspectMask & VK_IMAGE_ASPECT_DEPTH_BIT) == 0) continue;
+                ++depth_barriers;
+                if (std::string_view(name) == "probe_gbuffer") {
+                    EXPECT_EQ(b.oldLayout, VK_IMAGE_LAYOUT_UNDEFINED) << dump;
+                    EXPECT_EQ(b.newLayout, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL) << dump;
+                } else {
+                    EXPECT_EQ(b.oldLayout, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL) << dump;
+                    EXPECT_EQ(b.newLayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) << dump;
+                }
+            }
+        }
+        EXPECT_EQ(depth_barriers, 2U) << "colour attachments: " << colours << "\n" << dump;
+    }
 }
