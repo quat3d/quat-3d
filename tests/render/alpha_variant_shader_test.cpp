@@ -228,18 +228,20 @@ TEST(AlphaVariantShaders, PickEntryPointsMatchTheGBufferCoverage) {
 
 // A vertex output no fragment input consumes is reported by the validation
 // layer when the pipeline is created (WARNING-Shader-OutputNotConsumed, #512;
-// GpuGBufferVaryings creates them). The first k_shared_varyings locations are
-// GBufferVsOut, which every GBuffer and pick program reads; from there on, a
-// program's vertex entry point writes exactly the optional varyings its
-// fragment entry point reads (gbuffer_common.slang VsOut<X, P>: the
-// object-space position, the instance hash, the pick id), and every fragment
-// input has a vertex output.
-constexpr std::size_t k_shared_varyings = 7;
+// GpuGBufferVaryings creates them). The locations GBufferVsOut declares are
+// read by every GBuffer and pick program; vertex_main carries nothing else
+// (opaque, no pick id), so its output count is that shared block, derived
+// here instead of written down. From there on, a program's vertex entry point
+// writes exactly the optional varyings its fragment entry point reads
+// (gbuffer_common.slang VsOut<X, P>: the object-space position, the instance
+// hash, the pick id), and every fragment input has a vertex output.
+std::size_t shared_varyings(const Module& m) { return output_locations(m, "vertex_main").size(); }
 
 void expect_varyings_consumed(const Module& m, const std::string& vertex,
                               const std::string& fragment) {
     ASSERT_EQ(m.entry_points.count(vertex), 1U) << vertex;
     ASSERT_EQ(m.entry_points.count(fragment), 1U) << fragment;
+    const std::size_t shared = shared_varyings(m);
     const std::set<std::uint32_t> written = output_locations(m, vertex);
     const std::set<std::uint32_t> read = input_locations(m, fragment);
     for (const std::uint32_t location : read) {
@@ -247,7 +249,7 @@ void expect_varyings_consumed(const Module& m, const std::string& vertex,
             << fragment << " reads location " << location << " that " << vertex << " never writes";
     }
     for (const std::uint32_t location : written) {
-        if (location < k_shared_varyings) continue;
+        if (location < shared) continue;
         EXPECT_EQ(read.count(location), 1U)
             << vertex << " writes location " << location << " that " << fragment << " never reads";
     }
@@ -285,21 +287,29 @@ TEST(AlphaVariantShaders, GBufferVertexOutputsAreWhatTheirFragmentReads) {
     };
     for (const Pair& pair : pairs) expect_varyings_consumed(gbuffer, pair.vertex, pair.fragment);
     // The GBuffer programs carry no pick id; the pick ones carry it and no more.
-    EXPECT_EQ(output_locations(gbuffer, "vertex_main").size(), k_shared_varyings);
-    EXPECT_EQ(output_locations(gbuffer, "vertex_masked").size(), k_shared_varyings + 1);
-    EXPECT_EQ(output_locations(gbuffer, "vertex_seasonal").size(), k_shared_varyings + 2);
-    EXPECT_EQ(output_locations(gbuffer, "vertex_pick").size(), k_shared_varyings + 1);
+    const std::size_t shared = shared_varyings(gbuffer);
+    EXPECT_GT(shared, 0U);
+    EXPECT_EQ(output_locations(gbuffer, "vertex_masked").size(), shared + 1);
+    EXPECT_EQ(output_locations(gbuffer, "vertex_seasonal").size(), shared + 2);
+    EXPECT_EQ(output_locations(gbuffer, "vertex_pick").size(), shared + 1);
 }
 
-// An authored material's program (A6) reads no optional varying either.
+// An authored material's program (A6) reads no optional varying either. A
+// tree with cooked shaders has it (the shader target cooks every material
+// under assets/shaders/materials), so a missing file fails the test: only a
+// tree with no cooked shaders at all skips.
 TEST(AlphaVariantShaders, AuthoredMaterialVertexOutputsAreWhatTheirFragmentReads) {
+    if (!std::filesystem::is_directory(QUAT_COOKED_SHADER_DIR)) {
+        GTEST_SKIP() << "no cooked shaders at " << QUAT_COOKED_SHADER_DIR;
+    }
     const std::filesystem::path lava =
         std::filesystem::path(QUAT_COOKED_SHADER_DIR) / "materials" / "lava.gbuffer.spv";
     std::error_code ec;
-    if (!std::filesystem::is_regular_file(lava, ec)) GTEST_SKIP() << "no cooked " << lava;
+    ASSERT_TRUE(std::filesystem::is_regular_file(lava, ec)) << "missing cooked " << lava;
     const Module m = parse(read_words(lava));
     expect_varyings_consumed(m, "vertex_main", "fragment_main");
     expect_varyings_consumed(m, "vertex_pick", "pick_main");
+    EXPECT_EQ(output_locations(m, "vertex_pick").size(), shared_varyings(m) + 1);
 }
 
 } // namespace

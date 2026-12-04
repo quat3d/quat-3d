@@ -207,13 +207,21 @@ public struct GBufferOut {
     public float2 velocity  : SV_Target5;   // uv motion (lib/velocity.slang)
 }
 
-// The vertex math every GBuffer and pick program shares. Also returns what
-// the optional varyings are made from: the instance's index in the frame's
-// instance array and its world origin.
-public GBufferVsOut gbuffer_vertex_base(GBufferVsIn input, out uint slot, out float3 origin) {
+// The shared vertex math's result: the varyings every program reads, and what
+// the optional ones are made from (the instance's index in the frame's
+// instance array and its world origin).
+public struct GBufferVertex {
+    public GBufferVsOut base;
+    public uint         slot;
+    public float3       origin;
+}
+
+// The vertex math every GBuffer and pick program shares.
+public GBufferVertex gbuffer_vertex_base(GBufferVsIn input) {
     const VisibleInstance visible = pc.visible[instance_index()];
     const uint instance = visible.index;
     InstanceData inst = pc.instances[instance];
+    GBufferVertex v;
     GBufferVsOut o;
     float4 world = inst.world_position(input.position);
     o.clip = mul(pc.view_proj, world);
@@ -237,20 +245,20 @@ public GBufferVsOut gbuffer_vertex_base(GBufferVsIn input, out uint slot, out fl
     o.instance_flags = (inst.normal_c0.w < 0.0 ? 1u : 0u) |
                        ((asuint(visible.fade) >> 31) << 1) |
                        (uint(round(saturate(abs(visible.fade)) * 65535.0)) << 16);
-    slot = instance;
-    origin = inst.world_position(float3(0.0, 0.0, 0.0)).xyz;
-    return o;
+    v.base = o;
+    v.slot = instance;
+    v.origin = inst.world_position(float3(0.0, 0.0, 0.0)).xyz;
+    return v;
 }
 
 // The vertex stage of a variant: the shared math plus the varyings X and P
 // declare.
 public VsOut<X, P> gbuffer_vertex<X : IVsExtra, P : IPickSlot>(GBufferVsIn input) {
-    uint slot;
-    float3 origin;
+    const GBufferVertex v = gbuffer_vertex_base(input);
     VsOut<X, P> o;
-    o.base = gbuffer_vertex_base(input, slot, origin);
-    o.extra = X::make(input.position, origin);
-    o.pick = P::make(slot);
+    o.base = v.base;
+    o.extra = X::make(input.position, v.origin);
+    o.pick = P::make(v.slot);
     return o;
 }
 

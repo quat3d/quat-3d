@@ -21,6 +21,7 @@ add_library(engine_renderer STATIC
     non_finite_counters.cpp
     mesh_pass.cpp
     mesh_pass_pick.cpp
+    mesh_pass_pipelines.cpp
     material_pipelines.cpp
     lighting_pass.cpp
     probe_ambient.cpp

@@ -42,6 +42,13 @@ inline constexpr std::array<Variant, 1> variants{{
     {"gbuffer", "material_pass_gbuffer", "gbuffer"},
 }};
 
+// The entry points every material program must keep for its pass: the pass's
+// vertex and fragment programs and their pick twins (render.pick draws the
+// authored material with vertex_pick / pick_main, lib/material_pass_gbuffer.slang).
+[[nodiscard]] inline std::array<std::string, 4> required_entries() {
+    return {"vertex_main", "fragment_main", "vertex_pick", "pick_main"};
+}
+
 // A material shader name: a lowercase identifier ([a-z][a-z0-9_]*, at most
 // max_name_length characters) — it is the file stem and the Slang module name.
 [[nodiscard]] constexpr bool valid_name(std::string_view name) {
