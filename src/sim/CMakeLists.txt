@@ -20,6 +20,8 @@ add_library(engine_sim STATIC
     world_engine.cpp
     world_state.cpp
     tick_scheduler.cpp
-    replay.cpp)
+    replay.cpp
+    rts_map.cpp
+    rts_map_bake.cpp)
 target_link_libraries(engine_sim PUBLIC engine_flags engine_core)
 target_include_directories(engine_sim PUBLIC ${ENGINE_PUBLIC_INCLUDE})
