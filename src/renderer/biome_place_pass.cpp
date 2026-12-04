@@ -185,6 +185,19 @@ std::expected<void, core::Error> BiomePlacePass::read_counts(Slot& slot) {
     return {};
 }
 
+void BiomePlacePass::rollback(Slot& slot) {
+    for (const Dispatch& d : slot.counting) {
+        const auto it = in_flight_.find(d.key);
+        if (it != in_flight_.end() && it->second == d.signature) in_flight_.erase(it);
+    }
+    for (const Dispatch& d : slot.writing) {
+        const auto it = placed_.find(d.key);
+        if (it != placed_.end() && it->second.signature == d.signature) release(d.key);
+    }
+    slot.counting.clear();
+    slot.writing.clear();
+}
+
 void BiomePlacePass::release(const scene::BiomeJobKey& key) {
     const auto it = placed_.find(key);
     if (it == placed_.end()) return;
@@ -196,13 +209,19 @@ std::expected<void, core::Error> BiomePlacePass::prepare(const scene::Biome* bio
                                                          const glm::vec3& camera,
                                                          std::span<const BiomePlaceTile> tiles) {
     if (!valid()) return fail("not created");
+    // The last frame staged work that was never recorded: undo it now,
+    // before anything reads its jobs as placed.
+    if (!slots_[ring_].recorded) rollback(slots_[ring_]);
     ring_ = (ring_ + 1) % biome_place_ring;
     Slot& slot = slots_[ring_];
     // This slot's frame finished (the ring is longer than the frames in
     // flight): its counts are on the host.
-    if (auto ok = read_counts(slot); !ok) return ok;
+    if (slot.recorded) {
+        if (auto ok = read_counts(slot); !ok) return ok;
+    }
     slot.counting.clear();
     slot.writing.clear();
+    slot.recorded = false;
     // Chunks freed biome_place_ring frames ago are no longer read.
     for (auto& [frames, chunk] : quarantine_) --frames;
     std::erase_if(quarantine_, [&](const auto& q) {
@@ -409,7 +428,11 @@ void BiomePlacePass::add_to_graph(rhi::RenderGraph& graph) {
     Slot& slot = slots_[ring_];
     if (slot.counting.empty() && slot.writing.empty()) return;
     // Earlier frames' writes to the pool (other chunks) are ordered before
-    // this frame's by the barrier the import asks for.
+    // this frame's by the barrier the import asks for. The tile images are
+    // not graph resources: a tile's heights and fields are complete and in
+    // SHADER_READ_ONLY_OPTIMAL before TerrainPass adopts it (its upload or
+    // synthesis was waited on) and never written while it is resident, so
+    // reading them needs no ordering here (as for the CDLOD pages).
     const rhi::ResourceHandle pool = graph.import_buffer("biome instances", pool_.handle(), pool_.size(),
                                                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                                                          VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
@@ -422,6 +445,7 @@ void BiomePlacePass::add_to_graph(rhi::RenderGraph& graph) {
         .writes(pool, rhi::ResourceUsage::buffer_write_compute)
         .writes(counts, rhi::ResourceUsage::buffer_write_compute)
         .execute([s, count_kernel, write_kernel, counts_buffer](rhi::PassContext& ctx) {
+            s->recorded = true; // commits what prepare() staged
             VkCommandBuffer cmd = ctx.cmd();
             PassPush push;
             push.seed = s->seed;

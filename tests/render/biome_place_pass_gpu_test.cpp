@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <set>
 #include <tuple>
 #include <vector>
@@ -223,6 +224,88 @@ std::size_t compare_with_cpu(const r::BiomePlacePass& pass, const std::vector<r:
     return compared;
 }
 
+// Frames as the application runs them: two in flight, each slot's command
+// buffer and graph reused only after that slot's fence (frame N waits for
+// frame N - 2), no wait between consecutive frames.
+class Pipelined {
+public:
+    explicit Pipelined(quat::test::GpuContext& g) : g_(g) {
+        VkCommandPoolCreateInfo pi{};
+        pi.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+        pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+        pi.queueFamilyIndex = g.device.queue_families().graphics;
+        ok_ = vkCreateCommandPool(g.device.handle(), &pi, nullptr, &pool_) == VK_SUCCESS;
+        VkCommandBufferAllocateInfo ai{};
+        ai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        ai.commandPool = pool_;
+        ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        ai.commandBufferCount = 2;
+        ok_ = ok_ && vkAllocateCommandBuffers(g.device.handle(), &ai, cmds_.data()) == VK_SUCCESS;
+        for (VkFence& f : fences_) {
+            VkFenceCreateInfo fi{};
+            fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+            fi.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+            ok_ = ok_ && vkCreateFence(g.device.handle(), &fi, nullptr, &f) == VK_SUCCESS;
+        }
+    }
+    ~Pipelined() {
+        (void)vkDeviceWaitIdle(g_.device.handle());
+        graphs_ = {};
+        pools_ = {};
+        for (VkFence f : fences_) vkDestroyFence(g_.device.handle(), f, nullptr);
+        vkDestroyCommandPool(g_.device.handle(), pool_, nullptr);
+    }
+    Pipelined(const Pipelined&) = delete;
+    Pipelined& operator=(const Pipelined&) = delete;
+
+    [[nodiscard]] bool ok() const { return ok_; }
+
+    // One frame: waits for this slot's previous frame, prepares, and (when
+    // `record`) records and submits without waiting.
+    bool frame(r::BiomePlacePass& pass, const s::Biome& b, glm::vec3 camera, const Tiles& tiles, bool record) {
+        const std::size_t slot = n_++ % 2;
+        VkDevice dev = g_.device.handle();
+        if (vkWaitForFences(dev, 1, &fences_[slot], VK_TRUE, UINT64_MAX) != VK_SUCCESS) return false;
+        graphs_[slot].reset(); // the slot's last graph is done with
+        pools_[slot].reset();
+        if (!pass.prepare(&b, 1, camera, tiles.gpu)) return false;
+        if (!record) return true; // a frame prepared but never recorded
+        pools_[slot] = std::make_unique<rhi::TransientImagePool>(g_.device, g_.allocator);
+        graphs_[slot] = std::make_unique<rhi::RenderGraph>(*pools_[slot]);
+        pass.add_to_graph(*graphs_[slot]);
+        if (!graphs_[slot]->compile()) return false;
+        if (vkResetFences(dev, 1, &fences_[slot]) != VK_SUCCESS) return false;
+        VkCommandBuffer cmd = cmds_[slot];
+        (void)vkResetCommandBuffer(cmd, 0);
+        VkCommandBufferBeginInfo begin{};
+        begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        if (vkBeginCommandBuffer(cmd, &begin) != VK_SUCCESS) return false;
+        graphs_[slot]->execute(cmd);
+        if (vkEndCommandBuffer(cmd) != VK_SUCCESS) return false;
+        VkCommandBufferSubmitInfo ci{};
+        ci.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+        ci.commandBuffer = cmd;
+        VkSubmitInfo2 si{};
+        si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+        si.commandBufferInfoCount = 1;
+        si.pCommandBufferInfos = &ci;
+        return vkQueueSubmit2(g_.device.graphics_queue(), 1, &si, fences_[slot]) == VK_SUCCESS;
+    }
+
+    void wait_idle() { (void)vkDeviceWaitIdle(g_.device.handle()); }
+
+private:
+    quat::test::GpuContext&                               g_;
+    bool                                                  ok_ = false;
+    VkCommandPool                                         pool_ = VK_NULL_HANDLE;
+    std::array<VkCommandBuffer, 2>                        cmds_{};
+    std::array<VkFence, 2>                                fences_{};
+    std::array<std::unique_ptr<rhi::TransientImagePool>, 2> pools_;
+    std::array<std::unique_ptr<rhi::RenderGraph>, 2>      graphs_;
+    std::size_t                                           n_ = 0;
+};
+
 } // namespace
 
 TEST(GpuBiomePlacePass, PlacesEveryBlockAsTheCpuReference) {
@@ -281,4 +364,56 @@ TEST(GpuBiomePlacePass, TheBudgetDropsTheFarthestJobs) {
         }
     }
     EXPECT_GT(compare_with_cpu(*pass, read_pool(*g, *pass), b, tiles), 0U);
+}
+
+// Two frames in flight, no wait between consecutive frames (the ring of
+// three outlasts them), every fifth frame prepared but never recorded (its
+// staged counts and writes are rolled back), and the camera moving so
+// chunks are freed and reused while earlier frames still run: the pool ends
+// up exactly the CPU reference.
+TEST(GpuBiomePlacePass, OverlappingAndSkippedFramesStillMatchTheReference) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::BiomePlacePass::create(g->device, g->allocator, g->cache, g->transfer, g->shader_dir,
+                                          {.budget_chunks = 256, .cells_per_frame = 1U << 17U});
+    ASSERT_OK(pass);
+    const Tiles tiles = make_tiles(*g);
+    const s::Biome b = biome();
+    Pipelined frames(*g);
+    ASSERT_TRUE(frames.ok());
+    int skipped = 0;
+    for (int f = 0; f < 120; ++f) {
+        const float t = static_cast<float>(std::min(f, 60)) / 60.0F;
+        const glm::vec3 camera = glm::mix(glm::vec3(60.0F, 0.0F, 40.0F), glm::vec3(-120.0F, 0.0F, -130.0F), t);
+        const bool record = f % 5 != 4;
+        skipped += record ? 0 : 1;
+        ASSERT_TRUE(frames.frame(*pass, b, camera, tiles, record)) << "frame " << f;
+    }
+    frames.wait_idle();
+    const auto& st = pass->stats();
+    std::printf("[biome pass] pipelined: %u of %u jobs placed, %u instances, %d frames skipped\n", st.placed,
+                st.jobs, st.instances, skipped);
+    EXPECT_EQ(st.placed, st.jobs);
+    EXPECT_GT(st.jobs, 10U);
+    EXPECT_GT(compare_with_cpu(*pass, read_pool(*g, *pass), b, tiles), 1000U);
+}
+
+// The per-frame cap: with a cap below one job's cells, each frame dispatches
+// exactly one job (the order's next), and everything still gets placed.
+TEST(GpuBiomePlacePass, TheCellCapSpreadsJobsOverFrames) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::BiomePlacePass::create(g->device, g->allocator, g->cache, g->transfer, g->shader_dir,
+                                          {.budget_chunks = 256, .cells_per_frame = 1});
+    ASSERT_OK(pass);
+    const Tiles tiles = make_tiles(*g);
+    const s::Biome b = biome();
+    int frames = 0;
+    for (; frames < 400; ++frames) {
+        ASSERT_TRUE(run_frame(*g, *pass, b, glm::vec3(0.0F), tiles));
+        const auto& st = pass->stats();
+        EXPECT_LE(st.counting + st.writing, 1U);
+        if (st.jobs > 0 && st.placed == st.jobs && st.counting + st.writing == 0) break;
+    }
+    EXPECT_EQ(pass->stats().placed, pass->stats().jobs);
+    EXPECT_GE(frames + 1, static_cast<int>(2 * pass->stats().jobs)); // one count and one write each
+    EXPECT_GT(compare_with_cpu(*pass, read_pool(*g, *pass), b, tiles), 1000U);
 }

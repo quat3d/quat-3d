@@ -9,6 +9,12 @@
 // within a camera range follows van Muijden, "GPU-Based Procedural
 // Placement in Horizon Zero Dawn", GDC 2017.
 //
+// What prepare() stages is committed only once the pass's commands are
+// recorded: a frame that is prepared but never recorded (no add_to_graph, or
+// its graph not executed) is rolled back at the next prepare(), so no count
+// is read from a buffer that was never written and no job is placed in
+// chunks that were never filled.
+//
 // A (block, recipe) job goes through two dispatches a few frames apart:
 //   1. count: how many candidates of each 256-cell segment are placed, into a
 //      host-visible buffer of this frame's ring slot;
@@ -167,10 +173,17 @@ private:
         std::uint32_t            seed = 0;
         std::uint32_t            recipe_count = 0;
         std::uint32_t            tile_count = 0;
+        // Set when the dispatches were recorded (the pass's execute ran):
+        // only then is the staged state committed (rollback() otherwise).
+        bool                     recorded = false;
     };
 
     [[nodiscard]] std::expected<void, core::Error> read_counts(Slot& slot);
     void release(const scene::BiomeJobKey& key);
+    // Undoes what a frame staged but never recorded (prepare without
+    // add_to_graph, or a graph that was not executed): its counts were never
+    // written and its chunks never filled.
+    void rollback(Slot& slot);
     [[nodiscard]] std::expected<void, core::Error> stage(Slot& slot, const scene::Biome& biome,
                                                          std::span<const BiomePlaceTile> tiles);
 
