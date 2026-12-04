@@ -614,12 +614,22 @@ sim reads the baked `*.rtsmap`, never the terrain).
 
 | Call | Result |
 |---|---|
-| `rts.map.bake{path, origin?, size?, navmesh?, radii_cm?, max_slope_cm_per_m?}` | `{path, width, height, origin, sectors, portals, links, bytes, hash, source_hash, navmesh}`; writes the project-relative `.rtsmap`. |
-| `rts.map.status{path}` | The same plus `stale` (and `stale_reason`). |
+| `rts.map.bake{path, origin?, size?, navmesh?, radii_cm?, max_slope_cm_per_m?}` | `{job, state, path, revision}`; starts the bake on a worker, which writes the project-relative `.rtsmap` when it finishes. |
+| `rts.map.job{job}` | `{job, state, phase, rows_done, rows_total, cancel_requested, result?, error?, scene_changed?}`; `state` is `running`, `done`, `failed` or `cancelled`, `result` is `{path, width, height, origin, sectors, portals, links, bytes, hash, source_hash, navmesh}`. |
+| `rts.map.cancel{job}` | The job as `rts.map.job`, after asking it to stop. |
+| `rts.map.status{path}` | The report fields plus `stale` (and `stale_reason`); cheap to poll. |
 
 ```lua
-local status = rts.map.status({ path = "maps/skirmish.rtsmap" })
-if status.stale then rts.map.bake({ path = "maps/skirmish.rtsmap" }) end
+local job
+function on_start(self)
+    local status = rts.map.status({ path = "maps/skirmish.rtsmap" })
+    if status.stale then job = rts.map.bake({ path = "maps/skirmish.rtsmap" }).job end
+end
+function on_update(self, dt)
+    if job == nil then return end
+    local j = rts.map.job({ job = job })
+    if j.state ~= "running" then job = nil end -- j.result when "done"
+end
 ```
 
 ## `ocean`

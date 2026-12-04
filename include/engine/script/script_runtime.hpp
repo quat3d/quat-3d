@@ -105,6 +105,8 @@ struct ScriptServices {
     std::filesystem::path project_root; // spawn_model paths are relative to it
     // The terrain tiles and navmesh the `rts.map` table bakes from (G21.0b).
     std::function<scene::RtsMapTerrain()> rts_map_terrain;
+    // The bake's jobs and status cache (G21.0b.3); the remote methods share it.
+    std::shared_ptr<scene::RtsMapJobs> rts_map_jobs;
     // The engine's data root: built-in assets (decal textures) the project
     // does not have are found there.
     std::filesystem::path engine_root;

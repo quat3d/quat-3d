@@ -2020,8 +2020,10 @@ in play, with or without a simulation.
 
 | Method | Params | Result |
 |---|---|---|
-| `rts.map.bake` | `{path, origin?: [x, z], size?: [w, h], navmesh? = false, radii_cm?: [4] = [50, 150, 300, 600], max_slope_cm_per_m? = 119}` | `{path, width, height, origin, sectors, portals, links, bytes, hash, source_hash, navmesh}`: writes the project-relative `*.rtsmap` |
-| `rts.map.status` | `{path}` | the same fields plus `{stale, stale_reason?}` |
+| `rts.map.bake` | `{path, origin?: [x, z], size?: [w, h], navmesh? = false, radii_cm?: [4] = [50, 150, 300, 600], max_slope_cm_per_m? = 119}` | `{job, state: "running", path, revision}`: starts the bake on a worker thread; the project-relative `*.rtsmap` is written when it finishes |
+| `rts.map.job` | `{job}` | `{job, state: running\|done\|failed\|cancelled, path, phase: gather\|bake, rows_done, rows_total, cancel_requested, revision, result?, error?, scene_changed?}`; `result` is `{path, width, height, origin, sectors, portals, links, bytes, hash, source_hash, navmesh}` |
+| `rts.map.cancel` | `{job}` | the job as `rts.map.job`, after asking a running job to stop at its next sector row (the file is left as it was) |
+| `rts.map.status` | `{path}` | the report fields of `result` plus `{stale, stale_reason?}` |
 
 - **Inputs.** The terrain heights (rounded to whole centimetres), static box
   colliders and, with `navmesh: true`, the baked navmesh (`nav.bake` first;
@@ -2037,10 +2039,14 @@ in play, with or without a simulation.
   every pair of portals inside a sector. All integers: the same bytes on
   every platform. `hash` is the file's xxhash64, which lockstep peers compare.
 - **Stale check.** `source_hash` covers the quantised heights, blocked cells
-  and bake settings. `rts.map.status` re-gathers the scene with the settings
+  and bake settings. `rts.map.status` gathers the scene with the settings
   stored in the file and compares: `stale` is true after a terrain edit, a
   moved collider or a changed navmesh (a map baked with `navmesh: true` is
-  stale while no navmesh exists).
+  stale while no navmesh exists). The gather is cached per scene revision (a
+  hash of the static colliders, the heightmaps and the navmesh generation, as
+  they are now), and a finished bake fills the cache with the scene it
+  baked, so polling `rts.map.status` over an unchanged scene costs a hash of
+  the inputs, not a re-gather; the first call after a change gathers once.
 - **Per platform.** The bake from integer sources is identical everywhere
   (the golden test), but gathering them reads float terrain and colliders, so
   a map baked on one OS can differ by a centimetre from a re-gather on
@@ -2049,15 +2055,33 @@ in play, with or without a simulation.
   tamper-proof (xxhash64). A bake-logic change bumps `k_rts_bake_revision`,
   which is part of `source_hash`, so older maps read as stale. A file is
   refused when its portals are not the ones its own grid implies.
-- **Blocking, and shipping builds.** Both methods run on the main thread and
-  block the frame while they work (`nav.bake`'s precedent; a bake of a
-  1024 x 1024 map takes about 1.5 s of integer work plus the gather, and
-  `rts.map.status` re-gathers the scene on every call, so do not poll it).
-  Remote control is compiled out of shipping builds, and so is the terrain
-  source Lua's `rts.map.*` reads: there they report `unavailable`.
+- **Jobs (G21.0b.3).** `rts.map.bake` copies what the bake reads (the
+  heightmaps of the terrain tiles, the static box colliders, a navmesh
+  snapshot that shares the mesh's polygons) on the main thread, then
+  gathers, bakes and writes on a worker, so the frame does not stall (a
+  1024 x 1024 map is about 1.5 s of worker time, 4096 x 4096 about sixteen
+  times that). Edits made meanwhile do not change the result; a `done` job
+  reports `scene_changed` when the scene's inputs now differ from the copy,
+  so the file is already stale. `rows_done` / `rows_total` count sector rows
+  (32 cells) of the current phase: `gather` (sampling the terrain and
+  colliders), then `bake` (the portal links). The last 16 finished jobs are
+  kept; an older id is `not_found`. A cancelled or failed job writes nothing.
+  The gather finds blockers through a grid with a bucket per sector, so its
+  cost follows the colliders near a cell, not all of them. The worker result
+  is taken once per frame; in a reproducible run (`QUAT_FIXED_DT`, a bounded
+  run) it is taken on the second poll after the start, waiting for the
+  worker, so the frame a script sees the job finish on does not depend on how
+  fast the worker was (`core::async_result_ready`, #529), and progress reads
+  0 until it does.
+- **Shipping builds.** Remote control is compiled out of shipping builds, and
+  so is the terrain source Lua's `rts.map.*` reads: there they report
+  `unavailable`.
 - **Errors.** A path outside the project or not ending in `.rtsmap` is
   `invalid_params`; a missing file is `not_found`; a damaged file names what
-  is wrong (the parser checks every count, index and the trailing hash).
+  is wrong (the parser checks every count, index and the trailing hash). An
+  unknown job id is `not_found`; a bake that fails after it started (a
+  heightmap with a non-finite height, a write that fails) ends as `failed`
+  with `error`.
 
 ## Runtime geometry (ROADMAP R23.2)
 

@@ -1,17 +1,24 @@
-// rts.map.bake / rts.map.status (ROADMAP G21.0b, docs/design/rts.md §12): the
+// rts.map.bake / .job / .cancel / .status (ROADMAP G21.0b, docs/design/rts.md §12): the
 // remote surface of the RTS map bake, on a bare scene with a heightmap
 // provider standing in for the application's terrain.
 
+#include <chrono>
 #include <cstddef>
 #include <fstream>
 #include <iterator>
+#include <cstdint>
 #include <limits>
+#include <memory>
+#include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include "engine/core/async_lockstep.hpp"
 #include "engine/scene/components.hpp"
+#include "engine/scene/rts_map_bake.hpp"
 #include "engine/sim/rts_map.hpp"
 #include "engine/terrain/heightmap.hpp"
 #include "remote/world_fixture.hpp"
@@ -39,8 +46,31 @@ class RtsMapCommands : public quat::test::WorldCommands {
 protected:
     quat::test::TempDir dir{"rts-map-commands"};
     engine::terrain::Heightmap heightmap;
+    std::shared_ptr<s::RtsMapJobs> jobs = std::make_shared<s::RtsMapJobs>();
+
+    // Waits for a bake job (the frame loop's poll, here by hand) and returns
+    // its job report.
+    Json wait_for(const Json& started) {
+        EXPECT_EQ(started["state"], "running") << started.dump();
+        for (int i = 0; i < 6000; ++i) {
+            jobs->poll();
+            const Json job = ok("rts.map.job", {{"job", started["job"]}});
+            if (job["state"] != "running") return job;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        ADD_FAILURE() << "the bake job did not finish";
+        return Json();
+    }
+    // Bakes and waits: the finished bake's report, as rts.map.bake gave it
+    // before it ran on a worker.
+    Json bake(const Json& params) {
+        const Json job = wait_for(ok("rts.map.bake", params));
+        EXPECT_EQ(job["state"], "done") << job.dump();
+        return job.value("result", Json::object());
+    }
 
     void SetUp() override {
+        services.rts_map_jobs = jobs;
         heightmap.resolution = 65;
         heightmap.tile_size_m = 64.0F;
         heightmap.heights.assign(65U * 65U, 3.0F);
@@ -64,7 +94,7 @@ protected:
 };
 
 TEST_F(RtsMapCommands, BakeWritesAFileTheStatusReadsBack) {
-    const Json baked = ok("rts.map.bake", {{"path", "maps/skirmish.rtsmap"}});
+    const Json baked = bake({{"path", "maps/skirmish.rtsmap"}});
     EXPECT_EQ(baked["width"], 64);
     EXPECT_EQ(baked["height"], 64);
     EXPECT_EQ(baked["sectors"], Json::array({2, 2}));
@@ -82,17 +112,17 @@ TEST_F(RtsMapCommands, BakeWritesAFileTheStatusReadsBack) {
 }
 
 TEST_F(RtsMapCommands, ASceneChangeMakesTheMapStale) {
-    ok("rts.map.bake", {{"path", "a.rtsmap"}});
+    bake({{"path", "a.rtsmap"}});
     add_wall();
     const Json status = ok("rts.map.status", {{"path", "a.rtsmap"}});
     EXPECT_EQ(status["stale"], true);
     EXPECT_TRUE(contains(status["stale_reason"], "rts.map.bake")) << status.dump();
-    ok("rts.map.bake", {{"path", "a.rtsmap"}});
+    bake({{"path", "a.rtsmap"}});
     EXPECT_EQ(ok("rts.map.status", {{"path", "a.rtsmap"}})["stale"], false);
 }
 
 TEST_F(RtsMapCommands, BakeParametersAreRespected) {
-    const Json baked = ok("rts.map.bake", {{"path", "b.rtsmap"}, {"origin", {8, 8}}, {"size", {40, 24}},
+    const Json baked = bake({{"path", "b.rtsmap"}, {"origin", {8, 8}}, {"size", {40, 24}},
                                            {"radii_cm", {50, 100, 200, 400}}, {"max_slope_cm_per_m", 80}});
     EXPECT_EQ(baked["width"], 40);
     EXPECT_EQ(baked["height"], 24);
@@ -138,7 +168,7 @@ TEST_F(RtsMapCommands, NumbersMustBeWholeAndInRange) {
 
 TEST_F(RtsMapCommands, AMapBakedWithTheNavmeshIsStaleWithoutOne) {
     // Write a map whose flags say it agreed with a navmesh; no navmesh exists.
-    ok("rts.map.bake", {{"path", "nav.rtsmap"}});
+    bake({{"path", "nav.rtsmap"}});
     auto map = engine::sim::parse_rts_map(read_bytes(dir.path() / "nav.rtsmap"));
     ASSERT_TRUE(map.has_value());
     map->flags = engine::sim::k_rts_map_uses_navmesh;
@@ -185,7 +215,7 @@ TEST_F(RtsMapCommands, LinksOutOfTheProjectAreNotFollowed) {
         std::ofstream(outside.path() / "target.rtsmap", std::ios::binary) << "outside";
     }
     err("rts.map.status", {{"path", "file.rtsmap"}}, code::invalid_params);
-    ok("rts.map.bake", {{"path", "file.rtsmap"}});
+    bake({{"path", "file.rtsmap"}});
     EXPECT_EQ(read_bytes(outside.path() / "target.rtsmap").size(), 7U) << "the outside file must be untouched";
     EXPECT_FALSE(std::filesystem::is_symlink(dir.path() / "file.rtsmap"));
 }
@@ -199,6 +229,133 @@ TEST_F(RtsMapCommands, StatusReportsMissingAndCorruptFiles) {
         out << "this is not a map file at all";
     }
     EXPECT_TRUE(contains(err("rts.map.status", {{"path", "junk.rtsmap"}}, code::invalid_params), "rtsmap:"));
+}
+
+// The jobs (G21.0b.3, #611).
+
+// The async bake is the synchronous one: the bytes the worker writes are the
+// bytes the CPU reference gives for the same scene.
+TEST_F(RtsMapCommands, TheWorkersFileIsByteIdenticalToTheSynchronousBake) {
+    add_wall();
+    bake({{"path", "async.rtsmap"}, {"size", {64, 48}}});
+    s::RtsMapBakeSettings settings;
+    settings.width = 64;
+    settings.height = 48;
+    const s::NavTerrainTile tile{&heightmap, glm::vec3(32.0F, 0.0F, 32.0F)};
+    auto reference = s::bake_scene_rts_map(reg(), std::span(&tile, 1), settings);
+    ASSERT_TRUE(reference.has_value()) << reference.error().message;
+    EXPECT_EQ(read_bytes(dir.path() / "async.rtsmap"), engine::sim::write_rts_map(*reference));
+}
+
+TEST_F(RtsMapCommands, TheJobReportsProgressBySectorRow) {
+    const Json job = wait_for(ok("rts.map.bake", {{"path", "p.rtsmap"}}));
+    EXPECT_EQ(job["state"], "done");
+    EXPECT_EQ(job["phase"], "bake");
+    EXPECT_EQ(job["rows_total"], 2); // 64 cells: two sector rows
+    EXPECT_EQ(job["rows_done"], 2);
+    EXPECT_EQ(job["cancel_requested"], false);
+    EXPECT_EQ(job["result"]["width"], 64);
+    EXPECT_EQ(job["scene_changed"], false);
+}
+
+TEST_F(RtsMapCommands, ACancelledJobLeavesTheFileAsItWas) {
+    // Big enough that the worker is still gathering when the cancel lands.
+    const Json started = ok("rts.map.bake", {{"path", "big.rtsmap"}, {"origin", {0, 0}}, {"size", {4096, 4096}}});
+    const Json asked = ok("rts.map.cancel", {{"job", started["job"]}});
+    EXPECT_EQ(asked["cancel_requested"], true) << asked.dump();
+    const Json job = wait_for(started);
+    EXPECT_EQ(job["state"], "cancelled") << job.dump();
+    EXPECT_FALSE(job.contains("result"));
+    EXPECT_FALSE(std::filesystem::exists(dir.path() / "big.rtsmap"));
+    // Cancelling again, or a finished job, only reports it.
+    EXPECT_EQ(ok("rts.map.cancel", {{"job", started["job"]}})["state"], "cancelled");
+}
+
+TEST_F(RtsMapCommands, CancellingAFinishedJobChangesNothing) {
+    const Json job = wait_for(ok("rts.map.bake", {{"path", "f.rtsmap"}}));
+    ASSERT_EQ(job["state"], "done");
+    const Json after = ok("rts.map.cancel", {{"job", job["job"]}});
+    EXPECT_EQ(after["state"], "done");
+    EXPECT_EQ(after["cancel_requested"], false);
+    EXPECT_TRUE(std::filesystem::exists(dir.path() / "f.rtsmap"));
+}
+
+TEST_F(RtsMapCommands, AJobNamesWhatIsWrongWithItsId) {
+    EXPECT_TRUE(contains(err("rts.map.job", {{"job", 999}}, code::not_found), "no job 999"));
+    EXPECT_TRUE(contains(err("rts.map.job", Json::object(), code::invalid_params), "job"));
+    EXPECT_TRUE(contains(err("rts.map.cancel", {{"job", 999}}, code::not_found), "no job 999"));
+    err("rts.map.job", {{"job", 0}}, code::invalid_params);
+    err("rts.map.job", {{"job", 1}, {"bogus", 1}}, code::invalid_params);
+}
+
+// The snapshot is taken when the bake starts: a scene that changes after it
+// is reported, and the map is stale against the new scene.
+TEST_F(RtsMapCommands, ASceneThatChangedSinceTheSnapshotIsReported) {
+    const Json job = wait_for(ok("rts.map.bake", {{"path", "s.rtsmap"}}));
+    ASSERT_EQ(job["state"], "done");
+    EXPECT_EQ(ok("rts.map.job", {{"job", job["job"]}})["scene_changed"], false);
+    add_wall();
+    EXPECT_EQ(ok("rts.map.job", {{"job", job["job"]}})["scene_changed"], true);
+    EXPECT_EQ(ok("rts.map.status", {{"path", "s.rtsmap"}})["stale"], true);
+}
+
+// A job started on one scene bakes that scene, however the scene changes
+// while the worker runs.
+TEST_F(RtsMapCommands, AJobBakesTheSceneItWasStartedOn) {
+    const Json started = ok("rts.map.bake", {{"path", "snap.rtsmap"}, {"size", {64, 64}}});
+    add_wall(); // after the snapshot, before the worker is taken
+    heightmap.heights.assign(heightmap.heights.size(), 9.0F);
+    const Json job = wait_for(started);
+    ASSERT_EQ(job["state"], "done") << job.dump();
+    const auto map = engine::sim::parse_rts_map(read_bytes(dir.path() / "snap.rtsmap"));
+    ASSERT_TRUE(map.has_value());
+    EXPECT_EQ(map->height_cm[0], 300) << "the heightmap the job was started on, not the edited one";
+    EXPECT_EQ(job["scene_changed"], true);
+}
+
+// rts.map.status gathers once per scene revision (#611).
+TEST_F(RtsMapCommands, StatusGathersOncePerSceneRevision) {
+    const Json baked = bake({{"path", "c.rtsmap"}});
+    const s::NavTerrainTile tile{&heightmap, glm::vec3(32.0F, 0.0F, 32.0F)};
+    const auto map = engine::sim::parse_rts_map(read_bytes(dir.path() / "c.rtsmap"));
+    ASSERT_TRUE(map.has_value());
+    const auto key_now = [&] {
+        return s::RtsMapJobs::cache_key(s::rts_map_world_revision(reg(), std::span(&tile, 1), nullptr), map->width,
+                                        map->height, map->origin,
+                                        engine::sim::RtsMapBakeParams{map->class_radius_cm, map->max_slope_cm_per_m, false});
+    };
+    // The bake already cached the hash of the scene it baked.
+    ASSERT_TRUE(jobs->cached_source_hash(key_now()).has_value());
+    EXPECT_EQ(*jobs->cached_source_hash(key_now()), map->source_hash);
+    EXPECT_EQ(ok("rts.map.status", {{"path", "c.rtsmap"}})["stale"], false);
+    EXPECT_EQ(baked["source_hash"], ok("rts.map.status", {{"path", "c.rtsmap"}})["source_hash"]);
+
+    // A changed scene is a new revision: a miss, filled by the next status.
+    add_wall();
+    EXPECT_FALSE(jobs->cached_source_hash(key_now()).has_value());
+    EXPECT_EQ(ok("rts.map.status", {{"path", "c.rtsmap"}})["stale"], true);
+    ASSERT_TRUE(jobs->cached_source_hash(key_now()).has_value());
+    EXPECT_NE(*jobs->cached_source_hash(key_now()), map->source_hash);
+}
+
+// Reproducible runs (#529, #613): the frame a job is seen to finish on does
+// not depend on how fast the worker was.
+TEST_F(RtsMapCommands, InLockstepAJobFinishesOnTheSecondPoll) {
+    struct Restore {
+        ~Restore() { engine::core::set_async_lockstep(false); }
+    } restore;
+    engine::core::set_async_lockstep(true);
+    const Json started = ok("rts.map.bake", {{"path", "l.rtsmap"}});
+    // Long after the worker is done, the first poll still sees nothing, and
+    // progress reads zero (it is wall-clock dependent).
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    jobs->poll();
+    Json job = ok("rts.map.job", {{"job", started["job"]}});
+    EXPECT_EQ(job["state"], "running");
+    EXPECT_EQ(job["rows_done"], 0);
+    jobs->poll(); // the second takes it, waiting for the worker if need be
+    job = ok("rts.map.job", {{"job", started["job"]}});
+    EXPECT_EQ(job["state"], "done") << job.dump();
 }
 
 class RtsMapCommandsWithoutTerrain : public quat::test::WorldCommands {

@@ -27,6 +27,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <optional>
 #include <span>
 
@@ -49,10 +50,39 @@ struct RtsMapBakeSettings {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     sim::RtsMapBakeParams params;
-    const nav::NavMesh* navmesh = nullptr; // optional agreement with the navmesh
+    // Optional agreement with the navmesh. Only the scene-reading overloads
+    // look at it; the RtsMapWorld overloads use the snapshot's navmesh.
+    const nav::NavMesh* navmesh = nullptr;
 };
 
-// Quantises the scene into the bake's integer sources.
+// A self-contained copy of everything a bake reads (the terrain tiles'
+// heights, the static box colliders, a navmesh snapshot), taken on the main
+// thread so a worker can gather and bake while the scene keeps changing
+// (G21.0b.3). Nothing in it points into the scene.
+struct RtsMapWorld;
+
+// Copies the scene's bake inputs. Main thread.
+[[nodiscard]] std::shared_ptr<RtsMapWorld> snapshot_rts_map_world(entt::registry& registry,
+                                                                  std::span<const NavTerrainTile> terrain,
+                                                                  const nav::NavMesh* navmesh);
+
+// A hash of the scene's bake inputs: it changes when a collider moves, a
+// heightmap is edited or the navmesh is rebuilt. Cheap (no copy): it is how
+// rts.map.status knows its cached gather is still current. Equal to the
+// snapshot's revision when taken over the same state.
+[[nodiscard]] std::uint64_t rts_map_world_revision(entt::registry& registry, std::span<const NavTerrainTile> terrain,
+                                                   const nav::NavMesh* navmesh);
+[[nodiscard]] std::uint64_t rts_map_world_revision(const RtsMapWorld& world);
+
+// Quantises a snapshot into the bake's integer sources. Safe on a worker
+// thread; `progress` (optional) reports sector rows and can cancel (the error
+// then says sim::k_rts_bake_cancelled).
+[[nodiscard]] std::expected<sim::RtsMapSource, core::Error>
+gather_rts_map_source(const RtsMapWorld& world, const RtsMapBakeSettings& settings,
+                      sim::RtsMapBakeProgress* progress = nullptr);
+
+// Quantises the scene into the bake's integer sources (a snapshot, then the
+// overload above): main thread, blocking.
 [[nodiscard]] std::expected<sim::RtsMapSource, core::Error>
 gather_rts_map_source(entt::registry& registry, std::span<const NavTerrainTile> terrain,
                       const RtsMapBakeSettings& settings);

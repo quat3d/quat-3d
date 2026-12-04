@@ -201,7 +201,8 @@ std::vector<RtsPortal> derive_rts_portals(const RtsMap& map) {
 
 namespace {
 
-void build_links(RtsMap& map) {
+// False when the bake was cancelled.
+bool build_links(RtsMap& map, RtsMapBakeProgress* progress) {
     const std::uint32_t sector_count = map.sectors_x() * map.sectors_y();
     // The portals touching each sector, in index order.
     std::vector<std::vector<std::uint32_t>> touching(sector_count);
@@ -213,6 +214,7 @@ void build_links(RtsMap& map) {
     std::vector<std::uint32_t> dist;
     std::vector<RtsLink> sector_links;
     for (std::uint32_t sector = 0; sector < sector_count; ++sector) {
+        if (progress != nullptr && progress->cancelled()) return false;
         sector_links.clear();
         for (std::uint32_t c = 0; c < k_rts_size_classes; ++c) {
             std::vector<std::uint32_t> mine;
@@ -237,7 +239,11 @@ void build_links(RtsMap& map) {
             return l.a != r.a ? l.a < r.a : l.b < r.b;
         });
         map.links.insert(map.links.end(), sector_links.begin(), sector_links.end());
+        if (progress != nullptr && (sector + 1U) % map.sectors_x() == 0U) {
+            progress->rows_done.store((sector + 1U) / map.sectors_x(), std::memory_order_relaxed);
+        }
     }
+    return true;
 }
 
 } // namespace
@@ -273,7 +279,7 @@ std::uint64_t rts_map_source_hash(const RtsMapSource& s) {
     return core::xxhash64(w.bytes());
 }
 
-std::expected<RtsMap, core::Error> bake_rts_map(const RtsMapSource& s) {
+std::expected<RtsMap, core::Error> bake_rts_map(const RtsMapSource& s, RtsMapBakeProgress* progress) {
     if (auto ok = validate_rts_map_source(s); !ok) return std::unexpected(ok.error());
     RtsMap map;
     map.width = s.width;
@@ -321,8 +327,12 @@ std::expected<RtsMap, core::Error> bake_rts_map(const RtsMapSource& s) {
             if (obstacle[i] == 0U && d2[i] * 10000 >= r * r) map.pass[i] = static_cast<std::uint8_t>(map.pass[i] | (1U << c));
         }
     }
+    if (progress != nullptr) {
+        if (progress->cancelled()) return std::unexpected(core::Error{k_rts_bake_cancelled});
+        progress->begin(RtsMapBakeProgress::Phase::bake, map.sectors_y());
+    }
     map.portals = derive_rts_portals(map);
-    build_links(map);
+    if (!build_links(map, progress)) return std::unexpected(core::Error{k_rts_bake_cancelled});
     return map;
 }
 

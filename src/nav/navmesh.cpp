@@ -30,7 +30,7 @@ struct QueryDeleter {
 } // namespace
 
 struct NavMesh::Impl {
-    std::unique_ptr<dtNavMesh, NavMeshDeleter>      mesh;
+    std::shared_ptr<dtNavMesh>                      mesh; // shared with NavMeshSnapshot
     std::unique_ptr<dtNavMeshQuery, QueryDeleter>   query;
     std::vector<std::pair<glm::vec3, glm::vec3>>    edges;
     std::size_t                                     polygons = 0;
@@ -272,7 +272,7 @@ std::expected<NavMesh, core::Error> NavMesh::build(std::span<const glm::vec3> ve
         dtFreeNavMesh(mesh);
         return fail("navmesh: Detour init failed");
     }
-    out.impl_->mesh.reset(mesh);
+    out.impl_->mesh = std::shared_ptr<dtNavMesh>(mesh, NavMeshDeleter{});
 
     dtNavMeshQuery* query = dtAllocNavMeshQuery();
     if (query == nullptr || dtStatusFailed(query->init(mesh, 2048))) {
@@ -291,6 +291,45 @@ std::expected<glm::vec3, core::Error> NavMesh::nearest_point(const glm::vec3& po
     dtPolyRef ref = 0;
     float nearest[3]{};
     if (dtStatusFailed(impl_->query->findNearestPoly(&pos.x, &query_extents.x, &filter, &ref,
+                                                     nearest)) ||
+        ref == 0) {
+        return fail("navmesh: position is off the mesh");
+    }
+    return glm::vec3(nearest[0], nearest[1], nearest[2]);
+}
+
+struct NavMeshSnapshot::Impl {
+    std::shared_ptr<dtNavMesh>                    mesh; // keeps the polygons alive
+    std::unique_ptr<dtNavMeshQuery, QueryDeleter> query; // this snapshot's own
+};
+
+NavMeshSnapshot::NavMeshSnapshot() = default;
+NavMeshSnapshot::NavMeshSnapshot(NavMeshSnapshot&&) noexcept = default;
+NavMeshSnapshot& NavMeshSnapshot::operator=(NavMeshSnapshot&&) noexcept = default;
+NavMeshSnapshot::~NavMeshSnapshot() = default;
+
+bool NavMeshSnapshot::valid() const { return impl_ != nullptr; }
+
+NavMeshSnapshot NavMesh::snapshot() const {
+    NavMeshSnapshot out;
+    if (!valid()) return out;
+    dtNavMeshQuery* query = dtAllocNavMeshQuery();
+    if (query == nullptr || dtStatusFailed(query->init(impl_->mesh.get(), 2048))) {
+        dtFreeNavMeshQuery(query);
+        return out;
+    }
+    out.impl_ = std::make_unique<NavMeshSnapshot::Impl>();
+    out.impl_->mesh = impl_->mesh;
+    out.impl_->query.reset(query);
+    return out;
+}
+
+std::expected<glm::vec3, core::Error> NavMeshSnapshot::nearest_point(const glm::vec3& pos) const {
+    if (!valid()) return fail("navmesh: not built");
+    const dtQueryFilter filter;
+    dtPolyRef ref = 0;
+    float nearest[3]{};
+    if (dtStatusFailed(impl_->query->findNearestPoly(&pos.x, &NavMesh::query_extents.x, &filter, &ref,
                                                      nearest)) ||
         ref == 0) {
         return fail("navmesh: position is off the mesh");

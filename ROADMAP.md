@@ -1394,6 +1394,13 @@ the engine.
       reading the sidecar file. The design's editor button is not built:
       the owner drives maps through MCP and Claude Code; an Inspector button
       is a later editor item.
+    - [x] **G21.0b.3** The bake as a thread-pool job (#611): `rts.map.bake`
+      snapshots the scene and returns a job id, `rts.map.job` /
+      `rts.map.cancel` report progress by sector row and stop it (remote,
+      quat-mcp, Lua), the gathered source is cached per scene revision so
+      `rts.map.status` is cheap, the gather finds blockers through a
+      per-sector grid, and results are taken in lockstep in reproducible
+      runs. The async bytes equal the synchronous bake's.
   - [ ] **G21.1 Selection and orders.** Box selection from a screen rect to
     entities (GPU-assisted for large counts), control groups, a command queue
     (move, attack, build, patrol), and formations.

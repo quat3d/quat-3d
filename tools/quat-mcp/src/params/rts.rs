@@ -201,3 +201,11 @@ pub struct RtsMapStatusParams {
     /// The map file, relative to the project root.
     pub path: String,
 }
+
+/// Names a bake job (`rts_map_job`, `rts_map_cancel`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RtsMapJobParams {
+    /// The job id `rts_map_bake` returned (the engine keeps the last 16 finished jobs).
+    pub job: u32,
+}

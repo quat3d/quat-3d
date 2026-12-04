@@ -38,6 +38,30 @@ struct NavPath {
     bool                   partial = false;
 };
 
+// A read-only handle on a baked mesh for another thread (the RTS map bake's
+// worker). It shares the polygon data, so it stays valid when the NavMesh is
+// rebuilt or destroyed, and owns its Detour query state: the NavMesh's own
+// query object is mutable and not safe to use from two threads, this one is
+// used by one thread at a time (a snapshot is moved to the worker, not shared).
+class NavMeshSnapshot {
+public:
+    NavMeshSnapshot();
+    NavMeshSnapshot(NavMeshSnapshot&&) noexcept;
+    NavMeshSnapshot& operator=(NavMeshSnapshot&&) noexcept;
+    NavMeshSnapshot(const NavMeshSnapshot&) = delete;
+    NavMeshSnapshot& operator=(const NavMeshSnapshot&) = delete;
+    ~NavMeshSnapshot();
+
+    [[nodiscard]] bool valid() const;
+    // As NavMesh::nearest_point.
+    [[nodiscard]] std::expected<glm::vec3, core::Error> nearest_point(const glm::vec3& pos) const;
+
+private:
+    friend class NavMesh;
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
 class NavMesh {
 public:
     // Endpoint snapping box (half-extents, metres): generous vertically so
@@ -62,6 +86,10 @@ public:
     ~NavMesh();
 
     [[nodiscard]] bool valid() const;
+
+    // A handle another thread can probe while this mesh keeps being used or
+    // replaced (invalid when this mesh is).
+    [[nodiscard]] NavMeshSnapshot snapshot() const;
 
     // Number of walkable polygons in the baked mesh (0 when invalid).
     [[nodiscard]] std::size_t polygon_count() const;

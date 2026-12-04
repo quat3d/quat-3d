@@ -1,5 +1,5 @@
-// The Lua `rts` table (ROADMAP G21.0b, docs/design/rts.md §12): rts.map.bake
-// and rts.map.status, through the same control surface as the remote
+// The Lua `rts` table (ROADMAP G21.0b, docs/design/rts.md §12): rts.map.bake,
+// rts.map.job, rts.map.cancel and rts.map.status, through the same control surface as the remote
 // rts.map.* methods (engine/scene/rts_map_api.hpp) — see docs/scripting.md.
 
 #include <nlohmann/json.hpp>
@@ -14,7 +14,7 @@ namespace engine::script::detail {
 namespace {
 
 using MapFn = scene::SimApiResult (*)(entt::registry&, const nlohmann::json&, const std::filesystem::path&,
-                                      const scene::RtsMapTerrainProvider&);
+                                      const scene::RtsMapTerrainProvider&, scene::RtsMapJobs*);
 
 // fn(spec) -> the report as a Lua table; failures raise a Lua error.
 Result<sol::object> call(ApiContext& ctx, lua_State* L, MapFn fn, const sol::object& spec, const char* name) {
@@ -26,7 +26,8 @@ Result<sol::object> call(ApiContext& ctx, lua_State* L, MapFn fn, const sol::obj
         if (!json.value) return fail(std::string(name) + ": " + json.value.error().message);
         params = std::move(*json.value);
     }
-    auto out = fn(**r.value, params, ctx.services.project_root, ctx.services.rts_map_terrain);
+    auto out = fn(**r.value, params, ctx.services.project_root, ctx.services.rts_map_terrain,
+                 ctx.services.rts_map_jobs.get());
     if (!out) return fail(out.error().message);
     return json_to_lua(L, *out);
 }
@@ -39,8 +40,17 @@ void register_rts(LuaVm& vm, ApiContext& c) {
 
     sol::table map(L, sol::create);
     // rts.map.bake{path = "maps/skirmish.rtsmap", size = {1024, 1024}, ...}
+    // starts the bake on a worker and returns {job = id, ...}.
     map.set("bake", bind(L, [ctx](sol::object spec, sol::this_state s) {
                 return call(*ctx, s.lua_state(), scene::rts_map_bake, spec, "rts.map.bake");
+            }));
+    // rts.map.job{job = id}: state, progress by sector row, the report when done.
+    map.set("job", bind(L, [ctx](sol::object spec, sol::this_state s) {
+                return call(*ctx, s.lua_state(), scene::rts_map_job, spec, "rts.map.job");
+            }));
+    // rts.map.cancel{job = id}
+    map.set("cancel", bind(L, [ctx](sol::object spec, sol::this_state s) {
+                return call(*ctx, s.lua_state(), scene::rts_map_cancel, spec, "rts.map.cancel");
             }));
     // rts.map.status{path = "maps/skirmish.rtsmap"}
     map.set("status", bind(L, [ctx](sol::object spec, sol::this_state s) {

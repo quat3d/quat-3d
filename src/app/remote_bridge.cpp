@@ -106,6 +106,10 @@ struct RemoteBridge::Impl {
 
     RemoteBridgeTargets t;
 
+    // The RTS map bake's jobs and status cache (G21.0b.3): the remote methods
+    // and the Lua table share it; poll() takes finished workers' results.
+    std::shared_ptr<engine::scene::RtsMapJobs> rts_map_jobs = std::make_shared<engine::scene::RtsMapJobs>();
+
     // Declared first so responders below are destroyed (answering "dropped")
     // while the server still exists.
 #if !defined(QUAT_SHIPPING)
@@ -442,6 +446,7 @@ struct RemoteBridge::Impl {
         };
         s.load_scene = [this](const std::filesystem::path& p) { return load_scene(p); };
         s.rts_map_terrain = [this] { return rts_map_terrain(); };
+        s.rts_map_jobs = rts_map_jobs;
         if (t.navmesh != nullptr) {
             s.nav_bake = [this] { return nav_bake(); };
             s.navmesh = [this]() -> const engine::nav::NavMesh* { return t.navmesh; };
@@ -769,6 +774,7 @@ void RemoteBridge::poll() {
     QUAT_ZONE_N("remote_poll");
     impl_->note_sim_state(); // last frame's Play / Stop, pause / resume
     impl_->begin_dynamic_meshes(); // before requests can submit or remove meshes
+    impl_->rts_map_jobs->poll(); // finished map bakes, before requests read them
 #if !defined(QUAT_SHIPPING)
     impl_->finish_steps(); // steps run last frame: reply before new requests
     if (impl_->server) impl_->server->poll();
@@ -795,6 +801,8 @@ float RemoteBridge::advance_sim(float real_dt) {
     m.frame_count = std::min(m.frame_count + 1, Impl::k_frame_window);
     return m.clock.advance(real_dt);
 }
+
+std::shared_ptr<engine::scene::RtsMapJobs> RemoteBridge::rts_map_jobs() const { return impl_->rts_map_jobs; }
 
 engine::scene::RtsMapTerrain RemoteBridge::rts_map_terrain() {
 #if defined(QUAT_SHIPPING)

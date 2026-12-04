@@ -11,7 +11,7 @@ use rmcp::{tool, tool_router};
 use super::QuatServer;
 use super::results::to_params;
 use crate::params::{
-    RtsMapBakeParams, RtsMapStatusParams, SimHashParams, SimPauseParams, SimRecordParams, SimReplayParams, SimSpeedParams, SimStepParams,
+    RtsMapBakeParams, RtsMapJobParams, RtsMapStatusParams, SimHashParams, SimPauseParams, SimRecordParams, SimReplayParams, SimSpeedParams, SimStepParams,
     UnitsQueryParams, UnitsSpawnParams,
 };
 
@@ -20,7 +20,19 @@ impl QuatServer {
     #[doc = include_str!("../../content/tools/rts_map_bake.md")]
     #[tool]
     async fn rts_map_bake(&self, params: Parameters<RtsMapBakeParams>) -> CallToolResult {
-        self.run_long("rts.map.bake", Some(to_params(&params.0))).await
+        self.run("rts.map.bake", Some(to_params(&params.0))).await
+    }
+
+    #[doc = include_str!("../../content/tools/rts_map_job.md")]
+    #[tool]
+    async fn rts_map_job(&self, params: Parameters<RtsMapJobParams>) -> CallToolResult {
+        self.run("rts.map.job", Some(to_params(&params.0))).await
+    }
+
+    #[doc = include_str!("../../content/tools/rts_map_cancel.md")]
+    #[tool]
+    async fn rts_map_cancel(&self, params: Parameters<RtsMapJobParams>) -> CallToolResult {
+        self.run("rts.map.cancel", Some(to_params(&params.0))).await
     }
 
     #[doc = include_str!("../../content/tools/rts_map_status.md")]
@@ -92,6 +104,8 @@ use super::policy::{Policy, destroy, read, write};
 /// The policy row of every tool in this group.
 pub(super) const POLICIES: &[Policy] = &[
     destroy("rts_map_bake", "Bake RTS map", Sim, true),
+    read("rts_map_job", "RTS map bake job", Sim),
+    write("rts_map_cancel", "Cancel RTS map bake", Sim, true),
     read("rts_map_status", "RTS map status", Sim),
     read("sim_status", "Simulation status", Sim),
     write("sim_step", "Step simulation ticks", Sim, false),

@@ -26,6 +26,7 @@
 // bytes remaining, every index against its range, and the trailing hash.
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -143,6 +144,30 @@ struct RtsMapSource {
     RtsMapBakeParams params;
 };
 
+// Progress and cancellation of a bake running on another thread (G21.0b.3).
+// The worker writes `phase` and `rows_done` / `rows_total` (rows of sectors:
+// gathering counts the sector rows of cells it has sampled, baking the sector
+// rows whose portal links it has built) and stops at the next row after
+// `cancel` is set; the owner reads them from any thread.
+struct RtsMapBakeProgress {
+    enum class Phase : std::uint8_t { gather, bake };
+    std::atomic<bool> cancel{false};
+    std::atomic<Phase> phase{Phase::gather};
+    std::atomic<std::uint32_t> rows_done{0};
+    std::atomic<std::uint32_t> rows_total{0};
+
+    // Starts a phase of `rows` rows.
+    void begin(Phase p, std::uint32_t rows) {
+        phase.store(p, std::memory_order_relaxed);
+        rows_done.store(0, std::memory_order_relaxed);
+        rows_total.store(rows, std::memory_order_relaxed);
+    }
+    [[nodiscard]] bool cancelled() const { return cancel.load(std::memory_order_relaxed); }
+};
+
+// The error message of a bake that stopped on `cancel`.
+inline constexpr const char* k_rts_bake_cancelled = "rtsmap: cancelled";
+
 // True when a map of these cells, from `origin`, stays inside the
 // simulation's coordinate range (SimWorld::in_world).
 [[nodiscard]] bool rts_map_fits_world(FixVec2 origin, std::uint32_t width, std::uint32_t height);
@@ -160,7 +185,10 @@ struct RtsMapSource {
 
 // Bakes the grid, the sectors, the portals and their links. Deterministic:
 // the same source gives the same bytes on every platform.
-[[nodiscard]] std::expected<RtsMap, core::Error> bake_rts_map(const RtsMapSource& source);
+// `progress` (optional) is updated as the bake runs and can cancel it (the
+// error then says k_rts_bake_cancelled); the bytes do not depend on it.
+[[nodiscard]] std::expected<RtsMap, core::Error> bake_rts_map(const RtsMapSource& source,
+                                                              RtsMapBakeProgress* progress = nullptr);
 
 // Canonical bytes, ending with the map's xxhash64.
 [[nodiscard]] std::vector<std::byte> write_rts_map(const RtsMap& map);

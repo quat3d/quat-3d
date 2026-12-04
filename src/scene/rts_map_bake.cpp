@@ -7,11 +7,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include <entt/entity/registry.hpp>
 
+#include "engine/core/xxhash64.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/sim/convert.hpp"
 #include "engine/terrain/heightmap.hpp"
@@ -22,6 +25,13 @@ namespace {
 
 constexpr float k_blocker_probe_heights[] = {0.5F, 1.0F, 1.5F};
 constexpr float k_navmesh_reach_m = 0.75F;
+
+// A tile as the bake reads it: a copy, so a worker never touches the scene's
+// heightmaps (resolution, tile size and heights only).
+struct TileCopy {
+    terrain::Heightmap map;
+    glm::vec3 centre{0.0F};
+};
 
 struct TileRect {
     const terrain::Heightmap* map;
@@ -38,12 +48,12 @@ struct Blocker {
     glm::vec2 min_xz, max_xz; // world AABB on the ground plane
 };
 
-std::vector<TileRect> tile_rects(std::span<const NavTerrainTile> terrain) {
+
+std::vector<TileRect> tile_rects(const std::vector<TileCopy>& tiles) {
     std::vector<TileRect> out;
-    for (const NavTerrainTile& t : terrain) {
-        if (t.map == nullptr || !t.map->valid()) continue;
-        const float size = t.map->tile_size_m;
-        out.push_back({t.map, t.centre, t.centre.x - size * 0.5F, t.centre.z - size * 0.5F, size});
+    for (const TileCopy& t : tiles) {
+        const float size = t.map.tile_size_m;
+        out.push_back({&t.map, t.centre, t.centre.x - size * 0.5F, t.centre.z - size * 0.5F, size});
     }
     return out;
 }
@@ -98,19 +108,127 @@ std::expected<std::int32_t, core::Error> centimetres(float metres) {
     return static_cast<std::int32_t>(cm);
 }
 
+// Folds the bytes of `value` into the running hash.
+template <typename T>
+void mix(std::uint64_t& h, const T& value) {
+    h = core::xxhash64(std::as_bytes(std::span<const T, 1>(&value, 1)), h);
+}
+
+// A uniform grid over the map, one bucket per sector, listing the blockers
+// whose footprint can reach a cell of it (conservatively: the exact box test
+// still decides), in blocker order. Replaces the all-blockers loop per cell.
+struct BlockerGrid {
+    std::uint32_t nx = 0;
+    std::uint32_t ny = 0;
+    std::vector<std::vector<std::uint32_t>> buckets;
+
+    BlockerGrid(const std::vector<Blocker>& blockers, glm::vec2 origin, std::uint32_t width, std::uint32_t height)
+        : nx((width + sim::k_rts_sector_cells - 1U) / sim::k_rts_sector_cells),
+          ny((height + sim::k_rts_sector_cells - 1U) / sim::k_rts_sector_cells),
+          buckets(static_cast<std::size_t>(nx) * ny) {
+        const auto range = [](float lo_m, float hi_m, float o, std::uint32_t cells, std::int64_t& lo, std::int64_t& hi) {
+            // Cell centres lie at o + i + 0.5; a metre of slack each side.
+            lo = static_cast<std::int64_t>(std::floor(static_cast<double>(lo_m) - static_cast<double>(o))) - 1;
+            hi = static_cast<std::int64_t>(std::ceil(static_cast<double>(hi_m) - static_cast<double>(o))) + 1;
+            if (hi < 0 || lo > static_cast<std::int64_t>(cells) - 1) return false;
+            lo = std::max<std::int64_t>(lo, 0);
+            hi = std::min<std::int64_t>(hi, static_cast<std::int64_t>(cells) - 1);
+            return true;
+        };
+        for (std::uint32_t i = 0; i < blockers.size(); ++i) {
+            const Blocker& b = blockers[i];
+            if (!std::isfinite(b.min_xz.x) || !std::isfinite(b.min_xz.y) || !std::isfinite(b.max_xz.x) ||
+                !std::isfinite(b.max_xz.y)) {
+                continue; // no cell centre compares inside a non-finite box
+            }
+            std::int64_t x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+            if (!range(b.min_xz.x, b.max_xz.x, origin.x, width, x0, x1) ||
+                !range(b.min_xz.y, b.max_xz.y, origin.y, height, y0, y1)) {
+                continue;
+            }
+            const auto cell = static_cast<std::int64_t>(sim::k_rts_sector_cells);
+            for (std::int64_t by = y0 / cell; by <= y1 / cell; ++by) {
+                for (std::int64_t bx = x0 / cell; bx <= x1 / cell; ++bx) {
+                    buckets[static_cast<std::size_t>(by) * nx + static_cast<std::size_t>(bx)].push_back(i);
+                }
+            }
+        }
+    }
+
+    [[nodiscard]] const std::vector<std::uint32_t>& at(std::uint32_t x, std::uint32_t y) const {
+        return buckets[static_cast<std::size_t>(y / sim::k_rts_sector_cells) * nx + x / sim::k_rts_sector_cells];
+    }
+};
+
 } // namespace
 
-std::expected<sim::RtsMapSource, core::Error> gather_rts_map_source(entt::registry& registry,
-                                                                    std::span<const NavTerrainTile> terrain,
-                                                                    const RtsMapBakeSettings& settings) {
+// What a bake reads, copied: nothing in it points into the scene.
+struct RtsMapWorld {
+    std::vector<TileCopy> tiles;
+    std::vector<Blocker> blockers;
+    nav::NavMeshSnapshot navmesh;
+    std::uint64_t revision = 0;
+};
+
+namespace {
+std::uint64_t world_revision(const std::vector<Blocker>& blockers, std::span<const NavTerrainTile> terrain,
+                             const nav::NavMesh* navmesh) {
+    std::uint64_t h = 0x7274736d6170ULL; // "rtsmap"
+    for (const Blocker& b : blockers) {
+        mix(h, b.inverse);
+        mix(h, b.centre);
+        mix(h, b.half);
+    }
+    mix(h, static_cast<std::uint64_t>(blockers.size()));
     for (const NavTerrainTile& t : terrain) {
+        if (t.map == nullptr || !t.map->valid()) continue;
+        mix(h, t.centre);
+        mix(h, t.map->resolution);
+        mix(h, t.map->tile_size_m);
+        h = core::xxhash64(std::as_bytes(std::span<const float>(t.map->heights)), h);
+    }
+    mix(h, navmesh != nullptr && navmesh->valid() ? navmesh->generation() : std::uint64_t{0});
+    return h;
+}
+} // namespace
+
+std::uint64_t rts_map_world_revision(entt::registry& registry, std::span<const NavTerrainTile> terrain,
+                                     const nav::NavMesh* navmesh) {
+    return world_revision(static_blockers(registry), terrain, navmesh);
+}
+
+std::shared_ptr<RtsMapWorld> snapshot_rts_map_world(entt::registry& registry, std::span<const NavTerrainTile> terrain,
+                                                    const nav::NavMesh* navmesh) {
+    auto world = std::make_shared<RtsMapWorld>();
+    world->blockers = static_blockers(registry);
+    for (const NavTerrainTile& t : terrain) {
+        if (t.map == nullptr || !t.map->valid()) {
+            continue;
+        }
+        TileCopy copy;
+        copy.map.resolution = t.map->resolution;
+        copy.map.tile_size_m = t.map->tile_size_m;
+        copy.map.heights = t.map->heights;
+        copy.centre = t.centre;
+        world->tiles.push_back(std::move(copy));
+    }
+    if (navmesh != nullptr && navmesh->valid()) world->navmesh = navmesh->snapshot();
+    world->revision = world_revision(world->blockers, terrain, navmesh);
+    return world;
+}
+
+std::uint64_t rts_map_world_revision(const RtsMapWorld& world) { return world.revision; }
+
+std::expected<sim::RtsMapSource, core::Error> gather_rts_map_source(const RtsMapWorld& world,
+                                                                    const RtsMapBakeSettings& settings,
+                                                                    sim::RtsMapBakeProgress* progress) {
+    for (const TileCopy& t : world.tiles) {
         // A tile's size comes from a heightmap that may hold anything.
-        if (t.map != nullptr && t.map->valid() &&
-            !(std::isfinite(t.map->tile_size_m) && t.map->tile_size_m > 0.0F && t.map->tile_size_m <= 1.0e6F)) {
+        if (!(std::isfinite(t.map.tile_size_m) && t.map.tile_size_m > 0.0F && t.map.tile_size_m <= 1.0e6F)) {
             return std::unexpected(core::Error{"rtsmap: a terrain tile's size is not a finite length in metres"});
         }
     }
-    const std::vector<TileRect> tiles = tile_rects(terrain);
+    const std::vector<TileRect> tiles = tile_rects(world.tiles);
     glm::vec2 origin(0.0F);
     std::uint32_t width = settings.width;
     std::uint32_t height = settings.height;
@@ -145,7 +263,7 @@ std::expected<sim::RtsMapSource, core::Error> gather_rts_map_source(entt::regist
     if (!fx || !fz) return std::unexpected(core::Error{"rtsmap: the origin is outside the simulation's range"});
     src.origin = {*fx, *fz};
     src.params = settings.params;
-    src.params.navmesh = settings.navmesh != nullptr && settings.navmesh->valid();
+    src.params.navmesh = world.navmesh.valid();
     if (width > sim::k_rts_max_cells_per_side || height > sim::k_rts_max_cells_per_side) {
         return std::unexpected(core::Error{"rtsmap: " + std::to_string(width) + " x " + std::to_string(height) +
                                            " cells is over the limit of " +
@@ -158,13 +276,14 @@ std::expected<sim::RtsMapSource, core::Error> gather_rts_map_source(entt::regist
     src.height_cm.assign(cells, 0);
     src.blocked.assign(cells, 0);
 
-    // O(cells x blockers): an offline bake, run once per map in the editor or
-    // over MCP, never per frame, so the CPU loop stands (CLAUDE.md "GPU compute
-    // first" applies to per-frame work); a coarse blocker grid is the fix if a
-    // map ever needs thousands of colliders.
-    const std::vector<Blocker> blockers = static_blockers(registry);
-    const bool has_navmesh = settings.navmesh != nullptr && settings.navmesh->valid();
+    // The blockers a cell can meet come from a grid with a bucket per sector,
+    // so the loop is O(cells x blockers per sector), not O(cells x blockers).
+    const BlockerGrid grid(world.blockers, origin, width, height);
+    const bool has_navmesh = world.navmesh.valid();
+    const std::uint32_t sector_rows = (height + sim::k_rts_sector_cells - 1U) / sim::k_rts_sector_cells;
+    if (progress != nullptr) progress->begin(sim::RtsMapBakeProgress::Phase::gather, sector_rows);
     for (std::uint32_t y = 0; y < height; ++y) {
+        if (progress != nullptr && progress->cancelled()) return std::unexpected(core::Error{sim::k_rts_bake_cancelled});
         for (std::uint32_t x = 0; x < width; ++x) {
             const std::size_t i = static_cast<std::size_t>(y) * width + x;
             const float cx = origin.x + static_cast<float>(x) + 0.5F;
@@ -181,7 +300,8 @@ std::expected<sim::RtsMapSource, core::Error> gather_rts_map_source(entt::regist
             const auto cm = centimetres(ground);
             if (!cm) return std::unexpected(cm.error());
             src.height_cm[i] = *cm;
-            for (const Blocker& b : blockers) {
+            for (const std::uint32_t bi : grid.at(x, y)) {
+                const Blocker& b = world.blockers[bi];
                 if (cx < b.min_xz.x || cx > b.max_xz.x || cz < b.min_xz.y || cz > b.max_xz.y) continue;
                 for (const float probe : k_blocker_probe_heights) {
                     if (inside(b, glm::vec3(cx, ground + probe, cz))) {
@@ -192,14 +312,23 @@ std::expected<sim::RtsMapSource, core::Error> gather_rts_map_source(entt::regist
                 if (src.blocked[i] != 0U) break;
             }
             if (src.blocked[i] == 0U && has_navmesh) {
-                const auto near = settings.navmesh->nearest_point(glm::vec3(cx, ground, cz));
+                const auto near = world.navmesh.nearest_point(glm::vec3(cx, ground, cz));
                 if (!near || glm::distance(glm::vec2(near->x, near->z), glm::vec2(cx, cz)) > k_navmesh_reach_m) {
                     src.blocked[i] = 1;
                 }
             }
         }
+        if (progress != nullptr && ((y + 1U) % sim::k_rts_sector_cells == 0U || y + 1U == height)) {
+            progress->rows_done.store((y + sim::k_rts_sector_cells) / sim::k_rts_sector_cells, std::memory_order_relaxed);
+        }
     }
     return src;
+}
+
+std::expected<sim::RtsMapSource, core::Error> gather_rts_map_source(entt::registry& registry,
+                                                                    std::span<const NavTerrainTile> terrain,
+                                                                    const RtsMapBakeSettings& settings) {
+    return gather_rts_map_source(*snapshot_rts_map_world(registry, terrain, settings.navmesh), settings);
 }
 
 std::expected<sim::RtsMap, core::Error> bake_scene_rts_map(entt::registry& registry,

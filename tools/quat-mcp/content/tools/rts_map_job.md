@@ -1,0 +1,5 @@
+A map bake job's state, from the `job` id `rts_map_bake` returned. Returns `{job, state, path, phase, rows_done, rows_total, cancel_requested}` and, once the job has ended, `result` (a finished bake's report: `width`, `height`, `origin`, `sectors`, `portals`, `links`, `bytes`, `hash`, `source_hash`, `navmesh`) or `error` (why it failed).
+
+`state` is `running`, `done`, `failed` or `cancelled`. While it runs, `phase` is `gather` (sampling the terrain and colliders) and then `bake` (building portals and links), and `rows_done` / `rows_total` count sector rows (32 cells each) of that phase. A game that runs at a fixed frame time (a capture, a CI run) shows 0 rows until the job is over, so the numbers never depend on how fast the worker was. A `done` job also reports `scene_changed`: true when the terrain, colliders or navmesh differ from what the bake read when it started, so the file is already stale (bake again).
+
+Poll this about once a second; it is cheap. Jobs are kept for the last 16 that finished; an older id is reported as not found.

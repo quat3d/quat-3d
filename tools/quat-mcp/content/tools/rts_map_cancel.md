@@ -1,0 +1,1 @@
+Stop a running map bake at its next sector row. `job` is the id `rts_map_bake` returned. The map file is left as it was (a cancelled bake writes nothing). Returns the job's state as `rts_map_job` does: it reads `cancelled` once the worker has stopped, `cancel_requested` is true meanwhile, and a job that had already finished keeps its state (`done` or `failed`).

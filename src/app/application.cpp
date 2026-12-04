@@ -483,6 +483,7 @@ void Application::init_scripts() {
     // builds: without it rts.map.* from Lua reports itself unavailable instead
     // of baking a map with no terrain.
     services.rts_map_terrain = [this] { return remote_->rts_map_terrain(); };
+    services.rts_map_jobs = remote_->rts_map_jobs();
 #endif
     // Script breakpoints and watches (#331) stop the game by pausing it.
     services.sim_clock = &remote_->sim_clock();

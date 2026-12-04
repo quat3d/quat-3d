@@ -36,6 +36,7 @@
 #include <expected>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -352,6 +353,8 @@ struct WorldServices {
     // The terrain tiles and navmesh rts.map.bake / rts.map.status read
     // (G21.0b); without it the methods report themselves unavailable.
     std::function<scene::RtsMapTerrain()> rts_map_terrain;
+    // The bake's jobs and status cache (G21.0b.3); shared with the Lua table.
+    std::shared_ptr<scene::RtsMapJobs> rts_map_jobs;
 
     // ---- Lighting environment (ROADMAP R21) --------------------------------------
     // The HDRI panorama's status, and loading one: `relative` is a project-

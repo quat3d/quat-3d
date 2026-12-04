@@ -277,6 +277,8 @@ public:
     // The terrain tiles and navmesh the RTS map bake reads (G21.0b); gameplay
     // scripts reuse it for rts.map.*.
     [[nodiscard]] engine::scene::RtsMapTerrain rts_map_terrain();
+    // The bake's jobs and status cache, shared with the Lua `rts.map` table.
+    [[nodiscard]] std::shared_ptr<engine::scene::RtsMapJobs> rts_map_jobs() const;
 
     [[nodiscard]] bool listening() const;
     // Endpoint port and connected clients (editor status bar); 0 / 0 when
