@@ -237,14 +237,18 @@ public float probe_chebyshev(ProbeVolumeConstants c, int level, float dist, floa
     // blocks (gi-room, PR #285). The floor is variance shadow maps' minimum
     // variance (Donnelly & Lauritzen 2006, sec. 3.1).
     float error = c.blend.z * c.levels[level].spacing.x;
-    // A lobe laid over one surface, even at a grazing 75 degrees, spreads its
-    // hit distances by about 0.3 of their mean; more than that means it
-    // straddles an edge or a thin occluder and a far tail (rays that flew
-    // past, a plane seen edge-on) has pulled the mean beyond the occluder.
-    // Chebyshev's bound grows with the variance, so that spread would let the
-    // probe through: cap the spread, never below the tracer's own error (#504:
-    // sigma 1.33 m on a mean of 2.16 m let a probe above a thin roof see the
-    // sky below it at weight 0.955).
+    // Chebyshev's bound grows with the variance. A lobe laid over a plane
+    // seen at a grazing angle is broad (the hit distance goes as 1 / cos of
+    // the angle) and its far tail pulls the mean past the occluder, so the
+    // spread is capped at 0.3 of the mean, never below the tracer's error.
+    // 0.3 is tuned, not derived. In a model of a lobe over one plane (45 to
+    // 75 degrees, 8 to 16 degrees of blur: tests/renderer/
+    // probe_ambient_test.cpp) sigma / mean runs 0.16 to 0.53; with this cap
+    // and the remap below, a point ON the plane keeps weight 0.9 or more (0.56
+    // at 75 degrees with 16 of blur) and one a metre behind it falls under
+    // 0.01. The #504 roof probe (mean 1.98, sigma 1.08, 0.35 m short of the
+    // point) weighed 0.74 uncapped, 0.48 / 0.31 / 0.12 / 0.002 capped at
+    // 0.5 / 0.4 / 0.3 / 0.2 of the mean, all with the remap at 0.5.
     const float spread_of_mean = 0.3;
     float spread = max(spread_of_mean * moments.x, error);
     float variance = clamp(abs(moments.x * moments.x - moments.y), error * error, spread * spread);
@@ -253,9 +257,10 @@ public float probe_chebyshev(ProbeVolumeConstants c, int level, float dist, floa
     // Light-bleeding reduction (Lauritzen, "Summed-Area Variance Shadow Maps",
     // GPU Gems 3 ch. 8, sec. 8.4.3): Chebyshev's bound is an upper bound, high
     // even where the surface is nearly certain to occlude; remap the share
-    // below `amount` to zero and the rest to 0..1. 0.5 is where the bound
-    // stands one standard deviation past the mean. The #504 roof probe read
-    // 0.745 (weight 0.41 cubed), now 0.49 (0.12).
+    // below `amount` to zero and the rest to 0..1. 0.5 is where the point
+    // stands one standard deviation past the mean (the bound is 0.5 there);
+    // Lauritzen suggests 0.2 to 0.6. The #504 roof probe's weight at amounts
+    // 0 / 0.3 / 0.5 / 0.7 (spread cap 0.3): 0.41 / 0.26 / 0.12 / 0.003.
     const float bleed_amount = 0.5;
     chebyshev = saturate((chebyshev - bleed_amount) / (1.0 - bleed_amount));
     return max(chebyshev * chebyshev * chebyshev, 0.0);

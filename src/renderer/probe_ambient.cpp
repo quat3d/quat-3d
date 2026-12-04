@@ -84,8 +84,9 @@ glm::vec2 sample_moments(const ProbeMomentAtlas& atlas, const glm::vec2& uv) {
 float probe_chebyshev(const GpuProbeVolume& c, int level, float dist, const glm::vec2& moments) {
     if (dist <= moments.x) return 1.0F;
     const float error = c.blend.z * c.levels[static_cast<std::size_t>(level)].spacing.x;
-    // Mirrors lib/probe_volume.slang: the spread of a lobe's hits capped at
-    // 0.3 of their mean (#504), never below the tracer's error.
+    // Mirrors lib/probe_volume.slang (its comment has the reasoning and the
+    // numbers): the spread of a lobe's hits capped at 0.3 of their mean
+    // (#504), never below the tracer's error.
     constexpr float spread_of_mean = 0.3F;
     const float spread = std::max(spread_of_mean * moments.x, error);
     const float variance =

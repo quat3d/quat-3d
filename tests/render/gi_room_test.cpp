@@ -460,22 +460,27 @@ TEST(GpuGiRoom, TheLookupAcrossTheBlendedPaneIsSmooth) {
     auto got = quat::test::gi::gpu_surface(*g, passes->probes, c, points, normals, view);
     ASSERT_OK(got);
     std::vector<float> lum;
+    std::string dump; // printed with a failure only
+    char line[200];
     for (std::size_t i = 0; i < points.size(); ++i) {
         const quat::test::gi::SurfaceLookup& l = (*got)[i];
         const float have = luminance(l.irradiance);
         const float want =
             luminance(quat::test::gi::reference_indirect(traced, points[i], normals[i], 20000));
         lum.push_back(have);
-        std::printf("[ PANE ] y %.3f cache %.4f reference %.4f ratio %.2f cov %.2f\n", points[i].y,
-                    have, want, have / want, l.coverage);
+        std::snprintf(line, sizeof line, "y %.3f cache %.4f reference %.4f ratio %.2f cov %.2f\n",
+                      points[i].y, have, want, have / want, l.coverage);
+        dump += line;
         EXPECT_GT(have, 0.7F * want) << "y " << points[i].y;
         EXPECT_LT(have, 1.4F * want) << "y " << points[i].y;
         if (points[i].y > 1.3F && points[i].y < 1.7F) {
             for (std::size_t k = 0; k < 8; ++k) {
                 const auto& p = l.probes[k];
-                std::printf("[ PANE ]   k%zu %s w %.5f tri %.4f wrap %.3f vis %.3f light %.4f dist %.3f mean %.3f\n",
-                            k, p.active ? "on " : "OFF", p.weight, p.trilinear, p.wrap, p.visibility,
-                            p.light, p.distance, p.mean_hit);
+                std::snprintf(line, sizeof line,
+                              "  k%zu %s w %.5f tri %.4f wrap %.3f vis %.3f light %.4f dist %.3f mean %.3f\n",
+                              k, p.active ? "on " : "OFF", p.weight, p.trilinear, p.wrap,
+                              p.visibility, p.light, p.distance, p.mean_hit);
+                dump += line;
             }
         }
     }
@@ -484,7 +489,6 @@ TEST(GpuGiRoom, TheLookupAcrossTheBlendedPaneIsSmooth) {
         worst = std::max(worst, std::max(lum[i], lum[i - 1]) / std::max(std::min(lum[i], lum[i - 1]), 1e-6F));
     }
     RecordProperty("worst_step", std::to_string(worst));
-    std::printf("[ PANE ] largest step between samples 0.025 m apart: %.3f\n", worst);
     // How the bounds were set. The 1.04 step: the first CI dump of this test
     // (lavapipe, old code, no mask) had a smooth field below the band moving
     // 0.2 to 1.5 % per 0.025 m sample, and a jump from 0.0 to 0.012 at the
@@ -495,7 +499,7 @@ TEST(GpuGiRoom, TheLookupAcrossTheBlendedPaneIsSmooth) {
     // the band is the active probes' own error plus noise. The merged test's
     // own values are only known to pass these bounds (it is green in CI); a
     // dark band reads ratio 0 and fails the lower one.
-    EXPECT_LT(worst, 1.04F);
+    EXPECT_LT(worst, 1.04F) << "largest step between samples 0.025 m apart\n" << dump;
 }
 
 } // namespace

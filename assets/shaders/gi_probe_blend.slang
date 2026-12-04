@@ -60,8 +60,8 @@ float4 integrate<let DISTANCE : int>(ProbeVolumeConstants c, ProbeRef p, float3 
     // The farthest a lookup asks of this probe: its points lie in the cell
     // of eight probes around them, so one is at most the cell's diagonal away
     // (a relocated probe, up to 0.45 spacing off per axis, can be farther only
-    // from the corner opposite it, where its trilinear weight is a few
-    // percent at most). A hit beyond that answers no query; it only drags
+    // from the corner opposite it, where its trilinear weight is at most
+    // 0.45^3, about 9 %). A hit beyond that answers no query; it only drags
     // the mean past a nearer occluder. Clamped at 1.5 diagonals before #504:
     // a probe 1.1 m above a 0.4 m roof read a mean hit of 2.16 m toward a
     // point 2.33 m away where the roof is 1.28 m along that direction: the
