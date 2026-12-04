@@ -1,0 +1,206 @@
+// What clears do on this device (issue #554): a depth attachment cleared by
+// LOAD_OP_CLEAR, by vkCmdClearAttachments inside a pass and by
+// vkCmdClearDepthStencilImage outside one, and a colour attachment cleared by
+// LOAD_OP_CLEAR, each to a value that is neither 0 nor 1, with no draw anywhere.
+// A device that drops clear values reads zeros in every case; one that
+// ignores LOAD_OP_CLEAR reads stale or garbage memory; a depth-only fault
+// leaves the colour case intact.
+
+#include <array>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include <gtest/gtest.h>
+#include <vulkan/vulkan.h>
+
+#include "engine/rhi/render_graph.hpp"
+#include "support/expect_ok.hpp"
+#include "support/gpu_context.hpp"
+#include "support/gpu_submit.hpp"
+#include "support/readback_report.hpp"
+#include "support/render_readback.hpp"
+
+namespace {
+
+namespace rhi = engine::rhi;
+
+constexpr VkExtent2D k_extent{32, 32};
+constexpr float      k_clear = 0.75F;
+
+// Records `build(graph, image)` over a transient image of `format` / `usage`,
+// reads the image's `aspect` back (4 bytes per texel) and returns the bytes.
+std::expected<std::vector<std::uint8_t>, engine::core::Error>
+run(quat::test::GpuContext& g, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect,
+    const std::function<void(rhi::RenderGraph&, rhi::ResourceHandle)>& build) {
+    rhi::TransientImagePool pool(g.device, g.allocator);
+    rhi::RenderGraph graph(pool);
+    const rhi::ResourceHandle image = graph.create_transient_image(
+        "clear_probe", format, k_extent, usage | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+    build(graph, image);
+    const VkDeviceSize bytes = static_cast<VkDeviceSize>(k_extent.width) * k_extent.height * 4;
+    auto readback = quat::test::host_readback_buffer(g.allocator, bytes);
+    if (!readback) return std::unexpected(readback.error());
+    const VkBuffer dst = readback->handle();
+    (void)graph.add_pass("clear_probe_readback", rhi::PassType::transfer)
+        .reads(image, rhi::ResourceUsage::transfer_src)
+        .execute([=](rhi::PassContext& ctx) {
+            VkBufferImageCopy region{};
+            region.imageSubresource = {aspect, 0, 0, 1};
+            region.imageExtent = {k_extent.width, k_extent.height, 1};
+            vkCmdCopyImageToBuffer(ctx.cmd(), ctx.resolve(image).image,
+                                   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, 1, &region);
+        });
+    if (auto c = graph.compile(); !c) return std::unexpected(c.error());
+    auto done = quat::test::submit_and_wait(g.device, [&](VkCommandBuffer cmd) {
+        graph.execute(cmd);
+        quat::test::transfer_to_host_barrier(cmd);
+    });
+    if (!done) return std::unexpected(done.error());
+    if (auto inv = readback->invalidate_mapped(); !inv) return std::unexpected(inv.error());
+    std::vector<std::uint8_t> out(static_cast<std::size_t>(bytes));
+    std::memcpy(out.data(), readback->mapped(), out.size());
+    return out;
+}
+
+[[nodiscard]] std::vector<float> as_floats(const std::vector<std::uint8_t>& bytes) {
+    std::vector<float> out(bytes.size() / sizeof(float));
+    std::memcpy(out.data(), bytes.data(), out.size() * sizeof(float));
+    return out;
+}
+
+constexpr VkImageUsageFlags k_depth_usage =
+    VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+
+void begin_depth_rendering(VkCommandBuffer cmd, VkImageView view, VkAttachmentLoadOp load) {
+    VkRenderingAttachmentInfo depth{};
+    depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    depth.imageView = view;
+    depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+    depth.loadOp = load;
+    depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    depth.clearValue.depthStencil = {k_clear, 0};
+    VkRenderingInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    info.renderArea = {{0, 0}, k_extent};
+    info.layerCount = 1;
+    info.pDepthAttachment = &depth;
+    vkCmdBeginRendering(cmd, &info);
+}
+
+void expect_all_depth(const std::vector<std::uint8_t>& bytes, float want) {
+    const std::vector<float> depth = as_floats(bytes);
+    std::size_t wrong = 0;
+    for (const float d : depth) wrong += d == want ? 0 : 1;
+    EXPECT_EQ(wrong, 0U) << quat::test::describe_depth(depth, k_extent, want);
+}
+
+} // namespace
+
+TEST(GpuClearSemantics, DepthLoadOpClearInARenderingPass) {
+    QUAT_REQUIRE_GPU(g);
+    auto bytes = run(*g, VK_FORMAT_D32_SFLOAT, k_depth_usage, VK_IMAGE_ASPECT_DEPTH_BIT,
+                     [](rhi::RenderGraph& graph, rhi::ResourceHandle image) {
+                         graph.add_pass("clear_load_op", rhi::PassType::graphics)
+                             .writes(image, rhi::ResourceUsage::depth_attachment)
+                             .execute([image](rhi::PassContext& ctx) {
+                                 begin_depth_rendering(ctx.cmd(), ctx.resolve(image).view,
+                                                       VK_ATTACHMENT_LOAD_OP_CLEAR);
+                                 vkCmdEndRendering(ctx.cmd());
+                             });
+                     });
+    ASSERT_OK(bytes);
+    expect_all_depth(*bytes, k_clear);
+}
+
+TEST(GpuClearSemantics, DepthClearAttachmentsInsideARenderingPass) {
+    QUAT_REQUIRE_GPU(g);
+    // The image first holds 0.25 (a transfer clear), the pass LOADs it and
+    // clears the attachment to 0.75 with vkCmdClearAttachments.
+    auto bytes = run(*g, VK_FORMAT_D32_SFLOAT, k_depth_usage, VK_IMAGE_ASPECT_DEPTH_BIT,
+                     [](rhi::RenderGraph& graph, rhi::ResourceHandle image) {
+                         graph.add_pass("clear_seed", rhi::PassType::transfer)
+                             .writes(image, rhi::ResourceUsage::transfer_dst)
+                             .execute([image](rhi::PassContext& ctx) {
+                                 const VkClearDepthStencilValue seed{0.25F, 0};
+                                 const VkImageSubresourceRange range{VK_IMAGE_ASPECT_DEPTH_BIT, 0,
+                                                                     1, 0, 1};
+                                 vkCmdClearDepthStencilImage(
+                                     ctx.cmd(), ctx.resolve(image).image,
+                                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &seed, 1, &range);
+                             });
+                         graph.add_pass("clear_attachments", rhi::PassType::graphics)
+                             .writes(image, rhi::ResourceUsage::depth_attachment)
+                             .execute([image](rhi::PassContext& ctx) {
+                                 begin_depth_rendering(ctx.cmd(), ctx.resolve(image).view,
+                                                       VK_ATTACHMENT_LOAD_OP_LOAD);
+                                 VkClearAttachment clear{};
+                                 clear.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+                                 clear.clearValue.depthStencil = {k_clear, 0};
+                                 const VkClearRect rect{{{0, 0}, k_extent}, 0, 1};
+                                 vkCmdClearAttachments(ctx.cmd(), 1, &clear, 1, &rect);
+                                 vkCmdEndRendering(ctx.cmd());
+                             });
+                     });
+    ASSERT_OK(bytes);
+    expect_all_depth(*bytes, k_clear);
+}
+
+TEST(GpuClearSemantics, DepthClearImageOutsideAPass) {
+    QUAT_REQUIRE_GPU(g);
+    auto bytes = run(*g, VK_FORMAT_D32_SFLOAT, k_depth_usage, VK_IMAGE_ASPECT_DEPTH_BIT,
+                     [](rhi::RenderGraph& graph, rhi::ResourceHandle image) {
+                         graph.add_pass("clear_image", rhi::PassType::transfer)
+                             .writes(image, rhi::ResourceUsage::transfer_dst)
+                             .execute([image](rhi::PassContext& ctx) {
+                                 const VkClearDepthStencilValue value{k_clear, 0};
+                                 const VkImageSubresourceRange range{VK_IMAGE_ASPECT_DEPTH_BIT, 0,
+                                                                     1, 0, 1};
+                                 vkCmdClearDepthStencilImage(
+                                     ctx.cmd(), ctx.resolve(image).image,
+                                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &value, 1, &range);
+                             });
+                     });
+    ASSERT_OK(bytes);
+    expect_all_depth(*bytes, k_clear);
+}
+
+TEST(GpuClearSemantics, ColourLoadOpClearInARenderingPass) {
+    QUAT_REQUIRE_GPU(g);
+    auto bytes = run(*g, VK_FORMAT_R8G8B8A8_UNORM,
+                     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+                     [](rhi::RenderGraph& graph, rhi::ResourceHandle image) {
+                         graph.add_pass("clear_colour", rhi::PassType::graphics)
+                             .writes(image, rhi::ResourceUsage::color_attachment)
+                             .execute([image](rhi::PassContext& ctx) {
+                                 VkRenderingAttachmentInfo colour{};
+                                 colour.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+                                 colour.imageView = ctx.resolve(image).view;
+                                 colour.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                                 colour.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+                                 colour.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                                 colour.clearValue.color = {{0.25F, 0.5F, 0.75F, 1.0F}};
+                                 VkRenderingInfo info{};
+                                 info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+                                 info.renderArea = {{0, 0}, k_extent};
+                                 info.layerCount = 1;
+                                 info.colorAttachmentCount = 1;
+                                 info.pColorAttachments = &colour;
+                                 vkCmdBeginRendering(ctx.cmd(), &info);
+                                 vkCmdEndRendering(ctx.cmd());
+                             });
+                     });
+    ASSERT_OK(bytes);
+    std::size_t wrong = 0;
+    for (std::size_t i = 0; i < bytes->size(); i += 4) {
+        const bool ok = std::abs(int((*bytes)[i]) - 64) <= 1 && std::abs(int((*bytes)[i + 1]) - 128) <= 1 &&
+                        std::abs(int((*bytes)[i + 2]) - 191) <= 1 && (*bytes)[i + 3] == 255;
+        wrong += ok ? 0 : 1;
+    }
+    EXPECT_EQ(wrong, 0U) << "of " << bytes->size() / 4 << " texels, first (" << int((*bytes)[0])
+                         << ", " << int((*bytes)[1]) << ", " << int((*bytes)[2]) << ", "
+                         << int((*bytes)[3]) << "), wanted (64, 128, 191, 255)";
+}
