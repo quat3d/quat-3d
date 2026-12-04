@@ -473,6 +473,7 @@ void Application::init_scripts() {
     services.spawn_model = [this](const std::filesystem::path& absolute) {
         return remote_->spawn_model(absolute);
     };
+    services.rts_map_terrain = [this] { return remote_->rts_map_terrain(); };
     // Script breakpoints and watches (#331) stop the game by pausing it.
     services.sim_clock = &remote_->sim_clock();
     world_.init_scripts(project_root(), std::move(services));

@@ -1,0 +1,5 @@
+Bake the scene into an RTS map: an `*.rtsmap` file holding everything the deterministic simulation reads about the ground, so it never touches floats or the GPU's terrain. It records, per 1 m cell, which of four size classes may stand there (infantry, light vehicle, heavy and one for the game; narrow gaps close for big classes), a movement cost, and the height in whole centimetres, plus the 32 x 32-cell sectors and the portals between them.
+
+The map is baked from the terrain heights, the static box colliders (a collider blocks a cell when it stands between 0.5 m and 1.5 m above the ground there) and, with `navmesh: true`, the navmesh (run `nav_bake` first). Cells steeper than `max_slope_cm_per_m` are impassable. A scene without terrain needs `origin` and `size`; otherwise they default to the terrain's extent.
+
+Returns `{path, width, height, origin, sectors, portals, links, bytes, hash, source_hash, navmesh}`. `hash` is the xxhash64 of the file, which lockstep peers compare. The file replaces any existing one at `path`. Check later whether the scene has changed since with `rts_map_status`. Baking a 1 km map takes a few seconds.

@@ -48,6 +48,7 @@
 #include "engine/core/error.hpp"
 #include "engine/script/module_bind.hpp"
 #include "engine/scene/components.hpp"
+#include "engine/scene/rts_map_api.hpp"
 
 namespace engine::core {
 class SimClock;
@@ -102,6 +103,8 @@ struct ScriptServices {
         const std::filesystem::path& absolute)>
         spawn_model;
     std::filesystem::path project_root; // spawn_model paths are relative to it
+    // The terrain tiles and navmesh the `rts.map` table bakes from (G21.0b).
+    std::function<scene::RtsMapTerrain()> rts_map_terrain;
     // Runtime-generated meshes (R23.2): the `geometry` table submits here.
     scene::DynamicMeshStore* dynamic_meshes = nullptr;
     // The simulation clock a breakpoint or watch stop pauses (#331); without

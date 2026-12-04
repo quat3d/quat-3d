@@ -1999,6 +1999,39 @@ after every tick; the world that plays it must register the same game rules.
 A replay that cannot start leaves the running simulation exactly as it was,
 and `units.spawn` is refused while a replay plays.
 
+### RTS map bake (ROADMAP G21.0b)
+
+The simulation reads no terrain: it reads an `*.rtsmap` baked once from the
+scene (docs/design/rts.md §4.5, §6.1). These methods work in the editor and
+in play, with or without a simulation.
+
+| Method | Params | Result |
+|---|---|---|
+| `rts.map.bake` | `{path, origin?: [x, z], size?: [w, h], navmesh? = false, radii_cm?: [4] = [50, 150, 300, 600], max_slope_cm_per_m? = 119}` | `{path, width, height, origin, sectors, portals, links, bytes, hash, source_hash, navmesh}`: writes the project-relative `*.rtsmap` |
+| `rts.map.status` | `{path}` | the same fields plus `{stale, stale_reason?}` |
+
+- **Inputs.** The terrain heights (rounded to whole centimetres), static box
+  colliders and, with `navmesh: true`, the baked navmesh (`nav.bake` first;
+  cells farther than 0.75 m from a walkable polygon are blocked). A collider
+  blocks a cell when it stands between 0.5 m and 1.5 m above the ground at
+  the cell's centre; kerbs, overhead beams and moving bodies do not block.
+  Cells off the terrain are blocked. A scene without terrain is flat at y = 0
+  and needs `origin` and `size`. Maps are at most 4096 x 4096 cells.
+- **What it holds.** Per 1 m cell: a passability bit per size class (the
+  static map eroded by the class radius, an exact distance transform), a
+  cost 1..254 from the slope, and the height in integer centimetres; the
+  32 x 32-cell sectors, the portals along their edges and the cost between
+  every pair of portals inside a sector. All integers: the same bytes on
+  every platform. `hash` is the file's xxhash64, which lockstep peers compare.
+- **Stale check.** `source_hash` covers the quantised heights, blocked cells
+  and bake settings. `rts.map.status` re-gathers the scene with the settings
+  stored in the file and compares: `stale` is true after a terrain edit, a
+  moved collider or a changed navmesh (a map baked with `navmesh: true` is
+  stale while no navmesh exists).
+- **Errors.** A path outside the project or not ending in `.rtsmap` is
+  `invalid_params`; a missing file is `not_found`; a damaged file names what
+  is wrong (the parser checks every count, index and the trailing hash).
+
 ## Runtime geometry (ROADMAP R23.2)
 
 Meshes generated at runtime live in the renderer's dynamic mesh store under

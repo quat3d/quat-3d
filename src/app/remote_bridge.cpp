@@ -315,6 +315,16 @@ struct RemoteBridge::Impl {
         return t.navmesh->polygon_count();
     }
 
+    engine::scene::RtsMapTerrain rts_map_terrain() {
+        const engine::terrain::TerrainStreamer* streamer =
+            t.terrain_streamer != nullptr && t.terrain_streamer->has_value()
+                ? &**t.terrain_streamer
+                : nullptr;
+        return quat::app::rts_map_terrain(t.scene->registry(), streamer, t.terrain_heightmap,
+                                          t.terrain_anchor != nullptr ? *t.terrain_anchor : glm::vec3(0.0F),
+                                          t.navmesh);
+    }
+
     [[nodiscard]] remote::FrameStats frame_stats() const {
         remote::FrameStats fs;
         fs.frame = *t.frame_counter;
@@ -430,6 +440,7 @@ struct RemoteBridge::Impl {
                                              t.project_root);
         };
         s.load_scene = [this](const std::filesystem::path& p) { return load_scene(p); };
+        s.rts_map_terrain = [this] { return rts_map_terrain(); };
         if (t.navmesh != nullptr) {
             s.nav_bake = [this] { return nav_bake(); };
             s.navmesh = [this]() -> const engine::nav::NavMesh* { return t.navmesh; };
@@ -783,6 +794,8 @@ float RemoteBridge::advance_sim(float real_dt) {
     m.frame_count = std::min(m.frame_count + 1, Impl::k_frame_window);
     return m.clock.advance(real_dt);
 }
+
+engine::scene::RtsMapTerrain RemoteBridge::rts_map_terrain() { return impl_->rts_map_terrain(); }
 
 std::expected<std::vector<entt::entity>, engine::core::Error>
 RemoteBridge::spawn_model(const std::filesystem::path& absolute) {

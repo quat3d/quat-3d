@@ -273,6 +273,10 @@ public:
     [[nodiscard]] std::expected<std::vector<entt::entity>, engine::core::Error>
     spawn_model(const std::filesystem::path& absolute);
 
+    // The terrain tiles and navmesh the RTS map bake reads (G21.0b); gameplay
+    // scripts reuse it for rts.map.*.
+    [[nodiscard]] engine::scene::RtsMapTerrain rts_map_terrain();
+
     [[nodiscard]] bool listening() const;
     // Endpoint port and connected clients (editor status bar); 0 / 0 when
     // not listening.
