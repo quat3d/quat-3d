@@ -1,11 +1,14 @@
 #include "app/capture_sequence.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <cstring>
 #include <cstdio>
 #include <format>
 #include <fstream>
 #include <utility>
 
+#include "engine/core/confined_file.hpp"
 #include "engine/core/utf8_path.hpp"
 
 namespace quat::app {
@@ -101,6 +104,7 @@ std::expected<CaptureSequence, Error> CaptureSequence::parse(std::string_view ra
     CaptureSequence seq;
     seq.first_ = *first;
     seq.last_ = *last;
+    seq.number_base_ = *first; // the frame index numbers the file
     seq.directory_ = pattern.parent_path();
     seq.prefix_ = text.substr(0, percent);
     seq.width_ = static_cast<std::uint32_t>(text[percent + 2] - '0');
@@ -108,9 +112,32 @@ std::expected<CaptureSequence, Error> CaptureSequence::parse(std::string_view ra
     return seq;
 }
 
+std::string_view capture_extension(CaptureFormat format) {
+    return format == CaptureFormat::png ? "png" : "ppm";
+}
+
+CaptureSequence CaptureSequence::make(std::uint64_t first, std::uint64_t count,
+                                      std::uint64_t stride, const std::filesystem::path& root,
+                                      std::string_view directory, std::string_view prefix,
+                                      CaptureFormat format) {
+    CaptureSequence seq;
+    seq.first_ = first;
+    seq.stride_ = stride;
+    seq.last_ = first + (count - 1) * stride;
+    seq.number_base_ = 0;
+    seq.format_ = format;
+    seq.confine_root_ = root;
+    seq.directory_ = engine::core::path_from_utf8(directory);
+    seq.prefix_ = std::string(directory) + "/" + std::string(prefix);
+    seq.width_ = 5;
+    seq.suffix_ = "." + std::string(capture_extension(format));
+    return seq;
+}
+
 std::filesystem::path CaptureSequence::path_for(std::uint64_t frame) const {
+    const std::uint64_t number = number_base_ + (frame - first_) / stride_;
     return engine::core::path_from_utf8(
-        std::format("{}{:0{}}{}", prefix_, frame, static_cast<std::size_t>(width_), suffix_));
+        std::format("{}{:0{}}{}", prefix_, number, static_cast<std::size_t>(width_), suffix_));
 }
 
 bool is_bgra(VkFormat format) {
@@ -163,6 +190,26 @@ void record_readback_copy(VkCommandBuffer cmd, const ReadbackSource& src, VkBuff
     vkCmdPipelineBarrier2(cmd, &dep);
 }
 
+namespace {
+
+// The bytes write_ppm writes.
+std::vector<std::byte> ppm_bytes(VkExtent2D extent, bool bgra, const std::uint8_t* texels) {
+    const std::string header = std::format("P6\n{} {}\n255\n", extent.width, extent.height);
+    const std::size_t pixels = static_cast<std::size_t>(extent.width) * extent.height;
+    std::vector<std::byte> out(header.size() + pixels * 3);
+    std::memcpy(out.data(), header.data(), header.size());
+    std::byte* dst = out.data() + header.size();
+    for (std::size_t i = 0; i < pixels; ++i) {
+        const std::uint8_t* p = texels + i * 4;
+        dst[i * 3 + 0] = static_cast<std::byte>(bgra ? p[2] : p[0]);
+        dst[i * 3 + 1] = static_cast<std::byte>(p[1]);
+        dst[i * 3 + 2] = static_cast<std::byte>(bgra ? p[0] : p[2]);
+    }
+    return out;
+}
+
+} // namespace
+
 std::expected<void, Error> write_ppm(const std::filesystem::path& path, VkExtent2D extent,
                                      bool bgra, const std::uint8_t* texels) {
     // fs::path all the way: a non-ASCII path (e.g. CJK on Windows) must not go
@@ -201,6 +248,12 @@ bool CaptureSequenceWriter::record(VkCommandBuffer cmd, std::uint32_t slot, std:
                                    const ReadbackSource& src,
                                    engine::rhi::GpuAllocator& allocator) {
     if (!sequence_.contains(frame) || slot >= slots_.size()) return false;
+    if (sequence_.format() == CaptureFormat::png && !png_encoder_) {
+        std::fprintf(stderr, "[screenshot] frame %llu: no PNG writer is set\n",
+                     static_cast<unsigned long long>(frame));
+        ++failed_;
+        return false;
+    }
     Slot& s = slots_[slot];
     if (s.pending) {
         // The slot's previous frame was never collected: its fence was not
@@ -221,6 +274,7 @@ bool CaptureSequenceWriter::record(VkCommandBuffer cmd, std::uint32_t slot, std:
     }
     record_readback_copy(cmd, src, s.buffer.handle());
     s.extent = src.extent;
+    extent_ = src.extent;
     s.bgra = is_bgra(src.format);
     s.pending = frame;
     return true;
@@ -236,6 +290,13 @@ void CaptureSequenceWriter::reap(std::size_t keep) {
             ++failed_;
             std::fprintf(stderr, "[screenshot] %s\n", done.error().message.c_str());
         }
+    }
+}
+
+void CaptureSequenceWriter::reap_ready() {
+    while (!writes_.empty() &&
+           writes_.front().wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        reap(writes_.size() - 1);
     }
 }
 
@@ -259,8 +320,28 @@ void CaptureSequenceWriter::on_slot_complete(std::uint32_t slot) {
     reap(k_writes_in_flight - 1); // a run that outpaces the disk waits here, not in memory
     writes_.push_back(std::async(
         std::launch::async,
-        [path = sequence_.path_for(frame), extent = s.extent, bgra = s.bgra,
-         texels = std::move(texels)]() { return write_ppm(path, extent, bgra, texels.data()); }));
+        [path = sequence_.path_for(frame), root = sequence_.confine_root(), extent = s.extent,
+         bgra = s.bgra,
+         png = sequence_.format() == CaptureFormat::png ? png_encoder_ : ImageEncodeFn{},
+         texels = std::move(texels)]() -> std::expected<void, Error> {
+            if (root.empty()) return write_ppm(path, extent, bgra, texels.data());
+            // A confined sequence: the walk from the root refuses a link out of
+            // it and never opens by a path that was checked earlier (#385).
+            std::vector<std::byte> bytes;
+            if (png) {
+                auto encoded = png(extent, bgra, texels.data());
+                if (!encoded) return std::unexpected(encoded.error());
+                bytes = std::move(*encoded);
+            } else {
+                bytes = ppm_bytes(extent, bgra, texels.data());
+            }
+            const std::string relative = engine::core::path_to_generic_utf8(path);
+            if (auto ok = engine::core::write_confined(root, relative, bytes); !ok) {
+                return std::unexpected(
+                    make_error("could not write " + relative + ": " + ok.error().message));
+            }
+            return {};
+        }));
 }
 
 void CaptureSequenceWriter::flush() {

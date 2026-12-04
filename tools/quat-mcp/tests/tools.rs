@@ -74,6 +74,8 @@ async fn lists_tools_prompts_and_resources() {
         "camera_set",
         "camera_frame",
         "screenshot",
+        "view_record",
+        "view_record_cancel",
         "asset_list",
         "asset_list_models",
         "asset_spawn_model",

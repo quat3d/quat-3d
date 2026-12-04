@@ -26,6 +26,7 @@
 #include "app/app_config.hpp"
 #include "app/asset_root.hpp"
 #include "app/build_service.hpp"
+#include "app/frame_recorder.hpp"
 #include "app/model_reload.hpp"
 #include "app/module_methods.hpp"
 #include "app/pick_requests.hpp"
@@ -100,7 +101,7 @@ struct RemoteBridge::Impl {
         : t(std::move(targets)) {}
 #else
     Impl(RemoteBridgeTargets targets, std::uint32_t frames_in_flight)
-        : t(std::move(targets)), shots(frames_in_flight) {}
+        : t(std::move(targets)), shots(frames_in_flight), recorder(frames_in_flight) {}
 #endif
 
     RemoteBridgeTargets t;
@@ -115,6 +116,7 @@ struct RemoteBridge::Impl {
     std::optional<engine::rhi::MaterialShaderRegistry> material_shaders;
     ScreenshotCapture                shots;
     PickRequests                     picks; // render.pick (#333)
+    FrameRecorder                    recorder; // view.record (#545)
 #endif
     bool                             warned_primitives = false;
     bool                             camera_cut = false; // take_camera_cut()
@@ -413,6 +415,10 @@ struct RemoteBridge::Impl {
         s.screenshot = [this](const remote::ScreenshotRequest& req, remote::Responder r) {
             shots.request(req, std::move(r));
         };
+        s.record_frames = [this](const remote::RecordRequest& req, remote::Responder r) {
+            recorder.request(req, std::move(r));
+        };
+        s.cancel_record = [this] { return recorder.cancel(); };
         s.pick = [this](const remote::PickRequest& req, remote::PickReply reply) {
             picks.request(req, std::move(reply));
         };
@@ -762,6 +768,7 @@ void RemoteBridge::poll() {
     impl_->update_instanced_meshes();
 #if !defined(QUAT_SHIPPING)
     impl_->shots.finish_encodings();
+    impl_->recorder.service(); // view.record: a recording whose last frame landed
 #endif
 }
 
@@ -850,10 +857,21 @@ std::size_t RemoteBridge::client_count() const { return 0; }
 void RemoteBridge::record_capture(VkCommandBuffer cmd, std::uint32_t frame_slot,
                                   const CaptureSource& source) {
     impl_->shots.record(cmd, frame_slot, source, *impl_->t.allocator);
+    // view.record captures viewport frames only: a frame rendered for a
+    // screenshot's own camera or overlays is not one.
+    if (impl_->shots.renders_for_request() || impl_->t.frame_counter == nullptr) return;
+    ReadbackSource readback;
+    readback.image = source.image;
+    readback.format = source.format;
+    readback.extent = source.extent;
+    readback.layout = source.layout;
+    impl_->recorder.record(cmd, frame_slot, *impl_->t.frame_counter, readback,
+                           *impl_->t.allocator);
 }
 
 void RemoteBridge::on_frame_complete(std::uint32_t frame_slot) {
     impl_->shots.on_frame_complete(frame_slot);
+    impl_->recorder.on_slot_complete(frame_slot);
 }
 
 std::optional<PickQuery> RemoteBridge::pick_query() { return impl_->picks.next_query(); }

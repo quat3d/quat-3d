@@ -200,6 +200,11 @@ Responder::~Responder() {
     if (pending()) reply(rpc_fail(rpc_code::internal_error, "request dropped"));
 }
 
+bool Responder::client_connected() const {
+    return state_ != nullptr && state_->impl != nullptr &&
+           state_->impl->find_client(client_) != nullptr;
+}
+
 void Responder::reply(RpcResult result) {
     if (!pending()) return;
     done_ = true;
