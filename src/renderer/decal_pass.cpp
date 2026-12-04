@@ -97,6 +97,14 @@ DecalPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
                                               "decal_apply", k_apply_bindings, 0, "decal apply");
     if (!apply) return std::unexpected(apply.error());
     out.apply_ = std::make_unique<detail::ComputeKernel>(std::move(*apply));
+    // The descriptor buffers live as long as the pass (one per frame slot,
+    // like every other compute pass's): add_to_graph only rewrites them.
+    auto cull_set = detail::make_descriptor(device, allocator, *out.fns_, *out.cull_);
+    if (!cull_set) return std::unexpected(cull_set.error());
+    out.cull_set_ = std::move(*cull_set);
+    auto apply_set = detail::make_descriptor(device, allocator, *out.fns_, *out.apply_);
+    if (!apply_set) return std::unexpected(apply_set.error());
+    out.apply_set_ = std::move(*apply_set);
 
     const VkDevice vk = device.handle();
     auto sampler = rhi::create_sampler(vk, rhi::SamplerAddress::clamp_to_edge,
@@ -141,13 +149,6 @@ std::expected<bool, core::Error> DecalPass::add_to_graph(rhi::RenderGraph& graph
     frame_graph_ = nullptr;
     frame_count_ = 0;
     if (count == 0 || in.extent.width == 0 || in.extent.height == 0) return false;
-
-    auto cull_set = detail::make_descriptor(*device_, *allocator_, *fns_, *cull_);
-    if (!cull_set) return std::unexpected(cull_set.error());
-    cull_set_ = std::move(*cull_set);
-    auto apply_set = detail::make_descriptor(*device_, *allocator_, *fns_, *apply_);
-    if (!apply_set) return std::unexpected(apply_set.error());
-    apply_set_ = std::move(*apply_set);
 
     detail::DecalFrameConstants c{};
     c.view_proj = in.view_proj;
