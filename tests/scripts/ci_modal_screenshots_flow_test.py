@@ -297,7 +297,14 @@ class ScreenshotFlow(unittest.TestCase):
         self.assertIsNotNone(m)
         self.assertIn('--determinism "$det"', gpu)
         self.assertIn("needs.changes.outputs.full != 'false'", gpu)
-        self.assertIn(f"for scene in {m.group(1)}; do", shards)
+        # The shards may check more (vista, #529: lockstep makes it
+        # reproducible on lavapipe; a GPU render of it is not budgeted), never
+        # fewer: every GPU scene is a scene of the shards' loops.
+        loops = [l for l in re.findall(r"for scene in ([^;]+); do", shards) if "$" not in l]
+        self.assertTrue(loops, "the shards' determinism step has no scene loop")
+        for scene in m.group(1).split():
+            for loop in loops:
+                self.assertIn(scene, loop.split(), scene)
 
     def result_step(self, ran, uploaded):
         step = next(s for s in self.jobs["modal-screenshots"]["steps"]
