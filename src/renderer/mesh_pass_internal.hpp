@@ -32,6 +32,8 @@ inline constexpr std::uint32_t k_draw_push_begin =
     offsetof(GBufferPushConstants, has_prev_positions);
 inline constexpr std::uint32_t k_draw_push_end = offsetof(GBufferPushConstants, camera);
 static_assert(k_draw_push_begin < k_draw_push_end);
+// The other per-draw push constant: the draw's foliage wind record (R14.2).
+inline constexpr std::uint32_t k_wind_push_offset = offsetof(GBufferPushConstants, wind_draw);
 
 inline constexpr std::array<GBufferAlphaMode, 3> kAlphaModes{
     GBufferAlphaMode::opaque, GBufferAlphaMode::masked, GBufferAlphaMode::seasonal};

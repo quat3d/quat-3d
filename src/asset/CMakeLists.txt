@@ -34,6 +34,7 @@ add_library(engine_asset STATIC
     asset_manager.cpp
     material_asset.cpp
     material_season.cpp
+    material_foliage.cpp
     ktx2_validate.cpp
     ktx2_transcode.cpp
     texture_upload.cpp)
