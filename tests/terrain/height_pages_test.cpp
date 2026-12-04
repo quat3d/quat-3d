@@ -1,15 +1,20 @@
 // The composite terrain height (R27.2): page sampling and min/max bounds,
 // the near window blending into the far field, and far-field streaming.
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <future>
 #include <random>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
 
 #include "cdlod_world.hpp"
+#include "engine/core/async_lockstep.hpp"
 #include "engine/terrain/far_field.hpp"
+#include "support/async_lockstep_scope.hpp"
 #include "engine/terrain/generator.hpp"
 
 namespace {
@@ -120,6 +125,26 @@ public:
     }
 };
 
+// A source whose worker takes `delay` to deliver (a real generator's solve).
+class SlowSource final : public engine::terrain::FarFieldSource {
+public:
+    explicit SlowSource(std::chrono::milliseconds delay) : delay_(delay) {}
+    std::future<Heightmap> generate(const TerrainParams&, const FarFieldRequest& r,
+                                    engine::terrain::CancelToken) override {
+        return std::async(std::launch::async, [r, d = delay_] {
+            std::this_thread::sleep_for(d);
+            Heightmap m;
+            m.resolution = r.resolution;
+            m.tile_size_m = r.extent_m;
+            m.heights.assign(static_cast<std::size_t>(r.resolution) * r.resolution, 1.0F);
+            return m;
+        });
+    }
+
+private:
+    std::chrono::milliseconds delay_;
+};
+
 [[nodiscard]] TerrainParams far_world() {
     TerrainParams p;
     p.resolution = 65;
@@ -188,3 +213,29 @@ TEST(TerrainFarField, KeepsOldHeightsUntilTheNewOnesArrive) {
 }
 
 } // namespace
+
+// #529: in a reproducible run the first level lands on the same update call
+// whatever the worker's speed (free-running, a 150 ms job lands a call or two
+// later than a 1 ms one, depending on the frame period).
+TEST(TerrainFarField, LockstepLandsALevelOnTheSameUpdateWhateverTheSourceSpeed) {
+    const quat::test::AsyncLockstepScope lockstep(true);
+    engine::terrain::FarFieldConfig cfg;
+    cfg.resolution = 65;
+    std::vector<int> landed_on;
+    for (const auto delay : {std::chrono::milliseconds(0), std::chrono::milliseconds(2),
+                             std::chrono::milliseconds(150)}) {
+        SlowSource source(delay);
+        FarFieldStreamer far(far_world(), cfg, &source);
+        int call = 0;
+        int landed = 0;
+        while (landed == 0 && call < 10) {
+            ++call;
+            if (!far.update(glm::vec2(0.0F), false).empty()) landed = call;
+        }
+        landed_on.push_back(landed);
+    }
+    ASSERT_EQ(landed_on.size(), 3U);
+    EXPECT_GT(landed_on[0], 0);
+    EXPECT_EQ(landed_on[1], landed_on[0]);
+    EXPECT_EQ(landed_on[2], landed_on[0]);
+}
