@@ -77,11 +77,23 @@ private:
                                           .count());
 }
 
+// A time source in nanoseconds. The default reads steady_clock; a test injects
+// its own (FrameProfiler::Config::clock) and advances it explicitly, so zone
+// times are exact instead of depending on a shared runner's scheduling (#522).
+struct ProfileClock {
+    std::uint64_t (*now)(void* context) noexcept = nullptr;
+    void* context = nullptr;
+    [[nodiscard]] std::uint64_t read() const noexcept {
+        return now != nullptr ? now(context) : profile_now_ns();
+    }
+};
+
 namespace detail {
 // The calling thread's recording target; null buffer = not recording.
 struct ThreadRecorder {
     ScopeBuffer* buffer = nullptr;
     std::uint8_t depth = 0;
+    ProfileClock clock; // of the profiler the thread is bound to
 };
 inline thread_local ThreadRecorder t_profile_recorder;
 } // namespace detail
@@ -95,11 +107,11 @@ public:
         if (r.buffer == nullptr) return;
         recorder_ = &r;
         depth_ = r.depth++;
-        start_ns_ = profile_now_ns();
+        start_ns_ = r.clock.read();
     }
     ~ProfileScope() {
         if (recorder_ == nullptr) return;
-        const std::uint64_t end = profile_now_ns();
+        const std::uint64_t end = recorder_->clock.read();
         --recorder_->depth;
         if (recorder_->buffer != nullptr) {
             recorder_->buffer->push({.start_ns = start_ns_,
@@ -177,6 +189,7 @@ public:
     struct Config {
         std::uint32_t window = 240;          // frames of rolling statistics
         std::uint32_t scope_capacity = 8192; // scope records per frame
+        ProfileClock  clock;                 // default: steady_clock (tests inject one)
     };
 
     FrameProfiler() : FrameProfiler(Config{}) {}

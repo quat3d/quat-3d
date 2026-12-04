@@ -68,6 +68,7 @@ FrameProfiler::~FrameProfiler() {
 void FrameProfiler::bind_current_thread() noexcept {
     detail::t_profile_recorder.buffer = &buffers_[current_];
     detail::t_profile_recorder.depth = 0;
+    detail::t_profile_recorder.clock = config_.clock;
     bound_ = true;
 }
 
@@ -76,6 +77,7 @@ void FrameProfiler::unbind_current_thread() noexcept {
     if (r.buffer == &buffers_[0] || r.buffer == &buffers_[1]) {
         r.buffer = nullptr;
         r.depth = 0;
+        r.clock = {};
         bound_ = false;
     }
 }
@@ -96,7 +98,7 @@ bool FrameProfiler::in_window(std::uint64_t frame) const {
 }
 
 void FrameProfiler::end_frame() {
-    const std::uint64_t now = profile_now_ns();
+    const std::uint64_t now = config_.clock.read();
     ScopeBuffer& closed = buffers_[current_];
 
     // Sum each zone's inclusive and self time over its calls this frame.
