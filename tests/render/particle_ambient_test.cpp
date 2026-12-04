@@ -7,6 +7,11 @@
 // cache the lookup returns the frame's ambient, so the stored value is exactly
 // it for lit emitters, and an unlit emitter's particles keep 0. (The draw test
 // LitParticlesTakeTheSceneLight pins the rendered value: 0.5 (0.03 + 1/pi).)
+//
+// GpuParticleAmbient.LitParticlesStoreTheCachesMeanRadianceWhereItCoversThem:
+// with a radiance cache filled with constant light covering the particles, the
+// stored value is that light, not the flat ambient (the simulation reads the
+// cache the frame's graph filled).
 
 #include <cstdint>
 #include <expected>
@@ -20,7 +25,9 @@
 #include "engine/renderer/mesh_pass.hpp"
 #include "engine/renderer/particle_pass.hpp"
 #include "engine/renderer/particles.hpp"
+#include "engine/renderer/probe_volume.hpp"
 #include "engine/rhi/render_graph.hpp"
+#include "render/gi_synthetic_cache.hpp"
 #include "render/particle_harness.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
@@ -80,6 +87,45 @@ TEST(GpuParticleAmbient, LitParticlesStoreTheFlatAmbientWithoutACache) {
     }
     for (const r::ParticleGpu& p : unlit_particles) {
         EXPECT_EQ(p.ambient, glm::vec3(0.0F)) << "an unlit particle's ambient is never written";
+    }
+}
+
+TEST(GpuParticleAmbient, LitParticlesStoreTheCachesMeanRadianceWhereItCoversThem) {
+    QUAT_REQUIRE_GPU(g);
+    namespace gi = quat::test::gi;
+    auto pass = r::ParticlePass::create(g->device, g->allocator, g->cache, g->transfer,
+                                        g->shader_dir, 1, 256);
+    ASSERT_OK(pass);
+    auto probes = r::ProbeVolume::create(g->device, g->allocator, g->cache, g->shader_dir, 1);
+    ASSERT_OK(probes);
+    const glm::vec3 light{0.25F, 0.5F, 1.0F};
+    gi::UploadTracer tracer(*g, gi::constant_light(light));
+    // The cache covers 22 x 10 x 22 m around the particles' box (one spacing in
+    // from its faces fully); the particles stay within a metre of its centre.
+    const glm::vec3 centre{0.0F, 0.0F, -8.0F};
+    const r::GiSettings settings = gi::synthetic_gi();
+    TestEmitter lit = cloud(16, r::ParticleLighting::lit);
+    lit.settings.box_half_extents = glm::vec3(1.0F);
+    lit.settings = r::sanitize(lit.settings);
+    const std::vector<r::ParticleEmitterInput> inputs{lit.input(k_dt)};
+    r::ParticleFrame frame = quat::test::make_frame(inputs, k_cam, k_dt);
+    frame.light.ambient = glm::vec4(0.03F, 0.05F, 0.07F, 0.0F); // what the cache replaces
+    bool cache_ok = true;
+    auto snap = quat::test::run_particle_frame(*g, *pass, frame, [&](rhi::RenderGraph& graph) {
+        r::ParticleTargets targets;
+        auto view = gi::add_synthetic_cache(graph, *probes, tracer, settings, centre, 0);
+        cache_ok = view.has_value();
+        if (view) targets.gi = *view;
+        return targets;
+    });
+    ASSERT_TRUE(cache_ok);
+    ASSERT_OK(snap);
+    const auto particles = snap->drawn_particles(lit);
+    ASSERT_EQ(particles.size(), 16U);
+    for (const r::ParticleGpu& p : particles) {
+        EXPECT_NEAR(p.ambient.x, light.x, 5e-3F);
+        EXPECT_NEAR(p.ambient.y, light.y, 5e-3F);
+        EXPECT_NEAR(p.ambient.z, light.z, 5e-3F);
     }
 }
 
