@@ -14,6 +14,7 @@
 #include "cdlod_world.hpp"
 #include "engine/core/async_lockstep.hpp"
 #include "engine/terrain/far_field.hpp"
+#include "support/async_lockstep_scope.hpp"
 #include "engine/terrain/generator.hpp"
 
 namespace {
@@ -217,7 +218,7 @@ TEST(TerrainFarField, KeepsOldHeightsUntilTheNewOnesArrive) {
 // whatever the worker's speed (free-running, a 150 ms job lands a call or two
 // later than a 1 ms one, depending on the frame period).
 TEST(TerrainFarField, LockstepLandsALevelOnTheSameUpdateWhateverTheSourceSpeed) {
-    engine::core::set_async_lockstep(true);
+    const quat::test::AsyncLockstepScope lockstep(true);
     engine::terrain::FarFieldConfig cfg;
     cfg.resolution = 65;
     std::vector<int> landed_on;
@@ -233,7 +234,6 @@ TEST(TerrainFarField, LockstepLandsALevelOnTheSameUpdateWhateverTheSourceSpeed) 
         }
         landed_on.push_back(landed);
     }
-    engine::core::set_async_lockstep(false);
     ASSERT_EQ(landed_on.size(), 3U);
     EXPECT_GT(landed_on[0], 0);
     EXPECT_EQ(landed_on[1], landed_on[0]);
