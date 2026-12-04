@@ -241,6 +241,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `sim_play` / `sim_stop` | `sim.*` | Enter / leave play mode |
 | `sim_status` / `sim_step` / `sim_pause` / `sim_speed` | `sim.*` | The deterministic fixed-tick simulation (scenes with a `sim_world` component, in play): status, run ticks now, pause, game speed |
 | `sim_hash` / `sim_record` / `sim_replay` | `sim.*` | Per-tick state hashes; record a replay file; replay one and report the first tick whose hash differs |
+| `rts_map_bake` / `rts_map_status` | `rts.map.*` | Bake the terrain, static colliders and navmesh into the `*.rtsmap` movement map (size-class passability, costs, heights, sectors, portals) and check whether it is stale |
 | `units_spawn` / `units_query` | `units.*` | Spawn simulation units (a command applied at the next tick); read them by team, owner, definition, id or region |
 | `scene_save` / `scene_load` | `scene.save` / `scene.load` | Project-relative JSON scene files |
 | `nav_bake` | `nav.bake` | Bake the navmesh for NPC agents |

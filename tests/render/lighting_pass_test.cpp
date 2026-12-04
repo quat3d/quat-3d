@@ -30,6 +30,7 @@
 #include "render/pbr_reference.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
+#include "support/readback_report.hpp"
 #include "support/render_readback.hpp"
 
 namespace {
@@ -573,9 +574,10 @@ TEST(GpuLighting, NoShadowMapLightsEverything) {
     ASSERT_OK(with);
     auto without = render_unshadowed(*g, ShadowScene{});
     ASSERT_OK(without);
-    EXPECT_NEAR(shadow_at(*with, *lit, 8), 0.0F, 1e-3F);
+    const std::string seen = "all-lit reference: " + quat::test::describe_rgba16f(*lit);
+    EXPECT_NEAR(shadow_at(*with, *lit, 8), 0.0F, 1e-3F) << seen;
     for (const std::uint32_t x : {8U, k_extent.width / 2 - 1, k_extent.width - 8}) {
-        EXPECT_NEAR(shadow_at(*without, *lit, x), 1.0F, 1e-3F) << "x=" << x;
+        EXPECT_NEAR(shadow_at(*without, *lit, x), 1.0F, 1e-3F) << "x=" << x << "; " << seen;
     }
 }
 

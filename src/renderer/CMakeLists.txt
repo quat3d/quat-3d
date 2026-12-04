@@ -122,7 +122,8 @@ add_library(engine_renderer STATIC
     fog_volume_bins.cpp
     atmospherics_pass.cpp
     media_binding.cpp
-    gi_binding.cpp)
+    gi_binding.cpp
+    csm_binding.cpp)
 target_link_libraries(engine_renderer PUBLIC
     engine_flags engine_rhi engine_asset engine_terrain engine_weather engine_water engine_astro glm::glm)
 target_include_directories(engine_renderer PUBLIC ${ENGINE_PUBLIC_INCLUDE})

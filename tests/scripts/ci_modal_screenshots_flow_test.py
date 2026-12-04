@@ -286,6 +286,8 @@ class ScreenshotFlow(unittest.TestCase):
                                "linux-screenshots"})
         self.assertEqual(code, 0)
 
+    LAVAPIPE_ONLY_SCENES = {"vista", "scatter-curves"}
+
     def test_the_gpu_checks_determinism_on_the_shards_scenes(self):
         # Review C3: the full tier's determinism check (#128) runs on the GPU
         # too, on the same scenes as the shards' step.
@@ -297,7 +299,19 @@ class ScreenshotFlow(unittest.TestCase):
         self.assertIsNotNone(m)
         self.assertIn('--determinism "$det"', gpu)
         self.assertIn("needs.changes.outputs.full != 'false'", gpu)
-        self.assertIn(f"for scene in {m.group(1)}; do", shards)
+        # The invariant (reviews of #600 / #601): each shard loop checks the
+        # GPU scenes plus the lavapipe-only ones, and the Screenshots step
+        # keeps the PPMs of all of them. A scene that joins the lavapipe check
+        # alone (vista, #529: lockstep makes it reproducible on lavapipe; a
+        # GPU render of it is not budgeted) is added to LAVAPIPE_ONLY_SCENES.
+        loops = [l for l in re.findall(r"for scene in ([^;]+); do", shards) if "$" not in l]
+        self.assertTrue(loops, "the shards' determinism step has no scene loop")
+        expected = set(m.group(1).split()) | self.LAVAPIPE_ONLY_SCENES
+        for loop in loops:
+            self.assertEqual(set(loop.split()), expected, loop)
+        shots = next(st for st in self.jobs["linux-shots"]["steps"] if st.get("id") == "shots")
+        kept = set(shots["env"]["KEEP_PPM"].split())
+        self.assertLessEqual(expected, kept, "KEEP_PPM must cover the determinism scenes")
 
     def result_step(self, ran, uploaded):
         step = next(s for s in self.jobs["modal-screenshots"]["steps"]

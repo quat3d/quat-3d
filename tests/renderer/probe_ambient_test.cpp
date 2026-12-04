@@ -3,6 +3,7 @@
 // lookup (probe_ambient.hpp). The GPU is checked against it in
 // tests/render/gi_forward_test.cpp.
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -352,6 +353,79 @@ TEST(ProbeAmbient, VisibilityIsFromTheRelocatedProbe) {
     // Its trilinear share, less the 0.001 floor of the weights of the
     // probes off the point's lattice row and column (0.2 %).
     EXPECT_NEAR(moved, 0.25F, 1e-3F);
+}
+
+// The probe visibility test (probe_chebyshev) with the clamp, the spread cap
+// and the light-bleeding reduction of #504. Two sides of one trade, both on
+// the CPU mirror so a change to the constants shows here without a GPU:
+// a probe must stop seeing through a thin occluder, and must not stop
+// seeing a point on a surface it really sees.
+
+// Distance moments (mean, mean^2) of a lobe laid over the plane `h` m from
+// the probe, centred `theta0` degrees from the plane's normal, its angular
+// blur gaussian with sigma `blur` degrees (the cos^50 lobe and the 14-texel
+// bilinear filter together are about 8 to 16 degrees), hits clamped at
+// `cap` (one cell diagonal). A model, not a measurement of the GPU's.
+glm::vec2 plane_lobe_moments(float theta0, float blur, float h, float cap) {
+    const float pi = 3.14159265F;
+    double sum = 0.0, w_sum = 0.0, sum2 = 0.0;
+    constexpr int n = 8001;
+    for (int i = 0; i < n; ++i) {
+        const double t = (theta0 + blur * (-4.0 + 8.0 * i / (n - 1))) * pi / 180.0;
+        if (t < 0.0 || t > 89.5 * pi / 180.0) continue;
+        const double w = std::exp(-0.5 * std::pow((t - theta0 * pi / 180.0) / (blur * pi / 180.0), 2));
+        const double d = std::min(static_cast<double>(h) / std::cos(t), static_cast<double>(cap));
+        sum += w * d;
+        sum2 += w * d * d;
+        w_sum += w;
+    }
+    return {static_cast<float>(sum / w_sum), static_cast<float>(sum2 / w_sum)};
+}
+
+// What the GPU read for the probe above the closed-room test's roof
+// (GpuGiMediaLookup.AClosedRoomsMediumSeesNoSkyThroughTheRoof, #504,
+// lavapipe): before any change a mean hit of 2.163 m, sigma 1.33 m and weight
+// 0.955; with the clamp alone mean 1.980 m, mean^2 5.091 and weight 0.41. The
+// point is 2.328 m away behind a roof whose top is 1.28 m along that
+// direction.
+TEST(ProbeVisibility, TheProbeAboveAThinRoofNoLongerSeesThroughIt) {
+    const r::GiSettings s = settings();
+    const r::GpuProbeVolume c = constants(s, r::probe_cascade_around(s, {0.0F, 2.0F, 0.0F}));
+    EXPECT_LT(r::probe_chebyshev(c, 0, 2.328F, {1.980F, 5.091F}), 0.15F);
+}
+
+// On the plane itself (the centre direction's hit distance) the probe keeps
+// its weight: the lobe's mean lies at or beyond that hit except where the
+// clamp pulls it in (75 degrees, 2.3 m of a 3.46 m clamp), where it costs
+// a tenth (blur 13 degrees) to nearly half (16 degrees) of the weight.
+TEST(ProbeVisibility, APointOnAGrazingPlaneKeepsItsProbe) {
+    const r::GiSettings s = settings();
+    const r::GpuProbeVolume c = constants(s, r::probe_cascade_around(s, {0.0F, 2.0F, 0.0F}));
+    const float cap = 2.0F * 1.7320508F; // one cell diagonal at 2 m spacing
+    const auto seen = [&](float theta0, float blur) {
+        const float centre = 0.6F / std::cos(theta0 * 3.14159265F / 180.0F);
+        return r::probe_chebyshev(c, 0, centre, plane_lobe_moments(theta0, blur, 0.6F, cap));
+    };
+    EXPECT_GE(seen(45.0F, 13.0F), 0.99F);
+    EXPECT_GE(seen(62.0F, 13.0F), 0.99F);
+    EXPECT_GE(seen(62.0F, 16.0F), 0.99F);
+    EXPECT_GE(seen(75.0F, 13.0F), 0.85F);
+    EXPECT_GE(seen(75.0F, 16.0F), 0.5F);
+}
+
+// A metre behind the same planes the probe sees nothing.
+TEST(ProbeVisibility, AMetreBehindAGrazingPlaneTheProbeIsRejected) {
+    const r::GiSettings s = settings();
+    const r::GpuProbeVolume c = constants(s, r::probe_cascade_around(s, {0.0F, 2.0F, 0.0F}));
+    const float cap = 2.0F * 1.7320508F;
+    for (const float theta0 : {45.0F, 62.0F, 75.0F}) {
+        for (const float blur : {8.0F, 13.0F, 16.0F}) {
+            const float centre = 0.6F / std::cos(theta0 * 3.14159265F / 180.0F);
+            EXPECT_LT(r::probe_chebyshev(c, 0, centre + 1.0F, plane_lobe_moments(theta0, blur, 0.6F, cap)),
+                      0.01F)
+                << theta0 << " degrees, blur " << blur;
+        }
+    }
 }
 
 } // namespace

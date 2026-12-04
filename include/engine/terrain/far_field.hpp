@@ -133,6 +133,7 @@ private:
     std::uint32_t       job_level_ = 0;
     FarFieldPlacement   job_placement_{};
     bool                job_active_ = false;
+    std::uint32_t       job_polls_ = 0; // core::async_result_ready
     CancelToken         cancel_;
 
     [[nodiscard]] bool needs(std::uint32_t index, glm::vec2 eye) const;

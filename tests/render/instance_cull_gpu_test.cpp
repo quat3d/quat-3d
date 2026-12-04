@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <expected>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -307,6 +308,13 @@ TEST(GpuInstanceCull, MatchesTheCpuReferenceInEveryView) {
                     EXPECT_LE(fade, 1.0F);
                 }
             }
+            // A bucket lists its instances in index order, run to run (#599).
+            EXPECT_TRUE(std::is_sorted(gpu.begin(), gpu.begin() + kept) &&
+                        std::adjacent_find(gpu.begin(), gpu.begin() + kept) == gpu.begin() + kept)
+                << "view " << v << " draw " << d << ": solid entries out of order";
+            EXPECT_TRUE(std::is_sorted(gpu.begin() + kept, gpu.end()) &&
+                        std::adjacent_find(gpu.begin() + kept, gpu.end()) == gpu.end())
+                << "view " << v << " draw " << d << ": fading entries out of order";
             std::sort(gpu.begin(), gpu.end());
             ASSERT_EQ(std::adjacent_find(gpu.begin(), gpu.end()), gpu.end()) << "duplicate slot";
             // Every instance the reference decides with a margin (radius
@@ -360,6 +368,105 @@ TEST(GpuInstanceCull, MatchesTheCpuReferenceInEveryView) {
     EXPECT_LT(kept_in(0), n / 2);
     EXPECT_LT(kept_in(1), n / 2);
     EXPECT_EQ(kept_in(3), n);
+}
+
+// A bucket's entries come out in instance index order, the same on every
+// run (#599). The slot of a survivor used to come from an atomic across
+// workgroups, so the order of a draw's instances, and with it which of two
+// overlapping fragments wins a tie or blends last, depended on how the
+// device scheduled the workgroups. Many chunks (a draw of 5000 instances is
+// 79) and a draw whose count is not a multiple of the chunk size, so the
+// second one's first chunk is not the first of its range.
+TEST(GpuInstanceCull, ListsEachBucketInInstanceOrderOnEveryRun) {
+    QUAT_REQUIRE_GPU(g);
+    if (!g->device.indirect_caps().first_instance) GTEST_SKIP() << "no drawIndirectFirstInstance";
+    auto box = unit_box(*g, false);
+    ASSERT_OK(box);
+    r::InstancedDrawList list;
+    std::uint32_t        seed = 777U;
+    const auto rnd = [&seed]() {
+        seed = seed * 1664525U + 1013904223U;
+        return static_cast<float>(seed >> 8) / 16777216.0F;
+    };
+    for (const std::uint32_t count : {5000U, 301U}) {
+        r::InstancedDraw draw;
+        draw.mesh = &*box;
+        draw.first_instance = static_cast<std::uint32_t>(list.instances.size());
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const glm::vec3 p(rnd() * 400.0F - 200.0F, rnd() * 3.0F, rnd() * 400.0F - 300.0F);
+            list.instances.push_back(r::make_instance_data(glm::translate(glm::mat4(1.0F), p)));
+        }
+        draw.instance_count = count;
+        list.draws.push_back(draw);
+    }
+    const occ::Camera cam = occ::look_at(k_eye, k_target, 60.0F, 1.0F, 0.1F, 150.0F);
+    const std::array<r::CullViewGpu, 2> views{r::camera_cull_view(cam.view_proj),
+                                              r::keep_all_cull_view()};
+    r::InstanceBuffer instances;
+    auto address = instances.upload(g->device, g->allocator, list.instances);
+    ASSERT_OK(address);
+    auto culler = r::InstanceCuller::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(culler);
+    ASSERT_TRUE(culler->indirect());
+
+    const std::size_t n = list.instances.size();
+    std::vector<std::vector<std::uint32_t>> camera_lists; // per run: draw 0's, then draw 1's
+    for (int run_index = 0; run_index < 4; ++run_index) {
+        rhi::TransientImagePool pool(g->device, g->allocator);
+        rhi::RenderGraph graph(pool);
+        r::InstanceCullInput in;
+        in.instances = *address;
+        in.views = views;
+        in.camera = cam.position;
+        ASSERT_OK(culler->add_to_graph(graph, list, in));
+        const r::InstanceCuller::Outputs out = culler->outputs();
+        ASSERT_TRUE(out.visible.valid());
+        const std::size_t commands = culler->command_count();
+        ASSERT_EQ(commands, 4U); // two draws x one submesh x (solid, fading)
+        auto visible = read_back(*g, graph, out.visible, views.size() * 2 * n * 8, "test_visible");
+        ASSERT_OK(visible);
+        auto cmds = read_back(*g, graph, out.commands, views.size() * commands * 20, "test_commands");
+        ASSERT_OK(cmds);
+        auto counts = read_back(*g, graph, out.draw_counts, views.size() * 2 * 2 * 4, "test_counts");
+        ASSERT_OK(counts);
+        ASSERT_OK(run(*g, graph));
+        const std::vector<std::uint32_t> vis = host_u32(*visible, views.size() * 2 * n * 2);
+        const std::vector<std::uint32_t> cmd = host_u32(*cmds, views.size() * commands * 5);
+        const std::vector<std::uint32_t> cnt = host_u32(*counts, views.size() * 2 * 2);
+
+        std::vector<std::uint32_t> camera_list;
+        for (std::size_t v = 0; v < views.size(); ++v) {
+            for (std::size_t d = 0; d < list.draws.size(); ++d) {
+                const r::InstancedDraw& draw = list.draws[d];
+                const std::uint32_t kept =
+                    cnt[(v * 2 + d) * 2] == 0U ? 0U : cmd[(v * commands + d * 2) * 5 + 1];
+                std::vector<std::uint32_t> entries;
+                for (std::uint32_t k = 0; k < kept; ++k) {
+                    entries.push_back(vis[(v * 2 * n + 2 * draw.first_instance + k) * 2]);
+                }
+                if (v == 1) {
+                    // Keep-all: every instance, in order.
+                    ASSERT_EQ(kept, draw.instance_count);
+                    for (std::uint32_t k = 0; k < kept; ++k) {
+                        ASSERT_EQ(entries[k], draw.first_instance + k)
+                            << "run " << run_index << " draw " << d << " slot " << k;
+                    }
+                } else {
+                    // The camera's survivors: some, not all, in ascending order.
+                    EXPECT_GT(kept, 0U);
+                    EXPECT_LT(kept, draw.instance_count);
+                    EXPECT_TRUE(std::adjacent_find(entries.begin(), entries.end(),
+                                                   std::greater_equal<>()) == entries.end())
+                        << "run " << run_index << " draw " << d << ": entries out of order";
+                    camera_list.insert(camera_list.end(), entries.begin(), entries.end());
+                }
+            }
+        }
+        camera_lists.push_back(std::move(camera_list));
+    }
+    for (std::size_t i = 1; i < camera_lists.size(); ++i) {
+        EXPECT_EQ(camera_lists[i], camera_lists[0]) << "run " << i << " differs from run 0";
+    }
 }
 
 // The lit frame of the scattered field on a floor: culled casters (camera,

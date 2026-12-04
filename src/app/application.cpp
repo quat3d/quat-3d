@@ -28,6 +28,7 @@
 #include "app/present_mode.hpp"
 #include "app/window_display.hpp"
 #include "app/window_icon.hpp"
+#include "engine/core/async_lockstep.hpp"
 #include "engine/core/event_ring.hpp"
 #include "engine/core/log.hpp"
 #include "engine/core/profile.hpp"
@@ -418,6 +419,10 @@ bool Application::init_subsystems() {
     }
     display_watch_.reset(query_window_display(platform_.window));
     renderer_.set_settle_exposure(config_.settle_exposure);
+    // A reproducible run (a fixed frame time, which every bounded run has)
+    // takes asynchronous results on a fixed poll, not whenever a worker
+    // thread finishes (#529).
+    engine::core::set_async_lockstep(config_.fixed_dt.has_value());
     renderer_.set_tonemap_override(config_.tonemap_override);
 
     frame_timer_.skip(SDL_GetTicksNS()); // setup time is not frame time
@@ -473,6 +478,12 @@ void Application::init_scripts() {
     services.spawn_model = [this](const std::filesystem::path& absolute) {
         return remote_->spawn_model(absolute);
     };
+#if !defined(QUAT_SHIPPING)
+    // The bridge (and so the terrain source) is compiled out of shipping
+    // builds: without it rts.map.* from Lua reports itself unavailable instead
+    // of baking a map with no terrain.
+    services.rts_map_terrain = [this] { return remote_->rts_map_terrain(); };
+#endif
     // Script breakpoints and watches (#331) stop the game by pausing it.
     services.sim_clock = &remote_->sim_clock();
     services.engine_root = data_root();

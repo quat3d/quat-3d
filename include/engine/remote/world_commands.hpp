@@ -51,6 +51,7 @@
 #include "engine/renderer/physical_camera.hpp"
 #include "engine/scene/biome_place.hpp"
 #include "engine/scene/debug_lines.hpp"
+#include "engine/scene/rts_map_api.hpp"
 #include "engine/weather/wind_field.hpp"
 
 namespace engine::core {
@@ -368,6 +369,9 @@ struct WorldServices {
 
     // Bake the navmesh from the current static world; returns its polygon count.
     std::function<std::expected<std::size_t, core::Error>()> nav_bake;
+    // The terrain tiles and navmesh rts.map.bake / rts.map.status read
+    // (G21.0b); without it the methods report themselves unavailable.
+    std::function<scene::RtsMapTerrain()> rts_map_terrain;
 
     // ---- Lighting environment (ROADMAP R21) --------------------------------------
     // The HDRI panorama's status, and loading one: `relative` is a project-
