@@ -193,6 +193,9 @@ pub struct RtsMapBakeParams {
     /// Cells steeper than this are impassable: height difference to a neighbour in centimetres per metre (default 119, about 50 degrees).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_slope_cm_per_m: Option<u32>,
+    /// true starts the bake without blocking the frame and returns `{job}` at once; follow it with `rts_map_job` (default false: the call returns when the file is written).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#async: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -200,4 +203,18 @@ pub struct RtsMapBakeParams {
 pub struct RtsMapStatusParams {
     /// The map file, relative to the project root.
     pub path: String,
+    /// true runs the check without blocking the frame and returns `{job}` at once; follow it with `rts_map_job` (default false).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#async: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RtsMapJobParams {
+    /// The job's id, from `rts_map_bake` / `rts_map_status` with `async: true`. Omit to list the jobs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u32>,
+    /// true stops the job first (a running bake stops at its next check).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancel: Option<bool>,
 }

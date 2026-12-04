@@ -17,6 +17,7 @@
 #include "app/follow_rigs.hpp"
 #include "app/frame_renderer.hpp" // k_frames_in_flight
 #include "app/nav_bake.hpp"
+#include "engine/scene/rts_map_job.hpp"
 #include "engine/core/env.hpp"
 #include "engine/core/profile.hpp"
 #include "app/remote_bridge.hpp"
@@ -780,6 +781,29 @@ void WorldRuntime::end_play() {
     // to how they were, as the restored components expect.
     if (dynamic_meshes_ != nullptr && play_meshes_) dynamic_meshes_->restore(*play_meshes_);
     play_meshes_.reset();
+}
+
+void WorldRuntime::service_rts_map_jobs(engine::scene::Scene& scene, const std::filesystem::path& project_root) {
+    entt::registry& registry = scene.registry();
+    engine::scene::step_rts_map_jobs(registry);
+    auto* jobs = registry.ctx().find<engine::scene::RtsMapJobs>();
+    if (jobs == nullptr || !jobs->editor_request) return;
+    const engine::scene::RtsMapJobs::EditorRequest request = *jobs->editor_request;
+    jobs->editor_request.reset();
+    // The same ground the navmesh bake reads (a Terrain entity's tiles) and
+    // the baked navmesh, looked at again on every step of the job.
+    const engine::scene::RtsMapTerrainProvider provider = [this, &registry] {
+        return rts_map_terrain(registry, terrain_streamer_ ? &*terrain_streamer_ : nullptr, &terrain_heightmap_,
+                               terrain_anchor_, &nav_.mesh);
+    };
+    // A check re-reads the settings from the map's own file; a bake uses the defaults.
+    auto id = engine::scene::start_rts_map_job(registry, request.kind, request.path, project_root,
+                                               engine::scene::RtsMapBakeSettings{}, request.use_navmesh, provider);
+    if (!id) {
+        jobs->last = {request.path, request.kind, engine::scene::RtsMapJobState::failed, false, id.error().message, false};
+        return;
+    }
+    jobs->editor_job = *id;
 }
 
 void WorldRuntime::invalidate_navmesh(const char* why) {

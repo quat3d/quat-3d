@@ -201,7 +201,14 @@ std::vector<RtsPortal> derive_rts_portals(const RtsMap& map) {
 
 namespace {
 
-void build_links(RtsMap& map) {
+// True when the bake should stop; also publishes progress.
+bool stop_requested(RtsMapBakeControl* c, std::uint32_t permille) {
+    if (c == nullptr) return false;
+    c->progress.store(permille, std::memory_order_relaxed);
+    return c->cancel.load(std::memory_order_relaxed);
+}
+
+bool build_links(RtsMap& map, RtsMapBakeControl* control) { // false: cancelled
     const std::uint32_t sector_count = map.sectors_x() * map.sectors_y();
     // The portals touching each sector, in index order.
     std::vector<std::vector<std::uint32_t>> touching(sector_count);
@@ -213,6 +220,10 @@ void build_links(RtsMap& map) {
     std::vector<std::uint32_t> dist;
     std::vector<RtsLink> sector_links;
     for (std::uint32_t sector = 0; sector < sector_count; ++sector) {
+        if ((sector & 15U) == 0U &&
+            stop_requested(control, 400U + static_cast<std::uint32_t>(600ULL * sector / sector_count))) {
+            return false;
+        }
         sector_links.clear();
         for (std::uint32_t c = 0; c < k_rts_size_classes; ++c) {
             std::vector<std::uint32_t> mine;
@@ -238,6 +249,7 @@ void build_links(RtsMap& map) {
         });
         map.links.insert(map.links.end(), sector_links.begin(), sector_links.end());
     }
+    return true;
 }
 
 } // namespace
@@ -273,7 +285,10 @@ std::uint64_t rts_map_source_hash(const RtsMapSource& s) {
     return core::xxhash64(w.bytes());
 }
 
-std::expected<RtsMap, core::Error> bake_rts_map(const RtsMapSource& s) {
+std::expected<RtsMap, core::Error> bake_rts_map(const RtsMapSource& s) { return bake_rts_map(s, nullptr); }
+
+std::expected<RtsMap, core::Error> bake_rts_map(const RtsMapSource& s, RtsMapBakeControl* control) {
+    const auto cancelled = [] { return std::unexpected(core::Error{k_rts_bake_cancelled}); };
     if (auto ok = validate_rts_map_source(s); !ok) return std::unexpected(ok.error());
     RtsMap map;
     map.width = s.width;
@@ -311,9 +326,12 @@ std::expected<RtsMap, core::Error> bake_rts_map(const RtsMapSource& s) {
         }
     }
 
+    if (stop_requested(control, 50U)) return cancelled();
+
     // A class fits where the nearest obstacle is at least its radius away
     // (§6.1: the static map eroded by the radius, a distance transform).
     const std::vector<std::int64_t> d2 = distance_squared(obstacle, s.width, s.height);
+    if (stop_requested(control, 300U)) return cancelled();
     for (std::uint32_t c = 0; c < k_rts_size_classes; ++c) {
         const std::int64_t r = s.params.class_radius_cm[c];
         for (std::size_t i = 0; i < cells; ++i) {
@@ -321,8 +339,11 @@ std::expected<RtsMap, core::Error> bake_rts_map(const RtsMapSource& s) {
             if (obstacle[i] == 0U && d2[i] * 10000 >= r * r) map.pass[i] = static_cast<std::uint8_t>(map.pass[i] | (1U << c));
         }
     }
+    if (stop_requested(control, 350U)) return cancelled();
     map.portals = derive_rts_portals(map);
-    build_links(map);
+    if (stop_requested(control, 400U)) return cancelled();
+    if (!build_links(map, control)) return cancelled();
+    if (control != nullptr) control->progress.store(1000U, std::memory_order_relaxed);
     return map;
 }
 

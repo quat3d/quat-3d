@@ -200,6 +200,10 @@ public:
     void update_terrain_far(engine::scene::Scene& scene, const glm::vec3& camera_pos);
     // Bakes the navmesh if requested (blocking, logged).
     void service_navmesh_request(engine::scene::Scene& scene);
+    // Once per frame, in edit mode and in play: advances the RTS map bake jobs
+    // (G21.0b, #611) and starts the one the editor asked for. `project_root`
+    // is where the map file goes.
+    void service_rts_map_jobs(engine::scene::Scene& scene, const std::filesystem::path& project_root);
 
     // ---- Editor play mode --------------------------------------------------
     // Brings up the play physics world with the terrain as static height

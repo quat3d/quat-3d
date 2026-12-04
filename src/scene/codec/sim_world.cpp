@@ -32,7 +32,9 @@ std::expected<void, core::Error> register_sim_world(ComponentRegistry& registry)
                          .order = 2970};
     codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& /*options*/) {
         const SimWorldSettings& s = r.get<SimWorldSettings>(e);
-        return json({{"seed", s.seed}, {"tick_hz", s.tick_hz}});
+        json out({{"seed", s.seed}, {"tick_hz", s.tick_hz}});
+        if (!s.map.empty()) out["map"] = s.map; // older scene files have none
+        return out;
     };
     codec.apply = [](entt::registry& r, entt::entity e, const json& v, bool strict)
         -> std::expected<void, core::Error> {
@@ -45,7 +47,11 @@ std::expected<void, core::Error> register_sim_world(ComponentRegistry& registry)
             }
         }
         return merge<SimWorldSettings>(r, e, v, "sim_world", strict, [](core::JsonFields& f, SimWorldSettings& s) {
-            f.integer("seed", s.seed, 0, k_max_seed).integer("tick_hz", s.tick_hz, 1, 1000);
+            f.integer("seed", s.seed, 0, k_max_seed).integer("tick_hz", s.tick_hz, 1, 1000).string("map", s.map, 1024);
+            // A path ending in .rtsmap (rts.map.* needs it) or none.
+            if (!s.map.empty() && !(s.map.size() > 7 && s.map.ends_with(".rtsmap"))) {
+                f.fail("map", "expected a project-relative path ending in .rtsmap (or empty)");
+            }
         });
     };
     return registry.add(typed_codec<SimWorldSettings>(std::move(codec)));

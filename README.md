@@ -270,7 +270,9 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   [`docs/remote-control.md`](docs/remote-control.md#simulation-roadmap-g210).
   The simulation reads a baked `*.rtsmap` (movement grid with size classes,
   costs and heights, sectors and portals; `rts.map.bake` / `rts.map.status`
-  and the `rts_map_bake` MCP tool, with a stale check)
+  and the `rts_map_bake` MCP tool, with a stale check; `async` bakes
+  run without blocking the frame, and the Simulation section has Bake / Check
+  buttons with a progress bar)
 - Orbit / strategy camera rig: springs, pitch eased with zoom, grab-the-world
   drag, zoom to the cursor, ground following, bounds — see
   [`docs/camera-rig.md`](docs/camera-rig.md)

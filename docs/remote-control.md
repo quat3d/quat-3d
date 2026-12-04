@@ -2020,8 +2020,9 @@ in play, with or without a simulation.
 
 | Method | Params | Result |
 |---|---|---|
-| `rts.map.bake` | `{path, origin?: [x, z], size?: [w, h], navmesh? = false, radii_cm?: [4] = [50, 150, 300, 600], max_slope_cm_per_m? = 119}` | `{path, width, height, origin, sectors, portals, links, bytes, hash, source_hash, navmesh}`: writes the project-relative `*.rtsmap` |
-| `rts.map.status` | `{path}` | the same fields plus `{stale, stale_reason?}` |
+| `rts.map.bake` | `{path, origin?: [x, z], size?: [w, h], navmesh? = false, radii_cm?: [4] = [50, 150, 300, 600], max_slope_cm_per_m? = 119, async? = false}` | `{path, width, height, origin, sectors, portals, links, bytes, hash, source_hash, navmesh}`: writes the project-relative `*.rtsmap` |
+| `rts.map.status` | `{path, async? = false}` | the same fields plus `{stale, stale_reason?}` |
+| `rts.map.job` | `{id?, cancel?}` | `{id, kind, state, path, progress, restarts, cancel_requested, result?, error?}`; no `id` lists `{jobs}` |
 
 - **Inputs.** The terrain heights (rounded to whole centimetres), static box
   colliders and, with `navmesh: true`, the baked navmesh (`nav.bake` first;
@@ -2049,12 +2050,37 @@ in play, with or without a simulation.
   tamper-proof (xxhash64). A bake-logic change bumps `k_rts_bake_revision`,
   which is part of `source_hash`, so older maps read as stale. A file is
   refused when its portals are not the ones its own grid implies.
-- **Blocking, and shipping builds.** Both methods run on the main thread and
-  block the frame while they work (`nav.bake`'s precedent; a bake of a
-  1024 x 1024 map takes about 1.5 s of integer work plus the gather, and
-  `rts.map.status` re-gathers the scene on every call, so do not poll it).
-  Remote control is compiled out of shipping builds, and so is the terrain
-  source Lua's `rts.map.*` reads: there they report `unavailable`.
+- **Blocking and `async`.** Without `async` both methods run on the main
+  thread and block the frame (a bake of a 1024 x 1024 map takes about 1.5 s
+  of integer work plus the gather). With `async: true` they return
+  `{job, kind, state}` at once and the game keeps running. A job gathers the
+  scene on the main thread a few rows per frame (about 2 ms of wall-clock
+  time, or 32 rows per frame in a reproducible run, `QUAT_FIXED_DT` or a
+  bounded run), then bakes and writes the file on a worker, which is taken on
+  a fixed poll in those runs (`core::async_result_ready`), so a capture or
+  replay sees the bake land on the same frame every time. `rts.map.job`
+  reports the job's `state` (`loading` while a check reads its file,
+  `gathering`, `baking`, then `done` / `failed` / `cancelled`) and
+  `progress` (0..1), and `cancel: true` stops it (at once while gathering, at
+  the worker's next check while baking: no file is written). The last 16
+  finished jobs are kept. Jobs advance as frames render: a paused or
+  unrendered game does not advance them.
+- **A gather the scene moves under starts over.** Every step compares a
+  stamp of what the gather reads (the tiles and their edit revision and a
+  sample of their heights, the static boxes, the navmesh bake) with the one
+  taken when it began; if it moved, the read starts over (`restarts` counts
+  it, and a job that restarts more than three times fails: "the scene kept
+  changing"). A map is never a mix of two scenes. The synchronous
+  `rts.map.status` and the checks reuse a gather made under the same stamp
+  (the stale check is then a hash comparison), so polling them is cheap
+  while the scene is still.
+- **Shipping builds.** Remote control is compiled out of shipping builds, and
+  so is the terrain source Lua's `rts.map.*` reads: there they report
+  `unavailable`.
+- **Editor.** The Simulation section of a `sim_world` component has a `map`
+  path (`*.rtsmap`, project-relative) with **Bake map** and **Check**
+  buttons, a progress bar with **Cancel** while a job runs, and a status
+  badge (up to date, stale, failed). They start the same jobs.
 - **Errors.** A path outside the project or not ending in `.rtsmap` is
   `invalid_params`; a missing file is `not_found`; a damaged file names what
   is wrong (the parser checks every count, index and the trailing hash).

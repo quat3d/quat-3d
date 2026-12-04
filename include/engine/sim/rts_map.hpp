@@ -26,6 +26,7 @@
 // bytes remaining, every index against its range, and the trailing hash.
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -158,9 +159,21 @@ struct RtsMapSource {
 // the parser requires a file's portals to equal).
 [[nodiscard]] std::vector<RtsPortal> derive_rts_portals(const RtsMap& map);
 
+// Lets another thread watch and stop a bake: `progress` rises from 0 to 1000
+// (per mille of the work, by stage: cost and slope, the distance transform,
+// passability, portals, then the links sector by sector) and a bake whose
+// `cancel` is set stops at the next check (between stages and every few
+// sectors) with the error k_rts_bake_cancelled.
+struct RtsMapBakeControl {
+    std::atomic<bool> cancel{false};
+    std::atomic<std::uint32_t> progress{0};
+};
+inline constexpr const char* k_rts_bake_cancelled = "rtsmap: bake cancelled";
+
 // Bakes the grid, the sectors, the portals and their links. Deterministic:
 // the same source gives the same bytes on every platform.
 [[nodiscard]] std::expected<RtsMap, core::Error> bake_rts_map(const RtsMapSource& source);
+[[nodiscard]] std::expected<RtsMap, core::Error> bake_rts_map(const RtsMapSource& source, RtsMapBakeControl* control);
 
 // Canonical bytes, ending with the map's xxhash64.
 [[nodiscard]] std::vector<std::byte> write_rts_map(const RtsMap& map);

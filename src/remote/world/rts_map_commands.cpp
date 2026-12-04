@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/scene/rts_map_api.hpp"
+#include "engine/scene/rts_map_job.hpp"
 #include "engine/scene/scene.hpp"
 #include "internal.hpp"
 
@@ -33,19 +34,26 @@ void register_rts_map_commands(RpcServer& server, const ContextPtr& ctx) {
     server.add_method("rts.map.bake",
                       "Bake the scene's terrain, static box colliders and (navmesh: true) navmesh into an "
                       "*.rtsmap the simulation reads {path, origin?: [x, z], size?: [w, h], navmesh?, "
-                      "radii_cm?: [4], max_slope_cm_per_m?}: {path, width, height, origin, sectors, portals, "
-                      "links, bytes, hash, source_hash, navmesh}.",
+                      "radii_cm?: [4], max_slope_cm_per_m?, async?}: {path, width, height, origin, sectors, "
+                      "portals, links, bytes, hash, source_hash, navmesh}; async: true returns {job, kind, state} "
+                      "at once and the bake runs without blocking the frame (see rts.map.job).",
                       [ctx](const Json& p) {
                           return to_rpc(scene::rts_map_bake(ctx->scene->registry(), p, project_root(*ctx),
                                                             ctx->services.rts_map_terrain));
                       });
     server.add_method("rts.map.status",
-                      "Read an *.rtsmap {path} and check it against the scene: the same fields as rts.map.bake "
-                      "plus {stale, stale_reason?}.",
+                      "Read an *.rtsmap {path, async?} and check it against the scene: the same fields as "
+                      "rts.map.bake plus {stale, stale_reason?}; async: true returns {job, kind, state}.",
                       [ctx](const Json& p) {
                           return to_rpc(scene::rts_map_status(ctx->scene->registry(), p, project_root(*ctx),
                                                               ctx->services.rts_map_terrain));
                       });
+    server.add_method("rts.map.job",
+                      "Report on an async rts.map.bake / rts.map.status {id, cancel?}: {id, kind, state: "
+                      "loading | gathering | baking | done | failed | cancelled, path, progress: 0..1, "
+                      "restarts, cancel_requested, result?, error?}; {} lists the jobs {jobs}. The last 16 "
+                      "finished jobs are kept.",
+                      [ctx](const Json& p) { return to_rpc(scene::rts_map_job(ctx->scene->registry(), p)); });
 }
 
 } // namespace engine::remote::world

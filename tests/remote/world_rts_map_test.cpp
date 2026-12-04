@@ -11,7 +11,9 @@
 
 #include <gtest/gtest.h>
 
+#include "engine/core/async_lockstep.hpp"
 #include "engine/scene/components.hpp"
+#include "engine/scene/rts_map_job.hpp"
 #include "engine/sim/rts_map.hpp"
 #include "engine/terrain/heightmap.hpp"
 #include "remote/world_fixture.hpp"
@@ -79,6 +81,37 @@ TEST_F(RtsMapCommands, BakeWritesAFileTheStatusReadsBack) {
     const Json status = ok("rts.map.status", {{"path", "maps/skirmish.rtsmap"}});
     EXPECT_EQ(status["hash"], baked["hash"]);
     EXPECT_EQ(status["stale"], false);
+}
+
+TEST_F(RtsMapCommands, AsyncBakeRunsAsFramesAdvance) {
+    engine::core::set_async_lockstep(true); // the worker's result lands on a fixed poll
+    const Json started = ok("rts.map.bake", {{"path", "async.rtsmap"}, {"async", true}});
+    ASSERT_TRUE(started["job"].is_number_integer());
+    const auto id = started["job"].get<std::uint32_t>();
+    EXPECT_EQ(started["kind"], "bake");
+    EXPECT_FALSE(std::filesystem::exists(dir.path() / "async.rtsmap")) << "nothing is written until the frames advance";
+    Json report;
+    for (int frame = 0; frame < 500; ++frame) {
+        s::step_rts_map_jobs(reg());
+        report = ok("rts.map.job", {{"id", id}});
+        if (report["state"] == "done" || report["state"] == "failed") break;
+    }
+    engine::core::set_async_lockstep(false);
+    ASSERT_EQ(report["state"], "done") << report.dump();
+    EXPECT_EQ(report["progress"], 1.0);
+    EXPECT_EQ(report["result"]["width"], 64);
+    EXPECT_TRUE(std::filesystem::exists(dir.path() / "async.rtsmap"));
+    EXPECT_EQ(ok("rts.map.job", Json::object())["jobs"].size(), 1U);
+    err("rts.map.job", {{"id", 777}}, code::not_found);
+    err("rts.map.job", {{"cancel", true}}, code::invalid_params);
+}
+
+TEST_F(RtsMapCommands, AsyncCheckAndCancel) {
+    ok("rts.map.bake", {{"path", "chk.rtsmap"}});
+    const auto id = ok("rts.map.status", {{"path", "chk.rtsmap"}, {"async", true}})["job"].get<std::uint32_t>();
+    EXPECT_EQ(ok("rts.map.job", {{"id", id}, {"cancel", true}})["cancel_requested"], true);
+    for (int frame = 0; frame < 50; ++frame) s::step_rts_map_jobs(reg());
+    EXPECT_EQ(ok("rts.map.job", {{"id", id}})["state"], "cancelled");
 }
 
 TEST_F(RtsMapCommands, ASceneChangeMakesTheMapStale) {
