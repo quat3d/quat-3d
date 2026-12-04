@@ -12,6 +12,11 @@
 // Classification: a probe inside geometry, or with no surface within its
 // cell's reach, is inactive — sampling skips it and tracing keeps only its
 // fixed rays.
+// Surfaces the voxel scene does not hold (blended and transmissive draws: a
+// pane of glass, water) still shade from the cache, so a probe within one
+// spacing of one of their world boxes (g_boxes) stays active too (#572).
+// Classification exists to save rays in empty space (Majercik et al. 2021,
+// sec. 5), not to switch off the probes next to geometry the frame draws.
 // Probes that scrolled in (or every probe on a restart) start from their
 // lattice point, active.
 
@@ -20,6 +25,8 @@ import probe_volume;
 ConstantBuffer<ProbeVolumeConstants>    g_volume;
 Texture2D                               g_rays; // rgb radiance, a hit distance
 [format("rgba16f")] RWTexture2D<float4> g_probe_data; // xyz offset (spacings), a state
+// Element 0: x the box count; box i: lo.xyz at 1 + 2 i, hi.xyz at 2 + 2 i.
+StructuredBuffer<float4>                g_boxes;
 
 static const float BACKFACE_FRACTION = 0.25;
 static const float MIN_FRONTFACE_SPACINGS = 0.3;
@@ -110,7 +117,18 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         offset = float3(0.0, 0.0, 0.0);
     }
 
+    // A box the voxel scene lacks within one spacing (Chebyshev distance
+    // from the probe, wherever relocation put it) keeps the probe on.
+    bool near_box = false;
+    float3 at = probe_lattice_position(c, probe.level, local) + offset;
+    uint box_count = uint(g_boxes[0].x);
+    for (uint b = 0; b < box_count; ++b) {
+        float3 lo = g_boxes[1 + 2 * b].xyz;
+        float3 hi = g_boxes[2 + 2 * b].xyz;
+        float3 gap = max(max(lo - at, at - hi), float3(0.0, 0.0, 0.0));
+        if (max(gap.x, max(gap.y, gap.z)) <= spacing) near_box = true;
+    }
     float state = PROBE_ACTIVE;
-    if (c.params.w > 0.5 && (inside || !near_surface)) state = PROBE_INACTIVE;
+    if (c.params.w > 0.5 && (inside || (!near_surface && !near_box))) state = PROBE_INACTIVE;
     g_probe_data[texel] = float4(offset / spacing, state);
 }

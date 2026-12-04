@@ -30,12 +30,15 @@ using detail::groups_of;
 constexpr VkImageLayout k_ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 constexpr VkImageLayout k_general = VK_IMAGE_LAYOUT_GENERAL;
 
-enum RelocateSlot : std::uint8_t { l_volume, l_rays, l_data };
-constexpr std::array<rhi::BindingRequest, 3> k_relocate{{
+enum RelocateSlot : std::uint8_t { l_volume, l_rays, l_data, l_boxes };
+constexpr std::array<rhi::BindingRequest, 4> k_relocate{{
     {"g_volume", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
     {"g_rays", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_probe_data", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+    {"g_boxes", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
 }};
+// g_boxes: a count, then (min, max) per GiLitBox, as float4s.
+constexpr VkDeviceSize k_boxes_bytes = (1 + 2 * gi_max_lit_boxes) * sizeof(glm::vec4);
 // gi_probe_blend's two entry points: each writes one atlas (b_atlas).
 enum BlendSlot : std::uint8_t { b_volume, b_rays, b_data, b_atlas };
 constexpr std::array<rhi::BindingRequest, 4> k_blend_irradiance{{
@@ -61,6 +64,7 @@ constexpr std::array<rhi::BindingRequest, 3> k_blend_ambient{{
 struct FrameSlot {
     rhi::GpuBuffer        constants;
     VkDeviceAddress       address = 0;
+    rhi::GpuBuffer        boxes; // GiLitBox list for gi_probe_relocate
     rhi::DescriptorBuffer relocate, blend_irradiance, blend_visibility, blend_ambient;
 };
 
@@ -137,6 +141,15 @@ ProbeVolume::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
         if (!constants) return std::unexpected(constants.error());
         slot.constants = std::move(*constants);
         slot.address = rhi::buffer_device_address(device.handle(), slot.constants);
+        auto boxes = allocator.create_buffer(
+            k_boxes_bytes,
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+            VMA_MEMORY_USAGE_AUTO,
+            VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
+                VMA_ALLOCATION_CREATE_MAPPED_BIT);
+        if (!boxes) return std::unexpected(boxes.error());
+        slot.boxes = std::move(*boxes);
+        std::memset(slot.boxes.mapped(), 0, k_boxes_bytes);
         s.slots.push_back(std::move(slot));
     }
     // Descriptors keep a pointer to their layout: create them once the
@@ -153,6 +166,9 @@ ProbeVolume::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
         slot.blend_ambient = std::move(*ba);
         slot.relocate.write_uniform_buffer(s.relocate.slots[l_volume], slot.address,
                                            sizeof(GpuProbeVolume));
+        slot.relocate.write_storage_buffer(s.relocate.slots[l_boxes],
+                                           rhi::buffer_device_address(device.handle(), slot.boxes),
+                                           k_boxes_bytes);
         slot.blend_irradiance.write_uniform_buffer(s.blend_irradiance.slots[b_volume],
                                                    slot.address, sizeof(GpuProbeVolume));
         slot.blend_visibility.write_uniform_buffer(s.blend_visibility.slots[b_volume],
@@ -224,7 +240,7 @@ const rhi::GpuImage* ProbeVolume::ambient_atlas() const {
 std::expected<RadianceCacheView, core::Error>
 ProbeVolume::update(rhi::RenderGraph& graph, std::uint32_t slot_index, const GiSettings& settings,
                     RadianceTracer& tracer, const GiLighting& lighting, std::uint32_t frame,
-                    bool reset) {
+                    bool reset, std::span<const GiLitBox> lit_boxes) {
     if (!impl_) return fail("not created");
     Impl& s = *impl_;
     QUAT_ZONE_N("gi_probe_volume");
@@ -245,6 +261,18 @@ ProbeVolume::update(rhi::RenderGraph& graph, std::uint32_t slot_index, const GiS
                                                    tracer.hit_distance_error());
     std::memcpy(slot.constants.mapped(), &c, sizeof(c));
     if (auto f = slot.constants.flush(0, sizeof(c)); !f) return std::unexpected(f.error());
+    {
+        const std::size_t n = std::min(lit_boxes.size(), gi_max_lit_boxes);
+        auto* out = static_cast<glm::vec4*>(slot.boxes.mapped());
+        out[0] = glm::vec4(static_cast<float>(n), 0.0F, 0.0F, 0.0F);
+        for (std::size_t i = 0; i < n; ++i) {
+            out[1 + 2 * i] = glm::vec4(lit_boxes[i].min, 0.0F);
+            out[2 + 2 * i] = glm::vec4(lit_boxes[i].max, 0.0F);
+        }
+        if (auto f = slot.boxes.flush(0, (1 + 2 * n) * sizeof(glm::vec4)); !f) {
+            return std::unexpected(f.error());
+        }
+    }
 
     const auto probes = static_cast<std::uint32_t>(cascade.probe_count());
     const std::uint32_t columns = gi_fixed_rays + static_cast<std::uint32_t>(st.rays_per_probe);

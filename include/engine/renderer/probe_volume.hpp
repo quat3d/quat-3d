@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <span>
 #include <string>
 
 #include <glm/glm.hpp>
@@ -39,6 +40,18 @@ class PipelineCache;
 } // namespace engine::rhi
 
 namespace engine::renderer {
+
+// A world box of something the frame shades from the cache that the GI voxel
+// scene does not hold (a blended or transmissive draw, #572). Probes within
+// one spacing of it stay active (gi_probe_relocate.slang), so a surface in
+// open air, away from every voxelised one, lights from real directional
+// irradiance instead of reading black.
+struct GiLitBox {
+    glm::vec3 min{0.0F};
+    glm::vec3 max{0.0F};
+};
+// What one update() takes; boxes past this are ignored.
+inline constexpr std::size_t gi_max_lit_boxes = 128;
 
 class ProbeVolume {
 public:
@@ -59,11 +72,12 @@ public:
 
     // Traces the grid place() chose with `tracer` and updates the cache.
     // Disabled settings return an invalid view and drop the history; so does
-    // `reset` (a camera cut) for one frame's worth of history.
+    // `reset` (a camera cut) for one frame's worth of history. `lit_boxes`:
+    // see GiLitBox.
     [[nodiscard]] std::expected<RadianceCacheView, core::Error>
     update(rhi::RenderGraph& graph, std::uint32_t slot, const GiSettings& settings,
            RadianceTracer& tracer, const GiLighting& lighting, std::uint32_t frame,
-           bool reset = false);
+           bool reset = false, std::span<const GiLitBox> lit_boxes = {});
 
     [[nodiscard]] const ProbeCascade& cascade() const;
 
