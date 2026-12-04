@@ -428,6 +428,19 @@ class SnowCapGuard(unittest.TestCase):
     def test_accepts_master_like_snow_caps(self):
         self.assertIsNone(self.snow(peaks(0.03)))
 
+    def test_accepts_warm_sunlit_snow_under_pbr_neutral(self):
+        # #367: Neutral keeps a low sun's warmth: cream and peach, not white.
+        data = bytearray(peaks(0.0))
+        rng = random.Random(5)
+        x0, y0 = int(SNOW_REGION[0] * WIDTH), int(SNOW_REGION[1] * HEIGHT)
+        x1, y1 = int(SNOW_REGION[2] * WIDTH), int(SNOW_REGION[3] * HEIGHT)
+        for y in range(y0, y1):
+            for x in range(x0, x1):
+                if rng.random() < 0.05:
+                    i = 3 * (y * WIDTH + x)
+                    data[i:i + 3] = bytes((253, 214, 150))
+        self.assertIsNone(self.snow(bytes(data)))
+
     def test_rejects_the_bare_peaks_of_156(self):
         reason = self.snow(peaks(0.007))
         self.assertIsNotNone(reason)
