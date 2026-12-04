@@ -11,6 +11,8 @@
 #include <gtest/gtest.h>
 
 #include "engine/terrain/streamer.hpp"
+#include "engine/core/async_lockstep.hpp"
+#include "support/async_lockstep_scope.hpp"
 
 namespace {
 
@@ -139,6 +141,44 @@ TEST(TerrainParamsShape, OnlyGenerationFieldsChangeTheShape) {
     b = a;
     b.grid.relax_cycles += 1; // talus relaxation (#90) changes the heights
     EXPECT_FALSE(engine::terrain::same_shape(a, b));
+}
+
+// #604: a CPU worker's tile lands on the same update call in a reproducible
+// run, whatever the tile costs and however long the worker has had. The
+// worker is long finished at the second call here (the test sleeps), so
+// free-running would take the tile on the second call; lockstep takes it on
+// the poll async_lockstep_polls after the one that started it.
+TEST(TerrainStreaming, LockstepLandsACpuTileOnTheSameUpdateWhateverItCosts) {
+    const quat::test::AsyncLockstepScope lockstep(true);
+    std::vector<int> landed_on;
+    for (const std::uint32_t resolution : {17U, 33U, 65U}) {
+        TerrainParams base = small_tiles();
+        base.resolution = resolution;
+        base.erosion_droplets = 0;
+        TerrainStreamer streamer(base, 1);
+        int landed = 0;
+        for (int call = 1; call <= 8 && landed == 0; ++call) {
+            if (!streamer.update(glm::vec2(0.0F)).ready.empty()) landed = call;
+            std::this_thread::sleep_for(std::chrono::milliseconds(150)); // the worker is done
+        }
+        landed_on.push_back(landed);
+    }
+    ASSERT_EQ(landed_on.size(), 3U);
+    EXPECT_EQ(landed_on[0], static_cast<int>(engine::core::async_lockstep_polls) + 1)
+        << "the update that starts the job, then the polls up to the lockstep one";
+    EXPECT_EQ(landed_on[1], landed_on[0]);
+    EXPECT_EQ(landed_on[2], landed_on[0]);
+}
+
+TEST(TerrainStreaming, FreeRunningTakesAFinishedCpuTileOnTheNextUpdate) {
+    const quat::test::AsyncLockstepScope free_running(false);
+    TerrainParams base = small_tiles();
+    base.resolution = 17;
+    base.erosion_droplets = 0;
+    TerrainStreamer streamer(base, 1);
+    EXPECT_TRUE(streamer.update(glm::vec2(0.0F)).ready.empty()) << "the first call starts the job";
+    std::this_thread::sleep_for(std::chrono::milliseconds(300)); // the worker is done
+    EXPECT_FALSE(streamer.update(glm::vec2(0.0F)).ready.empty());
 }
 
 } // namespace

@@ -11,6 +11,7 @@
 
 #include "engine/asset/image_decode.hpp"
 #include "engine/asset/ktx2_texture.hpp"
+#include "engine/core/async_lockstep.hpp"
 #include "engine/core/confined_file.hpp"
 #include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
@@ -175,6 +176,7 @@ void DecalTextures::start(const Key& key, Entry& entry) {
     auto where = resolve(key.first);
     const DecalTextureKind kind = key.second;
     const rhi::TextureCaps caps = transfer_.texture_caps;
+    entry.pending_polls = 0;
     entry.pending = std::async(std::launch::async,
                                [where = std::move(where), path = key.first, kind, caps]()
                                    -> std::expected<asset::TextureData, core::Error> {
@@ -205,7 +207,7 @@ bool DecalTextures::poll() {
             if (recheck && stamp_of(key.first) != entry.stamp) start(key, entry);
             continue;
         }
-        if (entry.pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready) continue;
+        if (!core::async_result_ready(entry.pending, entry.pending_polls)) continue;
         auto data = entry.pending.get();
         std::expected<asset::TextureAsset, core::Error> texture =
             data ? (allocator_ != nullptr

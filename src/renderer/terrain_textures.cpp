@@ -10,6 +10,7 @@
 #include <system_error>
 
 #include "engine/asset/ktx2_texture.hpp"
+#include "engine/core/async_lockstep.hpp"
 #include "engine/core/confined_file.hpp"
 #include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
@@ -173,6 +174,7 @@ void TerrainTextures::start(const std::string& set, Entry& entry) {
     }
     asset::Ktx2DecodeOptions options;
     options.caps = transfer_.texture_caps;
+    entry.pending_polls = 0;
     entry.pending = std::async(std::launch::async, [where = std::move(where), options]() mutable
                                -> std::expected<SetTextures, core::Error> {
         if (!where) return std::unexpected(where.error());
@@ -254,7 +256,7 @@ bool TerrainTextures::poll() {
     bool pending = false;
     for (auto& [name, entry] : sets_) {
         if (!entry.pending.valid()) continue;
-        if (entry.pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+        if (!core::async_result_ready(entry.pending, entry.pending_polls)) {
             pending = true;
             continue;
         }
