@@ -42,6 +42,7 @@
 #include "engine/asset/texture_asset.hpp"
 #include "engine/core/error.hpp"
 #include "engine/renderer/draw_batching.hpp"
+#include "engine/renderer/foliage_wind_pass.hpp"
 #include "engine/renderer/instance_buffer.hpp"
 #include "engine/renderer/instance_cull_pass.hpp"
 #include "engine/renderer/instance_lod_history.hpp"
@@ -78,6 +79,10 @@ namespace engine::renderer {
 //     write alpha back unchanged.
 //   - material.a: coverage (0 = background, >= 0.5 = geometry) carrying the
 //     relief self-shadow on codes 128..255 (R28).
+//   - clearcoat (RGBA8, the shading-model target; lib/shading_model.slang):
+//     a = shading model (< 0.5 standard, >= 0.5 foliage, R14.2); standard:
+//     rg = coat strength and roughness; foliage: rg = forward scatter and
+//     wrap, b = sqrt(canopy extinction / 10).
 inline constexpr VkFormat gbuffer_albedo_format    = VK_FORMAT_R8G8B8A8_UNORM;
 // The albedo alpha code of a surface decals skip (R24.3). Mirrors
 // ALBEDO_ALPHA_NO_RECEIVER_CODE in lib/relief_shadow.slang; below the relief
@@ -85,7 +90,9 @@ inline constexpr VkFormat gbuffer_albedo_format    = VK_FORMAT_R8G8B8A8_UNORM;
 inline constexpr std::uint8_t gbuffer_albedo_alpha_no_receiver = 127;
 inline constexpr VkFormat gbuffer_normal_format    = VK_FORMAT_R16G16_SFLOAT;
 inline constexpr VkFormat gbuffer_material_format  = VK_FORMAT_R8G8B8A8_UNORM;
-inline constexpr VkFormat gbuffer_clearcoat_format = VK_FORMAT_R8G8_UNORM;
+// The shading-model target (lib/shading_model.slang): rg clearcoat or the
+// foliage lobe, b foliage canopy extinction, a shading model (R14.2).
+inline constexpr VkFormat gbuffer_clearcoat_format = VK_FORMAT_R8G8B8A8_UNORM;
 inline constexpr VkFormat gbuffer_emissive_format  = VK_FORMAT_R16G16B16A16_SFLOAT;
 inline constexpr VkFormat gbuffer_depth_format     = VK_FORMAT_D32_SFLOAT;
 
@@ -105,7 +112,10 @@ struct GBufferTargets {
     rhi::ResourceHandle albedo;
     rhi::ResourceHandle normal;
     rhi::ResourceHandle material;
-    rhi::ResourceHandle clearcoat; // r = coat strength, g = coat roughness
+    // The shading-model target (RGBA8, lib/shading_model.slang): a = model;
+    // standard rg = coat strength and roughness; foliage rg = scatter and
+    // wrap, b = sqrt(canopy extinction / 10).
+    rhi::ResourceHandle clearcoat;
     rhi::ResourceHandle emissive;  // rgb = emitted radiance (added by lighting)
     rhi::ResourceHandle velocity;  // velocity_format, velocity.hpp convention
     rhi::ResourceHandle depth;
@@ -136,7 +146,7 @@ struct GBufferVariant {
 [[nodiscard]] GBufferVariant gbuffer_variant(const asset::MaterialAsset& material);
 
 // Push-constant block, mirrors GBufferPushConstants in lib/gbuffer_common.slang
-// (224 bytes): the jittered view-projection, last frame's unjittered one, the
+// (256 bytes): the jittered view-projection, last frame's unjittered one, the
 // device addresses of the InstanceData and InstanceMotion arrays, this frame's
 // jitter, the material clock and the camera (materials' view direction), all
 // per pass; and, per draw, the address of last frame's skinned positions
@@ -164,10 +174,19 @@ struct GBufferPushConstants {
     // xyz = unit direction toward the sun, w = 1 when relief self-shadows
     // toward it (R28); w = 0: no sun.
     glm::vec4       sun{0.0F, 1.0F, 0.0F, 0.0F};
+    // Foliage wind (R14.2, FoliageWindBinding): per pass the InstanceWind
+    // and FoliageWindDraw arrays, per draw its record (foliage_wind_none:
+    // the draw does not bend).
+    VkDeviceAddress wind = 0;
+    VkDeviceAddress wind_draws = 0;
+    std::uint32_t   wind_draw = 0xFFFFFFFFU;
+    std::uint32_t   pad_wind[3]{};
 };
 static_assert(sizeof(GBufferPushConstants) <= rhi::required_push_constant_bytes,
               "over the push-constant budget (engine/rhi/push_constants.hpp)");
-static_assert(sizeof(GBufferPushConstants) == 224, "must match gbuffer_common.slang");
+static_assert(sizeof(GBufferPushConstants) == 256, "must match gbuffer_common.slang");
+static_assert(offsetof(GBufferPushConstants, wind) == 224, "must match gbuffer_common.slang");
+static_assert(offsetof(GBufferPushConstants, wind_draw) == 240, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, instances) == 128, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, visible) == 144, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, has_prev_positions) == 164,
@@ -264,6 +283,9 @@ public:
     // holds relief may call it at load. Idempotent.
     [[nodiscard]] std::expected<void, core::Error> prewarm_relief();
     [[nodiscard]] bool relief_pipelines_ready() const { return relief_ready_; }
+    // This frame's wind for the draws that bend (R14.2, foliage_wind_pass.hpp);
+    // the default (disabled) leaves every draw still.
+    void set_foliage_wind(const FoliageWindInput& wind) { wind_input_ = wind; }
     [[nodiscard]] float material_time() const;
 
     // The pick pass (render.pick, pick_pass.hpp): redraws this frame's opaque
@@ -294,6 +316,7 @@ private:
         VkBuffer                 index_buffer  = VK_NULL_HANDLE;
         std::span<const asset::SubMesh> submeshes{};
         VkDeviceAddress          prev_positions = 0; // per-draw push constant
+        std::uint32_t            wind_draw = foliage_wind_none; // per-draw push constant
         std::uint32_t            first_instance = 0;
         std::uint32_t            instance_count = 0;
         std::uint32_t            descriptor_index = 0;
@@ -356,6 +379,10 @@ private:
     InstanceBuffer                     motion_;
     // R6 / R9.4: the camera's GPU instance cull (one view).
     InstanceCuller                     culler_;
+    // R14.2: the wind at the bending instances' roots, and this frame's binding.
+    FoliageWindPass                    wind_pass_;
+    FoliageWindInput                   wind_input_{};
+    FoliageWindBinding                 frame_wind_{};
     std::shared_ptr<InstanceLodHistory> lod_history_;
     LodSettings                        lod_settings_{};
     std::uint32_t                      lod_slots_ = 0;

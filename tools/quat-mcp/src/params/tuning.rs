@@ -119,6 +119,20 @@ pub struct ExposureParams {
 /// sea state is the `ocean` component, `ocean_set`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct FoliageRenderParams {
+    /// Bend trees and plants with foliage materials in the weather's wind (default true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wind: Option<bool>,
+    /// Scale on every model's main bend and sway, 0..4 (default 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bend_scale: Option<f64>,
+    /// Scale on branch motion and leaf flutter, 0..4 (default 0: off until per-card phases land, #584).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail_scale: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct OceanRenderParams {
     /// Draw the scene's ocean (default true).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -463,6 +477,9 @@ pub struct RenderSettingsSetParams {
     /// How the scene's ocean is drawn (its sea state is the `ocean` component).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ocean: Option<OceanRenderParams>,
+    /// Foliage bending in the weather's wind (the models' own motion is their foliage materials').
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foliage: Option<FoliageRenderParams>,
     /// Stars of the world clock's night sky.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub night_sky: Option<NightSkyParams>,
@@ -505,6 +522,7 @@ impl RenderSettingsSetParams {
             && self.atmosphere.is_none()
             && self.precipitation.is_none()
             && self.ocean.is_none()
+            && self.foliage.is_none()
             && self.night_sky.is_none()
             && self.dof.is_none()
             && self.motion_blur.is_none()
@@ -592,6 +610,36 @@ pub struct MaterialValues {
     /// Height-map value lying on the surface, 0..1: 0 = the map's top (everything recessed), 1 = its bottom.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height_reference: Option<f64>,
+    /// 1 = two-sided foliage shading and wind bending (sets the default lobe), 0 = standard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foliage: Option<f64>,
+    /// Foliage: how strongly backlit leaves glow toward the light (forward scatter g), 0..0.95.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foliage_scatter: Option<f64>,
+    /// Foliage: back lighting reaching past the silhouette (wrap), 0..1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foliage_wrap: Option<f64>,
+    /// Foliage: crown shells lit from behind through their thickness, extinction in 1/m (0 = thin leaves; ~0.5 a broadleaf crown), 0..10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canopy_extinction: Option<f64>,
+    /// Foliage: leaf flutter amplitude in model units at 10 m/s wind, 0..1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaf_flutter: Option<f64>,
+    /// Foliage: rate of the leaf and branch waves in Hz, 0..10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaf_flutter_hz: Option<f64>,
+    /// Foliage: tip deflection at 10 m/s wind as a fraction of the model's height, 0..1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wind_bend: Option<f64>,
+    /// Foliage: branch amplitude in model units at 10 m/s wind, 0..2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wind_branch: Option<f64>,
+    /// Foliage: sway around the mean bend, as a fraction of it, 0..1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wind_sway: Option<f64>,
+    /// Foliage: natural sway frequency in Hz, 0.05..5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wind_frequency: Option<f64>,
     /// 1 (default): decals paint the surface; 0: they skip it (characters, foliage).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decal_receiver: Option<f64>,

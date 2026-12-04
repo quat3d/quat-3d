@@ -13,6 +13,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include "engine/asset/material_asset.hpp"
+#include "engine/asset/material_foliage.hpp"
 #include "engine/asset/mesh_asset.hpp"
 #include "engine/renderer/instance_lod.hpp"
 #include "fnv_hash.hpp"
@@ -59,11 +60,13 @@ using Planes = std::array<glm::vec4, 6>;
 // Calls emit(model, placement, index) for every placement of the entity
 // whose world bounding sphere intersects the frustum (model = world *
 // placement, index = the placement's position in `mesh.instances`).
+// `pad` (instance-frame units) grows the sphere: how far the wind moves the
+// model (R14.2).
 template <typename Emit>
 void for_each_visible(const Planes& planes, const Transform& transform, const InstancedMesh& mesh,
-                      const InstancedMeshParts& parts, Emit&& emit) {
+                      const InstancedMeshParts& parts, Emit&& emit, float pad = 0.0F) {
     const glm::vec4 local_centre(glm::vec3(parts.bounds), 1.0F);
-    const float radius = parts.bounds.w;
+    const float radius = parts.bounds.w + pad;
     for (std::size_t index = 0; index < mesh.instances.size(); ++index) {
         const glm::mat4 placement = instance_matrix(mesh.instances[index]);
         const glm::mat4 model = transform.world * placement;
@@ -108,6 +111,12 @@ std::uint64_t instanced_mesh_source_hash(const InstancedMesh& mesh) {
 }
 
 glm::vec4 instanced_parts_bounds(std::span<const InstancedMeshPart> parts) {
+    const asset::Aabb box = instanced_parts_box(parts);
+    if (box.min == box.max) return glm::vec4(0.0F);
+    return {(box.min + box.max) * 0.5F, glm::length(box.max - box.min) * 0.5F};
+}
+
+asset::Aabb instanced_parts_box(std::span<const InstancedMeshPart> parts) {
     glm::vec3 lo(std::numeric_limits<float>::max());
     glm::vec3 hi(std::numeric_limits<float>::lowest());
     bool any = false;
@@ -125,8 +134,40 @@ glm::vec4 instanced_parts_bounds(std::span<const InstancedMeshPart> parts) {
             any = true;
         }
     }
-    if (!any) return glm::vec4(0.0F);
-    return {(lo + hi) * 0.5F, glm::length(hi - lo) * 0.5F};
+    if (!any) return {};
+    return {lo, hi};
+}
+
+std::vector<renderer::FoliageWindDraw>
+instanced_parts_wind(std::span<const InstancedMeshPart> parts,
+                     const renderer::FoliageWindTuning& tuning, float wind_scale) {
+    std::vector<renderer::FoliageWindDraw> out(parts.size());
+    // The model bends with its first foliage material's settings, and its
+    // detail waves run at that material's rate for every part, so bark and
+    // leaves move together.
+    const asset::MaterialAsset* model_material = nullptr;
+    for (const InstancedMeshPart& part : parts) {
+        const asset::MaterialAsset* m = material_of(part);
+        if (m != nullptr && asset::material_is_foliage(*m)) {
+            model_material = m;
+            break;
+        }
+    }
+    if (model_material == nullptr) return out;
+    const renderer::FoliageWindSettings model =
+        renderer::tuned(asset::foliage_wind_settings(model_material->params), tuning, wind_scale);
+    const asset::Aabb box = instanced_parts_box(parts);
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        const asset::MaterialAsset* m = material_of(parts[i]);
+        renderer::FoliageWindSettings s = model;
+        s.flutter = 0.0F;
+        if (m != nullptr && asset::material_is_foliage(*m)) {
+            s.flutter =
+                renderer::tuned(asset::foliage_wind_settings(m->params), tuning, wind_scale).flutter;
+        }
+        out[i] = renderer::make_foliage_wind_part(s, box, parts[i].local);
+    }
+    return out;
 }
 
 bool instanced_meshes_need_resolve(const entt::registry& registry) {
@@ -141,18 +182,21 @@ std::size_t append_instanced_draws(const entt::registry& registry,
                                    const glm::mat4& cull_view_proj, InstancedPass pass,
                                    renderer::InstancedDrawList& out,
                                    renderer::MotionHistory* motion,
-                                   renderer::LodSlots* lod_slots) {
+                                   renderer::LodSlots* lod_slots,
+                                   const renderer::FoliageWindTuning* wind) {
     struct Bucket {
         const asset::MeshAsset*              mesh = nullptr;
         const asset::MaterialAsset*          material = nullptr;
         float                                shadow_distance = 0.0F; // shadow pass only
         float                                lod_bias = 0.0F;
+        renderer::FoliageWindDraw            wind{}; // R14.2
         std::vector<renderer::InstanceData>  instances;
         std::vector<renderer::InstanceMotion> motion;
         std::vector<renderer::PickOwner>      owners;
     };
     std::vector<Bucket> buckets;
     std::vector<int>    part_bucket; // per part of the current entity; -1 = not drawn here
+    std::vector<renderer::FoliageWindDraw> part_wind; // per part of the current entity
     const Planes planes = frustum_planes(cull_view_proj);
     const bool with_motion = out.motion.size() == out.instances.size();
     const bool with_owners = out.with_owners && out.owners.size() == out.instances.size();
@@ -168,6 +212,17 @@ std::size_t append_instanced_draws(const entt::registry& registry,
         // Likewise for the level-of-detail bias (R9.4.2).
         const float lod_bias = std::isfinite(mesh.lod_bias) ? mesh.lod_bias : 0.0F;
 
+        // R14.2: how each part bends in the wind (entities differing in it
+        // never share a draw), and how far the model can move.
+        part_wind.assign(parts.parts.size(), renderer::FoliageWindDraw{});
+        float wind_pad = 0.0F;
+        if (wind != nullptr) {
+            part_wind = instanced_parts_wind(parts.parts, *wind, mesh.wind_scale);
+            for (const renderer::FoliageWindDraw& w : part_wind) {
+                wind_pad = std::max(wind_pad, renderer::foliage_wind_reach(w));
+            }
+        }
+
         // Map this entity's parts to shared (mesh, material) buckets once.
         part_bucket.assign(parts.parts.size(), -1);
         bool any = false;
@@ -175,12 +230,13 @@ std::size_t append_instanced_draws(const entt::registry& registry,
             const asset::MeshAsset* m = mesh_of(parts.parts[i]);
             const asset::MaterialAsset* mat = material_of(parts.parts[i]);
             if (m == nullptr || is_transparent(mat)) continue;
+            const renderer::FoliageWindDraw& w = part_wind[i];
             auto it = std::find_if(buckets.begin(), buckets.end(), [&](const Bucket& b) {
                 return b.mesh == m && b.material == mat && b.shadow_distance == shadow_distance &&
-                       b.lod_bias == lod_bias;
+                       b.lod_bias == lod_bias && b.wind == w;
             });
             if (it == buckets.end()) {
-                buckets.push_back(Bucket{m, mat, shadow_distance, lod_bias, {}, {}, {}});
+                buckets.push_back(Bucket{m, mat, shadow_distance, lod_bias, w, {}, {}, {}});
                 it = buckets.end() - 1;
             }
             part_bucket[i] = static_cast<int>(it - buckets.begin());
@@ -225,7 +281,7 @@ std::size_t append_instanced_draws(const entt::registry& registry,
                     b.owners.push_back({entt::to_integral(e), static_cast<std::uint32_t>(index)});
                 }
             }
-        });
+        }, wind_pad);
     }
 
     std::size_t appended = 0;
@@ -236,6 +292,10 @@ std::size_t append_instanced_draws(const entt::registry& registry,
         draw.material = b.material;
         draw.shadow_distance = b.shadow_distance;
         draw.lod_bias = b.lod_bias;
+        if (b.wind.moves()) {
+            draw.wind = b.wind;
+            draw.bounds = renderer::foliage_wind_bounds(b.mesh->bounds, b.wind);
+        }
         draw.first_instance = static_cast<std::uint32_t>(out.instances.size());
         draw.instance_count = static_cast<std::uint32_t>(b.instances.size());
         out.instances.insert(out.instances.end(), b.instances.begin(), b.instances.end());
@@ -281,12 +341,13 @@ FrameDrawLists build_frame_draw_lists(const entt::registry& registry,
                                       const glm::mat4& camera_view_proj,
                                       const glm::mat4& shadow_cull_view_proj,
                                       renderer::MotionHistory* opaque_motion,
-                                      renderer::LodSlots* lod_slots, bool pick_owners) {
+                                      renderer::LodSlots* lod_slots, bool pick_owners,
+                                      const renderer::FoliageWindTuning* wind) {
     FrameDrawLists lists{renderer::batch_draws(opaque_items, pick_owners), renderer::batch_draws(shadow_items)};
     append_instanced_draws(registry, shadow_cull_view_proj, InstancedPass::shadow, lists.shadow,
-                           nullptr, lod_slots);
+                           nullptr, lod_slots, wind);
     append_instanced_draws(registry, camera_view_proj, InstancedPass::opaque, lists.opaque,
-                           opaque_motion, lod_slots);
+                           opaque_motion, lod_slots, wind);
     return lists;
 }
 

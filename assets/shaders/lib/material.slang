@@ -32,7 +32,8 @@ public static const uint MATERIAL_DOUBLE_SIDED = 1u << 7; // glTF doubleSided
 public static const uint MATERIAL_ALPHA_MASK   = 1u << 9; // glTF MASK (lib/alpha_test.slang)
 public static const uint MATERIAL_SEASONAL     = 1u << 10; // seasonal foliage (lib/seasonal.slang)
 public static const uint MATERIAL_HAS_HEIGHT   = 1u << 11; // parallax occlusion (lib/parallax.slang, R28)
-public static const uint MATERIAL_NO_DECALS    = 1u << 12; // decals skip it (R24.3, relief_shadow.slang)
+public static const uint MATERIAL_FOLIAGE      = 1u << 12; // foliage shading model + wind (R14.2)
+public static const uint MATERIAL_NO_DECALS    = 1u << 13; // decals skip it (R24.3, relief_shadow.slang)
 
 // Texture slot indices for the per-slot KHR_texture_transform arrays. Mirrors
 // engine::asset::MaterialTextureSlot.
@@ -44,7 +45,7 @@ public static const uint MATERIAL_SLOT_OCCLUSION          = 4;
 public static const uint MATERIAL_SLOT_THICKNESS          = 5;
 
 // Scalar material parameters. Layout mirrors engine::asset::PbrMaterialParams
-// (std140, 368 bytes) exactly — keep the two definitions in sync.
+// (std140, 416 bytes) exactly — keep the two definitions in sync.
 public struct PbrMaterialParams {
     public float4 base_color_factor;
     public float4 emissive_factor;     // xyz used; w is padding
@@ -80,6 +81,17 @@ public struct PbrMaterialParams {
     // (TEXCOORD_0 units), y = reference plane (height-map value on the
     // polygon). The height map uses the normal slot's texture transform.
     public float4 parallax;
+    // Foliage (MATERIAL_FOLIAGE, R14.2; engine/asset/material_foliage.hpp):
+    // x = forward-scatter anisotropy g, y = back-face wrap (the GBuffer's
+    // foliage lobe, lib/shading_model.slang); z = leaf flutter amplitude
+    // (object units at 10 m/s), w = detail wave rate (Hz).
+    public float4 foliage;
+    // The model's main / branch bending (x bend, y branch, z sway, w natural
+    // frequency Hz): resolved per draw on the CPU (FoliageWindDraw), unread here.
+    public float4 foliage_wind;
+    // x = canopy extinction (1/m; 0 = thin leaves): written to the GBuffer
+    // for the lighting pass's canopy transmission (lib/shading_model.slang).
+    public float4 foliage_canopy;
 }
 
 // Whether the material draws relief (a height map and a scale > 0); the

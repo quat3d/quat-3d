@@ -13,6 +13,7 @@
 #include <entt/entity/registry.hpp>
 #include <nlohmann/json.hpp>
 
+#include "engine/asset/material_foliage.hpp"
 #include "engine/core/deferred_release_queue.hpp"
 #include "engine/core/json_fields.hpp"
 #include "engine/scene/component_json.hpp"
@@ -46,6 +47,16 @@ enum Field : std::uint32_t {
     f_diffuse_transmission,
     f_height_scale,
     f_height_reference,
+    f_foliage,
+    f_foliage_scatter,
+    f_foliage_wrap,
+    f_canopy_extinction,
+    f_leaf_flutter,
+    f_leaf_flutter_hz,
+    f_wind_bend,
+    f_wind_branch,
+    f_wind_sway,
+    f_wind_frequency,
     f_decal_receiver,
 };
 
@@ -93,6 +104,39 @@ constexpr std::array k_fields = {
     MaterialFieldInfo{"height_reference", "relief reference", K::scalar, 0.0F, 1.0F,
                       "Height-map value on the surface: 0 = top (all recessed), 1 = bottom",
                       bit(f_height_reference), false},
+    // R14.2 foliage (material_foliage.hpp): the shading model, then its
+    // back-lighting lobe and the wind bending.
+    MaterialFieldInfo{"foliage", "foliage", K::scalar, 0.0F, 1.0F,
+                      "1 = two-sided foliage shading and wind bending; 0 = standard",
+                      bit(f_foliage), false},
+    MaterialFieldInfo{"foliage_scatter", "forward scatter", K::scalar, 0.0F,
+                      asset::k_max_foliage_scatter,
+                      "Foliage: how strongly backlit leaves glow toward the light (HG g)",
+                      bit(f_foliage_scatter), false, true},
+    MaterialFieldInfo{"foliage_wrap", "back wrap", K::scalar, 0.0F, 1.0F,
+                      "Foliage: back lighting reaching past the silhouette (wrap)",
+                      bit(f_foliage_wrap), false, true},
+    MaterialFieldInfo{"canopy_extinction", "canopy extinction", K::scalar, 0.0F,
+                      renderer::k_max_canopy_extinction,
+                      "Foliage: crown shells lit through their thickness (1/m); 0 = thin leaves",
+                      bit(f_canopy_extinction), false, true},
+    MaterialFieldInfo{"leaf_flutter", "leaf flutter", K::scalar, 0.0F, 1.0F,
+                      "Foliage: leaf flutter amplitude (model units at 10 m/s)",
+                      bit(f_leaf_flutter), false, true},
+    MaterialFieldInfo{"leaf_flutter_hz", "flutter rate", K::scalar, 0.0F, 10.0F,
+                      "Foliage: rate of the leaf and branch waves (Hz)", bit(f_leaf_flutter_hz),
+                      false, true},
+    MaterialFieldInfo{"wind_bend", "wind bend", K::scalar, 0.0F, 1.0F,
+                      "Foliage: tip deflection at 10 m/s, as a fraction of the height",
+                      bit(f_wind_bend), false, true},
+    MaterialFieldInfo{"wind_branch", "branch motion", K::scalar, 0.0F, 2.0F,
+                      "Foliage: branch amplitude (model units at 10 m/s)", bit(f_wind_branch),
+                      false, true},
+    MaterialFieldInfo{"wind_sway", "sway", K::scalar, 0.0F, 1.0F,
+                      "Foliage: sway around the mean bend (fraction of it)", bit(f_wind_sway),
+                      false, true},
+    MaterialFieldInfo{"wind_frequency", "sway frequency", K::scalar, 0.05F, 5.0F,
+                      "Foliage: natural sway frequency (Hz)", bit(f_wind_frequency), false, true},
     MaterialFieldInfo{"decal_receiver", "decal receiver", K::scalar, 0.0F, 1.0F,
                       "1: decals paint this surface; 0: they skip it (characters, foliage)",
                       bit(f_decal_receiver), false},
@@ -180,6 +224,16 @@ glm::vec4 material_field_value(const asset::PbrMaterialParams& p, const Material
     case f_diffuse_transmission: return {p.diffuse_transmission, 0.0F, 0.0F, 0.0F};
     case f_height_scale: return {p.parallax.x, 0.0F, 0.0F, 0.0F};
     case f_height_reference: return {p.parallax.y, 0.0F, 0.0F, 0.0F};
+    case f_foliage: return {asset::material_is_foliage(p) ? 1.0F : 0.0F, 0.0F, 0.0F, 0.0F};
+    case f_foliage_scatter: return {p.foliage.x, 0.0F, 0.0F, 0.0F};
+    case f_foliage_wrap: return {p.foliage.y, 0.0F, 0.0F, 0.0F};
+    case f_canopy_extinction: return {p.foliage_canopy.x, 0.0F, 0.0F, 0.0F};
+    case f_leaf_flutter: return {p.foliage.z, 0.0F, 0.0F, 0.0F};
+    case f_leaf_flutter_hz: return {p.foliage.w, 0.0F, 0.0F, 0.0F};
+    case f_wind_bend: return {p.foliage_wind.x, 0.0F, 0.0F, 0.0F};
+    case f_wind_branch: return {p.foliage_wind.y, 0.0F, 0.0F, 0.0F};
+    case f_wind_sway: return {p.foliage_wind.z, 0.0F, 0.0F, 0.0F};
+    case f_wind_frequency: return {p.foliage_wind.w, 0.0F, 0.0F, 0.0F};
     case f_decal_receiver:
         return {(p.flags & asset::material_no_decals) != 0 ? 0.0F : 1.0F, 0.0F, 0.0F, 0.0F};
     }
@@ -217,6 +271,22 @@ void set_material_field_value(asset::PbrMaterialParams& p, const MaterialFieldIn
     case f_diffuse_transmission: p.diffuse_transmission = v.x; break;
     case f_height_scale: p.parallax.x = v.x; break;
     case f_height_reference: p.parallax.y = v.x; break;
+    case f_foliage:
+        if (v.x > 0.5F) {
+            asset::make_foliage(p);
+        } else {
+            p.flags &= ~static_cast<std::uint32_t>(asset::material_foliage);
+        }
+        break;
+    case f_foliage_scatter: p.foliage.x = v.x; break;
+    case f_foliage_wrap: p.foliage.y = v.x; break;
+    case f_canopy_extinction: p.foliage_canopy.x = v.x; break;
+    case f_leaf_flutter: p.foliage.z = v.x; break;
+    case f_leaf_flutter_hz: p.foliage.w = v.x; break;
+    case f_wind_bend: p.foliage_wind.x = v.x; break;
+    case f_wind_branch: p.foliage_wind.y = v.x; break;
+    case f_wind_sway: p.foliage_wind.z = v.x; break;
+    case f_wind_frequency: p.foliage_wind.w = v.x; break;
     case f_decal_receiver:
         if (v.x < 0.5F) {
             p.flags |= asset::material_no_decals;
