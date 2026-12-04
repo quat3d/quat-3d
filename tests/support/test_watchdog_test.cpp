@@ -19,6 +19,7 @@
 #include "engine/core/child_process.hpp"
 #include "support/scoped_env.hpp"
 #include "support/test_watchdog.hpp"
+#include "support/thread_dump.hpp"
 
 namespace {
 
@@ -87,9 +88,13 @@ TEST(TestWatchdog, MalformedValuesKeepTheDefault) {
 // that waits for a signal nobody sends (the shape of issue #361's hang).
 TEST(TestWatchdogSelfTest, HangsWhenAsked) {
     const char* hang = std::getenv(k_hang_env);
-    if (hang == nullptr || std::string_view(hang) != "test") {
+    if (hang == nullptr || (std::string_view(hang) != "test" && std::string_view(hang) != "lock")) {
         GTEST_SKIP() << "run by TestWatchdog.NamesAndEndsAHungTest";
     }
+#if !defined(_WIN32)
+    // A stack-dump handler stuck holding the print lock (#370).
+    if (std::string_view(hang) == "lock") quat::test::hold_dump_print_lock_for_test();
+#endif
     std::promise<void> never;
     std::thread worker([done = never.get_future()] { done.wait(); });
     worker.join(); // never returns: the watchdog ends the process
@@ -152,3 +157,17 @@ TEST(TestWatchdog, ProgressNamesEachTestOnStderr) {
 }
 
 } // namespace
+
+#if defined(__linux__)
+// #370: a handler stuck holding the print lock must not cost the other
+// threads their stacks: the wait is bounded and they print without it.
+TEST(TestWatchdog, StackDumpSurvivesAStuckPrintLock) {
+    const quat::test::ScopedEnv hang(k_hang_env, "lock");
+    const auto run = run_self("TestWatchdogSelfTest.HangsWhenAsked", {"--test-timeout=1"});
+    ASSERT_TRUE(run.has_value());
+    EXPECT_EQ(run->exit_code, quat::test::k_watchdog_exit_code) << run->output;
+    const std::string& out = run->output;
+    EXPECT_TRUE(contains(out, "--- stack of thread")) << out;
+    EXPECT_FALSE(contains(out, "(no stack")) << out;
+}
+#endif
