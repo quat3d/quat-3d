@@ -177,8 +177,12 @@ private:
     std::unique_ptr<detail::ComputeKernel> cluster_;
     rhi::GpuBuffer        grid_;    // uint2 x cluster_count (device local)
     rhi::GpuBuffer        indices_; // uint x max_cluster_decal_indices (device local)
-    rhi::GpuBuffer        counter_; // uint: indices requested
+    rhi::GpuBuffer        masks_;   // uint x cluster_count x (mask words + 2) (device local)
+    std::unique_ptr<detail::ComputeKernel> offsets_;
+    std::unique_ptr<detail::ComputeKernel> pack_;
     rhi::DescriptorBuffer cluster_set_;
+    rhi::DescriptorBuffer offsets_set_;
+    rhi::DescriptorBuffer pack_set_;
     std::array<VkImageView, decal_max_textures> views_{}; // this frame's texture table
     // What this frame's add_to_graph declared (count 0: nothing).
     rhi::RenderGraph*     frame_graph_ = nullptr;

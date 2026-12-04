@@ -433,7 +433,7 @@ void MaterialShaderRegistry::finish_compile(Op& op) {
             auto mine = parse_reflection_json(*mine_text);
             auto baseline = parse_reflection_json(*base_text);
             if (!mine || !baseline) continue;
-            static const std::array<std::string, 2> entries{"vertex_main", "fragment_main"};
+            static const auto entries = material_shaders::required_entries();
             if (auto fits = check_reflection_compatible(*baseline, *mine, entries); !fits) {
                 out.ok = false;
                 ShaderDiagnostic d;

@@ -85,6 +85,7 @@ set(QUAT_APP_SOURCES
     frame_ocean.cpp
     volumetrics_runtime.cpp
     frame_renderer.cpp
+    frame_recorder.cpp
     frame_screenshot.cpp
     frame_swapchain.cpp
     frame_profiling.cpp
@@ -138,6 +139,7 @@ quat_app_library(engine_player
 set(QUAT_SHIPPING_APP_SOURCES ${QUAT_APP_SOURCES})
 list(REMOVE_ITEM QUAT_SHIPPING_APP_SOURCES
     screenshot_capture.cpp # remote render.screenshot only
+    frame_recorder.cpp     # remote view.record only
     pick_requests.cpp      # remote render.pick only
     build_service.cpp      # project.build / the editor's export only
     module_methods.cpp)    # module methods on the remote endpoint

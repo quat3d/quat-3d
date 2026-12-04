@@ -10,11 +10,13 @@
 #include <cstdio>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "engine/core/profile.hpp"
 #include "engine/renderer/gi_spacing_advice.hpp"
 #include "engine/renderer/terrain_pass.hpp"
 #include "engine/renderer/voxel_regions.hpp"
+#include "engine/scene/bounds.hpp"
 #include "engine/scene/instanced_mesh.hpp"
 #include "engine/rhi/device.hpp"
 
@@ -116,8 +118,20 @@ FrameRenderer::add_gi(engine::rhi::RenderGraph& graph, const FrameInputs& in, co
     light.sky_mode = tuning.environment != VK_NULL_HANDLE ? 3 : atmosphere ? 2 : 1;
     light.transmittance = atmosphere ? atmosphere_->transmittance_view() : VK_NULL_HANDLE;
     light.lights = lights;
+    // The blended and transmissive draws are not in the voxel scene (they
+    // would block the probes' light); the probes beside them stay active so
+    // they light from the cache (#572).
+    std::vector<engine::renderer::GiLitBox> lit_boxes;
+    for (const engine::renderer::DrawItem& item : fs.transparent_draws) {
+        if (lit_boxes.size() >= engine::renderer::gi_max_lit_boxes) break;
+        if (item.mesh == nullptr && !item.bounds) continue;
+        const engine::asset::Aabb local = item.bounds ? *item.bounds : item.mesh->bounds;
+        const engine::asset::Aabb world = engine::scene::transform_bounds(local, item.model);
+        lit_boxes.push_back({world.min, world.max});
+    }
     auto view = gi_probes_->update(graph, frame_, settings, *gi_tracer_, light,
-                                   static_cast<std::uint32_t>(fs.frame_number), gi_reset_);
+                                   static_cast<std::uint32_t>(fs.frame_number), gi_reset_,
+                                   lit_boxes);
     gi_reset_ = false;
     if (!view) {
         std::fprintf(stderr, "[warn] gi probe volume: %s\n", view.error().message.c_str());

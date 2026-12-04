@@ -25,6 +25,7 @@ namespace {
 constexpr std::uint32_t k_op_entry_point = 15;
 constexpr std::uint32_t k_op_variable = 59;
 constexpr std::uint32_t k_op_decorate = 71;
+constexpr std::uint32_t k_storage_input = 1;
 constexpr std::uint32_t k_storage_output = 3;
 constexpr std::uint32_t k_decoration_location = 30;
 constexpr std::uint32_t k_op_function = 54;
@@ -37,6 +38,7 @@ constexpr std::uint32_t k_op_demote = 5380;
 struct Module {
     std::map<std::string, std::uint32_t> entry_points; // name -> function id
     std::map<std::string, std::vector<std::uint32_t>> interfaces; // name -> interface ids
+    std::set<std::uint32_t> inputs;                    // Input storage-class variables
     std::set<std::uint32_t> outputs;                   // Output storage-class variables
     std::map<std::uint32_t, std::uint32_t> locations;  // variable -> Location
     std::map<std::uint32_t, std::set<std::uint32_t>> calls;
@@ -86,6 +88,8 @@ Module parse(const std::vector<std::uint32_t>& w) {
                                       w.begin() + static_cast<std::ptrdiff_t>(i + count));
         } else if (op == k_op_variable && count > 3 && w[i + 3] == k_storage_output) {
             m.outputs.insert(w[i + 2]);
+        } else if (op == k_op_variable && count > 3 && w[i + 3] == k_storage_input) {
+            m.inputs.insert(w[i + 2]);
         } else if (op == k_op_decorate && count > 3 && w[i + 2] == k_decoration_location) {
             m.locations[w[i + 1]] = w[i + 3];
         } else if (op == k_op_function && count > 2) {
@@ -129,6 +133,21 @@ std::set<std::uint32_t> output_locations(const Module& m, const std::string& nam
     if (it == m.interfaces.end()) return out;
     for (const std::uint32_t id : it->second) {
         if (m.outputs.count(id) == 0) continue;
+        if (const auto loc = m.locations.find(id); loc != m.locations.end()) {
+            out.insert(loc->second);
+        }
+    }
+    return out;
+}
+
+// Locations of the Input variables entry point `name` declares (what a
+// fragment entry point reads: the compiler drops the inputs it never uses).
+std::set<std::uint32_t> input_locations(const Module& m, const std::string& name) {
+    std::set<std::uint32_t> out;
+    const auto it = m.interfaces.find(name);
+    if (it == m.interfaces.end()) return out;
+    for (const std::uint32_t id : it->second) {
+        if (m.inputs.count(id) == 0) continue;
         if (const auto loc = m.locations.find(id); loc != m.locations.end()) {
             out.insert(loc->second);
         }
@@ -205,6 +224,92 @@ TEST(AlphaVariantShaders, PickEntryPointsMatchTheGBufferCoverage) {
     const Module terrain = load("terrain.spv");
     EXPECT_EQ(can_discard(terrain, "pick_main"), 0);
     EXPECT_EQ(output_locations(terrain, "pick_main"), (std::set<std::uint32_t>{0, 1}));
+}
+
+// A vertex output no fragment input consumes is reported by the validation
+// layer when the pipeline is created (WARNING-Shader-OutputNotConsumed, #512;
+// GpuGBufferVaryings creates them). The locations GBufferVsOut declares are
+// read by every GBuffer and pick program; vertex_main carries nothing else
+// (opaque, no pick id), so its output count is that shared block, derived
+// here instead of written down. From there on, a program's vertex entry point
+// writes exactly the optional varyings its fragment entry point reads
+// (gbuffer_common.slang VsOut<X, P>: the object-space position, the instance
+// hash, the pick id), and every fragment input has a vertex output.
+std::size_t shared_varyings(const Module& m) { return output_locations(m, "vertex_main").size(); }
+
+void expect_varyings_consumed(const Module& m, const std::string& vertex,
+                              const std::string& fragment) {
+    ASSERT_EQ(m.entry_points.count(vertex), 1U) << vertex;
+    ASSERT_EQ(m.entry_points.count(fragment), 1U) << fragment;
+    const std::size_t shared = shared_varyings(m);
+    const std::set<std::uint32_t> written = output_locations(m, vertex);
+    const std::set<std::uint32_t> read = input_locations(m, fragment);
+    for (const std::uint32_t location : read) {
+        EXPECT_EQ(written.count(location), 1U)
+            << fragment << " reads location " << location << " that " << vertex << " never writes";
+    }
+    for (const std::uint32_t location : written) {
+        if (location < shared) continue;
+        EXPECT_EQ(read.count(location), 1U)
+            << vertex << " writes location " << location << " that " << fragment << " never reads";
+    }
+}
+
+TEST(AlphaVariantShaders, GBufferVertexOutputsAreWhatTheirFragmentReads) {
+    if (!std::filesystem::is_directory(QUAT_COOKED_SHADER_DIR)) {
+        GTEST_SKIP() << "no cooked shaders at " << QUAT_COOKED_SHADER_DIR;
+    }
+    const Module gbuffer = load("gbuffer.spv");
+    // The vertex entry point of each alpha mode: opaque, MASK (the alpha
+    // test's position), seasonal (position and instance hash); the relief
+    // twins draw with their alpha mode's. The pick twins add the instance id.
+    struct Pair {
+        const char* vertex;
+        const char* fragment;
+    };
+    const Pair pairs[] = {
+        {"vertex_main", "fragment_main"},
+        {"vertex_main", "fragment_dithered"},
+        {"vertex_masked", "fragment_masked"},
+        {"vertex_masked", "fragment_masked_dithered"},
+        {"vertex_seasonal", "fragment_seasonal"},
+        {"vertex_seasonal", "fragment_seasonal_dithered"},
+        {"vertex_main", "fragment_parallax"},
+        {"vertex_main", "fragment_parallax_dithered"},
+        {"vertex_masked", "fragment_masked_parallax"},
+        {"vertex_masked", "fragment_masked_parallax_dithered"},
+        {"vertex_pick", "pick_main"},
+        {"vertex_pick", "pick_dithered"},
+        {"vertex_pick_masked", "pick_masked"},
+        {"vertex_pick_masked", "pick_masked_dithered"},
+        {"vertex_pick_seasonal", "pick_seasonal"},
+        {"vertex_pick_seasonal", "pick_seasonal_dithered"},
+    };
+    for (const Pair& pair : pairs) expect_varyings_consumed(gbuffer, pair.vertex, pair.fragment);
+    // The GBuffer programs carry no pick id; the pick ones carry it and no more.
+    const std::size_t shared = shared_varyings(gbuffer);
+    EXPECT_GT(shared, 0U);
+    EXPECT_EQ(output_locations(gbuffer, "vertex_masked").size(), shared + 1);
+    EXPECT_EQ(output_locations(gbuffer, "vertex_seasonal").size(), shared + 2);
+    EXPECT_EQ(output_locations(gbuffer, "vertex_pick").size(), shared + 1);
+}
+
+// An authored material's program (A6) reads no optional varying either. A
+// tree with cooked shaders has it (the shader target cooks every material
+// under assets/shaders/materials), so a missing file fails the test: only a
+// tree with no cooked shaders at all skips.
+TEST(AlphaVariantShaders, AuthoredMaterialVertexOutputsAreWhatTheirFragmentReads) {
+    if (!std::filesystem::is_directory(QUAT_COOKED_SHADER_DIR)) {
+        GTEST_SKIP() << "no cooked shaders at " << QUAT_COOKED_SHADER_DIR;
+    }
+    const std::filesystem::path lava =
+        std::filesystem::path(QUAT_COOKED_SHADER_DIR) / "materials" / "lava.gbuffer.spv";
+    std::error_code ec;
+    ASSERT_TRUE(std::filesystem::is_regular_file(lava, ec)) << "missing cooked " << lava;
+    const Module m = parse(read_words(lava));
+    expect_varyings_consumed(m, "vertex_main", "fragment_main");
+    expect_varyings_consumed(m, "vertex_pick", "pick_main");
+    EXPECT_EQ(output_locations(m, "vertex_pick").size(), shared_varyings(m) + 1);
 }
 
 } // namespace

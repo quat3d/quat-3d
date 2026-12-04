@@ -516,6 +516,14 @@ TEST(GpuGiMediaLookup, AClosedRoomsMediumSeesNoSkyThroughTheRoof) {
         const float under = gi::luminance(glm::vec3(got->out[i]));
         std::printf("[ GI ] medium under the roof at y %.1f: %.4f (above: %.4f)\n", points[i].y,
                     under, sky);
+        // What each of the finest level's eight probes read toward the point
+        // (#504): the weight, the distance to it, the moments' mean and mean^2.
+        for (std::size_t k = 0; k < 8; ++k) {
+            const glm::vec4 w = got->debug[16 * i + 2 * k];
+            const glm::vec4 d = got->debug[16 * i + 2 * k + 1];
+            std::printf("[ ROOF ]   k%zu w %.5f dist %.3f mean %.3f mean^2 %.3f  offset (%.2f %.2f %.2f) open %.2f\n",
+                        k, w.x, w.y, w.z, w.w, d.x, d.y, d.z, d.w);
+        }
         EXPECT_LT(under, 0.1F * sky) << "point " << i;
     }
 }

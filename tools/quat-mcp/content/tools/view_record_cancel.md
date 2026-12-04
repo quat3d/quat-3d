@@ -1,0 +1,3 @@
+Stop the running `view_record` early. Returns `{"cancelled": true}` when a recording was running or waiting for its first frame, `false` when there was none. The cancelled `view_record` call returns an error saying it was cancelled; frames already written stay on disk.
+
+Use it when a recording was started by mistake, or when the engine refuses a new `view_record` because one is still running. A recording also ends by itself, with an error, if no frame renders for 10 seconds, if it outlives its deadline (30 seconds plus one second per rendered frame it spans), if the view is resized, or if the tool call that started it is gone.

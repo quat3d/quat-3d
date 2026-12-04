@@ -227,7 +227,8 @@ def bundle_root(bundle: pathlib.Path) -> str:
     return root
 
 
-def _image(bundle: pathlib.Path, assets_from: pathlib.Path | None = None):
+def _image(bundle: pathlib.Path, assets_from: pathlib.Path | None = None,
+           video: bool = False):
     import modal
 
     py = f"{sys.version_info.major}.{sys.version_info.minor}"
@@ -246,6 +247,14 @@ def _image(bundle: pathlib.Path, assets_from: pathlib.Path | None = None):
                       "&& rm /tmp/slang.tgz")
         .env({"PATH": "/opt/slang/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"})
     )
+    if video:
+        # Sequence runs encode in the container (suite_remote.encode_sequence),
+        # at image build time like the packages above: the function itself
+        # still runs with block_network. A layer of its own, so the test and
+        # screenshot images stay as they are.
+        image = image.run_commands(
+            "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y "
+            "--no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*")
     if assets_from is not None:
         root = bundle_root(bundle)
         for rel in SHOWCASE_ASSET_DIRS:
@@ -258,7 +267,7 @@ def _image(bundle: pathlib.Path, assets_from: pathlib.Path | None = None):
 
 
 def _run_remote(args, bundle: pathlib.Path, checked: "Preflight", func, *call_args,
-                assets_from: pathlib.Path | None = None) -> dict:
+                assets_from: pathlib.Path | None = None, video: bool = False) -> dict:
     """Runs `func` (from suite_remote) once on a single-use GPU container, if
     admitted again once its app exists (admission.py), and returns its
     result, streamed back in chunks (suite_remote.stream). Raises
@@ -268,7 +277,7 @@ def _run_remote(args, bundle: pathlib.Path, checked: "Preflight", func, *call_ar
     import modal
 
     app = modal.App(admission.app_name(args.gpu, args.timeout))
-    fn = app.function(image=_image(bundle, assets_from), name=func.__name__,
+    fn = app.function(image=_image(bundle, assets_from, video), name=func.__name__,
                       **function_options(args))(suite_remote.stream)
 
     async def run() -> dict:
@@ -304,6 +313,14 @@ def launch_screenshots(args, bundle: pathlib.Path, checked: "Preflight") -> dict
     assets = pathlib.Path(args.assets_from) if args.assets_from else None
     return _run_remote(args, bundle, checked, suite_remote.run_screenshots, args.timeout,
                        args.scenes, args.determinism, assets_from=assets)
+
+
+def launch_sequence(args, bundle: pathlib.Path, checked: "Preflight", scene: str, first: int,
+                    last: int, fps: int, window_size: str = "") -> dict:
+    """One scene as an encoded frame sequence (frame_sequence.py, #455)."""
+    assets = pathlib.Path(args.assets_from) if args.assets_from else None
+    return _run_remote(args, bundle, checked, suite_remote.run_sequence, args.timeout, scene,
+                       first, last, fps, window_size, assets_from=assets, video=True)
 
 
 def unpack_screenshots(result: dict, out: pathlib.Path) -> list[list[str]]:
