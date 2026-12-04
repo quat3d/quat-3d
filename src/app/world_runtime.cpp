@@ -239,23 +239,6 @@ void WorldRuntime::init_scripts(const std::filesystem::path& project_root,
 
 void WorldRuntime::fill_remote_targets(RemoteBridgeTargets& targets) {
     targets.terrain_height = [this](float lx, float lz) { return local_ground_height(lx, lz); };
-    targets.biome_status = [this] {
-        engine::remote::BiomeRuntimeStatus out;
-        const engine::renderer::BiomePlacePass* pass = biome_ ? biome_->pass() : nullptr;
-        if (pass == nullptr) return out;
-        const auto& st = pass->stats();
-        out.active = st.jobs > 0;
-        out.jobs = st.jobs;
-        out.placed = st.placed;
-        out.dropped = st.dropped;
-        out.instances = st.instances;
-        out.chunks = st.chunks;
-        out.budget_chunks = pass->planner().config().budget_chunks;
-        out.chunk_instances = engine::scene::k_biome_chunk_instances;
-        out.counting = st.counting;
-        out.writing = st.writing;
-        return out;
-    };
     targets.terrain_streamer = &terrain_streamer_;
     targets.terrain_heightmap = &terrain_heightmap_;
     targets.terrain_anchor = &terrain_anchor_;
