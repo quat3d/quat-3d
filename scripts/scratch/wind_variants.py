@@ -76,7 +76,7 @@ def main():
     for glb in (REPO / "assets/meshes/polyhaven").glob("*/*.glb"):
         d = root / "assets/meshes/polyhaven" / glb.parent.name; d.mkdir(parents=True, exist_ok=True)
         patch_glb(glb, d / glb.name, foliage)
-    link_tree(REPO / "cooked", root / "cooked")
+    shutil.copytree(REPO / "cooked", root / "cooked")  # real copy: slangc writes in place
     shutil.copytree(REPO / "assets/shaders", root / "assets/shaders")
     if a.phase_scale is not None:
         f = root / "assets/shaders/lib/foliage_wind.slang"
