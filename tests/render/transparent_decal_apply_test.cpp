@@ -10,10 +10,10 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
 #include <expected>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -462,8 +462,10 @@ TEST(GpuTransparentDecals, DistantTexturesSampleTheirMips) {
 // (forward_decal_uv_gradients on the rasterised surface's world-position
 // derivatives) brackets that level: from the footprint's short side (what an
 // anisotropic sampler reads with enough taps) to its long side (what an
-// isotropic one reads). A gradient off by a factor of two moves the level by
-// one and leaves the bracket.
+// isotropic one reads). A gradient twice too large leaves the bracket on any
+// sampler (mutation-tested: level +1), as does one four times too small; one
+// half too small stays inside it, because an anisotropic sampler legitimately
+// reads a level lower than the short side. lavapipe reads the long side.
 TEST(GpuTransparentDecals, TextureLevelFollowsTheSurfacesFootprint) {
     QUAT_REQUIRE_GPU(g);
     auto rig = make_rig(*g);
@@ -482,10 +484,10 @@ TEST(GpuTransparentDecals, TextureLevelFollowsTheSurfacesFootprint) {
                                                texels.size(), {size, size},
                                                VK_FORMAT_R8G8B8A8_UNORM, regions);
     ASSERT_OK(img);
-    auto view = rhi::create_image_view(g->device.handle(), img->handle(), VK_FORMAT_R8G8B8A8_UNORM,
+    auto level_view = rhi::create_image_view(g->device.handle(), img->handle(), VK_FORMAT_R8G8B8A8_UNORM,
                                        VK_IMAGE_ASPECT_COLOR_BIT, levels);
-    ASSERT_OK(view);
-    const std::array<VkImageView, 1> views{view->handle()};
+    ASSERT_OK(level_view);
+    const std::array<VkImageView, 1> views{level_view->handle()};
     r::DecalLook look;
     look.color = {1.0F, 1.0F, 1.0F, 1.0F};
     look.channels = r::decal_channel_albedo;
@@ -538,8 +540,9 @@ TEST(GpuTransparentDecals, TextureLevelFollowsTheSurfacesFootprint) {
     const float ly = glm::length(grads.ddy) * static_cast<float>(size);
     const float major = std::log2(std::max(lx, ly));
     const float minor = std::log2(std::min(lx, ly));
-    std::printf("[ lod ] measured %.2f, footprint log2 sides %.2f .. %.2f\n", lod, minor, major);
     ASSERT_GT(major, 1.0F) << "the box is seen from far enough to need mips";
+    SCOPED_TRACE("level " + std::to_string(lod) + ", footprint log2 sides " +
+                 std::to_string(minor) + " .. " + std::to_string(major));
     EXPECT_GE(lod, minor - 0.5F) << "a footprint too small samples a sharper level";
     EXPECT_LE(lod, major + 0.5F) << "a footprint too large samples a blurrier one";
 }
