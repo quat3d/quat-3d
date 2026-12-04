@@ -75,14 +75,15 @@ run(quat::test::GpuContext& g, VkFormat format, VkImageUsageFlags usage, VkImage
 constexpr VkImageUsageFlags k_depth_usage =
     VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
-void begin_depth_rendering(VkCommandBuffer cmd, VkImageView view, VkAttachmentLoadOp load) {
+void begin_depth_rendering(VkCommandBuffer cmd, VkImageView view, VkAttachmentLoadOp load,
+                           float value = k_clear) {
     VkRenderingAttachmentInfo depth{};
     depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
     depth.imageView = view;
     depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
     depth.loadOp = load;
     depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    depth.clearValue.depthStencil = {k_clear, 0};
+    depth.clearValue.depthStencil = {value, 0};
     VkRenderingInfo info{};
     info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
     info.renderArea = {{0, 0}, k_extent};
@@ -203,4 +204,40 @@ TEST(GpuClearSemantics, ColourLoadOpClearInARenderingPass) {
     EXPECT_EQ(wrong, 0U) << "of " << bytes->size() / 4 << " texels, first (" << int((*bytes)[0])
                          << ", " << int((*bytes)[1]) << ", " << int((*bytes)[2]) << ", "
                          << int((*bytes)[3]) << "), wanted (64, 128, 191, 255)";
+}
+
+namespace {
+
+// A LOAD_OP_CLEAR depth pass, no draw, of an image with `usage`, cleared to `value`.
+void expect_depth_load_op_clear(quat::test::GpuContext& g, VkImageUsageFlags usage, float value) {
+    auto bytes = run(g, VK_FORMAT_D32_SFLOAT, usage, VK_IMAGE_ASPECT_DEPTH_BIT,
+                     [value](rhi::RenderGraph& graph, rhi::ResourceHandle image) {
+                         graph.add_pass("clear_load_op", rhi::PassType::graphics)
+                             .writes(image, rhi::ResourceUsage::depth_attachment)
+                             .execute([image, value](rhi::PassContext& ctx) {
+                                 begin_depth_rendering(ctx.cmd(), ctx.resolve(image).view,
+                                                       VK_ATTACHMENT_LOAD_OP_CLEAR, value);
+                                 vkCmdEndRendering(ctx.cmd());
+                             });
+                     });
+    ASSERT_OK(bytes);
+    expect_all_depth(*bytes, value);
+}
+
+} // namespace
+
+// The GBuffer depth is cleared to 1.0 and is also sampled (HiZ, lighting).
+TEST(GpuClearSemantics, DepthLoadOpClearToOne) {
+    QUAT_REQUIRE_GPU(g);
+    expect_depth_load_op_clear(*g, k_depth_usage, 1.0F);
+}
+
+TEST(GpuClearSemantics, DepthLoadOpClearToOneOfASampledImage) {
+    QUAT_REQUIRE_GPU(g);
+    expect_depth_load_op_clear(*g, k_depth_usage | VK_IMAGE_USAGE_SAMPLED_BIT, 1.0F);
+}
+
+TEST(GpuClearSemantics, DepthLoadOpClearToHalfOfASampledImage) {
+    QUAT_REQUIRE_GPU(g);
+    expect_depth_load_op_clear(*g, k_depth_usage | VK_IMAGE_USAGE_SAMPLED_BIT, k_clear);
 }
