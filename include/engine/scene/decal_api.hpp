@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <expected>
 #include <filesystem>
+#include <utility>
 #include <vector>
 
 #include <entt/entity/fwd.hpp>
@@ -30,6 +31,19 @@
 namespace engine::scene {
 
 class Scene;
+
+// The roots decal texture paths are checked against, as the renderer loads
+// them (DecalTextures): the project first, then the engine's data root for
+// built-in decals (core::find_file_in_roots). An empty project root turns the
+// check off.
+struct DecalTextureRoots {
+    std::filesystem::path project;
+    std::filesystem::path engine;
+
+    DecalTextureRoots() = default;
+    DecalTextureRoots(std::filesystem::path project_root, std::filesystem::path engine_root = {})
+        : project(std::move(project_root)), engine(std::move(engine_root)) {}
+};
 
 struct DecalPlacement {
     glm::vec3 position{0.0F};
@@ -46,17 +60,18 @@ struct DecalPlacement {
 
 // decal.place {position, normal?, size?, depth?, rotation_deg?, name?, and
 // any `decal` component field}: creates a root entity (named `name`, else
-// "decal") carrying the decal. With a non-empty `texture_root`, texture
-// paths must name PNG / JPEG / KTX2 files under it.
+// "decal") carrying the decal. With a project root in `texture_roots`, texture
+// paths must name PNG / JPEG / KTX2 files the renderer would find there (or
+// in the engine's data root).
 [[nodiscard]] std::expected<entt::entity, core::Error>
 place_decal(Scene& scene, const nlohmann::json& params,
-            const std::filesystem::path& texture_root = {});
+            const DecalTextureRoots& texture_roots = {});
 
 // decal.edit: the placement fields (each optional; the others keep their
 // value) and any `decal` field, on entity `e`, which must carry a Decal.
 [[nodiscard]] std::expected<void, core::Error>
 edit_decal(Scene& scene, entt::entity e, const nlohmann::json& params,
-           const std::filesystem::path& texture_root = {});
+           const DecalTextureRoots& texture_roots = {});
 
 // {name, position, normal, size, depth, rotation_deg, decal: {fields}} of a
 // decal entity (the caller adds its own entity reference).

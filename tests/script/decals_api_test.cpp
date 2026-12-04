@@ -41,5 +41,36 @@ TEST_F(ScriptTest, DecalsFromLua) {
     EXPECT_EQ(scene.registry().view<Decal>().size(), 1U);
 }
 
+// With a project root the Lua table checks texture paths like decal.place
+// does over MCP: a typo is an error in the script, not a decal that never
+// draws; a path with ':' (an NTFS alternate data stream) is refused up front.
+TEST_F(ScriptTest, DecalsFromLuaCheckTexturePaths) {
+    write("mark.png", "not really a png"); // only existence and extension are checked
+    write("decals.lua", R"(
+        function on_start(self)
+            local ok, err = pcall(decals.place, { position = { 0, 0, 0 }, albedo = "none.png" })
+            print("missing", ok, err)
+            print("present", pcall(decals.place, { position = { 0, 0, 0 }, albedo = "mark.png" }))
+            local sok, serr = pcall(decals.place, { position = { 0, 0, 0 }, albedo = "mark.png:stream" })
+            print("stream", sok, serr)
+            local eok, eerr = pcall(decals.place, { position = { 0, 0, 0 }, albedo = "../outside.png" })
+            print("escape", eok, eerr)
+        end
+    )");
+    (void)scripted("painter", "decals.lua");
+    start();
+    engine::script::ScriptServices services;
+    services.project_root = dir.path();
+    runtime->set_services(services);
+    frames();
+    const auto log = script_log();
+    EXPECT_TRUE(has_line(log, "missing\tfalse\tdecals.place: albedo: no file 'none.png' in the project"))
+        << ::testing::PrintToString(log);
+    EXPECT_TRUE(has_line(log, "present\ttrue"));
+    EXPECT_TRUE(has_line(log, "stream\tfalse\tdecals.place: albedo: the path contains ':'"));
+    EXPECT_TRUE(has_line(log, "escape\tfalse\tdecals.place: albedo: "));
+    EXPECT_EQ(scene.registry().view<Decal>().size(), 1U) << "only the valid one was placed";
+}
+
 } // namespace
 } // namespace quat::test

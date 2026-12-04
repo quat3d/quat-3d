@@ -56,26 +56,55 @@ void DecalRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t s
     QUAT_ZONE_C("decals", engine::core::ProfileCategory::system);
     drawn_ = 0;
     skipped_ = 0;
-    if (textures_) (void)textures_->poll();
+    // The texture cache's clock ticks every frame, whether or not a decal
+    // draws, so idle textures age (and live decals' textures are kept below).
+    if (textures_) {
+        (void)textures_->poll();
+        textures_->begin_frame();
+    }
     const auto view = registry.view<const sc::Transform, const sc::Decal>();
-    if (view.begin() == view.end() || failed_ || slot >= passes_.size()) return;
+    if (view.begin() == view.end() || failed_ || slot >= passes_.size()) {
+        gpu_cache_.end_frame(); // drops the records of decals that are gone
+        return;
+    }
 
-    // The scene's decals, culled by distance and ordered for drawing.
+    // The scene's decals, culled by distance and frustum and ordered for
+    // drawing. Their GPU records are rebuilt only when their transform or
+    // look changed (the matrix inverse per decal per frame was the cost).
     candidates_.clear();
     entities_.clear();
     for (const auto [e, t, d] : view.each()) {
-        auto gpu = r::make_decal_gpu(t.world, decal_look(d));
-        if (!gpu) continue; // a degenerate box covers nothing
-        candidates_.push_back({*gpu, d.sort_order, static_cast<std::uint32_t>(entt::to_integral(e))});
+        const auto key = static_cast<std::uint32_t>(entt::to_integral(e));
+        const r::DecalGpu* gpu = gpu_cache_.get(key, t.world, decal_look(d));
+        if (gpu == nullptr) continue; // a degenerate box covers nothing
+        candidates_.push_back({*gpu, d.sort_order, key});
         entities_.push_back(e);
     }
-    const std::vector<std::uint32_t> order = r::select_decals(candidates_, camera);
+    // A live decal owns its textures even while the frustum culls it: they
+    // are never idle-evicted, so it does not pop in when it comes back.
+    if (textures_) {
+        for (const auto [e, d] : registry.view<const sc::Decal>().each()) {
+            textures_->keep_alive(d.albedo, d.normal_map, d.orm);
+        }
+    }
+    gpu_cache_.end_frame();
+    const r::DecalView decal_view{view_proj, glm::vec2(static_cast<float>(extent.width),
+                                                       static_cast<float>(extent.height))};
+    // The cap keeps the nearest *visible* decals, so the frustum test has to
+    // run here on the CPU, before the GPU cull sees the survivors.
+    const std::vector<std::uint32_t> order =
+        r::select_decals(candidates_, camera, r::decal_max_count, &decal_view);
     if (order.empty()) return;
 
     // First use: the texture cache and this slot's pass.
     if (!textures_) {
         textures_.emplace(allocator_, transfer_);
         textures_->set_roots(project_root_, engine_root_);
+        if (evict_after_) textures_->set_evict_after_frames(*evict_after_);
+        textures_->begin_frame();
+#ifdef ENGINE_EDITOR
+        textures_->set_hot_reload(true); // edited textures reload while the editor is open
+#endif
     }
     std::optional<r::DecalPass>& pass = passes_[slot];
     if (!pass) {
@@ -92,7 +121,6 @@ void DecalRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t s
     // whose textures are not all ready is skipped: drawn without its albedo's
     // alpha it would cover its whole box with the flat tint. A failed load
     // is reported once by the texture cache.
-    textures_->begin_frame();
     list_.clear();
     for (const std::uint32_t i : order) {
         const sc::Decal& d = registry.get<sc::Decal>(entities_[i]);

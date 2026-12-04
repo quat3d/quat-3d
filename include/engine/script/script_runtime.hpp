@@ -102,6 +102,9 @@ struct ScriptServices {
         const std::filesystem::path& absolute)>
         spawn_model;
     std::filesystem::path project_root; // spawn_model paths are relative to it
+    // The engine's data root: built-in assets (decal textures) the project
+    // does not have are found there.
+    std::filesystem::path engine_root;
     // Runtime-generated meshes (R23.2): the `geometry` table submits here.
     scene::DynamicMeshStore* dynamic_meshes = nullptr;
     // The simulation clock a breakpoint or watch stop pauses (#331); without
