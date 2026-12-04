@@ -138,6 +138,7 @@ void jump_to_state(AnimStateMachineComponent& sm, std::string_view state) {
 void state_edited(AnimStateMachineComponent& sm, std::string_view edited) {
     // An empty `applied` makes the next update re-apply `current` where
     // state_time says it is (the restore path), not restart it.
+    (void)sm;
     (void)edited;
 }
 
