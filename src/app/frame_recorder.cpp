@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -74,8 +75,18 @@ encode_png_bytes(VkExtent2D extent, bool bgra, const std::uint8_t* texels) {
 
 } // namespace
 
-FrameRecorder::FrameRecorder(std::uint32_t slots, std::function<Clock::time_point()> now)
-    : now_(now ? std::move(now) : [] { return Clock::now(); }), slots_(slots) {
+FrameRecorder::FrameRecorder(std::uint32_t slots, std::function<Clock::time_point()> now,
+                             FreeSpaceFn free_space, ImageEncodeFn png_encoder)
+    : now_(now ? std::move(now) : [] { return Clock::now(); }),
+      free_space_(free_space ? std::move(free_space)
+                             : FreeSpaceFn([](const fs::path& path) -> std::optional<std::uint64_t> {
+                                   std::error_code ec;
+                                   const fs::space_info space = fs::space(path, ec);
+                                   if (ec) return std::nullopt;
+                                   return static_cast<std::uint64_t>(space.available);
+                               })),
+      png_encoder_(png_encoder ? std::move(png_encoder) : ImageEncodeFn(encode_png_bytes)),
+      slots_(slots) {
     last_frame_ = now_();
 }
 
@@ -126,17 +137,16 @@ bool FrameRecorder::arm(std::uint64_t frame, const ReadbackSource& src) {
     // The view cannot change size mid-recording (record() ends it), so the first
     // frame's size holds for all of them. The directory is created by the first
     // confined write, so ask about the nearest folder that exists.
-    std::error_code ec;
     const std::uint64_t per_frame =
         static_cast<std::uint64_t>(src.extent.width) * src.extent.height * 3 + 64;
     const std::uint64_t needed = per_frame * req.count;
-    const fs::space_info space = fs::space(existing_ancestor(req.directory), ec);
-    if (!ec && space.available < needed) {
+    const std::optional<std::uint64_t> available = free_space_(existing_ancestor(req.directory));
+    if (available && *available < needed) {
         w.responder.reply(fail(std::format(
             "view.record: {} frames of {}x{} need up to {} MiB, but only {} MiB are free in "
             "'{}'; record fewer frames or free disk space",
-            req.count, src.extent.width, src.extent.height, needed >> 20,
-            static_cast<std::uint64_t>(space.available) >> 20, req.directory_relative)));
+            req.count, src.extent.width, src.extent.height, needed >> 20, *available >> 20,
+            req.directory_relative)));
         return false;
     }
     // Frames are numbered by their position among the viewport frames since the
@@ -145,7 +155,7 @@ bool FrameRecorder::arm(std::uint64_t frame, const ReadbackSource& src) {
                                                      req.directory_relative, req.prefix,
                                                      capture_format(req.format));
     writer_ = std::make_unique<CaptureSequenceWriter>(std::move(sequence), slots_);
-    writer_->set_png_encoder(encode_png_bytes);
+    writer_->set_png_encoder(png_encoder_);
     Active a;
     a.request = req;
     a.responder = std::move(w.responder);
@@ -183,6 +193,14 @@ void FrameRecorder::record(VkCommandBuffer cmd, std::uint32_t slot, std::uint64_
     if (index == writer_->sequence().last()) a.last_recorded = true;
 }
 
+void FrameRecorder::record_viewport_frame(VkCommandBuffer cmd, std::uint32_t slot,
+                                          const std::uint64_t* frame_counter,
+                                          bool renders_for_request, const ReadbackSource& src,
+                                          engine::rhi::GpuAllocator& allocator) {
+    if (renders_for_request || frame_counter == nullptr) return;
+    record(cmd, slot, *frame_counter, src, allocator);
+}
+
 void FrameRecorder::on_slot_complete(std::uint32_t slot) {
     if (writer_) writer_->on_slot_complete(slot);
     for (auto& drain : drains_) drain->on_slot_complete(slot);
@@ -191,22 +209,19 @@ void FrameRecorder::on_slot_complete(std::uint32_t slot) {
 void FrameRecorder::abort_active(const std::string& why) {
     Active a = std::move(*active_);
     active_.reset();
-    std::unique_ptr<CaptureSequenceWriter> writer = std::move(writer_);
     // Copies still in flight write into the writer's buffers until their slot
-    // fences signal: keep it until the frames that follow have collected them.
-    if (writer->idle()) {
-        writer->flush();
-    } else {
-        drains_.push_back(std::move(writer));
-    }
+    // fences signal, and file writes may still run: keep it until service()
+    // finds both done (the frames that follow collect the copies), instead of
+    // joining the writes here.
+    drains_.push_back(std::move(writer_));
     a.responder.reply(fail(why));
 }
 
 void FrameRecorder::service() {
     std::erase_if(drains_, [](const std::unique_ptr<CaptureSequenceWriter>& w) {
         if (!w->idle()) return false;
-        w->flush();
-        return true;
+        w->reap_ready();
+        return !w->writes_pending();
     });
     const Clock::time_point now = now_();
     if (waiting_) {
@@ -222,8 +237,16 @@ void FrameRecorder::service() {
     }
     if (!active_) return;
     if (active_->last_recorded && writer_->idle()) {
-        finish();
-    } else if (!active_->responder.client_connected()) {
+        // Every copy is collected and its write started. Reply once the writes
+        // are done, polling them (the next service() looks again) instead of
+        // joining them here: the frame that ends a recording does not hitch.
+        writer_->reap_ready();
+        if (!writer_->writes_pending()) {
+            finish();
+            return;
+        }
+    }
+    if (!active_->responder.client_connected()) {
         // The client went away: stop capturing and let the copies in flight
         // drain. There is no one to reply to.
         abort_active("view.record: the client disconnected");
@@ -245,7 +268,7 @@ void FrameRecorder::service() {
 void FrameRecorder::finish() {
     Active a = std::move(*active_);
     active_.reset();
-    writer_->flush(); // joins the file writes; the last copies were taken already
+    writer_->flush(); // service() ended every write: nothing is left to join
     const CaptureSequence& seq = writer_->sequence();
     const std::uint64_t total = seq.count();
     const std::uint64_t written = writer_->written();

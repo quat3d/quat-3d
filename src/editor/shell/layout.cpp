@@ -86,7 +86,8 @@ void build_default_layout(unsigned int dockspace_id) {
         ImGui::DockBuilderDockWindow(panel_window_id(p).c_str(), right);
     }
     for (const Panel p : {Panel::assets, Panel::console, Panel::animation, Panel::behaviour,
-                          Panel::physics, Panel::stats, Panel::profiler}) {
+                          Panel::physics, Panel::stats, Panel::profiler,
+                          Panel::scene_settings}) {
         ImGui::DockBuilderDockWindow(panel_window_id(p).c_str(), bottom);
     }
     // The viewport has no tab bar: it is the document, not a tool.

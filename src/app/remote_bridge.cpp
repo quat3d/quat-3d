@@ -876,16 +876,16 @@ std::size_t RemoteBridge::client_count() const { return 0; }
 void RemoteBridge::record_capture(VkCommandBuffer cmd, std::uint32_t frame_slot,
                                   const CaptureSource& source) {
     impl_->shots.record(cmd, frame_slot, source, *impl_->t.allocator);
-    // view.record captures viewport frames only: a frame rendered for a
-    // screenshot's own camera or overlays is not one.
-    if (impl_->shots.renders_for_request() || impl_->t.frame_counter == nullptr) return;
+    // view.record captures viewport frames only (the recorder skips a frame
+    // rendered for a screenshot's own camera or overlays).
     ReadbackSource readback;
     readback.image = source.image;
     readback.format = source.format;
     readback.extent = source.extent;
     readback.layout = source.layout;
-    impl_->recorder.record(cmd, frame_slot, *impl_->t.frame_counter, readback,
-                           *impl_->t.allocator);
+    impl_->recorder.record_viewport_frame(cmd, frame_slot, impl_->t.frame_counter,
+                                          impl_->shots.renders_for_request(), readback,
+                                          *impl_->t.allocator);
 }
 
 void RemoteBridge::on_frame_complete(std::uint32_t frame_slot) {

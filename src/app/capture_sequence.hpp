@@ -174,6 +174,9 @@ public:
         }
         return true;
     }
+    // True while a file write has been started and not yet collected
+    // (reap_ready() collects the finished ones without waiting).
+    [[nodiscard]] bool writes_pending() const { return !writes_.empty(); }
     [[nodiscard]] std::uint64_t written() const { return written_; }
     // Size of the last frame recorded (0x0 before the first).
     [[nodiscard]] VkExtent2D extent() const { return extent_; }

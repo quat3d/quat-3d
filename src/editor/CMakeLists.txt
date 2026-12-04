@@ -9,6 +9,7 @@ if(ENGINE_EDITOR)
     add_library(engine_editor STATIC
         editor.cpp
         scene_hierarchy.cpp
+        scene_settings.cpp
         inspector.cpp
         tuning_panels.cpp
         edit_reporting.cpp

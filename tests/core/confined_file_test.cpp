@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <expected>
 #include <filesystem>
 #include <fstream>
@@ -30,6 +31,9 @@
 #endif
 
 #include "core/confined_file_internal.hpp"
+#if defined(_WIN32)
+#include "core/confined_file_win32.hpp"
+#endif
 #include "engine/core/confined_file.hpp"
 #include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
@@ -589,11 +593,179 @@ TEST(ConfinedFileWindows, OtherReparseTagsAreNotLinks) {
     if (!set_reparse_tag(root.path() / "odd", k_unhandled_tag)) {
         GTEST_SKIP() << "cannot set a reparse point here: " << GetLastError();
     }
+    // Nothing handles the tag, so the open fails like any I/O error: exactly
+    // `io` (not `escapes`, which says the path is wrong; not `not_found`, which
+    // callers read as "use the defaults").
     const auto wrote = write_confined(root.path(), "odd/x.txt", bytes_of("x"));
-    EXPECT_NE(kind(wrote), Kind::escapes) << (wrote ? "" : wrote.error().message);
+    ASSERT_FALSE(wrote.has_value()) << "wrote through a folder nothing serves";
+    EXPECT_EQ(wrote.error().kind, Kind::io) << wrote.error().message;
     const auto read = read_confined(root.path(), "odd/x.txt", k_limit);
-    EXPECT_NE(kind(read), Kind::escapes) << (read ? "" : read.error().message);
+    ASSERT_FALSE(read.has_value());
+    EXPECT_EQ(read.error().kind, Kind::io) << read.error().message;
     fs::remove(root.path() / "odd"); // deleting the reparse point itself needs no handler
+}
+
+// ---- #541: links the walk follows in user space ------------------------------------
+
+// Makes `junction` (an empty folder it creates) a mount point to the folder
+// `target`: the tag, the reparse data length, then the substitute and print
+// names of IO_REPARSE_TAG_MOUNT_POINT.
+[[nodiscard]] bool make_junction(const fs::path& junction, const fs::path& target) {
+    std::error_code ec;
+    fs::create_directories(junction, ec);
+    if (ec) return false;
+    const std::wstring substitute = L"\\??\\" + fs::absolute(target).wstring();
+    const std::size_t  names = (substitute.size() + 1 + 1) * sizeof(wchar_t); // both NUL-terminated, print name empty
+    std::vector<unsigned char> buf(8 + 8 + names, 0);
+    const auto put16 = [&](std::size_t at, std::size_t value) {
+        buf[at] = static_cast<unsigned char>(value & 0xFFU);
+        buf[at + 1] = static_cast<unsigned char>((value >> 8U) & 0xFFU);
+    };
+    const DWORD tag = IO_REPARSE_TAG_MOUNT_POINT;
+    std::memcpy(buf.data(), &tag, sizeof(tag));
+    put16(4, 8 + names);                                         // ReparseDataLength
+    put16(8, 0);                                                 // SubstituteNameOffset
+    put16(10, substitute.size() * sizeof(wchar_t));              // SubstituteNameLength
+    put16(12, (substitute.size() + 1) * sizeof(wchar_t));        // PrintNameOffset
+    put16(14, 0);                                                // PrintNameLength
+    std::memcpy(buf.data() + 16, substitute.c_str(), substitute.size() * sizeof(wchar_t));
+    const HANDLE h = CreateFileW(junction.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                                 FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD      returned = 0;
+    const BOOL ok = DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, buf.data(), static_cast<DWORD>(buf.size()),
+                                    nullptr, 0, &returned, nullptr);
+    CloseHandle(h);
+    return ok != FALSE;
+}
+
+// Removes the junction itself (never what it points at) when the test ends,
+// whatever the assertions did: the temp folder's cleanup must not walk into it.
+struct JunctionGuard {
+    std::vector<fs::path> junctions;
+    ~JunctionGuard() {
+        for (const fs::path& j : junctions) RemoveDirectoryW(j.c_str());
+    }
+};
+
+// A junction is a link like a symlink: followed inside the root, refused as an
+// escape when it leads out, and never written through.
+TEST(ConfinedFileWindows, JunctionsAreFollowedOnlyInsideTheRoot) {
+    quat::test::TempProject root("quat_confined_junction");
+    quat::test::TempProject outside("quat_confined_junction_out");
+    put(root.path() / "real" / "a.txt", "inside");
+    put(outside.path() / "a.txt", "secret");
+    JunctionGuard guard;
+    guard.junctions = {root.path() / "jin", root.path() / "jout"};
+    if (!make_junction(root.path() / "jin", root.path() / "real") ||
+        !make_junction(root.path() / "jout", outside.path())) {
+        GTEST_SKIP() << "cannot make junctions here: " << GetLastError();
+    }
+    const auto inside = read_confined(root.path(), "jin/a.txt", k_limit);
+    ASSERT_TRUE(inside.has_value()) << inside.error().message;
+    EXPECT_EQ(text(*inside), "inside");
+    EXPECT_EQ(kind(read_confined(root.path(), "jout/a.txt", k_limit)), Kind::escapes);
+    EXPECT_EQ(kind(read_confined(root.path(), "jout", k_limit)), Kind::escapes);
+    const auto wrote = write_confined(root.path(), "jout/w.txt", bytes_of("pwned"));
+    ASSERT_FALSE(wrote.has_value()) << "wrote through a junction out of the root";
+    EXPECT_EQ(wrote.error().kind, Kind::escapes) << wrote.error().message;
+    EXPECT_FALSE(fs::exists(outside.path() / "w.txt"));
+    EXPECT_EQ(slurp(outside.path() / "a.txt"), "secret");
+}
+
+// Absolute links that stay in the root (the restart of the walk at a stored
+// absolute target), for a file, a folder and a chain of them.
+TEST(ConfinedFileWindows, AbsoluteLinksInsideTheRootAreFollowed) {
+    quat::test::TempProject root("quat_confined_abs");
+    put(root.path() / "real" / "a.txt", "inside");
+    std::error_code ec;
+    fs::create_symlink(root.path() / "real" / "a.txt", root.path() / "file_link.txt", ec);
+    if (ec) GTEST_SKIP() << "no symlinks here: " << ec.message();
+    fs::create_directory_symlink(root.path() / "real", root.path() / "dir_link", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    fs::create_directory_symlink(root.path() / "dir_link", root.path() / "chain", ec); // a link to a link
+    ASSERT_FALSE(ec) << ec.message();
+
+    for (const char* via : {"file_link.txt", "dir_link/a.txt", "chain/a.txt"}) {
+        SCOPED_TRACE(via);
+        const auto read = read_confined(root.path(), via, k_limit);
+        ASSERT_TRUE(read.has_value()) << read.error().message;
+        EXPECT_EQ(text(*read), "inside");
+    }
+}
+
+// A link target that climbs with `..` is resolved from the link's own folder,
+// folder by folder: it may come back to the root, never past it. (The request's
+// own `..` are normalised lexically before the walk, so only a link's target
+// brings one into it.)
+TEST(ConfinedFileWindows, LinkTargetsThatClimbNeverLeaveTheRoot) {
+    quat::test::TempProject root("quat_confined_dotdot");
+    put(root.path() / "top.txt", "top");
+    put(root.path() / "real" / "a.txt", "inside");
+    std::error_code ec;
+    fs::create_symlink(fs::path("..") / "top.txt", root.path() / "real" / "back.txt", ec);
+    if (ec) GTEST_SKIP() << "no symlinks here: " << ec.message();
+    fs::create_directory_symlink("..", root.path() / "real" / "up_one", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    fs::create_symlink(fs::path("..") / ".." / "elsewhere" / "a.txt", root.path() / "real" / "out.txt", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    fs::create_directory_symlink(fs::path("..") / "..", root.path() / "real" / "up_two", ec);
+    ASSERT_FALSE(ec) << ec.message();
+
+    // Up one level from `real` is the root: both links come back to it.
+    const auto file = read_confined(root.path(), "real/back.txt", k_limit);
+    ASSERT_TRUE(file.has_value()) << file.error().message;
+    EXPECT_EQ(text(*file), "top");
+    const auto folder = read_confined(root.path(), "real/up_one/top.txt", k_limit);
+    ASSERT_TRUE(folder.has_value()) << folder.error().message;
+    EXPECT_EQ(text(*folder), "top");
+    // Up two levels is the root's parent: an escape, whether or not anything is there.
+    EXPECT_EQ(kind(read_confined(root.path(), "real/out.txt", k_limit)), Kind::escapes);
+    EXPECT_EQ(kind(read_confined(root.path(), "real/up_two/" + engine::core::path_to_utf8(root.path().filename()) + "/top.txt",
+                                 k_limit)),
+              Kind::escapes);
+    EXPECT_EQ(kind(read_confined(root.path(), "real/up_two", k_limit)), Kind::escapes);
+}
+
+namespace winfs = engine::core::winfs;
+
+// #541: an entry opened by a name is "directly in its folder" when the handle's
+// real name is that name (any case) or the name is its 8.3 alias; a different
+// folder or a different name is not.
+TEST(ConfinedFileWindows, EntryNamesMatchTheirRealNameOrShortAlias) {
+    quat::test::TempProject root("quat_confined_names");
+    const fs::path          file = root.path() / "a rather long folder name" / "an equally long file name.txt";
+    put(file, "x");
+    const auto open_final = [](const fs::path& p) {
+        return winfs::Handle(CreateFileW(p.c_str(), FILE_READ_ATTRIBUTES, winfs::k_share_all, nullptr, OPEN_EXISTING,
+                                         FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+    };
+    const winfs::Handle folder = open_final(file.parent_path());
+    const winfs::Handle entry = open_final(file);
+    const winfs::Handle top = open_final(root.path());
+    ASSERT_TRUE(folder.valid() && entry.valid() && top.valid()) << GetLastError();
+    const std::wstring parent_path = winfs::final_path(folder.get());
+    const std::wstring entry_path = winfs::final_path(entry.get());
+    ASSERT_FALSE(parent_path.empty());
+    ASSERT_FALSE(entry_path.empty());
+
+    EXPECT_TRUE(winfs::is_child_named(parent_path, entry_path, L"an equally long file name.txt"));
+    EXPECT_TRUE(winfs::is_child_named(parent_path, entry_path, L"AN EQUALLY LONG FILE NAME.TXT"));
+    EXPECT_FALSE(winfs::is_child_named(parent_path, entry_path, L"another name.txt"));
+    EXPECT_FALSE(winfs::is_child_named(parent_path, entry_path, L"long file name.txt"));
+    // The entry is not directly in the folder above its folder, nor in itself.
+    EXPECT_FALSE(winfs::is_child_named(winfs::final_path(top.get()), entry_path,
+                                       L"an equally long file name.txt"));
+    EXPECT_FALSE(winfs::is_child_named(entry_path, entry_path, L"an equally long file name.txt"));
+
+    // The 8.3 alias (where the volume has them): a lookup by it returns the same
+    // entry, whose final path carries the long name.
+    const std::wstring alias(winfs::split_last(winfs::short_form(entry_path)).leaf);
+    if (winfs::equal_ignore_case(alias, L"an equally long file name.txt")) {
+        GTEST_SKIP() << "this volume keeps no 8.3 names";
+    }
+    EXPECT_TRUE(winfs::is_child_named(parent_path, entry_path, alias)) << "alias '" << fs::path(alias).string() << "'";
+    EXPECT_FALSE(winfs::is_child_named(parent_path, entry_path, L"ANOTHE~2.TXT"));
 }
 #endif
 

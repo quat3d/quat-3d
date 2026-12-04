@@ -79,17 +79,57 @@ private:
     }
 }
 
-// Whether `path` is the directory `parent` plus the component `name` (both
-// final paths; the on-disk case of `name` may differ from the one asked for).
+[[nodiscard]] inline bool equal_ignore_case(std::wstring_view a, std::wstring_view b) {
+    if (a.size() != b.size()) return false;
+    if (a.empty()) return true;
+    return CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(), static_cast<int>(b.size()), TRUE) ==
+           CSTR_EQUAL;
+}
+
+[[nodiscard]] inline std::wstring_view trim_separators(std::wstring_view path) {
+    while (path.size() > 1 && path.back() == L'\\') path.remove_suffix(1);
+    return path;
+}
+
+// A final path split at its last separator: the folder and the last component
+// (an empty leaf when there is no separator).
+struct SplitPath {
+    std::wstring_view dir;
+    std::wstring_view leaf;
+};
+
+[[nodiscard]] inline SplitPath split_last(std::wstring_view path) {
+    path = trim_separators(path);
+    const std::size_t cut = path.find_last_of(L'\\');
+    if (cut == std::wstring_view::npos) return {path, {}};
+    return {path.substr(0, cut), path.substr(cut + 1)};
+}
+
+// The 8.3 form of the final path `path`, or `path` itself when the volume keeps
+// no short names or the lookup fails.
+[[nodiscard]] inline std::wstring short_form(const std::wstring& path) {
+    const DWORD need = GetShortPathNameW(path.c_str(), nullptr, 0);
+    if (need == 0) return path;
+    std::wstring out(need, L'\0');
+    const DWORD n = GetShortPathNameW(path.c_str(), out.data(), static_cast<DWORD>(out.size()));
+    if (n == 0 || n >= out.size()) return path;
+    out.resize(n);
+    return out;
+}
+
+// Whether `path` (the final path of the handle an open returned) is the
+// directory `parent` (its final path) plus the component `name` the open asked
+// for. GetFinalPathNameByHandle gives the entry's real name: its on-disk case
+// and its long form, so a lookup by `PROGRA~1` yields `Program Files`. `name`
+// therefore matches the real name in any case, or the entry's 8.3 alias. The
+// folder has to match exactly (ignoring case): that is what shows that a link
+// swapped in meanwhile led somewhere else.
 [[nodiscard]] inline bool is_child_named(const std::wstring& parent, const std::wstring& path,
                                          const std::wstring& name) {
-    std::wstring want = parent;
-    while (!want.empty() && want.back() == L'\\') want.pop_back();
-    want += L'\\';
-    want += name;
-    if (path.size() != want.size()) return false;
-    return CompareStringOrdinal(path.data(), static_cast<int>(path.size()), want.data(),
-                                static_cast<int>(want.size()), TRUE) == CSTR_EQUAL;
+    const SplitPath child = split_last(path);
+    if (child.leaf.empty() || !equal_ignore_case(child.dir, trim_separators(parent))) return false;
+    if (equal_ignore_case(child.leaf, name)) return true;
+    return equal_ignore_case(split_last(short_form(path)).leaf, name);
 }
 
 inline constexpr DWORD k_share_all = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
