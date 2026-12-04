@@ -153,6 +153,10 @@ void draw_instanced_mesh(entt::registry& r, entt::entity e, scene::InstancedMesh
                          {.speed = 0.05F, .min = -8.0F, .max = 8.0F, .format = "%.2f"},
                          {.reset = 0.0F,
                           .tooltip = "Coarser levels of detail sooner (each unit halves the size)"});
+    (void)ui::prop_float("Wind", mesh.wind_scale,
+                         {.speed = 0.02F, .min = 0.0F, .max = 4.0F, .format = "%.2f"},
+                         {.reset = 1.0F,
+                          .tooltip = "Scale on how far the model's foliage bends in the wind (0 = still)"});
 
     char buf[96];
     if (const auto* parts = r.try_get<scene::InstancedMeshParts>(e)) {

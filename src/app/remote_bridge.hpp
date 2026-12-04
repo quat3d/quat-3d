@@ -212,6 +212,7 @@ struct RemoteBridgeTargets {
     bool* play = nullptr;
 
     std::filesystem::path project_root;
+    std::filesystem::path engine_root; // the data root: built-in assets
 
     // Game packaging (P4): the open game project (null: none) and the job
     // project.build runs quat-pack in. allow_endpoint false keeps the

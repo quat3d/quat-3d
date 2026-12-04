@@ -45,12 +45,15 @@ public:
     upload(const rhi::Device& device, rhi::GpuAllocator& allocator,
            std::span<const InstanceMotion> motion);
 
-    [[nodiscard]] VkDeviceSize capacity_bytes() const noexcept { return capacity_; }
-
-private:
+    // Same for any other per-frame record array (foliage wind inputs,
+    // R14.2): `bytes` bytes from `data`.
     [[nodiscard]] std::expected<VkDeviceAddress, core::Error>
     upload_bytes(const rhi::Device& device, rhi::GpuAllocator& allocator, const void* data,
                  VkDeviceSize bytes);
+
+    [[nodiscard]] VkDeviceSize capacity_bytes() const noexcept { return capacity_; }
+
+private:
 
     rhi::GpuBuffer  buffer_;
     VkDeviceAddress address_  = 0;

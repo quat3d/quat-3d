@@ -18,6 +18,7 @@
 #include <vector>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <entt/entity/registry.hpp>
 #include <gtest/gtest.h>
 
@@ -165,6 +166,65 @@ TEST(GpuDecals, ATextureStillLoadingDrawsNothingThenTheDecal) {
     EXPECT_NEAR(out->material.rgba8(c.x, c.y).g, 51, 1); // roughness 0.2
     const glm::uvec2 out_of_box = pixel_at(5.0F, 5.0F);
     EXPECT_TRUE(same_pixel(base->albedo, out->albedo, out_of_box.x, out_of_box.y));
+}
+
+// Declares `runtime`'s decals for a view shifted by `clip_shift` (clip-space x).
+[[nodiscard]] auto declare_shifted(quat::app::DecalRuntime& runtime, const entt::registry& registry,
+                                   float clip_shift) {
+    return [&runtime, &registry, clip_shift](rhi::RenderGraph& graph,
+                                             r::GBufferTargets& gbuffer) -> std::expected<void, Error> {
+        const glm::mat4 vp = glm::translate(glm::mat4(1.0F), {clip_shift, 0.0F, 0.0F}) * top_down();
+        runtime.add_to_graph(graph, 0, registry, gbuffer, k_extent, vp, glm::inverse(vp),
+                             {0.0F, 50.0F, 0.0F});
+        return {};
+    };
+}
+
+// A decal the frustum culls for longer than the textures' idle window keeps
+// its texture: the cache evicts only what no live decal references, so the
+// decal draws the moment it is back in view instead of popping in after a
+// reload (#469).
+TEST(GpuDecals, ACulledDecalKeepsItsTextureForTheWholeTimeItIsAway) {
+    QUAT_REQUIRE_GPU(g);
+    auto rnd = Renderer::create(*g);
+    ASSERT_OK(rnd);
+    const RuntimeScene scene("tex/red.png");
+    quat::app::DecalRuntime runtime = scene.runtime(*g);
+    runtime.set_texture_evict_after_frames(3);
+    (void)rnd->render_target(Renderer::Target::albedo, declare_with(runtime, scene.registry));
+    runtime.wait_for_textures();
+    auto in_view = rnd->render_with(declare_with(runtime, scene.registry));
+    ASSERT_OK(in_view);
+    ASSERT_EQ(runtime.drawn(), 1U);
+
+    // Away for many times the idle window (three add_to_graph calls a render).
+    for (int i = 0; i < 4; ++i) {
+        auto away = rnd->render_with(declare_shifted(runtime, scene.registry, 10.0F));
+        ASSERT_OK(away);
+        EXPECT_EQ(runtime.drawn(), 0U) << "culled by the frustum";
+        EXPECT_EQ(runtime.skipped(), 0U);
+    }
+    // Back: drawn at once, nothing reloading.
+    auto back = rnd->render_with(declare_with(runtime, scene.registry));
+    ASSERT_OK(back);
+    EXPECT_FALSE(runtime.loading());
+    EXPECT_EQ(runtime.skipped(), 0U) << "the texture was still resident";
+    EXPECT_EQ(runtime.drawn(), 1U);
+}
+
+// The runtime's bookkeeping advances on every frame, also the ones with no
+// decal in the scene: the cached GPU record of a deleted decal is dropped.
+TEST(GpuDecals, DeletingTheLastDecalDropsItsCachedRecord) {
+    QUAT_REQUIRE_GPU(g);
+    auto rnd = Renderer::create(*g);
+    ASSERT_OK(rnd);
+    RuntimeScene scene("");
+    quat::app::DecalRuntime runtime = scene.runtime(*g);
+    ASSERT_OK(rnd->render_with(declare_with(runtime, scene.registry)));
+    EXPECT_EQ(runtime.cached_records(), 1U);
+    scene.registry.clear<sc::Decal>();
+    ASSERT_OK(rnd->render_with(declare_with(runtime, scene.registry)));
+    EXPECT_EQ(runtime.cached_records(), 0U);
 }
 
 // R24.2: the decals a frame draws reach the transparent pass through the

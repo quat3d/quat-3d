@@ -147,8 +147,15 @@ TEST(CloudNoise, SamplersFilterLikeTheGpu) {
 //     4 ULP of s; the reciprocal adds 2.5: the device is within 6.5 ULP of s,
 //     the CPU within 0.5, so they differ by <= 7 ULP of s <= 1: 7 * 2^-24;
 //   - perlin_fbm's sum / norm: 2.5 + 0.5 = 3 ULP of a value in [-1, 1], then
-//     * 0.5: <= 1.5 * 2^-24;
-//   - remap's division by hi - lo: 3 ULP of its result.
+//     * 0.5: <= 1.5 * 2^-24. sum / norm is a convex combination of
+//     gradient_noise values, each in [-1, 1] (a corner's dot product of a
+//     12-edge gradient with an offset inside the cell is at most 1), so it
+//     never exceeds 1 in magnitude. The ULPs of [1, 2) cannot enter: a
+//     quotient that reaches 1 makes * 0.5 + 0.5 reach 1, where saturate
+//     clamps both sides to the same value, and below 1 a ULP is at most
+//     2^-24;
+//   - remap's division by hi - lo: 3 ULP of its result. Where hi - lo is a
+//     compile-time constant the device may fold it (see the weather below).
 // Nothing else: worley_noise sums dot_ref in glm's order (no OpDot), lerp_ref
 // replaces FMix, and floor / min / saturate are exact.
 //
@@ -171,12 +178,22 @@ TEST(CloudNoise, SamplersFilterLikeTheGpu) {
 // CPU's unquantised value in steps and b the bound: different from the CPU
 // only near a half step, and only towards it.
 constexpr double k_bake_error_steps = 65535.0 / 524288.0; // 2^-19 in steps
-// The weather's coverage stretches the base's Perlin-Worley (23.5 * 2^-24,
-// plus one ULP for remap's v - lo) by 1 / (0.92 - 0.55) = 2.7, and remap's
-// division adds 3 ULP of a result up to 1.2 (6 * 2^-24): about 2.7 * 24.5 + 6
-// = 72 * 2^-24 = 0.28 steps. The bound, 0.375 steps (96 * 2^-24), leaves a
-// margin of 1.3 and, unlike a bound of half a step, still rejects a value on
-// the wrong side of x (#471).
+// The weather's coverage stretches the base's Perlin-Worley (23.5 * 2^-24)
+// by 1 / (0.92 - 0.55) = 2.7, and remap's division adds 3 ULP of a result up
+// to 1.2 (6 * 2^-24): about 2.7 * 23.5 + 6 = 70 * 2^-24 = 0.27 steps. (remap's
+// v - lo adds nothing: by Sterbenz's lemma it is exact for v in [0.275, 1.1],
+// and below that the coverage saturates to 0 on both sides.) The bound,
+// 0.375 steps (96 * 2^-24), leaves a margin of 1.3 and, unlike a bound of
+// half a step, still rejects a value on the wrong side of x (#471).
+//
+// What the device runs is not that division. Slang folds the constant
+// (v - lo) * (1 - 0) / (0.92 - 0.55) to an OpFMul by fl(1 / 0.37) =
+// 2.7027028: cloud_noise_bake_2d.spv holds that constant and neither 0.37 nor
+// 0.92. x * fl(1 / c) is within about 1.5 ULP of x / c, which with the CPU's
+// 0.5 is <= 2 of the 3 ULP above, so the bound holds, and this is where
+// lavapipe's weather differences from the CPU bake come from (base and
+// detail, which divide by 1, have none). Another Slang version could fold
+// differently; the derivation covers a true division as well.
 constexpr double k_weather_error_steps = 0.375;
 
 // The texel centre the bakes evaluate (cloud_noise_bake.slang).
