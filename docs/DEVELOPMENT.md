@@ -878,6 +878,16 @@ Gates and policies:
   newer runner compiler emits must not block a release. A pull request
   changing the build or `release.yml` is checked with a manual
   `release.yml` run, which does not publish.
+- **entt's asserts are on** in every CI build: CI configures with
+  `-DENGINE_ENTT_ASSERTS=ON`, which force-includes
+  `include/engine/core/entt_assert.hpp` so `ENTT_ASSERT` prints the failed
+  check and aborts in the release preset too (entt otherwise uses `<cassert>`,
+  which `NDEBUG` removes, and misuse such as emplacing a component the entity
+  already has silently corrupts a pool: #620). Shipping and `release.yml`
+  builds leave it off, since the checks sit on ECS hot paths. When a test
+  aborts with `ENTT_ASSERT failed: ...`, the line names the entt check and the
+  header line; fix the caller (`replace`/`emplace_or_replace`/`get_or_emplace`
+  instead of a second `emplace`). Debug builds have the asserts without the flag.
 - **Validation:** the Linux and Windows GPU tests run with
   `QUAT_VALIDATION=1` (see Testing): a validation error fails the test that
   caused it. macOS (MoltenVK, informational) runs without the layer.
