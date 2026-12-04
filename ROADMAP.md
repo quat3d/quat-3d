@@ -543,6 +543,41 @@ JSON-RPC over loopback TCP to the engine.
     Rousiers 2014). No new MCP knob: the weather tools drive wetness and the
     puddle level follows. Placed meshes keep the noise field (a concavity
     bake from the rain-occlusion map is a follow-up).
+  - [x] **R14.2 Foliage wind and shading.** Main + detail wind bending after
+    Sousa (GPU Gems 3 ch. 16): a cantilever main bend with length
+    preservation, drag ~ speed² and a natural-frequency sway (Zioma, GPU
+    Gems 3 ch. 6), then branch and leaf-edge flutter phased by continuous
+    object-space fields (no vertex colours); detail motion ships off
+    (`foliage.detail_scale` 0) until #584 bakes per-card pivots and phases. A compute pass
+    (`FoliageWindPass`) evaluates the R13.1 field at every bending
+    instance's root, this frame and last, so bark and leaves bend alike; the
+    GBuffer, shadow casters and pick apply `lib/foliage_wind.slang` (CPU twin
+    `foliage_wind.hpp`), the velocity target uses last frame's model, wind and
+    time, LOD crossfade halves share the draw's record, and culling bounds
+    are padded by the reach. A two-sided foliage shading-model ID in the
+    GBuffer (`lib/shading_model.slang`: the clearcoat target widened to
+    RGBA8 as the shading-model target, a = model, foliage's lobe and canopy
+    extinction in rgb; the albedo and material alphas stay R28's) with
+    thin-translucency back lighting: McAuley's energy-conserving wrap and a
+    normalised Henyey–Greenstein forward lobe; grass shades with it. Hashed
+    alpha (R26.3) keeps its coverage under the bend (object-space domain).
+    Authored in glTF extras `quat_foliage` (the generated trees carry it),
+    tuned by material override fields, `instanced_mesh.wind_scale` and the
+    `foliage` render settings, all over remote / MCP. Crown shells (a
+    material's `canopy_extinction` > 0) are lit
+    from behind through their thickness: Beer–Lambert over the sun shadow
+    map's light depth minus first-caster depth (Dachsbacher & Stamminger
+    2003, Jimenez et al. 2010; `csm_transmittance`), extinction = G × leaf
+    area density (Ross 1981). `foliage-backlit` / `foliage-frontlit` CI rows.
+  - [ ] **R14.3 Octahedral impostors** (Brucks 2018) for the far field,
+    crossfading from the last mesh LOD and bending with the same wind.
+  - [ ] **R14.4 GPU density placement** from R10.2 terrain maps with
+    **biome recipes authored over MCP**.
+  - [ ] **R14.5 Thick-canopy refinements** (the shadow-map thickness itself
+    shipped in R14.2): count only canopy casters in the thickness (a
+    first-canopy-caster depth beside the opaque one, so a thin wall in front
+    of a crown does not leak light), and tint light crossing several leaf
+    layers (spectral extinction: deep in a crown the sun turns greener).
 - [ ] **R15 — Global illumination tiers.** One world-space radiance-cache
   interface with pluggable tracers: probe volume (tier 0), compute SDF tracer
   à la AMD Brixelizer GI (tier 1, runs on macOS), `VK_KHR_ray_query` tracer +

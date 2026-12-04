@@ -2,8 +2,8 @@
   "scene": "season-winter",
   "note": "Mid-winter: lying snow, bare trees, light snowfall.",
   "reference": {
-    "run": "runs/pr-316/046eeba8",
-    "sha256": "e4cb174a4bcdfbc481f50f44ac41039e50e05a43f034fd0dc40e2114d4caf721",
+    "run": "runs/pr-455/33367295",
+    "sha256": "4dd44ec5a30a8540a24eb1c7b09783196ca5e604f39a352c72b9f87d6e5ba5fa",
     "flip_mean": {"max": 0.015},
     "flip_p99": {"max": 0.12}
   },
@@ -21,8 +21,8 @@
     "clipped": {"value": 0.0, "tol": 0.006},
     "crushed": {"value": 0.0, "tol": 0.006},
     "contrast": {"value": 0.0961, "tol": 0.00732},
-    "chroma": {"value": 6.5179, "tol": 0.9},
-    "noise": {"value": 3.4628, "tol": 0.822}
+    "chroma": {"value": 6.5176, "tol": 0.9},
+    "noise": {"value": 3.4571, "tol": 0.822}
   },
   "regions": {
     "sky": {
@@ -48,7 +48,7 @@
         "min": 100,
         "note": "lying snow keeps the ground bright (127.7 on master; summer's grass 70)"
       },
-      "colour": {"lab": [46.88, 2.64, 5.96], "max_delta_e": 3.0},
+      "colour": {"lab": [46.88, 2.64, 5.95], "max_delta_e": 3.0},
       "chroma": {"max": 12, "note": "near-neutral snow (snowfall 2.8, winter ground 8.3 on master)"}
     }
   }

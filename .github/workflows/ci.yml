@@ -894,7 +894,7 @@ jobs:
         id: shots
         continue-on-error: true
         env:
-          KEEP_PPM: mountain-forest showcase scatter-curves editor-inspector noon
+          KEEP_PPM: mountain-forest showcase scatter-curves vista editor-inspector noon
           QUAT_PIPELINE_CACHE_DIR: ${{ runner.temp }}/pipeline-cache
           # Manual comparison runs only (#367); empty otherwise.
           QUAT_TONEMAP: ${{ github.event_name == 'workflow_dispatch' && inputs.tonemap || '' }}
@@ -949,7 +949,7 @@ jobs:
           # The scenes must exist in the table: a renamed or removed one
           # would otherwise leave every shard with nothing to compare.
           all=$(env -u SHARD scripts/ci-screenshots.sh --list)
-          for scene in mountain-forest showcase scatter-curves; do
+          for scene in mountain-forest showcase scatter-curves vista; do
             if ! grep -qxF "$scene" <<<"$all"; then
               echo "::error title=Determinism check::$scene is not a scene of scripts/ci-screenshots.sh"
               exit 1
@@ -957,7 +957,7 @@ jobs:
           done
           mine=$(scripts/ci-screenshots.sh --list)
           scenes=""
-          for scene in mountain-forest showcase scatter-curves; do
+          for scene in mountain-forest showcase scatter-curves vista; do
             if grep -qxF "$scene" <<<"$mine"; then scenes="$scenes $scene"; fi
           done
           scenes="${scenes# }"
@@ -1743,7 +1743,7 @@ jobs:
           # must match byte for byte (#128), as the shards' check does.
           det=""
           if [ "${{ needs.changes.outputs.full != 'false' }}" = true ]; then
-            det="mountain-forest showcase scatter-curves"
+            det="mountain-forest showcase"
           fi
           "$py" tools/modal/ci_screenshots.py --bundle "$RUNNER_TEMP/shots-bundle.tar" \
             --screenshots "$RUNNER_TEMP/modal-shots" --assets-from "$GITHUB_WORKSPACE" \

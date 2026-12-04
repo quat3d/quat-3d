@@ -218,6 +218,7 @@ private:
     std::uint64_t                          vista_probe_id_ = 0; // vista_ request id
     std::optional<terrain::Heightmap>      vista_probe_gpu_;    // once collected
     std::future<terrain::Heightmap>        vista_probe_cpu_;    // on a cpu_fallbacks_ worker
+    std::uint32_t                          vista_probe_polls_ = 0; // core::async_result_ready
     std::vector<TerrainVistaSynth::Result> held_vista_;         // while probing
     terrain::TerrainParams                 vista_probed_;       // the running probe's shape
     std::vector<terrain::TerrainParams>    vista_verified_;     // shapes probed exact

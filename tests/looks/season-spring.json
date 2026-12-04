@@ -2,8 +2,8 @@
   "scene": "season-spring",
   "note": "Mid-spring: fresh green ground, wet after rain, cloudy sky.",
   "reference": {
-    "run": "runs/pr-316/046eeba8",
-    "sha256": "556eccff8048bc0667b389e23ebe23cd58c86b9cc70dbb1a4fcffb37023cf369",
+    "run": "runs/pr-455/33367295",
+    "sha256": "3df84c6e83497bf20189d652ce0ef987256dd1c3a9470dab1133fdb21d141178",
     "flip_mean": {"max": 0.015},
     "flip_p99": {"max": 0.12}
   },
@@ -16,32 +16,32 @@
       "note": "#211: within 5 % of master 1b5927d9"
     },
     "median_luma": {"value": 129.2, "tol": 3.86},
-    "p5_luma": {"value": 39.27, "tol": 2.4},
+    "p5_luma": {"value": 39.35, "tol": 2.4},
     "p95_luma": {"value": 230.28, "tol": 7.14},
     "clipped": {"value": 0.0, "tol": 0.006},
     "crushed": {"value": 0.0, "tol": 0.006},
-    "contrast": {"value": 0.3007, "tol": 0.0164},
-    "chroma": {"value": 6.7491, "tol": 0.9},
-    "noise": {"value": 4.3192, "tol": 0.84}
+    "contrast": {"value": 0.3008, "tol": 0.0164},
+    "chroma": {"value": 6.7382, "tol": 0.9},
+    "noise": {"value": 4.3039, "tol": 0.84}
   },
   "regions": {
     "sky": {
       "rect": [0, 0, 1, 0.12],
-      "mean_luma": {"value": 228.54, "tol": 8.18},
-      "chroma": {"value": 1.3389, "tol": 1.5},
-      "colour": {"lab": [90.78, 0.19, 1.31], "max_delta_e": 4.0}
+      "mean_luma": {"value": 228.57, "tol": 8.18},
+      "chroma": {"value": 1.3376, "tol": 1.5},
+      "colour": {"lab": [90.79, 0.19, 1.31], "max_delta_e": 4.0}
     },
     "peaks": {
       "rect": [0.35, 0.35, 0.6, 0.5],
-      "mean_luma": {"value": 122.29, "tol": 6.01},
-      "chroma": {"value": 2.611, "tol": 1.5},
-      "colour": {"lab": [50.53, 0.81, -1.18], "max_delta_e": 4.0}
+      "mean_luma": {"value": 122.34, "tol": 6.01},
+      "chroma": {"value": 2.6122, "tol": 1.5},
+      "colour": {"lab": [50.55, 0.81, -1.18], "max_delta_e": 4.0}
     },
     "ground": {
       "rect": [0, 0.78, 1, 1],
-      "mean_luma": {"value": 78.82, "tol": 2.29},
-      "chroma": {"value": 15.57, "tol": 2.13},
-      "colour": {"lab": [32.72, -7.04, 13.63], "max_delta_e": 3.0},
+      "mean_luma": {"value": 78.86, "tol": 2.29},
+      "chroma": {"value": 15.58, "tol": 2.13},
+      "colour": {"lab": [32.74, -7.05, 13.64], "max_delta_e": 3.0},
       "hue": {"min": 110, "max": 145}
     }
   },

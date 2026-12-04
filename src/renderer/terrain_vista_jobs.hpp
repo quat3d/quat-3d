@@ -92,6 +92,7 @@ struct WorldJob {
     // "Determinism") — on a worker thread.
     std::shared_ptr<std::atomic<bool>>                    cancel = std::make_shared<std::atomic<bool>>(false);
     std::future<std::shared_ptr<const terrain::WorldMap>> build;
+    std::uint32_t                                         build_polls = 0; // core::async_result_ready
     std::shared_ptr<const terrain::WorldMap>              map;
 
     rhi::GpuBuffer staging;               // host -> device: the map
