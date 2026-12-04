@@ -28,6 +28,7 @@
 #include "app/present_mode.hpp"
 #include "app/window_display.hpp"
 #include "app/window_icon.hpp"
+#include "engine/core/async_lockstep.hpp"
 #include "engine/core/event_ring.hpp"
 #include "engine/core/log.hpp"
 #include "engine/core/profile.hpp"
@@ -418,6 +419,9 @@ bool Application::init_subsystems() {
     }
     display_watch_.reset(query_window_display(platform_.window));
     renderer_.set_settle_exposure(config_.settle_exposure);
+    // A reproducible run (fixed frame time) takes asynchronous results on a
+    // fixed poll, not whenever a worker thread finishes (#529).
+    engine::core::set_async_lockstep(config_.fixed_dt.has_value());
     renderer_.set_tonemap_override(config_.tonemap_override);
 
     frame_timer_.skip(SDL_GetTicksNS()); // setup time is not frame time

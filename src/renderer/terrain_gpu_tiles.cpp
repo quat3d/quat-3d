@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "engine/core/async_lockstep.hpp"
 #include "engine/core/log.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/driver_info.hpp"
@@ -306,6 +307,7 @@ void GpuTileSource::start_vista_check(const terrain::TerrainParams& params) {
     vista_probed_ = params;
     std::promise<terrain::Heightmap> cpu;
     vista_probe_cpu_ = cpu.get_future();
+    vista_probe_polls_ = 0;
     cpu_fallbacks_.start(probe, std::move(cpu), {});
     vista_check_ = VistaCheck::probing;
 }
@@ -313,7 +315,7 @@ void GpuTileSource::start_vista_check(const terrain::TerrainParams& params) {
 void GpuTileSource::advance_vista_check() {
     using namespace std::chrono_literals;
     if (vista_check_ != VistaCheck::probing || !vista_probe_gpu_.has_value() ||
-        vista_probe_cpu_.wait_for(0s) != std::future_status::ready) {
+        !core::async_result_ready(vista_probe_cpu_, vista_probe_polls_)) {
         return;
     }
     const terrain::Heightmap cpu = vista_probe_cpu_.get();
