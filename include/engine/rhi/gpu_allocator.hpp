@@ -71,6 +71,9 @@ public:
     [[nodiscard]] VkImage handle() const { return image_; }
     [[nodiscard]] VkFormat format() const { return format_; }
     [[nodiscard]] VkExtent3D extent() const { return extent_; }
+    // The VMA allocation behind the image (vmaGetAllocationInfo: the memory
+    // block and offset it was bound at); for diagnostics and tests.
+    [[nodiscard]] VmaAllocation allocation() const { return allocation_; }
 
 private:
     friend class GpuAllocator;
@@ -186,6 +189,12 @@ public:
                     std::uint32_t mip_levels = 1, VkImageCreateFlags flags = 0,
                     std::span<const VkFormat> view_formats = {});
 
+    // Experiment (#554): give every colour / depth attachment image its own
+    // VkDeviceMemory (VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT) instead of a
+    // suballocation of a shared block. Off by default.
+    void set_dedicated_attachments(bool on) { dedicated_attachments_ = on; }
+    [[nodiscard]] bool dedicated_attachments() const { return dedicated_attachments_; }
+
 private:
     // create_image / create_image_3d: `info` with `view_formats` chained as
     // its VkImageFormatListCreateInfo when not empty.
@@ -193,6 +202,7 @@ private:
     create_image_from(VkImageCreateInfo info, std::span<const VkFormat> view_formats);
 
     VmaAllocator allocator_ = nullptr;
+    bool         dedicated_attachments_ = false;
 };
 
 // Immutable transfer context (transfer-capable queue + a command pool created on

@@ -258,6 +258,7 @@ struct ProbeShape {
     std::size_t  colours = 6;
     bool         rgba8_only = false; // every colour attachment R8G8B8A8_UNORM
     bool         colour_sampled = true; // colour usage has SAMPLED (MeshPass does)
+    bool         dedicated = false;   // dedicated memory for attachment images
     bool         depth_first = false; // create the depth image before the colour ones
     float        depth_clear = 1.0F;
     // The depth image's usage (MeshPass: attachment | sampled | transfer-src).
@@ -269,6 +270,12 @@ void six_attachment_probe(const rhi::Device& device, rhi::GpuAllocator& allocato
                           const ProbeShape& shape) {
     const bool storage = shape.storage;
     namespace r = engine::renderer;
+    struct DedicatedGuard {
+        rhi::GpuAllocator& a;
+        bool               before;
+        ~DedicatedGuard() { a.set_dedicated_attachments(before); }
+    } guard{allocator, allocator.dedicated_attachments()};
+    allocator.set_dedicated_attachments(shape.dedicated);
     rhi::TransientImagePool pool(device, allocator);
     rhi::RenderGraph graph(pool);
     const VkImageUsageFlags colour_usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
@@ -676,4 +683,83 @@ TEST(GpuClearSemantics, GraphWithTheRawProbesImageCreateInfo) {
                          ProbeShape{.colours = 1, .colour_sampled = false, .depth_first = true,
                                     .depth_usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
                                                    VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
+}
+
+// Depth created last, as MeshPass does, but with dedicated memory for every
+// attachment image: if this passes where the same probe without it fails, the
+// failing case shares memory between images.
+TEST(GpuClearSemantics, DepthLastBesideOneColourAttachmentWithDedicatedMemory) {
+    QUAT_REQUIRE_GPU(g);
+    six_attachment_probe(g->device, g->allocator, ProbeShape{.colours = 1, .dedicated = true});
+}
+
+TEST(GpuClearSemantics, DepthLastBesideSixColourAttachmentsWithDedicatedMemory) {
+    QUAT_REQUIRE_GPU(g);
+    six_attachment_probe(g->device, g->allocator, ProbeShape{.dedicated = true});
+}
+
+namespace {
+
+struct Placed {
+    const char*    what;
+    VmaAllocationInfo info;
+};
+
+void expect_no_overlap(const std::vector<Placed>& placed) {
+    std::string dump;
+    for (const Placed& p : placed) {
+        dump += std::string(p.what) + ": memory " +
+                std::to_string(reinterpret_cast<std::uintptr_t>(p.info.deviceMemory)) +
+                " offset " + std::to_string(p.info.offset) + " size " + std::to_string(p.info.size) +
+                " type " + std::to_string(p.info.memoryType) + "\n";
+    }
+    std::fprintf(stderr, "[image placement]\n%s", dump.c_str());
+    for (std::size_t i = 0; i < placed.size(); ++i) {
+        for (std::size_t j = i + 1; j < placed.size(); ++j) {
+            const VmaAllocationInfo& a = placed[i].info;
+            const VmaAllocationInfo& b = placed[j].info;
+            if (a.deviceMemory != b.deviceMemory) continue;
+            const bool apart = a.offset + a.size <= b.offset || b.offset + b.size <= a.offset;
+            EXPECT_TRUE(apart) << placed[i].what << " overlaps " << placed[j].what << "\n" << dump;
+        }
+    }
+}
+
+} // namespace
+
+// Where the allocator places the probe's images, in both creation orders
+// (the same create calls the transient pool makes): no two may overlap.
+TEST(GpuClearSemantics, ImagesTheAllocatorPlacesNeverOverlap) {
+    QUAT_REQUIRE_GPU(g);
+    namespace r = engine::renderer;
+    const VkImageUsageFlags colour_usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                           VK_IMAGE_USAGE_SAMPLED_BIT |
+                                           VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    const VkImageUsageFlags depth_usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                                          VK_IMAGE_USAGE_SAMPLED_BIT |
+                                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    for (const bool depth_first : {false, true}) {
+        std::vector<rhi::GpuImage> images;
+        std::vector<Placed> placed;
+        const auto add_depth = [&] {
+            auto d = g->allocator.create_image(r::gbuffer_depth_format, k_extent, depth_usage);
+            ASSERT_OK(d);
+            images.push_back(std::move(*d));
+        };
+        if (depth_first) add_depth();
+        for (std::size_t i = 0; i < 6; ++i) {
+            auto c = g->allocator.create_image(r::gbuffer_color_formats[i], k_extent, colour_usage);
+            ASSERT_OK(c);
+            images.push_back(std::move(*c));
+        }
+        if (!depth_first) add_depth();
+        for (std::size_t i = 0; i < images.size(); ++i) {
+            const bool is_depth = depth_first ? i == 0 : i == images.size() - 1;
+            VmaAllocationInfo info{};
+            vmaGetAllocationInfo(g->allocator.handle(), images[i].allocation(), &info);
+            placed.push_back({is_depth ? "depth" : "colour", info});
+        }
+        std::fprintf(stderr, "[order: depth %s]\n", depth_first ? "first" : "last");
+        expect_no_overlap(placed);
+    }
 }

@@ -351,6 +351,11 @@ GpuAllocator::create_image_from(VkImageCreateInfo info, std::span<const VkFormat
 
     VmaAllocationCreateInfo alloc_info{};
     alloc_info.usage = VMA_MEMORY_USAGE_AUTO;
+    constexpr VkImageUsageFlags attachment_usage =
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    if (dedicated_attachments_ && (info.usage & attachment_usage) != 0) {
+        alloc_info.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+    }
 
     GpuImage image;
     if (VkResult r = vmaCreateImage(allocator_, &info, &alloc_info, &image.image_,
