@@ -17,6 +17,7 @@
 #include "app/follow_rigs.hpp"
 #include "app/frame_renderer.hpp" // k_frames_in_flight
 #include "app/nav_bake.hpp"
+#include "engine/core/async_lockstep.hpp"
 #include "engine/core/env.hpp"
 #include "engine/core/profile.hpp"
 #include "app/remote_bridge.hpp"
@@ -535,9 +536,12 @@ void WorldRuntime::update_terrain(engine::scene::Scene& scene, const glm::vec3& 
             if (tcomp.regenerate && !terrain_job_.valid()) {
                 tcomp.regenerate = false;
                 terrain_cancel_ = engine::terrain::make_cancel_token();
+                engine::terrain::TileGenerator* backend =
+                    tcomp.gpu_generate ? terrain_pass_.tile_generator() : nullptr;
+                terrain_job_external_ = backend != nullptr && backend->supports(tcomp.params);
+                terrain_job_polls_ = 0;
                 terrain_job_ = engine::terrain::generate_tile_async( // R10.2: GPU or CPU
-                    tcomp.gpu_generate ? terrain_pass_.tile_generator() : nullptr,
-                    tcomp.params, terrain_cancel_);
+                    backend, tcomp.params, terrain_cancel_);
                 std::fprintf(stderr, "[terrain] generating %ux%u tile (seed %u)...\n",
                              tcomp.params.resolution, tcomp.params.resolution,
                              tcomp.params.seed);
@@ -578,12 +582,17 @@ void WorldRuntime::update_terrain(engine::scene::Scene& scene, const glm::vec3& 
     // The Terrain entity went away mid-generation: nothing wants the tile,
     // and a GPU job would not progress without the terrain pass (audit D1).
     if (!terrain_present_ && terrain_job_.valid()) abandon_terrain_job();
-    // Not core::async_result_ready (#604): generate_tile_async hands out a GPU
-    // job when it can (R10.2), whose producer only progresses between frames
-    // (audit D1), so a lockstep wait here would deadlock the main thread. The
-    // GPU path lands on a frame-driven schedule; the CPU path is a worker.
-    if (terrain_job_.valid() &&
-        terrain_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    // generate_tile_async hands out a GPU job when it can (R10.2), whose
+    // producer only progresses between frames (audit D1): that one keeps the
+    // plain poll (a lockstep wait would deadlock the main thread) and lands on
+    // a frame-driven schedule. A CPU worker lands in lockstep in a
+    // reproducible run (core::async_result_ready, #604).
+    const bool terrain_job_ready =
+        terrain_job_.valid() &&
+        (terrain_job_external_
+             ? terrain_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready
+             : engine::core::async_result_ready(terrain_job_, terrain_job_polls_));
+    if (terrain_job_ready) {
         engine::terrain::Heightmap map = terrain_job_.get();
         if (!map.valid()) return; // cancelled / abandoned
         terrain_heightmap_ = std::move(map);

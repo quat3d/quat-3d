@@ -4,6 +4,8 @@
 #include <cmath>
 #include <limits>
 
+#include "engine/core/async_lockstep.hpp"
+
 namespace engine::terrain {
 
 TerrainStreamer::Events TerrainStreamer::update(glm::vec2 local_xz, bool block) {
@@ -25,13 +27,16 @@ TerrainStreamer::Events TerrainStreamer::update(glm::vec2 local_xz, bool block) 
     }
 
     do {
-        // Not core::async_result_ready (#604): the job is often an external
-        // GPU job (`job_external_`) whose producer only progresses between
-        // frames, so a lockstep wait on it would deadlock the main thread.
-        // Its arrival is frame-driven (the GPU tile source's slices), not
-        // wall-clock driven.
+        // A CPU worker (`!job_external_`) lands in lockstep in a reproducible
+        // run (core::async_result_ready, #604). An external GPU job
+        // (`job_external_`) keeps the plain poll: its producer only
+        // progresses between frames, so a lockstep wait on it would
+        // deadlock the main thread; its arrival is frame-driven (the GPU tile
+        // source's slices), not wall-clock driven.
         const bool ready =
-            job_active_ && job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+            job_active_ && (job_external_
+                                ? job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready
+                                : core::async_result_ready(job_, job_polls_));
         if (block && job_active_ && job_external_ && !ready) {
             // The backend only progresses between frames: regenerate on the CPU.
             if (cancel_) cancel_->store(true);
@@ -72,6 +77,7 @@ TerrainStreamer::Events TerrainStreamer::update(glm::vec2 local_xz, bool block) 
             cancel_ = make_cancel_token();
             job_ = job_external_ ? generator_->generate(params, cancel_)
                                  : generate_async(params, cancel_);
+            job_polls_ = 0;
             job_active_ = true;
         }
     } while (block); // blocking mode drains the whole window synchronously
