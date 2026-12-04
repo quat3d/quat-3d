@@ -177,6 +177,11 @@ TEST(NetHostAccess, OwnerTokenDesignatesTheOwner) {
 
 // --- auth deadline ----------------------------------------------------------
 
+// #523: a client on a slow machine needs ~12 s to send its hello.
+TEST(NetHostAccess, AuthDeadlineDefaultsTo30Seconds) {
+    EXPECT_FLOAT_EQ(AccessConfig{}.auth_timeout, 30.0F);
+}
+
 // One host frame: time advances, the frame's events are handled, then the
 // auth deadline is judged (NetSession::host_update's order).
 [[nodiscard]] std::vector<ClientId> host_frame(HostAccess& access, float dt) {

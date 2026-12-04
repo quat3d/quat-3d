@@ -30,9 +30,17 @@ constexpr std::uint32_t k_player = addr(198, 51, 100, 20);
     ServerConfig c;
     c.bind = "0.0.0.0";
     c.max_clients = max_clients;
+    c.max_pending = max_clients; // the pending cap is #523's tests' business
     c.max_per_address = 2;
     c.eviction_grace = 1.0F;
     c.failure_backoff = 2.0F;
+    return c;
+}
+
+// The default pending cap (half of max_clients) on a host of 8.
+[[nodiscard]] ServerConfig capped_config() {
+    ServerConfig c = config(8);
+    c.max_pending = 0;
     return c;
 }
 
@@ -322,3 +330,53 @@ TEST(NetAdmission, NewCloseReasonsHaveNames) {
 }
 
 } // namespace
+
+// #523: with the 30 s auth deadline, idle half-open peers sit in slots while
+// the host is not full. The pending cap (default half of max_clients) keeps
+// room for authenticated players.
+TEST(NetAdmission, PendingCapDefaultsToHalfOfMaxClients) {
+    ServerConfig c;
+    c.max_clients = 8;
+    EXPECT_EQ(engine::net::effective_max_pending(c), 4U);
+    c.max_clients = 1;
+    EXPECT_EQ(engine::net::effective_max_pending(c), 1U) << "at least one";
+    c.max_pending = 3;
+    EXPECT_EQ(engine::net::effective_max_pending(c), 3U) << "explicit value wins";
+}
+
+TEST(NetAdmission, NewcomerOverThePendingCapIsRefusedWhileEveryoneIsInGrace) {
+    ConnectionAdmission a(capped_config()); // cap 4
+    for (std::uint32_t i = 1; i <= 4; ++i) EXPECT_TRUE(a.request(i, addr(10, 0, 0, i), 0.0).admit);
+    polls(a, {0.0, 0.2});
+    const auto fifth = a.request(5, k_player, 0.3);
+    EXPECT_FALSE(fifth.admit) << "4 of 8 slots free, but 4 are pending";
+    EXPECT_EQ(fifth.refusal, CloseReason::server_full);
+    EXPECT_FALSE(fifth.evict.has_value());
+    EXPECT_EQ(a.count(), 4U);
+}
+
+TEST(NetAdmission, NewcomerOverThePendingCapEvictsTheOldestPastGrace) {
+    ConnectionAdmission a(capped_config()); // cap 4, grace 1 s
+    EXPECT_TRUE(a.request(1, addr(10, 0, 0, 1), 0.0).admit);
+    EXPECT_TRUE(a.request(2, addr(10, 0, 0, 2), 0.1).admit);
+    EXPECT_TRUE(a.request(3, addr(10, 0, 0, 3), 0.2).admit);
+    EXPECT_TRUE(a.request(4, addr(10, 0, 0, 4), 0.3).admit);
+    a.authenticated(1); // a player is never the victim
+    EXPECT_TRUE(a.request(5, addr(10, 0, 0, 5), 0.4).admit) << "3 pending: under the cap";
+    polls(a, {1.5, 1.6});
+    const auto d = a.request(6, k_player, 1.7);
+    ASSERT_TRUE(d.admit) << "pending is 4 (2, 3, 4, 5): over the cap, so 2 makes room";
+    ASSERT_TRUE(d.evict.has_value());
+    EXPECT_EQ(*d.evict, 2U) << "the oldest unauthenticated connection past grace";
+    EXPECT_EQ(a.count(), 5U) << "the host was not full: one out, one in";
+}
+
+TEST(NetAdmission, AuthenticatedPlayersDoNotCountAgainstThePendingCap) {
+    ConnectionAdmission a(capped_config());
+    for (std::uint32_t i = 1; i <= 4; ++i) {
+        EXPECT_TRUE(a.request(i, addr(10, 0, 0, i), 0.0).admit);
+        a.authenticated(i);
+    }
+    for (std::uint32_t i = 5; i <= 8; ++i) EXPECT_TRUE(a.request(i, addr(10, 0, 1, i), 0.0).admit);
+    EXPECT_EQ(a.unauthenticated_count(), 4U);
+}

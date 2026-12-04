@@ -94,6 +94,15 @@ TEST(NetSessionConfig, AdmissionPolicyKnobs) {
     EXPECT_FALSE(defaults->host->server.limit_loopback);
     EXPECT_FLOAT_EQ(defaults->host->access.auth_timeout, engine::net::AccessConfig{}.auth_timeout);
 
+    EXPECT_EQ(defaults->host->server.max_pending, 0U) << "0: half of max_clients";
+    env.vars["QUAT_NET_MAX_PENDING"] = "3";
+    const auto pending = session_config_from_env(env.lookup());
+    ASSERT_OK(pending);
+    EXPECT_EQ(pending->host->server.max_pending, 3U);
+    env.vars["QUAT_NET_MAX_PENDING"] = "0";
+    EXPECT_FALSE(session_config_from_env(env.lookup()).has_value());
+    env.vars.erase("QUAT_NET_MAX_PENDING");
+
     env.vars["QUAT_NET_MAX_PER_ADDRESS"] = "16";
     env.vars["QUAT_NET_RETRY_BACKOFF"] = "0.25";
     env.vars["QUAT_NET_LIMIT_LOOPBACK"] = "1";

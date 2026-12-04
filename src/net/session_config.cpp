@@ -98,6 +98,14 @@ namespace {
         }
         config.server.max_per_address = *n;
     }
+    if (const char* cap = lookup("QUAT_NET_MAX_PENDING"); cap != nullptr) {
+        const std::optional<std::uint32_t> n = parse_uint(cap, 1, max_max_clients);
+        if (!n) {
+            return bad("QUAT_NET_MAX_PENDING", cap,
+                       "a count 1-" + std::to_string(max_max_clients));
+        }
+        config.server.max_pending = *n;
+    }
     if (const char* backoff = lookup("QUAT_NET_RETRY_BACKOFF"); backoff != nullptr) {
         const std::optional<float> s = parse_seconds(backoff, max_retry_backoff_seconds);
         if (!s) return bad("QUAT_NET_RETRY_BACKOFF", backoff, "seconds 0-60 (such as 2 or 0.5)");
@@ -106,7 +114,7 @@ namespace {
     if (const char* timeout = lookup("QUAT_NET_AUTH_TIMEOUT"); timeout != nullptr) {
         const std::optional<float> s = parse_seconds(timeout, max_auth_timeout_seconds);
         if (!s || *s < min_auth_timeout_seconds) {
-            return bad("QUAT_NET_AUTH_TIMEOUT", timeout, "seconds 0.1-300 (such as 5 or 30)");
+            return bad("QUAT_NET_AUTH_TIMEOUT", timeout, "seconds 0.1-300 (such as 30 or 120)");
         }
         config.access.auth_timeout = *s;
     }
