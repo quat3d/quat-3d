@@ -251,7 +251,16 @@ namespace {
 // readable), cleared to 1.0, no draw and no cull pass: tells whether the
 // attachment set or the MeshPass's own work (cull compute, indirect draws)
 // makes the depth read zero.
-void six_attachment_probe(const rhi::Device& device, rhi::GpuAllocator& allocator, bool storage) {
+struct ProbeShape {
+    bool         storage = false;
+    std::size_t  colours = 6;
+    bool         rgba8_only = false; // every colour attachment R8G8B8A8_UNORM
+    float        depth_clear = 1.0F;
+};
+
+void six_attachment_probe(const rhi::Device& device, rhi::GpuAllocator& allocator,
+                          const ProbeShape& shape) {
+    const bool storage = shape.storage;
     namespace r = engine::renderer;
     rhi::TransientImagePool pool(device, allocator);
     rhi::RenderGraph graph(pool);
@@ -259,11 +268,12 @@ void six_attachment_probe(const rhi::Device& device, rhi::GpuAllocator& allocato
                                            VK_IMAGE_USAGE_SAMPLED_BIT |
                                            VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     std::array<rhi::ResourceHandle, 6> colours{};
-    for (std::size_t i = 0; i < colours.size(); ++i) {
+    for (std::size_t i = 0; i < shape.colours; ++i) {
         // MeshPass gives albedo (0) and material (2) STORAGE where supported.
         const bool with_storage = storage && (i == 0 || i == 2);
         colours[i] = graph.create_transient_image(
-            "probe_colour", r::gbuffer_color_formats[i], k_extent,
+            "probe_colour", shape.rgba8_only ? VK_FORMAT_R8G8B8A8_UNORM : r::gbuffer_color_formats[i],
+            k_extent,
             colour_usage | (with_storage ? VK_IMAGE_USAGE_STORAGE_BIT : 0U));
     }
     const rhi::ResourceHandle depth = graph.create_transient_image(
@@ -271,11 +281,13 @@ void six_attachment_probe(const rhi::Device& device, rhi::GpuAllocator& allocato
         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
             VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     auto pass = graph.add_pass("probe_gbuffer", rhi::PassType::graphics);
-    for (const rhi::ResourceHandle c : colours) pass.writes(c, rhi::ResourceUsage::color_attachment);
+    for (std::size_t i = 0; i < shape.colours; ++i) {
+        pass.writes(colours[i], rhi::ResourceUsage::color_attachment);
+    }
     pass.writes(depth, rhi::ResourceUsage::depth_attachment)
-        .execute([colours, depth](rhi::PassContext& ctx) {
+        .execute([colours, depth, shape](rhi::PassContext& ctx) {
             std::array<VkRenderingAttachmentInfo, 6> attachments{};
-            for (std::size_t i = 0; i < attachments.size(); ++i) {
+            for (std::size_t i = 0; i < shape.colours; ++i) {
                 attachments[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
                 attachments[i].imageView = ctx.resolve(colours[i]).view;
                 attachments[i].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -289,12 +301,12 @@ void six_attachment_probe(const rhi::Device& device, rhi::GpuAllocator& allocato
             d.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
             d.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
             d.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-            d.clearValue.depthStencil = {1.0F, 0};
+            d.clearValue.depthStencil = {shape.depth_clear, 0};
             VkRenderingInfo info{};
             info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
             info.renderArea = {{0, 0}, k_extent};
             info.layerCount = 1;
-            info.colorAttachmentCount = 6;
+            info.colorAttachmentCount = static_cast<std::uint32_t>(shape.colours);
             info.pColorAttachments = attachments.data();
             info.pDepthAttachment = &d;
             vkCmdBeginRendering(ctx.cmd(), &info);
@@ -324,20 +336,20 @@ void six_attachment_probe(const rhi::Device& device, rhi::GpuAllocator& allocato
     ASSERT_OK(readback->invalidate_mapped());
     std::vector<std::uint8_t> out(static_cast<std::size_t>(bytes));
     std::memcpy(out.data(), readback->mapped(), out.size());
-    expect_all_depth(out, 1.0F);
+    expect_all_depth(out, shape.depth_clear);
 }
 
 } // namespace
 
 TEST(GpuClearSemantics, DepthClearToOneBesideSixGBufferColourAttachments) {
     QUAT_REQUIRE_GPU(g);
-    six_attachment_probe(g->device, g->allocator, false);
+    six_attachment_probe(g->device, g->allocator, ProbeShape{});
 }
 
 // The same, with STORAGE usage on albedo and material as MeshPass creates them.
 TEST(GpuClearSemantics, DepthClearToOneBesideSixAttachmentsWithStorageUsage) {
     QUAT_REQUIRE_GPU(g);
-    six_attachment_probe(g->device, g->allocator, true);
+    six_attachment_probe(g->device, g->allocator, ProbeShape{.storage = true});
 }
 
 namespace {
@@ -351,7 +363,7 @@ void six_attachment_probe_named(quat::test::GpuContext* g, const char* applicati
     auto allocator = rhi::GpuAllocator::create(*device);
     ASSERT_OK(allocator);
     (void)g;
-    six_attachment_probe(*device, *allocator, false);
+    six_attachment_probe(*device, *allocator, ProbeShape{});
 }
 
 } // namespace
@@ -364,4 +376,36 @@ TEST(GpuClearSemantics, SixAttachmentsOnAFreshDeviceNamedEngineTests) {
 TEST(GpuClearSemantics, SixAttachmentsOnAFreshDeviceNamedLikeTheGame) {
     QUAT_REQUIRE_GPU(g);
     six_attachment_probe_named(g, "quat-3d");
+}
+
+// How many colour attachments beside the D32 depth it takes, which formats, and
+// whether the clear value matters (0.75 is not a fast-clear value).
+TEST(GpuClearSemantics, DepthClearToOneBesideOneColourAttachment) {
+    QUAT_REQUIRE_GPU(g);
+    six_attachment_probe(g->device, g->allocator, ProbeShape{.colours = 1});
+}
+
+TEST(GpuClearSemantics, DepthClearToOneBesideTwoColourAttachments) {
+    QUAT_REQUIRE_GPU(g);
+    six_attachment_probe(g->device, g->allocator, ProbeShape{.colours = 2});
+}
+
+TEST(GpuClearSemantics, DepthClearToOneBesideFourColourAttachments) {
+    QUAT_REQUIRE_GPU(g);
+    six_attachment_probe(g->device, g->allocator, ProbeShape{.colours = 4});
+}
+
+TEST(GpuClearSemantics, DepthClearToOneBesideFiveColourAttachments) {
+    QUAT_REQUIRE_GPU(g);
+    six_attachment_probe(g->device, g->allocator, ProbeShape{.colours = 5});
+}
+
+TEST(GpuClearSemantics, DepthClearToOneBesideSixRgba8ColourAttachments) {
+    QUAT_REQUIRE_GPU(g);
+    six_attachment_probe(g->device, g->allocator, ProbeShape{.rgba8_only = true});
+}
+
+TEST(GpuClearSemantics, DepthClearToHalfBesideSixGBufferColourAttachments) {
+    QUAT_REQUIRE_GPU(g);
+    six_attachment_probe(g->device, g->allocator, ProbeShape{.depth_clear = 0.75F});
 }
