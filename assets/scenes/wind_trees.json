@@ -1,0 +1,380 @@
+{
+  "version": 2,
+  "render_settings": {
+    "version": 1,
+    "exposure": {
+      "auto": true,
+      "compensation_ev": -0.3
+    },
+    "ao": {
+      "enabled": true
+    },
+    "shadows": {
+      "max_distance": 120,
+      "cascades": 3,
+      "caster_distance": 150,
+      "sun_size_deg": 0.8
+    },
+    "contact_shadows": {
+      "enabled": true,
+      "length": 0.12
+    },
+    "bloom": {
+      "enabled": true,
+      "threshold": 1.0,
+      "intensity": 0.08
+    }
+  },
+  "entities": [
+    {
+      "name": "sun",
+      "parent": -1,
+      "dir_light": {
+        "direction": [
+          0.3,
+          -0.16,
+          0.94
+        ],
+        "color": [
+          1.0,
+          0.72,
+          0.45
+        ],
+        "intensity": 7.0
+      }
+    },
+    {
+      "name": "camera",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          1.7,
+          3.5
+        ],
+        "look_at": [
+          0.5,
+          9.0,
+          -8.0
+        ]
+      },
+      "camera": {
+        "fov_deg": 70,
+        "near": 0.1,
+        "far": 600,
+        "active": true
+      }
+    },
+    {
+      "name": "ground",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          -0.5,
+          0
+        ],
+        "scale": [
+          400,
+          1,
+          400
+        ]
+      },
+      "primitive": {
+        "shape": "cube",
+        "color": "#3f5a2a",
+        "roughness": 0.95
+      }
+    },
+    {
+      "name": "weather",
+      "parent": -1,
+      "weather": {
+        "wind_dir_deg": 0,
+        "wind_speed": 9,
+        "gustiness": 0.7,
+        "turbulence": 0.5,
+        "cloud_cover": 0.15,
+        "precipitation": 0,
+        "accumulate": false
+      }
+    },
+    {
+      "name": "fir_a",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ]
+      },
+      "instanced_mesh": {
+        "gltf": "assets/meshes/polyhaven/fir_tree_01/fir_tree_01.glb",
+        "node": "fir_tree_01_a_LOD0",
+        "cast_shadows": true,
+        "instances": [
+          {
+            "position": [
+              -3.5,
+              0,
+              -3
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "position": [
+              7,
+              0,
+              -12
+            ],
+            "rotation": [
+              0,
+              140,
+              0
+            ],
+            "scale": [
+              0.95,
+              0.95,
+              0.95
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "fir_b",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ]
+      },
+      "instanced_mesh": {
+        "gltf": "assets/meshes/polyhaven/fir_tree_01/fir_tree_01.glb",
+        "node": "fir_tree_01_b_LOD0",
+        "cast_shadows": true,
+        "instances": [
+          {
+            "position": [
+              3.0,
+              0,
+              -5
+            ],
+            "rotation": [
+              0,
+              60,
+              0
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "position": [
+              -9,
+              0,
+              -14
+            ],
+            "rotation": [
+              0,
+              200,
+              0
+            ],
+            "scale": [
+              1.1,
+              1.1,
+              1.1
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "fir_c",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ]
+      },
+      "instanced_mesh": {
+        "gltf": "assets/meshes/polyhaven/fir_tree_01/fir_tree_01.glb",
+        "node": "fir_tree_01_c_LOD0",
+        "cast_shadows": true,
+        "instances": [
+          {
+            "position": [
+              0.2,
+              0,
+              -9
+            ],
+            "rotation": [
+              0,
+              300,
+              0
+            ],
+            "scale": [
+              1.05,
+              1.05,
+              1.05
+            ]
+          },
+          {
+            "position": [
+              12,
+              0,
+              -24
+            ],
+            "rotation": [
+              0,
+              30,
+              0
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "position": [
+              -14,
+              0,
+              -28
+            ],
+            "rotation": [
+              0,
+              90,
+              0
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "pine_a",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ]
+      },
+      "instanced_mesh": {
+        "gltf": "assets/meshes/polyhaven/pine_sapling_small/pine_sapling_small.glb",
+        "node": "pine_sapling_small_a",
+        "cast_shadows": true,
+        "instances": [
+          {
+            "position": [
+              -1.6,
+              0,
+              3.0
+            ],
+            "rotation": [
+              0,
+              20,
+              0
+            ],
+            "scale": [
+              1.6,
+              1.6,
+              1.6
+            ]
+          },
+          {
+            "position": [
+              2.2,
+              0,
+              2.0
+            ],
+            "rotation": [
+              0,
+              110,
+              0
+            ],
+            "scale": [
+              1.3,
+              1.3,
+              1.3
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "pine_b",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ]
+      },
+      "instanced_mesh": {
+        "gltf": "assets/meshes/polyhaven/pine_sapling_small/pine_sapling_small.glb",
+        "node": "pine_sapling_small_b",
+        "cast_shadows": true,
+        "instances": [
+          {
+            "position": [
+              0.6,
+              0,
+              4.2
+            ],
+            "rotation": [
+              0,
+              200,
+              0
+            ],
+            "scale": [
+              1.2,
+              1.2,
+              1.2
+            ]
+          },
+          {
+            "position": [
+              -3.2,
+              0,
+              4.5
+            ],
+            "rotation": [
+              0,
+              300,
+              0
+            ],
+            "scale": [
+              1.5,
+              1.5,
+              1.5
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
