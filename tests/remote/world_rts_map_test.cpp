@@ -54,7 +54,7 @@ protected:
     void add_wall() {
         const entt::entity e = reg().create();
         s::Transform t;
-        t.local = t.world = glm::translate(glm::mat4(1.0F), glm::vec3(20.0F, 1.0F, 20.0F));
+        t.local = t.world = glm::translate(glm::mat4(1.0F), glm::vec3(20.0F, 4.0F, 20.0F)); // spans 3..5 m over the 3 m ground
         reg().emplace<s::Transform>(e, t);
         s::Collider c;
         c.half_extents = glm::vec3(2.0F, 1.0F, 2.0F);
