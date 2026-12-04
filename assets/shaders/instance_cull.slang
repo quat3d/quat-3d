@@ -24,12 +24,20 @@
 // survivors of the draw's earlier chunks (scan_main, an exclusive scan of
 // the per-chunk counts compute_main writes). The (view, draw, bucket)
 // totals still come from atomics, but they add up the same in any order.
+// This is stream compaction by exclusive prefix sum (Harris, Sengupta &
+// Owens 2007, "Parallel Prefix Sum (Scan) with CUDA", GPU Gems 3 ch. 39):
+// the rank inside a chunk, then a scan over the chunks.
 // The counters are descriptor-bound storage buffers: atomics through
 // buffer-device-address pointers are mistranslated by MoltenVK's
 // SPIRV-Cross (issue #130).
 //
 // scan_main: one thread per (view, draw, bucket) turns the per-chunk counts
-// of the draw's chunks into each chunk's first slot within the bucket.
+// of the draw's chunks into each chunk's first slot within the bucket. Each
+// thread walks its draw's chunks serially (n / 64 steps, about 1.6k for a
+// 100k-instance draw), so it is latency-bound rather than spread over the
+// GPU: fine to a few hundred thousand instances in one draw; beyond that
+// make it a two-level scan, or a single-pass decoupled look-back (Merrill &
+// Grimshaw 2016, NVIDIA NVR-2016-002), which needs forward-progress care.
 //
 // finalize_main: one thread per (view, draw) turns the bucket counts into
 // offsets inside the draw's visible range and writes the indirect commands:
