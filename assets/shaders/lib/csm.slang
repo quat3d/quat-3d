@@ -418,6 +418,66 @@ public float3 csm_sun_visibility(CascadeData d, Texture2DArray map, SamplerCompa
                           view_dist, f, noise, cascade);
 }
 
+// R14.2 thick-canopy transmission: the share of the sun's light that reaches
+// `world_pos` through the casters between it and the sun, treated as a
+// homogeneous medium of extinction `sigma` (1/m): Beer-Lambert over the
+// thickness the shadow map holds there (the receiver's depth minus the first
+// caster's), as in translucent shadow maps (Dachsbacher & Stamminger,
+// "Translucent Shadow Maps", EGSR 2003) and the shadow-map transmittance of
+// Jimenez et al., "Real-Time Realistic Skin Translucency" (IEEE CG&A 2010).
+// The receiver is biased like sample_cascade's (pass the lit side's normal);
+// averaged over a Vogel kernel of the PCF radius, so the transmittance, not
+// the depth, is filtered. Pancaked casters read depth 0, so their thickness
+// only overestimates (errs dark).
+static const uint CSM_THICKNESS_TAPS = 8;
+float cascade_transmittance(CascadeData d, uint c, Texture2DArray map, SamplerState point,
+                            float3 world_pos, float3 normal, float3 to_light, CsmFilter f,
+                            float noise, float sigma) {
+    float texel = d.texel_world[c];
+    float ndotl = saturate(dot(normal, to_light));
+    float3 p = world_pos + normal * (f.normal_bias * texel * (1.0 - 0.5 * ndotl)) +
+               to_light * (f.depth_bias * texel);
+    float4 clip = csm_mul(d, c, float4(p, 1.0));
+    float2 uv = clip.xy * 0.5 + 0.5;
+    if (any(uv < 0.0) || any(uv > 1.0) || clip.z > 1.0) {
+        return 1.0;
+    }
+    uint w = 0;
+    uint h = 0;
+    uint layers = 0;
+    map.GetDimensions(w, h, layers);
+    float radius = max(f.pcf_radius, 1.0) / float(w);
+    float phi = noise * 6.28318531;
+    float sum = 0.0;
+    for (uint k = 0; k < CSM_THICKNESS_TAPS; ++k) {
+        float2 o = vogel(k, CSM_THICKNESS_TAPS, phi) * radius;
+        float first = map.SampleLevel(point, float3(uv + o, float(c)), 0.0).r;
+        float thickness = max(clip.z - first, 0.0) * d.depth_range[c];
+        sum += exp(-sigma * thickness);
+    }
+    return sum / float(CSM_THICKNESS_TAPS);
+}
+
+// cascade_transmittance over the cascade covering `view_dist`, cross-faded
+// like csm_visibility; 1 beyond the cascades.
+public float csm_transmittance(CascadeData d, Texture2DArray map, SamplerState point,
+                               float3 world_pos, float3 normal, float3 to_light,
+                               float view_dist, CsmFilter f, float noise, float sigma) {
+    CascadePick pick;
+    if (!csm_pick(d, view_dist, pick)) {
+        return 1.0;
+    }
+    float tr = cascade_transmittance(d, pick.c, map, point, world_pos, normal, to_light, f,
+                                     noise, sigma);
+    if (pick.t > 0.0) {
+        float next = pick.fade_out ? 1.0
+                                   : cascade_transmittance(d, pick.c + 1, map, point, world_pos,
+                                                           normal, to_light, f, noise, sigma);
+        tr = lerp(tr, next, pick.t);
+    }
+    return tr;
+}
+
 // Debug tint per cascade (red, green, blue, yellow).
 public float3 csm_debug_color(uint cascade) {
     static const float3 colors[4] = { float3(1.0, 0.35, 0.35), float3(0.35, 1.0, 0.35),

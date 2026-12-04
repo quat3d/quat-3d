@@ -1,0 +1,287 @@
+{
+  "version": 2,
+  "render_settings": {
+    "version": 1,
+    "exposure": {
+      "auto": true
+    },
+    "ao": {
+      "enabled": true
+    },
+    "shadows": {
+      "max_distance": 120
+    }
+  },
+  "entities": [
+    {
+      "name": "sun",
+      "parent": -1,
+      "dir_light": {
+        "direction": [
+          0.18,
+          -0.24,
+          0.95
+        ],
+        "color": [
+          1.0,
+          0.82,
+          0.62
+        ],
+        "intensity": 6.0
+      }
+    },
+    {
+      "name": "camera",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          1.7,
+          5.0
+        ],
+        "look_at": [
+          0,
+          4.5,
+          -18.0
+        ]
+      },
+      "camera": {
+        "fov_deg": 60,
+        "near": 0.1,
+        "far": 800,
+        "active": true
+      }
+    },
+    {
+      "name": "ground",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          -0.5,
+          0
+        ],
+        "scale": [
+          400,
+          1,
+          400
+        ]
+      },
+      "primitive": {
+        "shape": "cube",
+        "color": "#4f7336",
+        "roughness": 0.95
+      }
+    },
+    {
+      "name": "meadow",
+      "parent": -1,
+      "grass": {
+        "seed": 5,
+        "density": 90,
+        "radius": 40,
+        "blade_height": [
+          0.15,
+          0.45
+        ],
+        "base_color": [
+          0.035,
+          0.07,
+          0.018
+        ],
+        "tip_color": [
+          0.11,
+          0.18,
+          0.05
+        ],
+        "terrain_only": false,
+        "ground_y": 0.0
+      }
+    },
+    {
+      "name": "weather",
+      "parent": -1,
+      "weather": {
+        "wind_dir_deg": 0,
+        "wind_speed": 13,
+        "gustiness": 0.6,
+        "turbulence": 0.5,
+        "cloud_cover": 0.15,
+        "precipitation": 0,
+        "accumulate": false
+      }
+    },
+    {
+      "name": "oak",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ]
+      },
+      "instanced_mesh": {
+        "gltf": "assets/meshes/nature/broadleaf_oak.glb",
+        "instances": [
+          {
+            "position": [
+              -1.5,
+              0,
+              -13.0
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "position": [
+              7.5,
+              0,
+              -20.0
+            ],
+            "rotation": [
+              0,
+              37,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "birch",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ]
+      },
+      "instanced_mesh": {
+        "gltf": "assets/meshes/nature/broadleaf_birch.glb",
+        "instances": [
+          {
+            "position": [
+              -8.0,
+              0,
+              -17.0
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "position": [
+              3.5,
+              0,
+              -24.0
+            ],
+            "rotation": [
+              0,
+              37,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "bushes",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ]
+      },
+      "instanced_mesh": {
+        "gltf": "assets/meshes/nature/bush.glb",
+        "instances": [
+          {
+            "position": [
+              2.6,
+              0,
+              -7.0
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "position": [
+              -4.2,
+              0,
+              -8.5
+            ],
+            "rotation": [
+              0,
+              37,
+              0
+            ]
+          },
+          {
+            "position": [
+              5.6,
+              0,
+              -11.0
+            ],
+            "rotation": [
+              0,
+              74,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "spruce",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ]
+      },
+      "instanced_mesh": {
+        "gltf": "assets/meshes/nature/conifer_spruce.glb",
+        "instances": [
+          {
+            "position": [
+              12.0,
+              0,
+              -27.0
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "position": [
+              -14.0,
+              0,
+              -26.0
+            ],
+            "rotation": [
+              0,
+              37,
+              0
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

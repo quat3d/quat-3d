@@ -381,6 +381,7 @@ struct RemoteBridge::Impl {
     remote::WorldServices services() {
         remote::WorldServices s;
         s.project_root = [this] { return t.project_root; };
+        s.engine_root = [this] { return t.engine_root; };
         s.camera_get = [this] { return camera_get(); };
         s.camera_set = [this](const remote::CameraPose& p) { return camera_set(p); };
         s.choose_game_camera = [this](std::optional<entt::entity> camera,

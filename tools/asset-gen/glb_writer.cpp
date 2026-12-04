@@ -130,9 +130,24 @@ std::vector<std::byte> write_glb(const Model& model) {
                 ramp.push_back({static_cast<double>(k.r), static_cast<double>(k.g),
                                 static_cast<double>(k.b), static_cast<double>(k.a)});
             }
-            mat["extras"] = {{"quat_seasonal",
-                              {{"ramp", ramp},
-                               {"spread_years", static_cast<double>(m.season->spread_years)}}}};
+            mat["extras"]["quat_seasonal"] = {
+                {"ramp", ramp}, {"spread_years", static_cast<double>(m.season->spread_years)}};
+        }
+        if (m.foliage) {
+            const FoliageLook& f = *m.foliage;
+            const auto d = [](float v) { return static_cast<double>(v); };
+            mat["extras"]["quat_foliage"] = {
+                {"transmission", d(f.transmission)},
+                {"scatter", d(f.scatter)},
+                {"wrap", d(f.wrap)},
+                {"canopy_extinction", d(f.canopy_extinction)},
+                {"flutter", d(f.flutter)},
+                {"flutter_hz", d(f.flutter_hz)},
+                {"wind",
+                 {{"bend", d(f.bend)},
+                  {"branch", d(f.branch)},
+                  {"sway", d(f.sway)},
+                  {"frequency_hz", d(f.frequency_hz)}}}};
         }
         materials.push_back(std::move(mat));
     }

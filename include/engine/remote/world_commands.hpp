@@ -273,6 +273,9 @@ struct WorldServices {
     // Project root that scene.save/load, asset.list_models and
     // asset.spawn_model paths are confined to.
     std::function<std::filesystem::path()> project_root;
+    // The engine's data root: built-in assets (decal textures) the project
+    // does not have are found there. Unset: none.
+    std::function<std::filesystem::path()> engine_root;
 
     std::function<CameraPose()> camera_get;
     // The game camera (G15.2): camera.active.set applies {camera?, view?}

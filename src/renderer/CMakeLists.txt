@@ -86,6 +86,7 @@ add_library(engine_renderer STATIC
     decal.cpp
     decal_cluster_pass.cpp
     forward_decal_binding.cpp
+    decal_cache.cpp
     decal_clusters.cpp
     decal_pass.cpp
     decal_textures.cpp
@@ -102,6 +103,9 @@ add_library(engine_renderer STATIC
     terrain_pick.cpp
     rain_occlusion_pass.cpp
     wind_field_pass.cpp
+    foliage_shading.cpp
+    foliage_wind.cpp
+    foliage_wind_pass.cpp
     ocean_lod.cpp
     ocean_sim_pass.cpp
     ocean_surface_pass.cpp
