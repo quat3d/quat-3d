@@ -524,7 +524,7 @@ TEST(GpuGiMediaLookup, AClosedRoomsMediumSeesNoSkyThroughTheRoof) {
             std::printf("[ ROOF ]   k%zu w %.5f dist %.3f mean %.3f mean^2 %.3f  offset (%.2f %.2f %.2f) open %.2f\n",
                         k, w.x, w.y, w.z, w.w, d.x, d.y, d.z, d.w);
         }
-        EXPECT_LT(under, 0.1F * sky) << "point " << i;
+        EXPECT_LT(under, 0.02F * sky) << "point " << i;
     }
 }
 
