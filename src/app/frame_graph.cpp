@@ -575,7 +575,9 @@ bool FrameRenderer::record(const FrameInputs& in) {
                                                  fs.jittered_vp, fs.light, cam.position,
                                                  fs.transparent_draws, ibl_views, clustered,
                                                  settings.ibl.intensity, frame_media(), tuning.gi,
-                                                 decals);
+                                                 decals,
+                                                 {occlusion.shadows, occlusion.csm,
+                                                  occlusion.frame_index});
             !r) {
             std::fprintf(stderr, "[fatal] transparent pass: %s\n", r.error().message.c_str());
             return false;

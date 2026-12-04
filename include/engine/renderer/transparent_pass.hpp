@@ -59,6 +59,7 @@ class PipelineCache;
 namespace engine::renderer::detail {
 class MediaBinding;
 class GiBinding;
+class CsmBinding;
 class ForwardDecalBinding;
 }
 
@@ -72,7 +73,17 @@ namespace engine::renderer {
     return mirrored ? VK_CULL_MODE_FRONT_BIT : VK_CULL_MODE_BACK_BIT;
 }
 
-// Push-constant block, mirrors PushConstants in transparent.slang (144 bytes).
+// The sun's cascaded shadows for the pass (issue #487): both programs take the
+// lighting pass's lookup (lib/csm.slang csm_sun_visibility) in every sun term,
+// so a surface behind an occluder gets no direct sun and glass behind a
+// translucent caster takes its tint. The default is an unshadowed sun.
+struct ForwardSunShadows {
+    CascadedShadows shadows;      // ShadowPass output; invalid = unshadowed sun
+    CsmSettings     csm;          // the filter and biases the lighting pass uses
+    std::uint32_t   frame_index = 0; // rotates the filter noise for TAA
+};
+
+// Push-constant block, mirrors PushConstants in transparent.slang (176 bytes).
 // `instances` is the device address of the InstanceData array.
 struct TransparentPushConstants {
     glm::mat4       view_proj{1.0F};
@@ -83,10 +94,13 @@ struct TransparentPushConstants {
     glm::vec4       light_direction{0.0F, 0.0F, 1.0F, 0.0F};
     glm::vec4       light_color{1.0F};
     glm::vec4       ambient{0.0F};
+    glm::vec4       csm_filter{0.0F}; // PCF radius, tan(sun size), normal bias, depth bias
+    glm::vec4       csm_misc{0.0F};   // x sun shadow mode (0 none, 1 CSM, 2 + tint), y noise offset
 };
-static_assert(sizeof(TransparentPushConstants) == 144, "must match lib/transparent_shading.slang PushConstants");
+static_assert(sizeof(TransparentPushConstants) == 176, "must match lib/transparent_shading.slang PushConstants");
 static_assert(offsetof(TransparentPushConstants, instances) == 64 &&
-                  offsetof(TransparentPushConstants, camera_pos) == 80,
+                  offsetof(TransparentPushConstants, camera_pos) == 80 &&
+                  offsetof(TransparentPushConstants, csm_filter) == 144,
               "must match lib/transparent_shading.slang PushConstants");
 
 class TransparentPass {
@@ -108,14 +122,15 @@ public:
     // when default). `ibl_intensity` scales the environment reflection and
     // irradiance (RenderSettings::ibl). No-op (but still valid) when there are
     // no draws. `decals` (R24.2) are this frame's clustered decals, binned
-    // into `lights`' clusters; none by default.
+    // into `lights`' clusters; none by default. `sun` (#487) shadows the sun.
     [[nodiscard]] std::expected<void, core::Error>
     add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr, rhi::ResourceHandle depth,
                  VkExtent2D extent, const glm::mat4& view_proj, const DirectionalLightParams& light,
                  const glm::vec3& camera_pos, const InstancedDrawList& list,
                  IblViewSet ibl = {}, const ClusteredLights& lights = {},
                  float ibl_intensity = 1.0F, const FrameMedia& media = {},
-                 const RadianceCacheView& gi = {}, const ClusteredDecals& decals = {});
+                 const RadianceCacheView& gi = {}, const ClusteredDecals& decals = {},
+                 const ForwardSunShadows& sun = {});
 
     // Convenience: draws `draws` (supplied back-to-front) one object per draw,
     // preserving their order (unbatched_draws()).
@@ -125,7 +140,8 @@ public:
                  const glm::vec3& camera_pos, std::span<const DrawItem> draws,
                  IblViewSet ibl = {}, const ClusteredLights& lights = {},
                  float ibl_intensity = 1.0F, const FrameMedia& media = {},
-                 const RadianceCacheView& gi = {}, const ClusteredDecals& decals = {});
+                 const RadianceCacheView& gi = {}, const ClusteredDecals& decals = {},
+                 const ForwardSunShadows& sun = {});
 
     // Whether this device's pipelines apply clustered decals (R24.2).
     [[nodiscard]] bool applies_decals() const { return decals_ != nullptr; }
@@ -167,7 +183,7 @@ private:
 
     rhi::DescriptorBufferFunctions db_fns_{};
     rhi::DescriptorSetLayout       material_layout_;
-    std::array<std::uint32_t, 27>  slots_{}; // reflected bindings (transparent_pass.cpp Slot)
+    std::array<std::uint32_t, 32>  slots_{}; // reflected bindings (transparent_pass.cpp Slot)
     rhi::ManagedPipeline           blend_pipeline_;        // alpha blend, no depth write
     rhi::ManagedPipeline           transmission_pipeline_; // depth write, dynamic cull
     rhi::Sampler                   sampler_;
@@ -187,6 +203,7 @@ private:
     // (shared_ptr: the type is renderer-internal).
     std::shared_ptr<detail::MediaBinding> media_;
     std::shared_ptr<detail::GiBinding>    gi_; // R15.2: the radiance cache
+    std::shared_ptr<detail::CsmBinding>   csm_; // #487: the sun's cascaded shadows
 
     // Persistent scene-colour snapshot with a blurred mip chain (rough glass).
     rhi::GpuImage  scene_color_;
