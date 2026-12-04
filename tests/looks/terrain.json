@@ -1,20 +1,20 @@
 {
   "scene": "terrain",
   "reference": {
-    "run": "runs/pr-316/046eeba8",
-    "sha256": "9d6e54f1c016184e4af95033ec8067333425660abce3bd912ddd5077c88524c0",
+    "run": "runs/pr-553/764327ed",
+    "sha256": "5bd1cf173d1102e6383227ef48d0843ce4bdff7cb53b3e47297cadc63bd24cc0",
     "flip_mean": {"max": 0.03},
     "flip_p99": {"max": 0.25}
   },
   "global": {
-    "mean_luma": {"value": 138.81, "tol": 6.81},
-    "median_luma": {"value": 156.8, "tol": 7.74},
-    "p5_luma": {"value": 83.33, "tol": 4.0},
-    "p95_luma": {"value": 160.23, "tol": 7.8},
+    "mean_luma": {"value": 105.07, "tol": 6.81},
+    "median_luma": {"value": 119.01, "tol": 7.74},
+    "p5_luma": {"value": 63.18, "tol": 4.0},
+    "p95_luma": {"value": 122.48, "tol": 7.8},
     "clipped": {"value": 0.0, "tol": 0.01},
     "crushed": {"value": 0.0, "tol": 0.01},
-    "contrast": {"value": 0.1187, "tol": 0.0115},
-    "chroma": {"value": 12.25, "tol": 1.5},
-    "noise": {"value": 3.5275, "tol": 0.873}
+    "contrast": {"value": 0.0942, "tol": 0.0115},
+    "chroma": {"value": 12.28, "tol": 1.5},
+    "noise": {"value": 2.7339, "tol": 0.873}
   }
 }

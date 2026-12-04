@@ -327,21 +327,22 @@ class CinematicExposureGuard(unittest.TestCase):
 
 
 class DaylightBrightnessGuard(unittest.TestCase):
-    # Look targets (tests/looks): master 1b5927d9 mean luma +-5 % per daylight row
-    # (measured on #150's ea28cb15 renders, the same render code); the last
-    # column is #214's first head 928f4a23, which darkened them 15-25 %.
-    BANDS = {"mountain-forest": (125.9, 139.1, 132.5, 99.1),
-             "season-spring": (131.8, 145.7, 138.7, 110.8),
-             "season-summer": (125.6, 138.8, 132.2, 116.9),
-             "season-autumn": (121.3, 134.1, 127.7, 108.5),
-             "season-winter": (130.3, 144.0, 137.2, 117.1)}
+    # Look targets (tests/looks): mean luma +-5 % of each daylight row's render
+    # under the default PBR Neutral tonemapper (#367, blessed from
+    # runs/pr-553/764327ed; before it, +-5 % of ACES master 1b5927d9); the last
+    # column is a 23 % darkening, in the range of #214's first head 928f4a23.
+    BANDS = {"mountain-forest": (101.5, 112.2, 106.88, 82.3),
+             "season-spring": (119.8, 132.4, 126.09, 97.1),
+             "season-summer": (97.7, 108.0, 102.83, 79.2),
+             "season-autumn": (97.7, 108.0, 102.88, 79.2),
+             "season-winter": (98.4, 108.8, 103.59, 79.8)}
 
     def test_look_targets_use_these_bands(self):
         for row, (lo, hi, _, _) in self.BANDS.items():
             band = look(row)["global"]["mean_luma"]
             self.assertEqual((band["min"], band["max"]), (lo, hi), msg=row)
 
-    def test_bands_hold_master_and_reject_928f4a23(self):
+    def test_bands_hold_the_render_and_reject_a_darkening(self):
         for row, (lo, hi, master, bad) in self.BANDS.items():
             self.assertAlmostEqual(lo, master * 0.95, delta=0.1, msg=row)
             self.assertAlmostEqual(hi, master * 1.05, delta=0.1, msg=row)

@@ -2,53 +2,53 @@
   "scene": "cinematic",
   "note": "Back-lit golden-hour hero shot (#142, #211): bright sun through the trunks, dark green foreground, warm light.",
   "reference": {
-    "run": "runs/pr-316/046eeba8",
-    "sha256": "4304c99683371cb4328238e042bb179693a379c6c5448d7e46cd4700d9e4e541",
+    "run": "runs/pr-553/764327ed",
+    "sha256": "b83158cd81340618da6a09bb235da4be2542f1db4fd673ba014b2a1e094f6a2d",
     "flip_mean": {"max": 0.015},
     "flip_p99": {"max": 0.12}
   },
   "global": {
     "mean_luma": {
-      "value": 117.08,
+      "value": 100.37,
       "tol": 3.47,
       "min": 100,
       "note": "#142 / #211: an EV-driven dusk curve crushed it to 90 (master 115.9)"
     },
-    "median_luma": {"value": 90.9, "tol": 2.63},
-    "p5_luma": {"value": 25.57, "tol": 2.4},
-    "p95_luma": {"value": 245.28, "tol": 7.38},
-    "clipped": {"value": 0.0122, "tol": 0.006},
-    "crushed": {"value": 0.0024, "tol": 0.006},
-    "contrast": {"value": 0.2871, "tol": 0.0179},
-    "chroma": {"value": 16.6, "tol": 0.9},
-    "noise": {"value": 12.98, "tol": 1.99}
+    "median_luma": {"value": 66.98, "tol": 2.63},
+    "p5_luma": {"value": 27.56, "tol": 2.4},
+    "p95_luma": {"value": 241.83, "tol": 7.38},
+    "clipped": {"value": 0.0, "tol": 0.006},
+    "crushed": {"value": 0.0001, "tol": 0.006},
+    "contrast": {"value": 0.2839, "tol": 0.0179},
+    "chroma": {"value": 20.39, "tol": 0.9},
+    "noise": {"value": 13.59, "tol": 1.99}
   },
   "regions": {
     "sun": {
       "rect": [0.0, 0.3, 0.2, 0.55],
       "note": "the low sun glowing through the trunks",
-      "mean_luma": {"value": 191.49, "tol": 8.15},
-      "chroma": {"value": 10.12, "tol": 1.5},
-      "colour": {"lab": [77.11, -0.18, 10.05], "max_delta_e": 3.0}
+      "mean_luma": {"value": 167.95, "tol": 8.15},
+      "chroma": {"value": 14.23, "tol": 1.5},
+      "colour": {"lab": [68.14, 1.17, 14.03], "max_delta_e": 3.0}
     },
     "sky": {
       "rect": [0.62, 0.1, 0.72, 0.22],
-      "mean_luma": {"value": 123.56, "tol": 4.96},
-      "chroma": {"value": 12.95, "tol": 1.5},
-      "colour": {"lab": [50.78, -4.0, 4.77], "max_delta_e": 4.0}
+      "mean_luma": {"value": 99.95, "tol": 4.96},
+      "chroma": {"value": 19.2, "tol": 1.5},
+      "colour": {"lab": [41.29, -3.38, 1.37], "max_delta_e": 4.0}
     },
     "treeline": {
       "rect": [0.25, 0.25, 0.6, 0.5],
-      "mean_luma": {"value": 182.41, "tol": 7.55},
-      "chroma": {"value": 7.7873, "tol": 1.5},
-      "colour": {"lab": [73.43, -2.14, 5.28], "max_delta_e": 4.0}
+      "mean_luma": {"value": 163.45, "tol": 7.55},
+      "chroma": {"value": 11.88, "tol": 1.5},
+      "colour": {"lab": [65.99, -2.7, 4.09], "max_delta_e": 4.0}
     },
     "foreground": {
       "rect": [0.0, 0.7, 1.0, 1.0],
       "note": "grass and ferns in shade",
-      "mean_luma": {"value": 55.94, "tol": 2.01},
-      "chroma": {"value": 22.67, "tol": 1.87},
-      "colour": {"lab": [23.56, -6.94, 20.39], "max_delta_e": 3.0},
+      "mean_luma": {"value": 47.43, "tol": 2.01},
+      "chroma": {"value": 25.62, "tol": 1.87},
+      "colour": {"lab": [20.04, -7.31, 23.61], "max_delta_e": 3.0},
       "hue": {"min": 100, "max": 140}
     }
   },
