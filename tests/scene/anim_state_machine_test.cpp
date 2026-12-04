@@ -159,6 +159,27 @@ TEST_F(AnimStateMachine, ASelfTransitionRestartsItsClip) {
     EXPECT_FLOAT_EQ(sm().state_time, 0.0F);
 }
 
+// ... but a transition between two different states that share a clip keeps
+// the clip where it is (walk and jog are one clip at two speeds).
+TEST_F(AnimStateMachine, StatesSharingAClipCarryItOn) {
+    json m = machine();
+    m["states"] = {{{"name", "walk"}, {"clip", "walk"}, {"speed", 1.0}},
+                   {{"name", "jog"}, {"clip", "walk"}, {"speed", 2.0}}};
+    m["transitions"] = {{{"from", "walk"}, {"to", "jog"},
+                         {"when", {{{"parameter", "speed"}, {"op", ">"}, {"value", 0.5}}}}}};
+    m["initial"] = "walk";
+    ASSERT_OK(s::apply_component(reg, e, "anim_state_machine", m, true));
+    tick();
+    ASSERT_EQ(sm().current, "walk");
+    animator().time = 0.6F; // the walk cycle is part way through
+    ASSERT_TRUE(s::set_parameter(sm(), "speed", 1.0F));
+    tick();
+    ASSERT_EQ(sm().current, "jog");
+    EXPECT_FLOAT_EQ(animator().speed, 2.0F) << "the new state's speed";
+    EXPECT_FLOAT_EQ(animator().time, 0.6F) << "the shared clip carries on";
+    EXPECT_FLOAT_EQ(sm().state_time, 0.0F) << "the machine's time in state restarts";
+}
+
 TEST_F(AnimStateMachine, JumpingToTheCurrentStateRestartsIt) {
     tick();
     animator().time = 0.7F;

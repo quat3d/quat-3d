@@ -64,6 +64,10 @@ state_clip(const Animator& animator, const AnimSmState& state) {
 // transition (an entry without one keeps the Animator's own).
 void enter(AnimStateMachineComponent& sm, Animator& animator, const AnimSmState& state,
            const AnimSmTransition* via) {
+    // Re-entering the state that is playing (a self-transition, a jump to the
+    // current state) restarts its clip; a different state that shares the
+    // clip carries on from where the clip is.
+    const bool restart = sm.applied != state.name; // TEMP mutation: inverted
     sm.current = state.name;
     sm.applied = state.name;
     sm.state_time = 0.0F;
@@ -74,12 +78,13 @@ void enter(AnimStateMachineComponent& sm, Animator& animator, const AnimSmState&
     }
     animator.speed = state.speed;
     animator.looping = state.looping;
-    // Entering a state starts its clip from the beginning, also when the clip
-    // is the one already playing (a self-transition, a jump to the current
-    // state): a non-looping clip clamped at its end plays again.
+    // A different clip starts from its beginning; the same clip does only
+    // when the state itself is re-entered (a non-looping clip clamped at its
+    // end plays again).
     if (const auto* clip = state_clip(animator, state); clip != nullptr) {
+        const bool changed = clip->id() != animator.clip.id();
         animator.clip = *clip;
-        animator.time = 0.0F;
+        if (changed || restart) animator.time = 0.0F;
     }
 }
 

@@ -331,6 +331,8 @@ Scripts drive it through its parameters:
 | `e:anim_state()` | The state the machine is in, or `nil` before it starts. |
 | `e:set_anim_state(name)` | Jump to a state (entered on the machine's next update). Jumping to the state already running restarts its clip from the start. |
 
+A state starts its clip from the beginning when the clip changes or when the same state is entered again (a transition from a state to itself, or a jump to the running state). Two different states that share one clip (walk and jog as one clip at two speeds) hand the clip over where it is.
+
 ### The audio mix
 
 `audio.mix()` returns the scene's bus mix, `{master = {volume, muted},
