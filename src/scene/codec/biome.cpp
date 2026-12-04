@@ -212,6 +212,18 @@ std::expected<void, core::Error> register_biome(ComponentRegistry& registry) {
                 }
                 recipes.push_back(std::move(recipe));
             }
+            // A name keys the recipe's random stream (biome_recipe_key): two
+            // recipes of one name would place on the same lattice, and
+            // biome.preview could not tell them apart.
+            for (std::size_t i = 0; i < recipes.size(); ++i) {
+                for (std::size_t j = 0; j < i; ++j) {
+                    if (!recipes[i].name.empty() && recipes[i].name == recipes[j].name) {
+                        f.fail("recipes", "recipe names must be unique: \"" + recipes[i].name + "\" is recipes[" +
+                                              std::to_string(j) + "] and recipes[" + std::to_string(i) + "]");
+                        return;
+                    }
+                }
+            }
             b.recipes = std::move(recipes);
         });
     };

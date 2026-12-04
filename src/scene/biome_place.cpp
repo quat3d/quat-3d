@@ -359,9 +359,12 @@ double biome_candidate_estimate(const Biome& biome, std::uint32_t index, const B
                                 const BiomeRect& clip) {
     if (!placeable(biome, index, tile)) return 0.0;
     const BiomeRect area = tile_clip(tile, clip);
-    const glm::vec2 size = glm::max(area.max - area.min, glm::vec2(0.0F));
+    const glm::vec2 size = area.max - area.min;
+    if (!(size.x > 0.0F) || !(size.y > 0.0F)) return 0.0;
+    // The loop visits floor(hi / c) - floor(lo / c) + 1 <= size / c + 2
+    // cells per axis: an upper bound, also for a sliver narrower than a cell.
     const double cell = biome_cell_size(biome.recipes[index]);
-    return static_cast<double>(size.x) * static_cast<double>(size.y) / (cell * cell);
+    return (static_cast<double>(size.x) / cell + 2.0) * (static_cast<double>(size.y) / cell + 2.0);
 }
 
 BiomeTileStats biome_place_tile(const Biome& biome, std::uint32_t index, const BiomeGround& tile,

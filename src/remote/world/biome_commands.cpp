@@ -22,7 +22,7 @@ namespace engine::remote::world {
 namespace {
 
 // Bounds the main-thread work of one request: candidate cells plus the
-// competitor cells they read (about 0.1 s and 36 MB of placements at worst).
+// competitor cells they read (at most about 36 MB of placements).
 constexpr double        k_max_preview_candidates = 1 << 20;
 constexpr std::uint32_t k_max_preview_samples = 512;
 constexpr float         k_max_coordinate = 1.0e7F;
