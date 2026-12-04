@@ -109,8 +109,13 @@ TEST_F(RtsMapCommands, AsyncBakeRunsAsFramesAdvance) {
 TEST_F(RtsMapCommands, AsyncCheckAndCancel) {
     ok("rts.map.bake", {{"path", "chk.rtsmap"}});
     const auto id = ok("rts.map.status", {{"path", "chk.rtsmap"}, {"async", true}})["job"].get<std::uint32_t>();
-    EXPECT_EQ(ok("rts.map.job", {{"id", id}, {"cancel", true}})["cancel_requested"], true);
-    for (int frame = 0; frame < 50; ++frame) s::step_rts_map_jobs(reg());
+    // The file is still being read on a worker: the job is "cancelling" until it lands.
+    const Json cancelled = ok("rts.map.job", {{"id", id}, {"cancel", true}});
+    EXPECT_EQ(cancelled["cancel_requested"], true);
+    EXPECT_EQ(cancelled["state"], "cancelling");
+    engine::core::set_async_lockstep(true); // the worker's result is taken on a fixed poll
+    for (int frame = 0; frame < 4; ++frame) s::step_rts_map_jobs(reg());
+    engine::core::set_async_lockstep(false);
     EXPECT_EQ(ok("rts.map.job", {{"id", id}})["state"], "cancelled");
 }
 

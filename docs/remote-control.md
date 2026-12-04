@@ -2060,7 +2060,7 @@ in play, with or without a simulation.
   a fixed poll in those runs (`core::async_result_ready`), so a capture or
   replay sees the bake land on the same frame every time. `rts.map.job`
   reports the job's `state` (`loading` while a check reads its file,
-  `gathering`, `baking`, then `done` / `failed` / `cancelled`) and
+  `gathering`, `baking`, then `done` / `failed` / `cancelled`; a cancel that has to wait for a worker shows `cancelling` until the worker returns) and
   `progress` (0..1), and `cancel: true` stops it (at once while gathering, at
   the worker's next check while baking: no file is written, unless the worker had already finished writing it, in which case the job reports `done` with `cancel_requested: true`). The last 16
   finished jobs are kept. Jobs advance as frames render: a paused or

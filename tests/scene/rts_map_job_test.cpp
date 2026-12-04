@@ -287,6 +287,28 @@ TEST_F(RtsMapJobTest, DestroyingTheRegistryMidBakeStopsTheWorkerPromptly) {
     second.reset();
 }
 
+TEST_F(RtsMapJobTest, AJobSurvivesThePlayStopRestoreOfItsScene) {
+    // Stop restores the edit scene with restore_scene: it clears the same
+    // registry object and refills it, and the registry context (the job
+    // table) stays. A gather running across that sees the scene change,
+    // restarts, and finishes with the restored scene.
+    add_wall(40.0F);
+    const std::uint32_t id = start(scene::RtsMapJobKind::bake, "restored.rtsmap");
+    scene::RtsMapJob* job = scene::rts_map_jobs(registry).find(id);
+    scene::step_rts_map_jobs(registry);
+    scene::step_rts_map_jobs(registry);
+    ASSERT_EQ(job->state(), scene::RtsMapJobState::gathering);
+    registry.clear(); // Play's scene is dropped...
+    add_wall(70.0F);  // ...and the edit scene comes back
+    run(id);
+    ASSERT_EQ(job->state(), scene::RtsMapJobState::done) << job->report().dump();
+    EXPECT_GE(job->report()["restarts"].get<int>(), 1);
+    const auto map = sim::parse_rts_map(read_bytes(dir.path() / "restored.rtsmap"));
+    ASSERT_TRUE(map.has_value());
+    EXPECT_FALSE(map->passable(0, 70, 30)) << "the restored scene's wall is in the map";
+    EXPECT_TRUE(map->passable(0, 40, 30)) << "the dropped scene's wall is not";
+}
+
 TEST_F(RtsMapJobTest, OnlyOneBakeMayWriteAPathAtATime) {
     const std::uint32_t first = start(scene::RtsMapJobKind::bake, "same.rtsmap");
     auto second = scene::start_rts_map_job(registry, scene::RtsMapJobKind::bake, "same.rtsmap", dir.path(),

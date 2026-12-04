@@ -107,7 +107,9 @@ std::uint32_t RtsMapJob::progress_permille() const {
 json RtsMapJob::report() const {
     json out{{"id", id_},
              {"kind", rts_map_job_kind_name(kind_)},
-             {"state", rts_map_job_state_name(state_)},
+             // A cancel waits for the worker's next check: until it lands the job
+             // is "cancelling", then "cancelled" (a gathering job stops at once).
+             {"state", cancel_requested_ && !rts_map_job_finished(state_) ? "cancelling" : rts_map_job_state_name(state_)},
              {"path", path_},
              {"progress", static_cast<double>(progress_permille()) / 1000.0},
              {"restarts", last_restarts_},

@@ -60,14 +60,19 @@ std::optional<float> terrain_height(const std::vector<TileRect>& tiles, float x,
     return std::nullopt;
 }
 
+// The same rule as the navmesh's geometry (collect_nav_geometry): a static
+// box that is not a trigger and does not move.
+bool is_static_box(entt::registry& registry, entt::entity e, const Collider& col) {
+    if (col.shape != ColliderShape::box || col.is_sensor) return false;
+    if (registry.any_of<NavAgent, CharacterController>(e)) return false;
+    const auto* body = registry.try_get<RigidBody>(e);
+    return body == nullptr || body->motion == BodyMotion::static_body;
+}
+
 std::vector<RtsMapBlocker> static_blockers(entt::registry& registry) {
     std::vector<RtsMapBlocker> out;
     for (auto [e, t, col] : registry.view<const Transform, const Collider>().each()) {
-        // The same rule as the navmesh's geometry (collect_nav_geometry).
-        if (col.shape != ColliderShape::box || col.is_sensor) continue;
-        if (registry.any_of<NavAgent, CharacterController>(e)) continue;
-        const auto* body = registry.try_get<RigidBody>(e);
-        if (body != nullptr && body->motion != BodyMotion::static_body) continue;
+        if (!is_static_box(registry, e, col)) continue;
         RtsMapBlocker b;
         b.inverse = glm::inverse(t.world);
         b.centre = col.offset;
@@ -141,10 +146,17 @@ void fill_buckets(const std::vector<RtsMapBlocker>& blockers, glm::vec2 origin, 
 
 std::uint64_t rts_map_scene_stamp(entt::registry& registry, const RtsMapGatherView& view) {
     // Everything a gather reads, as the engine has it right now: the tiles
-    // (where they are, how big, their edit revision), the static boxes and
-    // the navmesh bake. Two equal stamps mean a gather started under one is
-    // still valid under the other; comparing is O(tiles + colliders).
+    // (where they are, how big, their edit revision, a sample of their
+    // heights), the static boxes (their transforms and extents, read raw: no
+    // inverse, no corners, no allocation) and the navmesh bake. Two equal
+    // stamps mean a gather started under one is still valid under the other.
+    // O(tiles + colliders), a hash of a few dozen bytes per collider.
+    std::uint64_t h = 0;
     std::vector<std::byte> bytes;
+    const auto flush = [&] {
+        h = core::xxhash64(bytes, h);
+        bytes.clear();
+    };
     for (const NavTerrainTile& t : view.tiles) {
         if (t.map == nullptr || !t.map->valid()) continue;
         put(bytes, t.centre);
@@ -161,16 +173,19 @@ std::uint64_t rts_map_scene_stamp(entt::registry& registry, const RtsMapGatherVi
         const std::size_t n = t.map->heights.size();
         const std::size_t stride = std::max<std::size_t>(1, n / 509U);
         for (std::size_t i = 0; i < n; i += stride) put(bytes, t.map->heights[i]);
+        flush();
     }
-    put(bytes, std::uint8_t{0xFF});
-    for (const RtsMapBlocker& b : static_blockers(registry)) {
-        put(bytes, b.inverse);
-        put(bytes, b.centre);
-        put(bytes, b.half);
+    constexpr std::size_t k_batch = 4096; // bytes hashed per call
+    for (auto [e, t, col] : registry.view<const Transform, const Collider>().each()) {
+        if (!is_static_box(registry, e, col)) continue;
+        put(bytes, t.world);
+        put(bytes, col.offset);
+        put(bytes, col.half_extents);
+        if (bytes.size() >= k_batch) flush();
     }
-    put(bytes, std::uint8_t{0xFE});
     put(bytes, view.navmesh != nullptr && view.navmesh->valid() ? view.navmesh->generation() : std::uint64_t{0});
-    return core::xxhash64(bytes);
+    flush();
+    return h;
 }
 
 RtsMapGatherer::RtsMapGatherer(const RtsMapBakeSettings& settings) : settings_(settings) {}
