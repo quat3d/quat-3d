@@ -30,6 +30,7 @@
 #include <gtest/gtest.h>
 
 #include "render/gi_fixtures.hpp"
+#include "render/gi_surface_lookup.hpp"
 #include "support/box_path_tracer.hpp"
 #include "support/expect_ok.hpp"
 #include "support/volume_readback.hpp"
@@ -423,6 +424,49 @@ TEST(GpuGiRoom, DISABLED_ProbesAgainstReference) {
                     p.lattice.x, p.lattice.y, p.lattice.z, p.position.x, p.position.y,
                     p.position.z, p.active ? "on " : "OFF", p.cache, p.reference,
                     p.cache / std::max(p.reference, 1e-6F));
+    }
+}
+
+// Diagnostic (#572): the surface lookup along the centre column of the blended
+// pane of gi-room-media (x -1, z 0.9, y 0.3 to 1.7, normal +z), against the
+// path tracer's light at the same points, and the eight probes each read
+// weighs. The pane is not in the voxel scene (blended draws are not
+// voxelised), so the lookup sees open air there.
+TEST(GpuGiRoom, DISABLED_PaneColumn) {
+    QUAT_REQUIRE_GPU(g);
+    const occ::Camera cam = gi_room_camera();
+    auto scene = make_scene(*g, gi_room_boxes(), {colors().begin(), colors().end()}, cam);
+    ASSERT_OK(scene);
+    auto passes = make_passes(*g);
+    ASSERT_OK(passes);
+    const r::GiSettings gi = gi_room_gi(true);
+    ASSERT_OK(render(*g, *passes, *scene, gi_room_sun(), gi, k_frames));
+    const r::ProbeCascade& cascade = passes->probes.cascade();
+    const r::GpuProbeVolume c = r::make_gpu_probe_volume(cascade, cascade, false, gi, k_frames - 1,
+                                                         passes->tracer->hit_distance_error());
+    const TracedScene traced = gi_room_traced({colors().begin(), colors().end()});
+    std::vector<glm::vec3> points;
+    std::vector<glm::vec3> normals;
+    for (int i = 0; i <= 28; ++i) {
+        points.emplace_back(-1.0F, 0.3F + 0.05F * static_cast<float>(i), 0.9F);
+        normals.emplace_back(0.0F, 0.0F, 1.0F);
+    }
+    const glm::vec3 view = glm::normalize(glm::vec3(-1.0F, 1.0F, 0.9F) - cam.position);
+    auto got = quat::test::gi::gpu_surface(*g, passes->probes, c, points, normals, view);
+    ASSERT_OK(got);
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const quat::test::gi::SurfaceLookup& l = (*got)[i];
+        const float want = luminance(quat::test::gi::reference_indirect(traced, points[i], normals[i], 20000));
+        std::printf("[ PANE ] y %.2f cache %.4f reference %.4f ratio %.2f cov %.2f\n", points[i].y,
+                    luminance(l.irradiance), want, luminance(l.irradiance) / want, l.coverage);
+        if (std::getenv("QUAT_GI_PROBES") != nullptr) {
+            for (std::size_t k = 0; k < 8; ++k) {
+                const auto& p = l.probes[k];
+                std::printf("          k%zu %s w %.4f tri %.3f wrap %.3f vis %.3f light %.4f dist %.3f mean %.3f\n",
+                            k, p.active ? "on " : "OFF", p.weight, p.trilinear, p.wrap, p.visibility,
+                            p.light, p.distance, p.mean_hit);
+            }
+        }
     }
 }
 
