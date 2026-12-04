@@ -2006,6 +2006,22 @@ jobs:
           exit $code
 
       # TEMPORARY (#620 diagnostic)
+      - name: Page-heap the Play/Stop test
+        if: always() && matrix.shard == 2
+        continue-on-error: true
+        env:
+          QUAT_DIAG_CRASH_DIR: ${{ github.workspace }}\diag-crash-pageheap
+          QUAT_VALIDATION: 1
+        run: |
+          $ifeo = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\engine_tests.exe'
+          New-Item -Path $ifeo -Force | Out-Null
+          New-ItemProperty -Path $ifeo -Name GlobalFlag -PropertyType DWord -Value 0x02000000 -Force | Out-Null
+          New-ItemProperty -Path $ifeo -Name PageHeapFlags -PropertyType DWord -Value 0x3 -Force | Out-Null
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows\bin;$env:PATH"
+          .\build\windows-release\tests\engine_tests.exe --gtest_filter='GpuDecals.TheRecordCacheFollowsAPlayStopRestore' --gtest_repeat=10 --gtest_catch_exceptions=0 --gtest_brief=1
+          Remove-Item -Path $ifeo -Recurse -Force
+          if (Test-Path diag-crash-pageheap) { Get-ChildItem diag-crash-pageheap | ForEach-Object { Write-Output "== $($_.Name)"; Get-Content $_.FullName } }
+
       - name: Repeat the decal tests
         if: always() && matrix.shard == 2
         continue-on-error: true
