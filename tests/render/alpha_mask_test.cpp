@@ -22,6 +22,7 @@
 #include "render/shadow_scene_fixture.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
+#include "support/readback_report.hpp"
 
 namespace {
 
@@ -114,12 +115,14 @@ TEST(GpuAlphaMask, CutOutIsAbsentFromTheGBuffer) {
     // Opaque blocks: the quad (green).
     for (const glm::vec3 w : {glm::vec3(-0.5F, 1.0F, -0.5F), glm::vec3(0.5F, 1.0F, 0.5F)}) {
         const glm::ivec4 c = at(w);
-        EXPECT_GT(c.g, 3 * c.r) << "opaque block at " << w.x << ", " << w.z;
+        EXPECT_GT(c.g, 3 * c.r) << "opaque block at " << w.x << ", " << w.z << "; "
+                                << quat::test::describe_rgba8(*albedo);
     }
     // Cut-out blocks: the floor below shows through (red).
     for (const glm::vec3 w : {glm::vec3(0.5F, 1.0F, -0.5F), glm::vec3(-0.5F, 1.0F, 0.5F)}) {
         const glm::ivec4 c = at(w);
-        EXPECT_GT(c.r, 3 * c.g) << "cut-out block at " << w.x << ", " << w.z;
+        EXPECT_GT(c.r, 3 * c.g) << "cut-out block at " << w.x << ", " << w.z << "; "
+                                << quat::test::describe_rgba8(*albedo);
     }
 }
 
@@ -137,7 +140,7 @@ TEST(GpuAlphaMask, OpaqueMaterialIgnoresAlpha) {
     ASSERT_OK(albedo);
     const glm::uvec2 px = occ::project(cam.view_proj, {0.5F, 1.0F, -0.5F}, ss::k_extent);
     const glm::ivec4 c = albedo->rgba8(px.x, px.y);
-    EXPECT_GT(c.g, 3 * c.r);
+    EXPECT_GT(c.g, 3 * c.r) << quat::test::describe_rgba8(*albedo);
 }
 
 // The quad's shadow falls 1 m toward -x: under its opaque blocks the floor is
@@ -153,7 +156,7 @@ TEST(GpuAlphaMask, CutOutPassesLightInTheShadowMap) {
     auto hdr = ss::render_lit(*g, *p, cam, items, items);
     ASSERT_OK(hdr);
     const float lit = ss::luma(ss::mean_rgb(*hdr, cam, {-1.5F, 0.0F, 2.2F}));
-    ASSERT_GT(lit, 0.1F);
+    ASSERT_GT(lit, 0.1F) << quat::test::describe_rgba16f(*hdr);
     // Shadows of the opaque blocks (quad x in [-1, 0] -> floor x in [-2, -1]).
     for (const glm::vec3 w : {glm::vec3(-1.5F, 0.0F, -0.5F), glm::vec3(-0.5F, 0.0F, 0.5F)}) {
         EXPECT_LT(ss::luma(ss::mean_rgb(*hdr, cam, w)), 0.3F * lit)

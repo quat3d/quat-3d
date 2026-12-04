@@ -76,6 +76,7 @@ If you read only a few things, read these. They underpin most of the engine.
 | 🔧 | **xxHash specification (XXH64)** — Collet, *xxHash fast digest algorithm* v0.1.1. [spec](https://github.com/Cyan4973/xxHash/blob/dev/doc/xxhash_spec.md) | `engine::core::xxhash64` (`src/core/xxhash64.cpp`): the pipeline cache file's payload hash |
 | 🔧 | **Ensuring data reaches disk** — Jeff Moyer, LWN, 2011. Write, fsync the file, rename, fsync the directory. [lwn.net](https://lwn.net/Articles/457667/) | `engine::core::write_file_durably` (`src/core/durable_file.cpp`): crash-safe pipeline cache saves |
 | ✅ | **Vulkan Memory Allocator documentation** — AMD GPUOpen. [docs](https://gpuopen-librariesandsdks.github.io/VulkanMemoryAllocator/html/) | `src/rhi/gpu_allocator.cpp`, `vma_impl.cpp` |
+| ✅ | **Vulkan Dos and Don'ts** — NVIDIA Developer, "Vulkan Dos and Don'ts" (render targets and resources written as attachments get their own memory; avoid sub-allocating them). [developer.nvidia.com](https://developer.nvidia.com/blog/vulkan-dos-donts/) | `GpuAllocator::create_image_from`: dedicated VkDeviceMemory for colour and depth attachment images (issue #554) |
 | ✅ | **VK_EXT_descriptor_buffer** — Khronos Vulkan blog, November 2022. [vulkan.org](https://vulkan.org/blog/vk_ext_descriptor_buffer) · [extension proposal](https://docs.vulkan.org/features/latest/features/proposals/VK_EXT_descriptor_buffer.html) | `src/rhi/descriptor_buffer.cpp` |
 
 ## Low-level CPU performance & concurrency
