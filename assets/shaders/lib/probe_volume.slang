@@ -250,6 +250,39 @@ public float probe_crush(float weight) {
     return weight < crush ? weight * (weight * weight / (crush * crush)) : weight;
 }
 
+// Where a lookup takes the light of probes switched off for surfaces
+// (#572). Classification switches off a probe with no surface within a
+// spacing of it, and the lookup skips it; a surface the voxel scene does not
+// hold (a blended pane, a drop in the air) then shades with every probe
+// around it off and reads black. Those probes still trace their fixed rays
+// and keep the mean radiance of their sphere (gi_probe_blend.slang,
+// blend_ambient), which is E / pi to first order for the near-isotropic light
+// far from every surface: a lookup that has such a source uses it, weighted
+// by the probe's open share, in place of the directional irradiance it lacks.
+public interface IOpenProbeLight {
+    // rgb the probe's mean radiance, a its open share (0: use nothing).
+    public float4 load(int2 tile);
+}
+
+// No source: switched-off probes are skipped (opaque surfaces, which the
+// voxel scene holds, always have active probes within a spacing).
+public struct NoOpenProbeLight : IOpenProbeLight {
+    public float4 load(int2 tile) { return float4(0.0, 0.0, 0.0, 0.0); }
+}
+
+// The cache's ambient atlas (rgb mean radiance, a open share).
+public struct AtlasOpenProbeLight : IOpenProbeLight {
+    public Texture2D ambient;
+    public float4 load(int2 tile) { return ambient.Load(int3(tile, 0)); }
+}
+
+// A switched-off probe counts only when all its rays start in open space:
+// one that classification switched off for lying inside geometry has back
+// faces among its rays and must not light the surface across the wall.
+public float probe_open_weight(float open_share) {
+    return saturate((open_share - 0.9) * 10.0);
+}
+
 // A radiance cache the lighting pass reads indirect diffuse light from.
 // irradiance(): rgb the cosine-weighted mean radiance (E / pi) around
 // `normal` at `position` (not premultiplied by coverage), a the cache's
@@ -279,12 +312,25 @@ public struct ProbeVolumeCache : IRadianceCache {
     public bool                 history_only;
 
     public float4 irradiance(float3 position, float3 normal, float3 view) {
+        NoOpenProbeLight none;
+        return irradiance_with(none, position, normal, view);
+    }
+
+    // irradiance() with the light of switched-off probes from `ambient`
+    // (the cache's ambient atlas): for surfaces the voxel scene does not hold.
+    public float4 irradiance_open(Texture2D ambient, float3 position, float3 normal, float3 view) {
+        AtlasOpenProbeLight open;
+        open.ambient = ambient;
+        return irradiance_with(open, position, normal, view);
+    }
+
+    float4 irradiance_with<L : IOpenProbeLight>(L open, float3 position, float3 normal, float3 view) {
         float3 sum = float3(0.0, 0.0, 0.0);
         float remaining = 1.0; // share not yet covered by a finer level
         for (int l = 0; l < c.info.x && remaining > 1e-3; ++l) {
             float coverage = probe_level_coverage(c, l, position);
             if (coverage <= 0.0) continue;
-            sum += remaining * coverage * level_irradiance(l, position, normal, view);
+            sum += remaining * coverage * level_irradiance(open, l, position, normal, view);
             remaining *= 1.0 - coverage;
         }
         // The levels' light normalised by the share they cover, so the
@@ -297,7 +343,8 @@ public struct ProbeVolumeCache : IRadianceCache {
     // One level's sample. A point with no valid probe around it (all inside
     // geometry or switched off) is dark: the level covers it, and falling
     // back to the sky there would leak it into closed rooms.
-    float3 level_irradiance(int level, float3 position, float3 normal, float3 view) {
+    float3 level_irradiance<L : IOpenProbeLight>(L open, int level, float3 position, float3 normal,
+                                                 float3 view) {
         ProbeLevel lv = c.levels[level];
         float3 lo = probe_lattice_position(c, level, int3(0, 0, 0));
         float3 biased = position + normal * lv.spacing.y - view * lv.spacing.z;
@@ -317,8 +364,17 @@ public struct ProbeVolumeCache : IRadianceCache {
             ProbeRef p;
             p.level = level;
             p.slot = probe_slot_of_local(c, level, local);
-            float4 data = probe_data.Load(int3(probe_tile(c, p), 0));
-            if (data.a > 0.5) continue; // inactive (inside geometry / nothing near)
+            int2 tile = probe_tile(c, p);
+            float4 data = probe_data.Load(int3(tile, 0));
+            bool inactive = data.a > 0.5; // inside geometry / nothing near
+            float open_weight = 1.0;
+            float3 open_light = float3(0.0, 0.0, 0.0);
+            if (inactive) {
+                float4 amb = open.load(tile);
+                open_weight = probe_open_weight(amb.a);
+                open_light = amb.rgb;
+                if (open_weight <= 0.0) continue;
+            }
             if (history_only && probe_restarts(c, level, local)) continue;
             float3 probe = probe_position(c, level, local, data);
 
@@ -336,10 +392,14 @@ public struct ProbeVolumeCache : IRadianceCache {
             float2 moments = visibility_atlas.SampleLevel(linear_clamp, vis_uv, 0.0).rg;
             weight *= max(0.05, probe_chebyshev(c, level, dist, moments));
             weight = probe_crush(max(1e-6, weight));
-            weight *= tri;
+            weight *= tri * open_weight;
 
-            float2 irr_uv = probe_atlas_uv(c, p, normal, c.atlas.x, irr_size);
-            sum += weight * irradiance_atlas.SampleLevel(linear_clamp, irr_uv, 0.0).rgb;
+            float3 light = open_light;
+            if (!inactive) {
+                float2 irr_uv = probe_atlas_uv(c, p, normal, c.atlas.x, irr_size);
+                light = irradiance_atlas.SampleLevel(linear_clamp, irr_uv, 0.0).rgb;
+            }
+            sum += weight * light;
             weights += weight;
         }
         return weights > 0.0 ? sum / weights : float3(0.0, 0.0, 0.0);

@@ -453,8 +453,12 @@ TEST(GpuGiRoom, TheLookupAcrossTheBlendedPaneIsSmooth) {
         normals.emplace_back(0.0F, 0.0F, 1.0F);
     }
     const glm::vec3 view = glm::normalize(glm::vec3(-1.0F, 1.0F, 0.9F) - cam.position);
-    auto got = quat::test::gi::gpu_surface(*g, passes->probes, c, points, normals, view);
+    // The lookup the transparent pass makes, and the one it made before #572
+    // (switched-off probes skipped), whose column the log keeps for the record.
+    auto got = quat::test::gi::gpu_surface(*g, passes->probes, c, points, normals, view, true);
     ASSERT_OK(got);
+    auto before = quat::test::gi::gpu_surface(*g, passes->probes, c, points, normals, view, false);
+    ASSERT_OK(before);
     std::vector<float> lum;
     for (std::size_t i = 0; i < points.size(); ++i) {
         const quat::test::gi::SurfaceLookup& l = (*got)[i];
@@ -462,8 +466,11 @@ TEST(GpuGiRoom, TheLookupAcrossTheBlendedPaneIsSmooth) {
         const float want =
             luminance(quat::test::gi::reference_indirect(traced, points[i], normals[i], 20000));
         lum.push_back(have);
-        std::printf("[ PANE ] y %.3f cache %.4f reference %.4f ratio %.2f cov %.2f\n", points[i].y,
-                    have, want, have / want, l.coverage);
+        std::printf("[ PANE ] y %.3f cache %.4f reference %.4f ratio %.2f cov %.2f (skipping inactive: %.4f)\n",
+                    points[i].y, have, want, have / want, l.coverage,
+                    luminance((*before)[i].irradiance));
+        EXPECT_GT(have, 0.7F * want) << "y " << points[i].y;
+        EXPECT_LT(have, 1.5F * want) << "y " << points[i].y;
         if (points[i].y > 1.3F && points[i].y < 1.7F) {
             for (std::size_t k = 0; k < 8; ++k) {
                 const auto& p = l.probes[k];

@@ -22,11 +22,13 @@ struct SurfacePush {
     uint   pad1;
     uint   pad2;
     float4 view; // xyz: the view direction (camera to surface)
+    float4 open; // x > 0.5: switched-off probes light by their ambient (gi_surface_open)
 }
 [[vk::push_constant]] SurfacePush pc;
 
 ConstantBuffer<ProbeVolumeConstants> g_volume;
 Texture2D                            g_irradiance;
+Texture2D                            g_ambient;
 Texture2D                            g_visibility;
 Texture2D                            g_probe_data;
 SamplerState                         g_linear; // bilinear, clamp to edge
@@ -48,8 +50,11 @@ void compute_main(uint3 id : SV_DispatchThreadID) {
     float3 position = g_in[2 * id.x].xyz;
     float3 normal = g_in[2 * id.x + 1].xyz;
     float3 view = pc.view.xyz;
-    GiSample s = gi_surface(cache, position, normal, view, float3(0.0, 0.0, 0.0));
-    float4 gi = cache.irradiance(position, normal, view);
+    GiSample s = pc.open.x > 0.5
+        ? gi_surface_open(cache, g_ambient, position, normal, view, float3(0.0, 0.0, 0.0))
+        : gi_surface(cache, position, normal, view, float3(0.0, 0.0, 0.0));
+    float4 gi = pc.open.x > 0.5 ? cache.irradiance_open(g_ambient, position, normal, view)
+                                : cache.irradiance(position, normal, view);
     g_out[id.x] = float4(s.irradiance, gi.a);
 
     // The finest level's per-probe terms, as level_irradiance reads them.
