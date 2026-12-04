@@ -165,8 +165,8 @@ public:
     [[nodiscard]] std::expected<GpuBuffer, core::Error>
     create_staging_buffer(VkDeviceSize size, VkBufferUsageFlags usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
 
-    // Colour and depth attachment images (usage COLOR_ATTACHMENT or
-    // DEPTH_STENCIL_ATTACHMENT) get a VkDeviceMemory of their own, the usual
+    // Images the GPU writes (usage COLOR_ATTACHMENT, DEPTH_STENCIL_ATTACHMENT
+    // or STORAGE) and 3D images get a VkDeviceMemory of their own, the usual
     // advice for render targets (see create_image_from).
     //
     // `array_layers`/`flags` support cubemaps (6 layers +

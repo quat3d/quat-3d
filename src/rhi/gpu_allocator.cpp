@@ -351,13 +351,16 @@ GpuAllocator::create_image_from(VkImageCreateInfo info, std::span<const VkFormat
 
     VmaAllocationCreateInfo alloc_info{};
     alloc_info.usage = VMA_MEMORY_USAGE_AUTO;
-    // Render targets get their own VkDeviceMemory: the usual advice (VMA's
-    // usage guide; NVIDIA's Vulkan guidance), and on an NVIDIA L4 a D32 depth
-    // image suballocated after six colour targets read back zeros after
-    // LOAD_OP_CLEAR to 1.0 although VMA's ranges never overlapped (issue #554).
-    constexpr VkImageUsageFlags attachment_usage =
-        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-    if ((info.usage & attachment_usage) != 0) {
+    // Images the GPU writes (colour / depth attachments, storage images) and
+    // volume (3D) images get their own VkDeviceMemory: the usual advice for
+    // render targets (VMA's usage guide; NVIDIA's Vulkan guidance). On an NVIDIA
+    // L4 a D32 depth image suballocated after six colour targets read back zeros
+    // after LOAD_OP_CLEAR to 1.0 although VMA's ranges never overlapped, and the
+    // froxel, cloud and aerial-perspective volumes failed alike (issue #554).
+    constexpr VkImageUsageFlags gpu_written_usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                                    VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                                                    VK_IMAGE_USAGE_STORAGE_BIT;
+    if ((info.usage & gpu_written_usage) != 0 || info.imageType == VK_IMAGE_TYPE_3D) {
         alloc_info.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
     }
 

@@ -556,3 +556,27 @@ TEST(GpuClearSemantics, AttachmentImagesGetTheirOwnDeviceMemory) {
         }
     }
 }
+
+// Storage images and volumes get memory of their own too: the froxel, cloud and
+// aerial-perspective volumes read back wrong on the L4 beside other images.
+TEST(GpuClearSemantics, StorageImagesAndVolumesGetTheirOwnDeviceMemory) {
+    QUAT_REQUIRE_GPU(g);
+    auto sampled =
+        g->allocator.create_image(VK_FORMAT_R8G8B8A8_UNORM, k_extent,
+                                  VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+    ASSERT_OK(sampled);
+    auto storage = g->allocator.create_image(
+        VK_FORMAT_R32_SFLOAT, k_extent, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    ASSERT_OK(storage);
+    auto volume =
+        g->allocator.create_image_3d(VK_FORMAT_R16G16B16A16_SFLOAT, {16, 16, 16},
+                                     VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+    ASSERT_OK(volume);
+    VmaAllocationInfo storage_info{};
+    VmaAllocationInfo volume_info{};
+    vmaGetAllocationInfo(g->allocator.handle(), storage->allocation(), &storage_info);
+    vmaGetAllocationInfo(g->allocator.handle(), volume->allocation(), &volume_info);
+    EXPECT_EQ(storage_info.offset, 0U) << "a storage image shares a block";
+    EXPECT_EQ(volume_info.offset, 0U) << "a volume shares a block";
+    EXPECT_NE(storage_info.deviceMemory, volume_info.deviceMemory);
+}
