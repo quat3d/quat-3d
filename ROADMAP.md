@@ -624,8 +624,9 @@ JSON-RPC over loopback TCP to the engine.
       picks without per-scene tuning reads within the gi-room test's bounds
       (0.75 to 1.33 of the path tracer) at
       `GpuGiRoom.IndirectLightMatchesAPathTracedReference`'s points, with the
-      GI cost stated. #504 (moment filtering residual: lobe width, octahedral
-      bilinear, rays per frame, miss clamp) is parked behind it.
+      GI cost stated. #504 (the moment filtering residual under a thin roof) was
+      fixed on its own (hit clamp, variance cap and light-bleeding reduction,
+      #597); lobe width, octahedral bilinear and rays per frame stay here.
 - [ ] **R16 — Water.** FFT ocean (JONSWAP) with single-layer water shading and
   Jolt buoyancy from a deterministic CPU height reference; later heightfield /
   shallow-water local sims and rivers from R10.2 erosion flow. *(medium)*
