@@ -108,7 +108,7 @@ set(ENGINE_GPU_SMOKE_SUITES
     GpuDevicePresent GpuRhi GpuAllocator GpuDescriptorBuffer
     GpuDeviceDebugMessages
     GpuRenderGraph GpuTransientPool
-    GpuSkinning GpuCsm GpuGBuffer GpuGBufferVaryings GpuLighting GpuAtmosphere GpuParticleDraw
+    GpuSkinning GpuCsm GpuGBuffer GpuGBufferVaryings GpuImageViewUsage GpuLighting GpuAtmosphere GpuParticleDraw
     GpuBloom GpuTonemap GpuImGuiPass GpuTerrainPass GpuInstanceCull
     GpuMaterialShader GpuRenderScene GpuWetGBuffer)
 if(NOT ENGINE_EDITOR)
