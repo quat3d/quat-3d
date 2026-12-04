@@ -256,6 +256,9 @@ struct ProbeShape {
     std::size_t  colours = 6;
     bool         rgba8_only = false; // every colour attachment R8G8B8A8_UNORM
     float        depth_clear = 1.0F;
+    // The depth image's usage (MeshPass: attachment | sampled | transfer-src).
+    VkImageUsageFlags depth_usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                                    VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 };
 
 void six_attachment_probe(const rhi::Device& device, rhi::GpuAllocator& allocator,
@@ -277,9 +280,7 @@ void six_attachment_probe(const rhi::Device& device, rhi::GpuAllocator& allocato
             colour_usage | (with_storage ? VK_IMAGE_USAGE_STORAGE_BIT : 0U));
     }
     const rhi::ResourceHandle depth = graph.create_transient_image(
-        "probe_depth", r::gbuffer_depth_format, k_extent,
-        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-            VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+        "probe_depth", r::gbuffer_depth_format, k_extent, shape.depth_usage);
     auto pass = graph.add_pass("probe_gbuffer", rhi::PassType::graphics);
     for (std::size_t i = 0; i < shape.colours; ++i) {
         pass.writes(colours[i], rhi::ResourceUsage::color_attachment);
@@ -408,4 +409,27 @@ TEST(GpuClearSemantics, DepthClearToOneBesideSixRgba8ColourAttachments) {
 TEST(GpuClearSemantics, DepthClearToHalfBesideSixGBufferColourAttachments) {
     QUAT_REQUIRE_GPU(g);
     six_attachment_probe(g->device, g->allocator, ProbeShape{.depth_clear = 0.75F});
+}
+
+// The depth image's usage flags: MeshPass's depth has no TRANSFER_DST, and
+// every passing probe above has it.
+TEST(GpuClearSemantics, DepthOnlyLoadOpClearWithMeshPassUsage) {
+    QUAT_REQUIRE_GPU(g);
+    expect_depth_load_op_clear(
+        *g, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 1.0F);
+}
+
+TEST(GpuClearSemantics, DepthOnlyLoadOpClearWithAttachmentUsageOnly) {
+    QUAT_REQUIRE_GPU(g);
+    expect_depth_load_op_clear(*g, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, 1.0F);
+}
+
+TEST(GpuClearSemantics, DepthClearToOneBesideOneColourAttachmentWithTransferDst) {
+    QUAT_REQUIRE_GPU(g);
+    six_attachment_probe(
+        g->device, g->allocator,
+        ProbeShape{.colours = 1,
+                   .depth_usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                                  VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                  VK_IMAGE_USAGE_TRANSFER_DST_BIT});
 }
