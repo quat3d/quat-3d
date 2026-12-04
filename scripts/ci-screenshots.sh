@@ -353,6 +353,14 @@ renderer="$(python3 "$ROOT/scripts/renderer_id.py" logs "$OUT")" || renderer=unk
 echo "$renderer" >"$OUT/renderer.txt"
 printf '\nRenderer: `%s`\n' "$renderer" >>"$summary"
 
+# meta.txt: which runner rendered this shard, so a row that differs between runs
+# of one commit can be traced to its CPU or lavapipe/LLVM build.
+{
+  printf 'shard\t%s\n' "${SHARD:-all}"
+  printf 'cpu\t%s\n' "$(grep -m1 '^model name' /proc/cpuinfo 2>/dev/null | sed 's/^[^:]*: *//')"
+  printf 'gpu\t%s\n' "$(grep -h -m1 '^\[rhi\] driver:' "$OUT"/*.log 2>/dev/null | head -1 | sed 's/^\[rhi\] driver: //')"
+} >"$OUT/meta.txt"
+
 [ -n "$failures" ] && printf '%s\n' "$failures" >>"$summary"
 [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$summary" >>"$GITHUB_STEP_SUMMARY"
 exit "$failed"

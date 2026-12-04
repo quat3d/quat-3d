@@ -11,9 +11,14 @@
 //   QUAT_NET_MAX_CLIENTS=<n>    host: connections held at once (default 8)
 //   QUAT_NET_MAX_PER_ADDRESS=<n> host: connections from one IPv4 address
 //                               (default 4; raise for players behind one NAT)
+//   QUAT_NET_MAX_PENDING=<n>    host: connections that have not sent their hello
+//                               yet, at most (default: half of max_clients)
 //   QUAT_NET_RETRY_BACKOFF=<s>  host: seconds an address is refused after a
 //                               connection from it failed or quit before
 //                               authenticating (default 2, 0-60, 0 = off)
+//   QUAT_NET_AUTH_TIMEOUT=<s>   host: seconds of host time a connection has
+//                               to present its hello (default 30, 0.1-300;
+//                               raise it for clients on very slow machines)
 //   QUAT_NET_LIMIT_LOOPBACK=1   host: apply those two limits to 127.0.0.0/8
 //                               too (a local relay or tunnel; 0 = exempt;
 //                               any core::parse_env_flag spelling)
@@ -39,6 +44,8 @@ namespace engine::net {
 
 inline constexpr std::uint32_t max_max_clients = 1024;
 inline constexpr std::uint32_t max_retry_backoff_seconds = 60;
+inline constexpr std::uint32_t max_auth_timeout_seconds = 300;
+inline constexpr float         min_auth_timeout_seconds = 0.1F;
 
 struct HostConfig {
     ServerConfig server; // port, bind address, connection cap

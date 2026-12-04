@@ -22,6 +22,8 @@
 // with which recorded frames actually executed.
 
 import particle_common;
+import probe_volume;
+import gi_lookup;
 
 ConstantBuffer<ParticleFrame> g_frame;
 StructuredBuffer<Emitter>     g_emitters;
@@ -33,6 +35,13 @@ RWStructuredBuffer<uint>      g_dispatch; // DISPATCH_STRIDE per emitter
 RWStructuredBuffer<uint>      g_draw;     // DRAW_STRIDE per emitter
 Texture2D<float>              g_depth;    // GBuffer depth
 Texture2D<float2>             g_normal;   // GBuffer normal (octahedral)
+// R15.2: the radiance cache (zeroed constants without one), where lit
+// particles take their ambient light once a frame (#495).
+ConstantBuffer<ProbeVolumeConstants> g_gi_volume;
+Texture2D                     g_gi_ambient;
+Texture2D                     g_gi_visibility;
+Texture2D                     g_gi_probe_data;
+SamplerState                  g_sampler; // clamp to edge, sampled at level 0
 
 // Mirrors engine::renderer ParticlePush (particle_pass.cpp).
 struct PushConstants {
@@ -190,6 +199,19 @@ void simulate_main(uint3 tid : SV_DispatchThreadID) {
     p.rotation += p.spin * dt;
     if ((e.config.y & PARTICLE_FLAG_COLLIDE) != 0) {
         collide(p, e);
+    }
+    if ((e.config.y & PARTICLE_FLAG_LIT) != 0) {
+        // A small isotropic volume scatters the mean incident radiance: the
+        // cache's where it covers the particle, else the frame's ambient
+        // (lib/gi_lookup.slang). Once per particle here, not per corner in
+        // the vertex shader.
+        ProbeMediaCache gi;
+        gi.c = g_gi_volume;
+        gi.ambient = g_gi_ambient;
+        gi.visibility_atlas = g_gi_visibility;
+        gi.probe_data = g_gi_probe_data;
+        gi.linear_clamp = g_sampler;
+        p.ambient = gi_media(gi, particle_world_position(e, p.position), g_frame.ambient.rgb);
     }
     g_particles[slot] = p;
     uint next = 1 - cur;

@@ -503,6 +503,7 @@ values. Unknown fields are errors (they name the known fields).
 | `environment.set` | same shape, every field optional; `sky: "procedural" \| "hdri"`, `hdri.path` loads a file | `environment.get` result |
 | `world.ground_height` | `{points:[[x,z],...]}` (≤ 1024) | `{heights:[y \| null], generating}` — null where no tile is loaded; `not_found` without terrain |
 | `terrain.status` | — | `{present, entity, streaming, generating, tiles_loaded, tiles_wanted, anchor, tile_size, bounds:{min,max} \| null}` (`{present:false}` without terrain) |
+| `net.status` | — | `{role: "offline" \| "host" \| "client", character: id \| null}` plus, host: `{peers, authenticated, player_owner: client id \| null}` (null: the host plays the character); client: `{in_session, end_reason, end_reason_name \| null, replicated_targets}`. The networked session started by `QUAT_HOST` / `QUAT_JOIN` (see README "Networking") |
 | `terrain.get` / `terrain.set` | — / `{fields}` | see [Terrain shape](#terrain-shape-roadmap-r261) |
 | `terrain.texture_sets` | — | `{builtin:[names], project:[{name, builtin, state, error?}]}`; see [Terrain shape](#terrain-shape-roadmap-r261) |
 | `world.place_on_ground` | `{entity, at?:[x,z], align_to_normal?=false, max_tilt_deg?=30, offset?=0}` | `{id, position, world_bounds, moved_y, tilt_deg, surface:{kind, entity, y, normal} \| null}` |
@@ -713,6 +714,38 @@ screenshot.
   (YXZ); `quaternion` is the same rotation as `[x, y, z, w]`.
 - `posed: false` (with no joints) means the animation system has not posed
   that skin yet.
+
+### Animation state machines and the audio mix (A14.3, #336)
+
+An `anim_state_machine` component (on a model root, beside its `animator`)
+is authored like any component, through `scene.update`; its format is in
+the components reference (quat-mcp `content/components.md`). In play mode
+it switches the animator's clips when its transitions' conditions over
+named parameters hold. These methods are the gameplay-time reads and
+writes, as Lua's `e:set_anim_param` does them. The audio mix is scene data
+(a versioned `"audio_mix"` block in scene files, reverted on Stop like the
+rest of the scene) that the audio system applies every frame.
+
+| Method | Params | Result |
+|---|---|---|
+| `animation.params` | `{entity}` | `{entity, current (null before play), state_time, parameters: {name: value}, states: [names], clip?}` |
+| `animation.set_params` | `{entity, parameters?: {name: number\|boolean}, state?}` (at least one) | as `animation.params` |
+| `audio.mix` | `{}` | `{buses: {master\|music\|sfx\|ui\|ambience: {volume, muted}}}` |
+| `audio.set_mix` | `{buses: {<bus>: {volume? (0..4, linear), muted?}}}` | `{buses}` |
+
+- `animation.set_params` validates everything first: an undeclared
+  parameter (the error lists the declared ones), a non-numeric value or an
+  unknown state changes nothing. Booleans are stored as 1 / 0. A `state`
+  is entered on the machine's next update.
+- `scene.update` refuses an inconsistent machine with `invalid_params`
+  naming the field: transitions to unknown states, conditions over
+  undeclared parameters, duplicate state names, and clips the animator
+  does not have. Scene files load leniently (clips may still be loading).
+- The machine fires the first transition (in order) whose conditions all
+  hold and whose `exit_time` (fraction of the clip played) has passed; an
+  any-state transition (`from: "*"`) never re-enters its own target. The
+  transition's `duration` and `blend` become the animator's clip-switch
+  blend.
 - `joints` names are deduplicated. A name that no skin in the subtree has is
   `invalid_params`; the message names each skin with a sample of its joints.
   Names are checked against the skeletons before anything is collected, so
@@ -783,7 +816,10 @@ sim_time_s}`. `engine.info` also reports `paused`.
   waiting requests are accepted (beyond that a request fails with `failed`
   and queues nothing).
   `debug.resume` drops pending steps (their `debug.step`
-  replies then complete). Every simulation system advances by the same
+  replies then complete), and so does a script breakpoint or watch stop:
+  a run that ended with fewer steps than requested replies with
+  `cut_short: true` and `steps_missed` (how many never ran) next to the
+  clock state (#511). Every simulation system advances by the same
   simulated time: real frame time beyond 0.25 s (a hitch) is dropped for
   all of them, a step's `dt` is at most 1/15 s (what one physics update —
   8 fixed 1/120 s substeps — simulates exactly; `debug.step` refuses a
@@ -1426,6 +1462,10 @@ fails with `failed` ("scripts run in play mode"); without a script runtime,
 A breakpoint or watch stops the game: the simulation clock pauses at the end
 of the frame where it fired (a callback cannot be suspended mid-frame), so
 `debug.resume` continues and `debug.step` advances frame by frame. A stop
+drops the steps a `debug.step` had queued behind it (that call replies with
+`cut_short: true`), and breakpoints fire only in simulated frames: a line
+that `script.call` or `script.eval` runs while the game is paused is not a
+hit. A stop
 notes a `script_stopped` scene event (`events.poll`); `script.debug` says
 where. Mechanics and guarantees are in
 [scripting.md](scripting.md#breakpoints-and-watches).

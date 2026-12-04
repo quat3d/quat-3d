@@ -1,5 +1,6 @@
 #include "engine/net/session.hpp"
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -117,6 +118,7 @@ std::expected<NetSession, core::Error> NetSession::join(entt::registry& registry
     NetSession session;
     session.client_ = std::move(*client);
     session.join_token_ = config.token;
+    session.joined_at_ = std::chrono::steady_clock::now();
     (void)assign_net_ids(registry);
     // The host simulates; local copies of its bodies only follow.
     const std::uint32_t replicas = make_replicas_kinematic(registry);
@@ -248,9 +250,18 @@ void NetSession::host_event(entt::registry& registry, entt::entity character,
 
 void NetSession::host_update(entt::registry& registry, physics::PhysicsWorld* world,
                              entt::entity character, float dt) {
-    // Deadlines and rate budgets advance before this frame's messages.
-    for (const ClientId late : access_.tick(dt)) drop_peer(late, CloseReason::auth_timeout);
+    // Rate budgets and auth ages advance before this frame's messages; the
+    // auth deadline is judged after them, so a hello queued during a long
+    // frame is read first.
+    access_.advance(dt);
     for (const NetEvent& ev : server_->poll()) host_event(registry, character, ev);
+    for (const ClientId late : access_.expire()) {
+        std::fprintf(stderr,
+                     "[net] client %u sent no hello within %.1f s of host time "
+                     "(QUAT_NET_AUTH_TIMEOUT)\n",
+                     late, static_cast<double>(access_.config().auth_timeout));
+        drop_peer(late, CloseReason::auth_timeout);
+    }
 
     if (owner_ == invalid_client) return;
     if (!controllable(registry, character)) {
@@ -303,7 +314,12 @@ void NetSession::client_update(entt::registry& registry, physics::PhysicsWorld* 
     std::optional<std::pair<std::uint32_t, CharacterState>> latest;
     for (const NetEvent& ev : client_->poll()) {
         if (ev.type == NetEvent::Type::connected) {
-            std::fprintf(stderr, "[net] connected to host\n");
+            // How long this client took to see its connection: the host's
+            // auth deadline (QUAT_NET_AUTH_TIMEOUT) has to cover it.
+            const std::chrono::duration<double> waited =
+                std::chrono::steady_clock::now() - joined_at_;
+            std::fprintf(stderr, "[net] connected to host (%.1f s after joining)\n",
+                         waited.count());
             end_reason_ = 0;
             try_send_hello(); // first, before any input
             continue;

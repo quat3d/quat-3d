@@ -143,6 +143,38 @@ TEST_F(ScriptBreakpoints, TheNextUpdateLeavesTheStopBehind) {
     (void)first;
 }
 
+// #511: a stop ends the debug.step run it interrupts; the queued steps would
+// carry the game past it (and the next stepped frame clears the stop).
+TEST_F(ScriptBreakpoints, AStopDropsTheStepsQueuedBehindIt) {
+    ScriptRuntime& r = boot();
+    ASSERT_TRUE(r.add_breakpoint("counter.lua", 4, "self.n == 2").has_value());
+    ASSERT_TRUE(clock.step(5).has_value());
+    tick(5);
+    ASSERT_TRUE(r.stopped().has_value());
+    EXPECT_EQ(clock.state().steps_run, 2U) << "the third step never ran";
+    EXPECT_EQ(clock.state().pending_steps, 0U);
+    EXPECT_TRUE(clock.state().paused);
+    EXPECT_EQ(eval_ok("return self.n")[0], 2);
+}
+
+// #511: breakpoints fire in simulated frames. A line hit by script.call /
+// script.eval (here while the game sits paused) is neither a stop nor a hit.
+TEST_F(ScriptBreakpoints, LinesRunOutsideAFrameAreNotHits) {
+    ScriptRuntime& r = boot();
+    tick(); // the script starts (a call needs a running instance)
+    ASSERT_TRUE(r.add_breakpoint("counter.lua", 3, "").has_value());
+    clock.pause();
+    // script.call runs the module's on_update: line 3, outside any frame.
+    auto called = r.call(guard, "on_update", Json::array({0.016}));
+    ASSERT_TRUE(called.has_value()) << called.error().message;
+    EXPECT_EQ(r.breakpoints()[0].hits, 0U);
+    EXPECT_FALSE(r.stopped().has_value());
+    clock.resume();
+    tick();
+    EXPECT_TRUE(r.stopped().has_value()) << "the frame's own line 3 still stops";
+    EXPECT_EQ(r.breakpoints()[0].hits, 1U);
+}
+
 TEST_F(ScriptBreakpoints, ConditionsSeeTheLocalsOfTheLine) {
     ScriptRuntime& r = boot();
     ASSERT_TRUE(r.add_breakpoint("counter.lua", 6, "doubled >= 6").has_value());

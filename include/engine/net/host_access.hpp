@@ -65,8 +65,11 @@ struct AccessConfig {
     // character (it also authenticates the peer); others join without
     // control. Empty: the first authenticated peer owns it.
     std::string owner_token;
-    // Seconds of host time a connected peer has to send its hello.
-    float auth_timeout = 5.0F;
+    // Seconds of host time a connected peer has to send its hello. 30 s is
+    // about 3x the slowest client measured (a CPU rasterizer compiling
+    // pipelines in its first frames took 10-12 s to send it, #523). How many
+    // silent peers may hold slots meanwhile is ServerConfig::max_pending.
+    float auth_timeout = 30.0F;
     // Per-peer inbound budgets. Clients send one input per frame, so the
     // message rate bounds a client's usable frame rate.
     std::uint32_t max_messages_per_second = 1000;
@@ -99,11 +102,15 @@ public:
     void on_disconnected(ClientId client);
     [[nodiscard]] Decision on_message(ClientId client, std::span<const std::uint8_t> payload);
 
-    // Advance host time by `dt` seconds: refills the rate budgets and returns
-    // the peers whose auth deadline passed (forgotten here; the caller
+    // Advance host time by `dt` seconds: refills the rate budgets and ages the
+    // unauthenticated peers. Call once per frame, before the frame's events.
+    void advance(float dt);
+    // The peers whose auth deadline has passed (forgotten here; the caller
     // disconnects them with CloseReason::auth_timeout). Call once per frame,
-    // before the frame's events.
-    [[nodiscard]] std::vector<ClientId> tick(float dt);
+    // after the frame's events: a hello that arrived during a long frame is
+    // read before the deadline is judged, so a host hitch (a shader compile,
+    // a debugger break) never costs a client that answered in time.
+    [[nodiscard]] std::vector<ClientId> expire();
 
     [[nodiscard]] bool known(ClientId client) const { return peers_.contains(client); }
     [[nodiscard]] bool authenticated(ClientId client) const;

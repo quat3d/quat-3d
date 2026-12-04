@@ -199,6 +199,8 @@ Windows the command ends in `quat-mcp.exe`.
 | `render_pick` | `render.pick` | What the view shows at a viewport point: entity (or instance / terrain), world point, normal, distance (GPU, pixel-exact) |
 | `scene_query` | `scene.query` | Find entities by component set, field predicates (`and`/`or`/`not`) and position (`near`, `box`), sorted and paged |
 | `animation_pose` | `animation.pose` | A skinned model's current joint transforms (world or parent-relative) |
+| `animation_params` / `animation_set_params` | `animation.params` / `animation.set_params` | An animation state machine's state and parameters; set parameters or jump to a state |
+| `audio_mix` / `audio_set_mix` | `audio.mix` / `audio.set_mix` | The scene's audio bus volumes and mutes (master, music, sfx, ui, ambience) |
 | `scene_create` / `scene_update` | `scene.create` / `scene.update` | Create; rename / merge-update components |
 | `scene_remove_components` | `scene.remove_components` | Remove components |
 | `scene_destroy` / `scene_clear` | `scene.destroy` / `scene.clear` | Delete one subtree / everything |

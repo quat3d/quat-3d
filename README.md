@@ -514,7 +514,9 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_NET_BIND=<ipv4>` | Host: interface to listen on (default `127.0.0.1`; `0.0.0.0` = every interface, for LAN/internet play) |
 | `QUAT_NET_MAX_CLIENTS=<n>` | Host: connections held at once (default 8, max 1024); more are refused as "server full" |
 | `QUAT_NET_MAX_PER_ADDRESS=<n>` | Host: connections from one IPv4 address (default 4, max 1024); raise it for players sharing one NAT |
+| `QUAT_NET_MAX_PENDING=<n>` | Host: connections that have not sent their hello yet, at most (default: half of `QUAT_NET_MAX_CLIENTS`, at least 1, max 1024); a newcomer over it replaces the oldest silent one past its 2 s grace, else is refused as "server full" |
 | `QUAT_NET_RETRY_BACKOFF=<seconds>` | Host: how long an address is refused after one of its clients failed or quit before authenticating (default 2, 0-60). `0` turns the backoff off, and with it the defence against reconnect churn |
+| `QUAT_NET_AUTH_TIMEOUT=<seconds>` | Host: how long a new connection has to present its join token before it is dropped (default 30, 0.1-300). Raise it when clients run on very slow machines |
 | `QUAT_NET_LIMIT_LOOPBACK=1` | Host (`1`/`true`/`yes`/`on`): apply the per-address limits to 127.0.0.1 too (needed behind a local relay or tunnel, where every remote player arrives as 127.0.0.1) |
 | `QUAT_NET_TOKEN=<secret>` | Host: join token every client must present; client: the token it presents |
 | `QUAT_NET_OWNER_TOKEN=<secret>` | Host: only a client presenting this token (as its `QUAT_NET_TOKEN`) controls the player character |
@@ -540,6 +542,7 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_FIXED_DT=<seconds>` | Advance every frame by this fixed time instead of the measured one (`0`: measured, also in `QUAT_MAX_FRAMES` runs). CI's captures use 1/15 s |
 | `QUAT_SETTLE_TIMEOUT_S=<s>` | Longest wall-clock wait, in a `QUAT_MAX_FRAMES` + `QUAT_SCREENSHOT` run, for asynchronous work (terrain tiles, vista, texture sets, flipbooks) before the captured frame; the world is frozen while it waits (default 120, 0: no wait; writes `<screenshot>.settle.tsv`) |
 | `QUAT_SETTLE_EXPOSURE=0\|1` | Auto exposure takes each frame's metered value at once instead of adapting over time (default: on in `QUAT_MAX_FRAMES` runs, so a short capture shows the settled exposure) |
+| `QUAT_TONEMAP=aces\|agx\|neutral` | Forces the tonemap operator for the whole run, over the scene's own `render_settings.tonemap.op` (comparison captures, #367) |
 | `QUAT_GPU_TIMEOUT_MS=<ms>` | How long a frame may run on the GPU before it counts as a GPU hang (default 10000, range 100 to 3600000) |
 | `QUAT_PIPELINE_CACHE=0` | Don't keep compiled pipelines between runs. By default the driver's pipeline cache is saved per GPU and driver (`$XDG_CACHE_HOME/quat-3d/pipeline-cache/`, by default `~/.cache/quat-3d/pipeline-cache/`, on Linux, `~/Library/Caches/quat-3d/pipeline-cache/` on macOS, `%LOCALAPPDATA%\quat-3d\pipeline-cache\` on Windows) at exit and every minute while new pipelines appear, so later launches start faster. A file from another GPU, driver or build, or a damaged one (its contents are checksummed), is ignored rather than handed to the driver |
 | `QUAT_PIPELINE_CACHE_DIR=<dir>` | Keep the pipeline cache in this directory instead (an absolute path; a relative one is refused and the cache is not kept that run) |
@@ -583,6 +586,12 @@ What the host enforces:
   costs a client whose hello is waiting to be read. With no such client the
   newcomer is refused as "server full".
   Authenticated clients are never pushed out.
+- **Pending cap:** at most `QUAT_NET_MAX_PENDING` connections that have not
+  sent their hello (default: half of `QUAT_NET_MAX_CLIENTS`, at least 1), so
+  idle half-open peers cannot take every slot while authenticated players
+  still need room. A newcomer over it replaces the oldest silent client past
+  its grace, else is refused as "server full". A client has 30 s of host
+  time to send its hello.
 - **Per-address limits** (non-loopback addresses only, unless
   `QUAT_NET_LIMIT_LOOPBACK=1`): at most `QUAT_NET_MAX_PER_ADDRESS`
   connections from one IPv4 address (default 4), and an address whose client
@@ -601,7 +610,7 @@ What the host enforces:
 - **Join handshake:** a client's first message is a hello carrying the
   protocol version and `QUAT_NET_TOKEN`. Until it arrives the client gets no
   snapshots and cannot control anything. A wrong token, a version mismatch or
-  any other first message disconnects it, and so does staying silent for 5 s.
+  any other first message disconnects it, and so does staying silent for 30 s (`QUAT_NET_AUTH_TIMEOUT`).
 - **Player control:** the player character goes to the first client to
   authenticate (not to whoever sends input first). With
   `QUAT_NET_OWNER_TOKEN` set, only a client presenting that token gets it;
@@ -612,7 +621,10 @@ What the host enforces:
   input per frame, so this also caps a joined client's useful frame rate.
 
 A refused or dropped client logs the reason (`server full`, `authentication
-failed`, `authentication timed out`, `rate limited`). The limits are fields of
+failed`, `authentication timed out`, `rate limited`). With `QUAT_REMOTE`, `net.status` (and quat-mcp's `net_status`) reports the
+session: the role, a host's authenticated peers and who controls the player,
+a client's state and why its connection ended. The test
+`net_two_process_e2e` runs a host and a client `game` over loopback this way. The limits are fields of
 `engine::net::HostConfig` (`include/engine/net/session_config.hpp`,
 `host_access.hpp`) for code that hosts through `NetSession::host`.
 

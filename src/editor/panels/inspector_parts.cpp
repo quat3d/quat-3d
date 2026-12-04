@@ -161,6 +161,8 @@ std::vector<std::string_view> addable_components(const entt::registry& r, entt::
         // Foot IK drives a skinned, animated rig (on the skin or on the
         // model root's Animator); it does nothing elsewhere.
         if (c.name == "foot_ik" && !r.any_of<scene::SkinnedMesh, scene::Animator>(e)) continue;
+        // A state machine switches an Animator's clips (a model root's).
+        if (c.name == "anim_state_machine" && !r.all_of<scene::Animator>(e)) continue;
         if (!ui::matches_filter(component_title(c.name), filter) &&
             !ui::matches_filter(c.summary, filter)) {
             continue;
@@ -183,6 +185,7 @@ std::string component_title(std::string_view codec) {
     if (codec == "patrol") return "Patrol Route";
     if (codec == "character") return "Character Controller";
     if (codec == "foot_ik") return "Foot IK";
+    if (codec == "anim_state_machine") return "Animation State Machine";
     if (codec == "material") return "Material Override";
     std::string out;
     bool upper = true;

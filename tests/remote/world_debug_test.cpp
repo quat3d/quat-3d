@@ -477,6 +477,32 @@ TEST_F(DebugStep, StepDtAtTheCapIsKeptAboveItRefused) {
     EXPECT_FLOAT_EQ(clock.advance(0.5F), core::SimClock::max_step_dt);
 }
 
+// #511: when a script stop (or debug.resume) cuts the run short, the reply
+// says so and how many steps never ran.
+TEST_F(DebugStep, ARunCutShortSaysSo) {
+    send({{"jsonrpc", "2.0"}, {"id", 1}, {"method", "debug.step"}, {"params", {{"frames", 5}}}});
+    EXPECT_TRUE(pump(100).is_null());
+    ASSERT_EQ(waiters.size(), 1U);
+    for (int i = 0; i < 2; ++i) (void)clock.advance(0.1F);
+    clock.cancel_steps(); // what a breakpoint stop does
+    waiters[0].second();
+    const Json reply = pump(2000);
+    ASSERT_TRUE(reply.is_object() && reply.contains("result")) << reply.dump();
+    EXPECT_EQ(reply["result"]["cut_short"], true);
+    EXPECT_EQ(reply["result"]["steps_missed"], 3);
+    EXPECT_EQ(reply["result"]["steps_run"], 2);
+
+    // A complete run carries no such field.
+    send({{"jsonrpc", "2.0"}, {"id", 2}, {"method", "debug.step"}, {"params", {{"frames", 1}}}});
+    EXPECT_TRUE(pump(100).is_null());
+    ASSERT_EQ(waiters.size(), 2U);
+    (void)clock.advance(0.1F);
+    waiters[1].second();
+    const Json whole = pump(2000);
+    ASSERT_TRUE(whole.is_object() && whole.contains("result")) << whole.dump();
+    EXPECT_FALSE(whole["result"].contains("cut_short"));
+}
+
 TEST_F(DebugStep, WaitingRequestsAreCapped) {
     constexpr int k_cap = 64;
     for (int i = 0; i < k_cap; ++i) {
