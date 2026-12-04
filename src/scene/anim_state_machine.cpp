@@ -67,12 +67,16 @@ void enter(AnimStateMachineComponent& sm, Animator& animator, const AnimSmState&
     sm.current = state.name;
     sm.applied = state.name;
     sm.state_time = 0.0F;
+    sm.reenter = false;
     if (via != nullptr) {
         animator.blend_mode = via->blend;
         animator.blend_time = via->duration;
     }
     animator.speed = state.speed;
     animator.looping = state.looping;
+    // Entering a state starts its clip from the beginning, also when the clip
+    // is the one already playing (a self-transition, a jump to the current
+    // state): a non-looping clip clamped at its end plays again.
     if (const auto* clip = state_clip(animator, state); clip != nullptr && clip->id() != animator.clip.id()) {
         animator.clip = *clip;
         animator.time = 0.0F;
@@ -124,6 +128,17 @@ bool set_parameter(AnimStateMachineComponent& sm, std::string_view name, float v
     if (it == sm.parameters.end() || it->name != name) return false;
     it->value = value;
     return true;
+}
+
+void jump_to_state(AnimStateMachineComponent& sm, std::string_view state) {
+    sm.current = std::string(state);
+    sm.reenter = true;
+}
+
+void state_edited(AnimStateMachineComponent& sm, std::string_view edited) {
+    // An empty `applied` makes the next update re-apply `current` where
+    // state_time says it is (the restore path), not restart it.
+    (void)edited;
 }
 
 std::string animator_clip_name(const Animator& animator, std::size_t index) {

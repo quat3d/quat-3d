@@ -329,7 +329,7 @@ Scripts drive it through its parameters:
 | `e:anim_param(name)` | A parameter's value (an error names the declared ones when `name` is not). |
 | `e:set_anim_param(name, value)` | Set a declared parameter: a number, or a boolean (1 / 0). Transitions read it this frame. |
 | `e:anim_state()` | The state the machine is in, or `nil` before it starts. |
-| `e:set_anim_state(name)` | Jump to a state (entered on the machine's next update). |
+| `e:set_anim_state(name)` | Jump to a state (entered on the machine's next update). Jumping to the state already running restarts its clip from the start. |
 
 ### The audio mix
 

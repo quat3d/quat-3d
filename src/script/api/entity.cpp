@@ -488,7 +488,7 @@ void bind_animation(sol::usertype<ScriptEntity>& t, lua_State* L, ApiContext& c)
               if (scene::find_state(**sm.value, name) == nullptr) {
                   return fail("set_anim_state: no state '" + name + "'");
               }
-              (*sm.value)->current = name; // entered on the machine's next update
+              scene::jump_to_state(**sm.value, name); // entered on the machine's next update
               return {};
           }));
 }
