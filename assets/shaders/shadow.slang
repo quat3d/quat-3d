@@ -14,15 +14,21 @@
 
 import csm;
 import demote;
+import foliage_wind;
 import instancing;
 
-// Mirrors engine::renderer::ShadowPushConstants (32 bytes).
+// Mirrors engine::renderer::ShadowPushConstants (56 bytes).
 struct PushConstants {
     CascadeData*     cascades;
     InstanceData*    instances; // indexed through the visible list
     VisibleInstance* visible;   // this cascade's culled list, indexed by instance_index()
     uint             cascade;
     uint             frame;     // frame counter: the fade dither
+    // Foliage wind (R14.2, lib/foliage_wind.slang): the casters bend as the
+    // GBuffer draws them. Per draw: wind_draw (FOLIAGE_WIND_NONE: still).
+    InstanceWind*    wind;
+    FoliageWindDraw* wind_draws;
+    uint             wind_draw;
 }
 [[vk::push_constant]] PushConstants pc;
 
@@ -30,8 +36,14 @@ struct VsIn {
     float3 position : POSITION;
 }
 
-float4 cascade_position(InstanceData inst, float3 position) {
+float4 cascade_position(uint instance, float3 position) {
+    const InstanceData inst = pc.instances[instance];
     float4 p = inst.world_position(position);
+    if (pc.wind_draw != FOLIAGE_WIND_NONE) {
+        p = float4(foliage_wind_position(pc.wind_draws[pc.wind_draw], inst.model, position,
+                                         pc.wind[instance].current),
+                   1.0);
+    }
     uint b = pc.cascade * 4;
     return pc.cascades[0].view_proj[b] * p.x + pc.cascades[0].view_proj[b + 1] * p.y +
            pc.cascades[0].view_proj[b + 2] * p.z + pc.cascades[0].view_proj[b + 3] * p.w;
@@ -39,7 +51,7 @@ float4 cascade_position(InstanceData inst, float3 position) {
 
 [shader("vertex")]
 float4 vertex_main(VsIn input) : SV_Position {
-    return cascade_position(pc.instances[pc.visible[instance_index()].index], input.position);
+    return cascade_position(pc.visible[instance_index()].index, input.position);
 }
 
 [shader("fragment")]
@@ -54,7 +66,7 @@ struct DitherVsOut {
 DitherVsOut vertex_dithered(VsIn input) {
     VisibleInstance visible = pc.visible[instance_index()];
     DitherVsOut o;
-    o.clip = cascade_position(pc.instances[visible.index], input.position);
+    o.clip = cascade_position(visible.index, input.position);
     o.fade = visible.fade;
     return o;
 }

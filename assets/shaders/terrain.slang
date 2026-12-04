@@ -157,7 +157,7 @@ struct GBufferOut {
     float4 albedo    : SV_Target0;
     float2 normal    : SV_Target1;
     float4 material  : SV_Target2; // r metallic, g roughness, b occlusion, a mask
-    float2 clearcoat : SV_Target3;
+    float4 clearcoat : SV_Target3; // lib/shading_model.slang: standard, no coat
     float4 emissive  : SV_Target4; // terrain emits nothing; a = 0: no diffuse transmission
     float2 velocity  : SV_Target5;
 }
@@ -217,7 +217,7 @@ GBufferOut fragment_main(VsOut input) {
     o.albedo = float4(surf.albedo, 1.0);
     o.normal = oct_encode(surf.normal);
     o.material = float4(0.0, surf.roughness, surf.occlusion, 1.0);
-    o.clearcoat = float2(0.0, 0.0);
+    o.clearcoat = float4(0.0, 0.0, 0.0, 0.0);
     o.emissive = float4(0.0, 0.0, 0.0, 0.0);
     o.velocity = surface_velocity(input.cur_clip, input.prev_clip, pc.motion.xy);
     return o;

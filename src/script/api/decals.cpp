@@ -36,6 +36,12 @@ namespace {
 
 } // namespace
 
+// The roots a texture path is checked against, as for decal.place over MCP:
+// a typo is reported to the script, not left to a decal that never draws.
+[[nodiscard]] static scene::DecalTextureRoots texture_roots(const ApiContext& c) {
+    return {c.services.project_root, c.services.engine_root};
+}
+
 void register_decals(LuaVm& vm, ApiContext& c) {
     ApiContext* ctx = &c;
     lua_State*  L = vm.state();
@@ -46,7 +52,7 @@ void register_decals(LuaVm& vm, ApiContext& c) {
               if (!r.value) return std::unexpected(r.value.error());
               auto json = lua_to_json(spec, true);
               if (!json.value) return fail("decals.place: " + json.value.error().message);
-              auto e = scene::place_decal(*ctx->scene, *json.value);
+              auto e = scene::place_decal(*ctx->scene, *json.value, texture_roots(*ctx));
               if (!e) return fail("decals.place: " + e.error().message);
               return ScriptEntity{*e};
           }));
@@ -57,7 +63,7 @@ void register_decals(LuaVm& vm, ApiContext& c) {
               if (!r.value) return std::unexpected(r.value.error());
               auto json = lua_to_json(spec, true);
               if (!json.value) return fail("decals.edit: " + json.value.error().message);
-              if (auto ok = scene::edit_decal(*ctx->scene, e.id, *json.value); !ok) {
+              if (auto ok = scene::edit_decal(*ctx->scene, e.id, *json.value, texture_roots(*ctx)); !ok) {
                   return fail("decals.edit: " + ok.error().message);
               }
               return report_object(s.lua_state(), **r.value, e.id);

@@ -25,6 +25,7 @@
 
 import grass_common;
 import instancing; // instance_index() / vertex_index(): Vulkan builtins (no DrawParameters)
+import shading_model;
 import velocity;
 import wind_common;
 
@@ -216,6 +217,14 @@ float2 oct_encode(float3 n) {
 // and diffuse components differentiation", Remote Sensing of Environment 2005:
 // microfacet roughness ~0.2-0.5), which is perceptual roughness ~0.6-0.7.
 static const float GRASS_ROUGHNESS = 0.7;
+// The foliage shading model's back lighting for blades (R14.2,
+// lib/diffuse_transmission.slang foliage_transmission): a mild forward lobe
+// (g = 0.3 keeps the side-on transmission of the blades' earlier tuned lobe
+// within 6 %: 0.47 vs 0.5 of the Lambertian exitance, peak 1.55 vs 2), and a
+// little wrap since the shading normal leans up (GRASS_UP_BEND) while the
+// blade itself stands across a low sun.
+static const float GRASS_SCATTER_G = 0.3;
+static const float GRASS_WRAP = 0.2;
 // The shading normal's pull toward up. Besides the soft ground-cover look it
 // is what lets snow settle on the blades: the lighting pass's snow layer
 // covers surfaces by how far their normal faces up (lib/weather_surface.slang).
@@ -225,7 +234,7 @@ struct GBufferOut {
     float4 albedo    : SV_Target0;
     float2 normal    : SV_Target1;
     float4 material  : SV_Target2; // r metallic, g roughness, b occlusion, a coverage
-    float2 clearcoat : SV_Target3;
+    float4 clearcoat : SV_Target3; // lib/shading_model.slang
     float4 emissive  : SV_Target4; // rgb 0 (no emission), a diffuse transmission
     float2 velocity  : SV_Target5;
 }
@@ -258,10 +267,12 @@ GBufferOut fragment_main(VsOut input) {
     const float occlusion = lerp(0.3, 1.0, sqrt(t));
 
     GBufferOut o;
+    // Alpha: no parallax relief (lib/relief_shadow.slang).
     o.albedo = float4(saturate(albedo), 1.0);
     o.normal = oct_encode(n);
     o.material = float4(0.0, GRASS_ROUGHNESS, occlusion, 1.0);
-    o.clearcoat = float2(0.0, 0.0);
+    // Foliage shading; blades are thin leaves: no canopy extinction.
+    o.clearcoat = shading_foliage(GRASS_SCATTER_G, GRASS_WRAP, 0.0);
     // Diffuse transmission (lighting.slang, lib/diffuse_transmission.slang):
     // blades thin toward the tip, which lets more light through.
     o.emissive = float4(0.0, 0.0, 0.0, g_params.cover_color.w * lerp(0.75, 1.0, t));
