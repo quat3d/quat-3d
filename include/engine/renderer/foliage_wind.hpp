@@ -84,10 +84,16 @@ struct FoliageWindSettings {
 // The render settings' foliage group (render_settings.hpp `foliage.*`): wind
 // on or off and global scales on the authored amplitudes, applied when the
 // frame builds its draw records.
+//
+// Detail motion (branch bob and leaf flutter) ships off: its phases vary per
+// vertex, so the corners of one leaf or needle card move out of step and the
+// card shears (#584: per-card pivots and phases baked at cook time, flutter
+// as a rotation). The materials keep their authored amplitudes; a scene or
+// `render.settings` turns detail on with detail_scale > 0.
 struct FoliageWindTuning {
     bool  enabled = true;
     float bend_scale = 1.0F;   // main bend and sway
-    float detail_scale = 1.0F; // branch and leaf flutter
+    float detail_scale = 0.0F; // branch and leaf flutter (off until #584)
 
     static constexpr float k_max_scale = 4.0F;
 };

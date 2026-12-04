@@ -176,6 +176,26 @@ TEST(FoliageWind, TuningScalesAndDisables) {
     EXPECT_FALSE(r::tuned(s, r::FoliageWindTuning{}, 0.0F).moves());
 }
 
+// Detail motion ships off (#584: per-vertex phases shear leaf cards): the
+// default tuning keeps the main bend and sway and zeroes branch and flutter,
+// and detail_scale turns them back on.
+TEST(FoliageWind, DetailMotionIsOffByDefault) {
+    const r::FoliageWindSettings s = tree_settings();
+    ASSERT_GT(s.branch, 0.0F);
+    ASSERT_GT(s.flutter, 0.0F);
+    const r::FoliageWindSettings shipped = r::tuned(s, r::FoliageWindTuning{});
+    EXPECT_FLOAT_EQ(shipped.bend, s.bend);
+    EXPECT_FLOAT_EQ(shipped.sway, s.sway);
+    EXPECT_FLOAT_EQ(shipped.branch, 0.0F);
+    EXPECT_FLOAT_EQ(shipped.flutter, 0.0F);
+    EXPECT_TRUE(shipped.moves());
+    r::FoliageWindTuning on;
+    on.detail_scale = 1.0F;
+    const r::FoliageWindSettings detailed = r::tuned(s, on);
+    EXPECT_FLOAT_EQ(detailed.branch, s.branch);
+    EXPECT_FLOAT_EQ(detailed.flutter, s.flutter);
+}
+
 // Last frame's time stays continuous with this frame's across the wrap.
 TEST(FoliageWind, WindTimeWrapsContinuously) {
     const engine::weather::WindFieldParams p;

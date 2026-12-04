@@ -126,7 +126,7 @@ pub struct FoliageRenderParams {
     /// Scale on every model's main bend and sway, 0..4 (default 1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bend_scale: Option<f64>,
-    /// Scale on branch motion and leaf flutter, 0..4 (default 1).
+    /// Scale on branch motion and leaf flutter, 0..4 (default 0: off until per-card phases land, #584).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail_scale: Option<f64>,
 }

@@ -19,8 +19,8 @@ inline constexpr std::array k_foliage_fields = {
                       1.0F, "", "Scale on every model's main bend and sway",
                       &field_ref<&S::foliage, &FoliageS::bend_scale>},
     RenderSettingDesc{"foliage", "detail_scale", "detail", T::number, 0.0F,
-                      FoliageS::k_max_scale, 1.0F, "",
-                      "Scale on branch motion and leaf flutter",
+                      FoliageS::k_max_scale, FoliageS{}.detail_scale, "",
+                      "Scale on branch motion and leaf flutter (off by default: cards shear, #584)",
                       &field_ref<&S::foliage, &FoliageS::detail_scale>},
 };
 

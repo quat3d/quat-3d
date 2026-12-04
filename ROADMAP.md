@@ -535,7 +535,8 @@ JSON-RPC over loopback TCP to the engine.
     Sousa (GPU Gems 3 ch. 16): a cantilever main bend with length
     preservation, drag ~ speed² and a natural-frequency sway (Zioma, GPU
     Gems 3 ch. 6), then branch and leaf-edge flutter phased by continuous
-    object-space fields (no vertex colours). A compute pass
+    object-space fields (no vertex colours); detail motion ships off
+    (`foliage.detail_scale` 0) until #584 bakes per-card pivots and phases. A compute pass
     (`FoliageWindPass`) evaluates the R13.1 field at every bending
     instance's root, this frame and last, so bark and leaves bend alike; the
     GBuffer, shadow casters and pick apply `lib/foliage_wind.slang` (CPU twin

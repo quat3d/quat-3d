@@ -6,13 +6,13 @@
     "QUAT_WINDOW_SIZE": "960x540",
     "QUAT_SCENE": "assets/scenes/foliage_backlit.json"
   },
-  "caption": "Foliage wind and translucency (R14.2): oaks, birches, bushes and spruces against a low sun, leaves glowing through (two-sided foliage shading), bent and fluttering in a 13 m/s gusty wind",
+  "caption": "Foliage wind and translucency (R14.2): oaks, birches, bushes and spruces against a low sun, leaves glowing through (two-sided foliage shading), bending and swaying in a 13 m/s gusty wind",
   "notes": [
     "R14.2: a small grove of the generated nature models (assets/meshes/nature,",
     "with quat_foliage extras) on a flat meadow, weather wind 13 m/s toward +X",
     "(across the view) with gusts and swirl. 60 frames at the capture's fixed",
-    "step (CAPTURE_DT, 1/15 s): 4 s of wind, so the sway and the leaf flutter",
-    "are deterministic. The back-lit and front-lit rows share the layout and",
+    "step (CAPTURE_DT, 1/15 s): 4 s of wind, so the sway is deterministic",
+    "(branch motion and leaf flutter ship off until #584). The back-lit and front-lit rows share the layout and",
     "differ only in the sun: back light shows the foliage model's transmission,",
     "front light the bend."
   ]
