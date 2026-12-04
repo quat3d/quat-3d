@@ -42,10 +42,9 @@ namespace renderer = engine::renderer;
 TEST(GpuGBufferVaryings, PipelinesCreateWithoutValidationMessages) {
     QUAT_REQUIRE_GPU(g);
     (void)g;
+    // Jobs without the layer (the no-editor build) skip, as the other tests
+    // that make their own validated device do; the validated jobs run it.
     if (!validation_layer_installed()) {
-        if (quat::test::gpu_options().require_gpu) {
-            FAIL() << "VK_LAYER_KHRONOS_validation is not installed";
-        }
         GTEST_SKIP() << "VK_LAYER_KHRONOS_validation is not installed";
     }
 
