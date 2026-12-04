@@ -614,7 +614,7 @@ JSON-RPC over loopback TCP to the engine.
     - [ ] **R15.2.3 Lighting at ray hits:** terrain albedo from the material
       layers, cloud shadows on the sun, sky visibility beyond the probes.
     - [ ] **R15.2.4 Real-GPU timings** and the budget work they call for.
-    - [ ] **R15.2.5 Probe spacing without per-scene tuning** (#442; options
+    - [x] **R15.2.5 Probe spacing without per-scene tuning** (#442; options
       3 and 4 of the issue; the owner chose per-scene spacing first, with the
       rule of thumb and a warning, and this later). Adaptive spacing chosen
       from the voxel scene (the free height around the camera), probes added
@@ -627,6 +627,12 @@ JSON-RPC over loopback TCP to the engine.
       GI cost stated. #504 (the moment filtering residual under a thin roof) was
       fixed on its own (hit clamp, variance cap and light-bleeding reduction,
       #597); lobe width, octahedral bilinear and rays per frame stay here.
+      **Done (PR #622):** `gi.probe_spacing_m` 0 (the default) is auto: the
+      free height around the camera picks 0.5, 0.75, 1.0 or 1.5 m
+      (`gi_auto_spacing.hpp`); gi-room reads within 0.75 to 1.33 on the
+      engine's picks. Corners below the probe spacing (0.2 m from two walls,
+      1.7 of the path tracer) stay a known limit, guarded at 1.8: #625
+      (v0.5.0).
 - [ ] **R16 — Water.** FFT ocean (JONSWAP) with single-layer water shading and
   Jolt buoyancy from a deterministic CPU height reference; later heightfield /
   shallow-water local sims and rivers from R10.2 erosion flow. *(medium)*
