@@ -1335,3 +1335,21 @@ the queue is empty, or land them first and only then start the others' CI.
   - #557: a red-run mutation that leaves a parameter unused fails the `-Werror` build instead of the test. Reference every parameter in the mutation. Before starting a review follow-up, diff its list against master; most of #515's points were already fixed.
   - #453: an async resource that defines a draw's shape (a decal's albedo alpha) must gate the draw until it is resident, not fall back to a neutral value. After merging master, list the API or security migrations it brought and check the branch's new code follows them (#385's `read_confined`). A new top-level asset folder shifts every editor screenshot.
   - #453: a push that resolves a merge conflict may start no `pull_request` CI run. Check `actions/runs?head_sha=` within ~10 min and dispatch `ci.yml` if none appears; never push an empty commit or close and reopen the PR.
+- **Orchestration** (2026-12-04 morning):
+  - Launch the watchdog with the tool's background mode, never with `&` inside a foreground command. The `&` copy wrote its events to /dev/null and had to be killed.
+  - Batch probes per CI cycle. A diagnostic branch costs about 45 minutes of CI per push. When a probe result is about to come in, add the next likely discriminators in the same push, and cancel the superseded run; cancelling superseded runs is allowed.
+  - Workers cannot delete branches through the proxy (403). Scratch branches are listed for the owner to delete.
+- **Diagnosing a GPU-only failure** (#554):
+  - If the code of a run that once passed now fails on the same GPU type, the environment changed (driver, host, harness). Stop bisecting engine history.
+  - Build up the failing setup piece by piece from a passing probe: clear value, image usage, barriers, attachment count, then the passes around it. Each step costs one L4 run (about $0.01) and removes one hypothesis.
+  - Read the code path before naming a suspect. The culler returns before creating any pass for an empty draw list, which ruled it out for the empty-frame test.
+- **A fix that removes an over-bright term exposes old artefacts** (#569): the sunlit pane was near-saturated, which hid a GI step (#572). Auto-exposure moves every pixel when a large bright region darkens, so a 94 % pixel change can come from that alone. Before suspecting a global effect, compare per-region ratios and the pre-fix row profile.
+- **Real assets and engine features** (#455 video): Poly Haven GLBs carry no engine extras, so the foliage wind never applied to them. A feature that relies on per-material extras needs a cook-manifest or import path before real content can use it. Render feature videos locally on lavapipe ($0) with CI's game artifact before spending Modal.
+- **Worker lessons:**
+  - #548: keep heavy one-off tooling (ffmpeg) in an image layer only its feature requests. Encode frames where they are rendered instead of streaming raw frames back.
+  - #568: never quote exception messages in anything a CI job publishes. Name the type and site; put detail in a private file. A sanitizer builds its output from slices between matches rather than editing its input, which CodeQL also accepts as a barrier.
+  - #571: a bounded lock wait in a signal handler uses `clock_gettime`, not `std::chrono`, and releases only a lock it acquired.
+  - #574: a varying struct shared by several fragment variants leaves outputs unconsumed. Declare optional varyings through generics (an empty struct means no varying) and give each combination its own vertex entry point.
+  - #575: a cloud container can build a reduced GPU test binary (the module dirs plus tests/support, flags from `scripts/check-compile.sh`'s compile_commands, libktx stubbed, shaders cooked with slangc, lavapipe ICD). lavapipe timestamps leak between zones, so time the whole graph with and without the pass. A GPU-vs-CPU test needs a "reverted channel differs" check so it cannot pass by being insensitive.
+  - #566: navmesh.cpp and its test build standalone with Recast, glm and googletest, a fast loop without vcpkg.
+  - #569: a new consumer of a shared lookup (the CSM) reuses one Slang function and one binding class, never a second copy of the stand-in resources.
