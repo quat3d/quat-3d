@@ -34,6 +34,8 @@ G/R/E work, in the order of
 P8 → G17.1 → G5.1 → G15.1 → G18.1 → R23.1 → R23.2 → G19.1 → R9.5 →
 G18.2/G18.3 → E1 → G6.1 → G11.1 → G17.2 → R25.1 → R25.2/R25.3 → R24 → R23.3.
 
+**v0.4.0 scope (owner, 2026-12-04):** in-flight work plus R15.2.1, R15.2.5, R24.3, #192 and R14.4 (R15.2.4 only if the owner runs the RTX 3070 timings). Deferred to v0.5.0 or later: R14.3, R14.5, R15.2.2, R15.2.3, R16.4, R16.5.
+
 **R27 (vista terrain, owner request 2026-11-29)** runs in parallel with that
 chain on separate workers; it does not reorder it.
 
