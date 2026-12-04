@@ -70,6 +70,21 @@ TEST(SimClock, ResumeDropsPendingSteps) {
     EXPECT_FLOAT_EQ(c.advance(0.016F), 0.016F);
 }
 
+// A breakpoint stop drops the queued steps but leaves the clock paused (#511).
+TEST(SimClock, CancelStepsDropsTheQueueAndStaysPaused) {
+    SimClock c;
+    (void)c.step(10);
+    (void)c.advance(0.016F);
+    c.cancel_steps();
+    EXPECT_EQ(c.state().pending_steps, 0U);
+    EXPECT_EQ(c.state().steps_run, 1U);
+    EXPECT_TRUE(c.state().paused);
+    EXPECT_FLOAT_EQ(c.advance(0.016F), 0.0F) << "nothing queued, still paused";
+    // Steps queued afterwards run as usual.
+    EXPECT_EQ(c.step(1).value_or(0), 2U);
+    EXPECT_FLOAT_EQ(c.advance(0.5F), SimClock::default_step_dt);
+}
+
 TEST(SimClock, IgnoresBadFrameTimes) {
     SimClock c;
     EXPECT_EQ(c.advance(-1.0F), 0.0F);

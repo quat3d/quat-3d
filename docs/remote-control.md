@@ -816,7 +816,10 @@ sim_time_s}`. `engine.info` also reports `paused`.
   waiting requests are accepted (beyond that a request fails with `failed`
   and queues nothing).
   `debug.resume` drops pending steps (their `debug.step`
-  replies then complete). Every simulation system advances by the same
+  replies then complete), and so does a script breakpoint or watch stop:
+  a run that ended with fewer steps than requested replies with
+  `cut_short: true` and `steps_missed` (how many never ran) next to the
+  clock state (#511). Every simulation system advances by the same
   simulated time: real frame time beyond 0.25 s (a hitch) is dropped for
   all of them, a step's `dt` is at most 1/15 s (what one physics update —
   8 fixed 1/120 s substeps — simulates exactly; `debug.step` refuses a
@@ -1459,6 +1462,10 @@ fails with `failed` ("scripts run in play mode"); without a script runtime,
 A breakpoint or watch stops the game: the simulation clock pauses at the end
 of the frame where it fired (a callback cannot be suspended mid-frame), so
 `debug.resume` continues and `debug.step` advances frame by frame. A stop
+drops the steps a `debug.step` had queued behind it (that call replies with
+`cut_short: true`), and breakpoints fire only in simulated frames: a line
+that `script.call` or `script.eval` runs while the game is paused is not a
+hit. A stop
 notes a `script_stopped` scene event (`events.poll`); `script.debug` says
 where. Mechanics and guarantees are in
 [scripting.md](scripting.md#breakpoints-and-watches).
