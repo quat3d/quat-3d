@@ -2014,7 +2014,9 @@ jobs:
           QUAT_VALIDATION: 1
         run: |
           $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows\bin;$env:PATH"
-          .\build\windows-release\tests\engine_tests.exe --gtest_filter='GpuDecals.*' --gtest_repeat=40 --gtest_catch_exceptions=0 --gtest_brief=1
+          .\build\windows-release\tests\engine_tests.exe --gtest_filter='GpuDecals.*' --gtest_repeat=50 --gtest_catch_exceptions=0 --gtest_brief=1
+          .\build\windows-release\tests\engine_tests.exe --gtest_filter='GpuDecals.TheRecordCacheFollowsAPlayStopRestore' --gtest_repeat=300 --gtest_catch_exceptions=0 --gtest_brief=1
+          .\build\windows-release\tests\engine_tests.exe --gtest_filter='GpuDecalClusters.*:GpuDecals.*:GpuDecalTextures.*' --gtest_shuffle --gtest_repeat=30 --gtest_catch_exceptions=0 --gtest_brief=1
 
       - name: Show crash reports
         if: always()
