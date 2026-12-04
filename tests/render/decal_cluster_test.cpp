@@ -198,6 +198,50 @@ TEST(GpuDecalClusters, ListsMatchTheCpuReference) {
     EXPECT_GT(total, visible) << "visible decals should span several clusters";
 }
 
+// decal_cull.slang's bounds are the CPU reference's (decal_screen_bounds):
+// boxes in view, across the near plane, around the camera, behind it and off
+// to the side. (Read back through the cluster cull's graph.)
+TEST(GpuDecalClusters, DecalCullBoundsMatchTheCpuReference) {
+    QUAT_REQUIRE_GPU(g);
+    auto rnd = Renderer::create(*g);
+    ASSERT_OK(rnd);
+    auto lights = r::LightCullPass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(lights);
+    const glm::vec3 camera = glm::vec3(glm::inverse(k_view)[3]);
+    const glm::vec3 forward = glm::normalize(-camera);
+    const auto box_at = [](glm::vec3 centre, float size) {
+        return *r::make_decal_gpu(glm::scale(glm::translate(glm::mat4(1.0F), centre), glm::vec3(size)), {});
+    };
+    const std::vector<r::DecalGpu> decals{
+        box_at({0.0F, 0.0F, 0.0F}, 3.0F),               // in view
+        box_at({2.0F, 1.0F, -3.0F}, 1.5F),              // in view, off axis
+        box_at(camera + forward * 0.1F, 2.0F),          // across the near plane
+        box_at(camera, 4.0F),                           // around the camera
+        box_at(camera - forward * 5.0F, 1.0F),          // behind it
+        box_at({100.0F, 0.0F, 0.0F}, 2.0F),             // far to the side
+    };
+    auto got = run(*g, *rnd, *lights, decals);
+    ASSERT_OK(got);
+    ASSERT_TRUE(got->declared);
+    const glm::mat4 vp = projection() * k_view;
+    int visible = 0;
+    for (std::size_t i = 0; i < decals.size(); ++i) {
+        const r::DecalBoundsGpu want = r::decal_screen_bounds(decals[i], vp, glm::vec2(64.0F), camera);
+        const r::DecalBoundsGpu have = got->bounds[i];
+        ASSERT_EQ(r::decal_bounds_empty(have), r::decal_bounds_empty(want)) << "decal " << i;
+        if (r::decal_bounds_empty(want)) continue;
+        ++visible;
+        for (int k = 0; k < 4; ++k) {
+            EXPECT_NEAR(have.rect[k], want.rect[k], 1.0F) << "decal " << i << " rect " << k;
+        }
+        EXPECT_NEAR(have.depth.x, want.depth.x, 1e-3F) << "decal " << i;
+        EXPECT_NEAR(have.depth.y, want.depth.y, 1e-3F) << "decal " << i;
+        EXPECT_NEAR(have.depth.z, want.depth.z, 1e-3F) << "decal " << i;
+    }
+    EXPECT_GE(visible, 4) << "in view x2, across the near plane, around the camera";
+    EXPECT_LT(visible, static_cast<int>(decals.size())) << "some decals are culled";
+}
+
 TEST(GpuDecalClusters, NoDecalsNoClusters) {
     QUAT_REQUIRE_GPU(g);
     auto rnd = Renderer::create(*g);
