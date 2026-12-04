@@ -584,8 +584,12 @@ JSON-RPC over loopback TCP to the engine.
     per-(tile, recipe) pools under a stated memory budget, budgeted per
     frame like terrain synthesis, tested against the CPU reference; (3)
     instance culling from GPU counts, with LOD, shadows, wind and picking,
-    and a screenshot row. Recipes do not compete with each other here:
-    soil depth and canopy-radius competition are R27.6.
+    and a screenshot row. Recipes compete by priority: a candidate inside
+    the clearance (canopy radius, ≤ 3 cells) of a higher-priority candidate
+    that passes its own rules is rejected. The test is non-transitive, so it
+    reaches one clearance and reads the neighbour tile that holds the
+    competitor: exact across tile edges; candidates whose competitor's tile
+    is not resident stay pending. Soil depth is R27.6.
   - [ ] **R14.5 Thick-canopy refinements** (the shadow-map thickness itself
     shipped in R14.2): count only canopy casters in the thickness (a
     first-canopy-caster depth beside the opaque one, so a thin wall in front
@@ -1068,11 +1072,9 @@ JSON-RPC over loopback TCP to the engine.
     Muijden, *GPU-based procedural placement in Horizon Zero Dawn*;
     Cordonnier et al. 2017), feeding R9.2 scatter on the GPU; octahedral
     impostors (R14) so whole forests render to the horizon. R14.4 already
-    places by flow, altitude tree line (aspect-shifted), slope, aspect and
-    clustering; what remains here is soil depth and competition between
-    recipes (canopy radius, priority), which needs neighbours across tile
-    edges and so a placement order R14.4's per-cell evaluation does not
-    have.
+    places by flow, altitude tree line (aspect-shifted), slope, aspect,
+    clustering and priority / canopy-clearance competition; what remains
+    here is soil depth (and any transitive, successional competition).
 - [x] **R28 — Parallax occlusion mapping** *(owner request 2026-12-02:
   "parallax makes normal mapping look better on surfaces like brick
   walls")*. Height-field relief on materials (#400).

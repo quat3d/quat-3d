@@ -3,7 +3,8 @@
 // engine_components.cpp (ROADMAP S9); see src/scene/codec/README.md.
 //
 // JSON: {"seed": 7, "recipes": [{"name": "pines", "gltf_path": ..., "density":
-// 0.04, "min_spacing": 3, "height": [400, 1800, 50], "slope": [0, 30, 5], ...}]}.
+// 0.04, "min_spacing": 3, "priority": 1, "clearance": 4, "height": [400,
+// 1800, 50], "slope": [0, 30, 5], ...}]}.
 // A range rule is [min, max] or [min, max, soft]; null (or absent on a new
 // recipe) disables it.
 
@@ -16,6 +17,7 @@
 
 #include "engine/core/json_fields.hpp"
 #include "engine/scene/biome.hpp"
+#include "engine/scene/biome_place.hpp"
 #include "engine/scene/component_registry.hpp"
 #include "scene/component_json_internal.hpp"
 
@@ -77,6 +79,8 @@ json encode_recipe(const BiomeRecipe& r) {
               {"enabled", r.enabled},
               {"density", r.density},
               {"min_spacing", r.min_spacing},
+              {"priority", r.priority},
+              {"clearance", r.clearance_m},
               {"height", range_value(r.height)},
               {"slope", range_value(r.slope)},
               {"flow", range_value(r.flow)},
@@ -112,6 +116,8 @@ void decode_recipe(JsonFields& f, BiomeRecipe& r) {
     f.boolean("enabled", r.enabled);
     f.number("density", r.density, 0.0F, k_max_biome_density);
     f.number("min_spacing", r.min_spacing, 0.0F, 1000.0F);
+    f.integer("priority", r.priority, -1000, 1000);
+    f.number("clearance", r.clearance_m, 0.0F, 1000.0F);
     read_rule(f, "height", r.height, -100000.0F, 100000.0F, 10000.0F);
     read_rule(f, "slope", r.slope, 0.0F, 90.0F, 90.0F);
     read_rule(f, "flow", r.flow, 0.0F, 1.0F, 1.0F);
@@ -153,6 +159,14 @@ void decode_recipe(JsonFields& f, BiomeRecipe& r) {
     f.number("lod_bias", r.lod_bias, -4.0F, 4.0F);
     f.number("shadow_distance", r.shadow_distance, 0.0F, 100000.0F);
     f.boolean("cast_shadows", r.cast_shadows);
+    // The clearance reaches at most k_biome_clearance_cells of the recipe's
+    // own cells (biome.hpp): say so rather than clamp it silently.
+    const float reach = k_biome_clearance_cells * biome_cell_size(r);
+    if (r.clearance_m > reach * 1.0001F) {
+        f.fail("clearance", "at most " + std::to_string(k_biome_clearance_cells) +
+                                " cells of the recipe (" + std::to_string(reach) +
+                                " m at this density); lower it or the density");
+    }
 }
 
 } // namespace

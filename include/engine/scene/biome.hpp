@@ -12,9 +12,16 @@
 // cell), so its fate depends only on its own cell and the ground under it:
 // streaming tiles in or out never moves another placement.
 //
+// Recipes compete by priority: a candidate is rejected when a candidate of a
+// higher-priority recipe that passes its own rules stands within that
+// recipe's clearance (its canopy radius), so trees keep their ground clear
+// of the shrubs under them. The test reads only the competitor's own rules,
+// not whether it was itself suppressed, so it reaches one clearance radius
+// and no further, across tile edges included.
+//
 // The CPU reference is scene/biome_place.hpp; the GPU pass that places
 // resident tiles (R14.4 PR 2) follows it and is tested against it. Soil depth
-// and canopy-radius competition between recipes are R27.6.
+// is R27.6.
 
 #include <cstdint>
 #include <string>
@@ -72,6 +79,11 @@ struct BiomeRecipe {
     float       density = 0.05F;     // placements per m² at full weight
     float       min_spacing = 0.0F;  // metres between any two of this recipe's placements
     bool        enabled = true;
+    // Competition: higher priority wins. A placement keeps every candidate of
+    // a lower-priority recipe at least `clearance_m` away (0: none), up to
+    // k_biome_clearance_cells of its own cells.
+    std::int32_t priority = 0;
+    float        clearance_m = 0.0F;
     // Rules over the ground.
     BiomeRange    height;           // metres
     BiomeRange    slope;            // degrees
@@ -98,6 +110,9 @@ struct BiomeRecipe {
 
 inline constexpr std::size_t k_max_biome_recipes = 32;
 inline constexpr float       k_max_biome_density = 10.0F; // per m²
+// A clearance reaches at most this many of the recipe's own cells, so a
+// competition test reads at most (2 x 3 + 1)² = 49 cells per competitor.
+inline constexpr float       k_biome_clearance_cells = 3.0F;
 
 struct Biome {
     std::uint32_t            seed = 1;

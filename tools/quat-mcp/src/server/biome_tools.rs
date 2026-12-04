@@ -46,7 +46,7 @@ mod tests {
         let preview = outputs::contract::<outputs::BiomePreview>();
         let reply = json!({"entity": 4, "seed": 1, "tiles": 9, "area_m2": 9.0e6, "kept": 120,
             "recipes": [{"index": 0, "name": "pines", "enabled": true, "candidates": 400,
-                         "kept": 120, "per_hectare": 0.13}],
+                         "kept": 120, "suppressed": 30, "pending": 4, "per_hectare": 0.13}],
             "samples": [{"recipe": 0, "position": [1.0, 2.0, 3.0], "rotation": [0.0, 0.0, 0.0, 1.0],
                          "scale": 1.1}]});
         assert!(preview.check(&reply).is_ok());

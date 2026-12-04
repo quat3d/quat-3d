@@ -358,8 +358,12 @@ pub struct BiomeRecipeCount {
     pub enabled: bool,
     /// Lattice cells whose candidate fell in the tiles / region.
     pub candidates: u64,
-    /// Candidates its rules kept.
+    /// Candidates placed.
     pub kept: u64,
+    /// Kept by their own rules, cleared by a higher-priority recipe.
+    pub suppressed: u64,
+    /// Waiting for a competitor's tile to stream in.
+    pub pending: u64,
     /// Kept per hectare of the area covered.
     pub per_hectare: f64,
 }

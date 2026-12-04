@@ -58,6 +58,8 @@ TEST_F(WorldBiome, CountsMatchTheReferenceAndFiltersApply) {
     EXPECT_GT(low, 50U);
     EXPECT_GT(high, 50U);
     EXPECT_EQ(out["kept"].get<std::uint64_t>(), low + high);
+    EXPECT_EQ(out["recipes"][0]["suppressed"], 0); // no clearance set
+    EXPECT_EQ(out["recipes"][0]["pending"], 0);
     ASSERT_EQ(out["samples"].size(), 8U);
     for (const Json& p : out["samples"]) {
         const float y = p["position"][1].get<float>();

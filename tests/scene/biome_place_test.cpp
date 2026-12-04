@@ -324,6 +324,112 @@ TEST(BiomePlace, DeterministicBits) {
     EXPECT_EQ(h, 399377458529156020ULL) << "reference hash (update only for an intended change)";
 }
 
+// Two recipes: sparse trees that clear 4 m around them, dense shrubs under.
+s::Biome woodland() {
+    s::Biome b;
+    b.seed = 5;
+    s::BiomeRecipe trees = meadow(0.04F); // 5 m cells: 4 m is under 3 cells
+    trees.name = "trees";
+    trees.priority = 1;
+    trees.clearance_m = 4.0F;
+    s::BiomeRecipe shrubs = meadow(0.6F);
+    shrubs.name = "shrubs";
+    b.recipes = {trees, shrubs};
+    return b;
+}
+
+// Competition crosses tile edges exactly: 2x2 tiles, each looking up
+// competitors on all four, place (and leave pending on the block's rim) what
+// one big tile does; no shrub stands within a tree's clearance; and recipes
+// of equal priority do not compete.
+TEST(BiomePlace, CompetitionClearsGroundAcrossTileEdges) {
+    const s::Biome b = woodland();
+    std::vector<t::Heightmap> maps;
+    for (std::int32_t tz = 0; tz < 2; ++tz) {
+        for (std::int32_t tx = 0; tx < 2; ++tx) maps.push_back(tile(tx, tz));
+    }
+    std::vector<s::BiomeGround> world;
+    for (std::size_t i = 0; i < 4; ++i) {
+        world.push_back(ground_of(maps[i], static_cast<std::int32_t>(i % 2), static_cast<std::int32_t>(i / 2)));
+    }
+    std::set<Key> split;
+    std::vector<s::BiomePlacement> trees;
+    std::uint32_t suppressed = 0;
+    std::uint32_t pending = 0; // on the block's outer rim, whose competitors lie off it
+    for (const s::BiomeGround& g : world) {
+        std::vector<s::BiomePlacement> out;
+        (void)s::biome_place_tile(b, 0, g, trees, {}, world);
+        const s::BiomeTileStats st = s::biome_place_tile(b, 1, g, out, {}, world);
+        suppressed += st.suppressed;
+        pending += st.pending;
+        for (const auto& p : out) EXPECT_TRUE(split.insert(key_of(p)).second);
+    }
+    EXPECT_GT(trees.size(), 10U);
+    EXPECT_GT(suppressed, 50U);
+    const t::Heightmap whole = tile(0, 0, 2 * (k_res - 1) + 1);
+    const s::BiomeGround big = ground_of(whole, 0, 0);
+    std::vector<s::BiomePlacement> joined_list;
+    const s::BiomeTileStats bs = s::biome_place_tile(b, 1, big, joined_list, {}, std::span(&big, 1));
+    EXPECT_EQ(bs.suppressed, suppressed);
+    EXPECT_EQ(bs.pending, pending);
+    EXPECT_GT(pending, 0U);
+    std::set<Key> joined;
+    for (const auto& p : joined_list) joined.insert(key_of(p));
+    EXPECT_EQ(split, joined);
+    for (const auto& shrub : joined_list) {
+        for (const auto& tree : trees) {
+            const glm::vec2 d(shrub.position.x - tree.position.x, shrub.position.z - tree.position.z);
+            EXPECT_GE(glm::dot(d, d), 16.0F) << "a shrub inside a tree's clearance";
+        }
+    }
+    // Equal priority: independent recipes.
+    s::Biome tie = b;
+    tie.recipes[1].priority = 1;
+    std::vector<s::BiomePlacement> free_shrubs;
+    const s::BiomeTileStats ts = s::biome_place_tile(tie, 1, big, free_shrubs, {}, std::span(&big, 1));
+    EXPECT_EQ(ts.suppressed, 0U);
+    EXPECT_EQ(ts.pending, 0U);
+    EXPECT_EQ(free_shrubs.size(), joined_list.size() + bs.suppressed + bs.pending);
+    EXPECT_EQ(s::biome_contest_cells(b, 0), 0U);
+    EXPECT_GT(s::biome_contest_cells(b, 1), 0U);
+    EXPECT_LE(s::biome_contest_cells(b, 1), 49U);
+}
+
+// Without its neighbours a tile leaves the candidates near its edges whose
+// competitors stand across them pending: never placed then removed. What it
+// does place is exactly what it places with the neighbours resident.
+TEST(BiomePlace, CompetitorsOnMissingTilesLeaveCandidatesPending) {
+    const s::Biome b = woodland();
+    const t::Heightmap centre = tile(0, 0);
+    std::vector<t::Heightmap> maps;
+    std::vector<s::BiomeGround> world;
+    for (std::int32_t tz = -1; tz <= 1; ++tz) {
+        for (std::int32_t tx = -1; tx <= 1; ++tx) maps.push_back(tile(tx, tz));
+    }
+    for (std::size_t i = 0; i < 9; ++i) {
+        world.push_back(ground_of(maps[i], static_cast<std::int32_t>(i % 3) - 1, static_cast<std::int32_t>(i / 3) - 1));
+    }
+    const s::BiomeGround g = ground_of(centre, 0, 0);
+    std::vector<s::BiomePlacement> alone;
+    std::vector<s::BiomePlacement> full;
+    const s::BiomeTileStats sa = s::biome_place_tile(b, 1, g, alone);
+    const s::BiomeTileStats sf = s::biome_place_tile(b, 1, g, full, {}, world);
+    EXPECT_GT(sa.pending, 0U);
+    EXPECT_EQ(sf.pending, 0U);
+    EXPECT_EQ(sa.kept + sa.suppressed + sa.pending, sf.kept + sf.suppressed);
+    std::set<Key> with;
+    for (const auto& p : full) with.insert(key_of(p));
+    for (const auto& p : alone) EXPECT_TRUE(with.contains(key_of(p))) << "placed alone but not with neighbours";
+    // Pending candidates lie within the largest clearance (4 m) of an edge.
+    std::set<Key> mine;
+    for (const auto& p : alone) mine.insert(key_of(p));
+    for (const auto& p : full) {
+        if (mine.contains(key_of(p))) continue;
+        const float edge = std::min({p.position.x, p.position.z, k_tile_m - p.position.x, k_tile_m - p.position.z});
+        EXPECT_LT(edge, 4.0F);
+    }
+}
+
 TEST(BiomeCodec, RoundTripsAndRejectsMalformedRecipes) {
     entt::registry r;
     const entt::entity e = r.create();
@@ -332,7 +438,7 @@ TEST(BiomeCodec, RoundTripsAndRejectsMalformedRecipes) {
          "min_spacing": 3, "height": [400, 1800, 50], "slope": [0, 30], "flow": [0.2, 0.7, 0.1],
          "aspect": {"facing": 180, "min_alignment": 0.2}, "tree_line": {"altitude": 1700, "falloff": 120,
          "warm": 180, "aspect_shift": 150}, "cluster": {"scale": 40, "strength": 0.5},
-         "scale": [0.8, 1.3], "wind_scale": 0.8, "lod_bias": 0.5}]})");
+         "scale": [0.8, 1.3], "wind_scale": 0.8, "lod_bias": 0.5, "priority": 2, "clearance": 6}]})");
     ASSERT_OK(s::apply_component(r, e, "biome", in, true));
     const s::Biome& b = r.get<s::Biome>(e);
     ASSERT_EQ(b.recipes.size(), 1U);
@@ -344,6 +450,8 @@ TEST(BiomeCodec, RoundTripsAndRejectsMalformedRecipes) {
     EXPECT_FALSE(b.recipes[0].wear.enabled);
     EXPECT_TRUE(b.recipes[0].tree_line.enabled);
     EXPECT_FLOAT_EQ(b.recipes[0].tree_line.aspect_shift_m, 150.0F);
+    EXPECT_EQ(b.recipes[0].priority, 2);
+    EXPECT_FLOAT_EQ(b.recipes[0].clearance_m, 6.0F);
     const json out = s::encode_components(r, e)["biome"];
     EXPECT_EQ(out["recipes"][0]["height"], json::array({400.0, 1800.0, 50.0}));
     EXPECT_TRUE(out["recipes"][0]["wear"].is_null());
@@ -355,7 +463,10 @@ TEST(BiomeCodec, RoundTripsAndRejectsMalformedRecipes) {
 
     for (const char* bad : {R"({"recipes": [{"density": 50}]})", R"({"recipes": [{"slope": [10, 5]}]})",
                             R"({"recipes": [{"height": [0, 1, -1]}]})", R"({"recipes": [{"aspect": {"facing": 999}}]})",
-                            R"({"recipes": [{"nope": 1}]})", R"({"recipes": 3})"}) {
+                            R"({"recipes": [{"nope": 1}]})", R"({"recipes": 3})",
+                            // 3 cells of 1/sqrt(0.25) = 2 m reach 6 m, not 7.
+                            R"({"recipes": [{"density": 0.25, "clearance": 7}]})",
+                            R"({"recipes": [{"priority": 1.5}]})"}) {
         const entt::entity x = r.create();
         EXPECT_FALSE(s::apply_component(r, x, "biome", json::parse(bad), true)) << bad;
     }

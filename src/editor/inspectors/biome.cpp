@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include "engine/scene/biome.hpp"
+#include "engine/scene/biome_place.hpp"
 #include "inspect.hpp"
 
 namespace engine::editor {
@@ -42,6 +43,19 @@ void draw_recipe(scene::BiomeRecipe& r, const ui::AssetSpec& models) {
     (void)ui::prop_float("Min spacing", r.min_spacing,
                          {.speed = 0.05F, .min = 0.0F, .max = 1000.0F, .format = "%.2f m"},
                          {.reset = 0.0F, .tooltip = "No two placements of this recipe closer (up to the cell size)"});
+
+    int priority = r.priority;
+    if (ui::prop_int("Priority", priority, {.speed = 0.1F, .min = -1000, .max = 1000},
+                     {.reset = 0, .tooltip = "Higher-priority recipes clear lower ones within their clearance"})) {
+        r.priority = priority;
+    }
+    (void)ui::prop_float("Clearance", r.clearance_m,
+                         {.speed = 0.05F, .min = 0.0F, .max = 1000.0F, .format = "%.2f m"},
+                         {.reset = 0.0F,
+                          .tooltip = "Lower-priority recipes place nothing this close (canopy radius; at most 3 cells)"});
+    if (r.clearance_m > scene::biome_clearance(r) && r.enabled && r.density > 0.0F) {
+        ui::prop_note("Clearance is capped at 3 cells of this recipe at its density.");
+    }
 
     ui::prop_separator("Rules");
     draw_range_rule("Height", r.height, {.speed = 1.0F, .min = -100000.0F, .max = 100000.0F, .format = "%.0f m"},

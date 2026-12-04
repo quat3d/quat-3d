@@ -201,12 +201,119 @@ BiomeRect tile_clip(const BiomeGround& tile, const BiomeRect& clip) {
     return {glm::max(lo, clip.min), glm::min(lo + glm::vec2(tile.map->tile_size_m), clip.max)};
 }
 
+bool placeable(const BiomeRecipe& r) { return r.enabled && r.density > 0.0F; }
+
 bool placeable(const Biome& biome, std::uint32_t index, const BiomeGround& tile) {
     return index < biome.recipes.size() && tile.map != nullptr && tile.map->valid() &&
-           biome.recipes[index].enabled && biome.recipes[index].density > 0.0F;
+           placeable(biome.recipes[index]);
+}
+
+// A recipe's candidate lattice.
+struct Lattice {
+    std::uint32_t key = 0;
+    float         cell = 1.0F;
+    float         margin = 0.0F;
+    float         span = 1.0F;
+};
+
+Lattice lattice_of(const BiomeRecipe& r, std::uint32_t index) {
+    Lattice l;
+    l.key = biome_recipe_key(r, index);
+    l.cell = biome_cell_size(r);
+    l.margin = std::min(std::max(r.min_spacing, 0.0F), l.cell) * 0.5F;
+    l.span = l.cell - 2.0F * l.margin;
+    return l;
+}
+
+std::int32_t cell_index(float v, float cell) { return static_cast<std::int32_t>(std::floor(v / cell)); }
+
+struct Candidate {
+    glm::vec2  xz{0.0F};
+    glm::uvec4 hash{0U};
+};
+
+Candidate candidate(std::uint32_t seed, const Lattice& l, std::int32_t ix, std::int32_t iz) {
+    Candidate c;
+    c.hash = biome_pcg4d({seed, l.key ^ k_salt_candidate, bits_of(ix), bits_of(iz)});
+    c.xz = glm::vec2(static_cast<float>(ix) * l.cell + l.margin + l.span * unit(c.hash.x),
+                     static_cast<float>(iz) * l.cell + l.margin + l.span * unit(c.hash.y));
+    return c;
+}
+
+bool holds(const BiomeGround& g, glm::vec2 xz) {
+    if (g.map == nullptr || !g.map->valid()) return false;
+    const glm::vec2 lo(g.origin.x, g.origin.z);
+    const glm::vec2 hi = lo + glm::vec2(g.map->tile_size_m);
+    return xz.x >= lo.x && xz.x < hi.x && xz.y >= lo.y && xz.y < hi.y;
+}
+
+// The resident tile that owns `xz` (half-open), or nullptr.
+const BiomeGround* owner(glm::vec2 xz, const BiomeGround& tile, std::span<const BiomeGround> world) {
+    if (holds(tile, xz)) return &tile;
+    for (const BiomeGround& g : world) {
+        if (holds(g, xz)) return &g;
+    }
+    return nullptr;
+}
+
+enum class Contest : std::uint8_t { clear, beaten, pending };
+
+// Whether a candidate of recipe `index` at `xz` stands within the clearance
+// of a higher-priority candidate that its own rules keep. A beaten verdict
+// found on resident ground is final whatever else is missing; otherwise a
+// competitor on a missing tile leaves the candidate pending.
+Contest contest(const Biome& biome, std::uint32_t index, glm::vec2 xz, const BiomeGround& tile,
+                std::span<const BiomeGround> world) {
+    const BiomeRecipe& self = biome.recipes[index];
+    bool pending = false;
+    for (std::uint32_t j = 0; j < biome.recipes.size(); ++j) {
+        const BiomeRecipe& other = biome.recipes[j];
+        if (j == index || other.priority <= self.priority) continue;
+        const float radius = biome_clearance(other);
+        if (!(radius > 0.0F)) continue;
+        const Lattice l = lattice_of(other, j);
+        const std::int32_t x0 = cell_index(xz.x - radius, l.cell);
+        const std::int32_t x1 = cell_index(xz.x + radius, l.cell);
+        const std::int32_t z0 = cell_index(xz.y - radius, l.cell);
+        const std::int32_t z1 = cell_index(xz.y + radius, l.cell);
+        for (std::int32_t iz = z0; iz <= z1; ++iz) {
+            for (std::int32_t ix = x0; ix <= x1; ++ix) {
+                const Candidate c = candidate(biome.seed, l, ix, iz);
+                const glm::vec2 d = c.xz - xz;
+                if (!(d.x * d.x + d.y * d.y < radius * radius)) continue;
+                const BiomeGround* g = owner(c.xz, tile, world);
+                if (g == nullptr) {
+                    pending = true;
+                    continue;
+                }
+                const float w = biome_weight(other, biome.seed, l.key, c.xz, biome_sample_ground(*g, c.xz));
+                if (unit(c.hash.z) < w) return Contest::beaten;
+            }
+        }
+    }
+    return pending ? Contest::pending : Contest::clear;
 }
 
 } // namespace
+
+float biome_clearance(const BiomeRecipe& recipe) {
+    if (!placeable(recipe) || !(recipe.clearance_m > 0.0F)) return 0.0F;
+    return std::min(recipe.clearance_m, k_biome_clearance_cells * biome_cell_size(recipe));
+}
+
+std::uint32_t biome_contest_cells(const Biome& biome, std::uint32_t index) {
+    if (index >= biome.recipes.size()) return 0;
+    std::uint32_t cells = 0;
+    for (std::uint32_t j = 0; j < biome.recipes.size(); ++j) {
+        const BiomeRecipe& other = biome.recipes[j];
+        if (j == index || other.priority <= biome.recipes[index].priority) continue;
+        const float radius = biome_clearance(other);
+        if (!(radius > 0.0F)) continue;
+        const auto side = static_cast<std::uint32_t>(std::ceil(2.0F * radius / biome_cell_size(other))) + 1U;
+        cells += side * side;
+    }
+    return cells;
+}
 
 double biome_candidate_estimate(const Biome& biome, std::uint32_t index, const BiomeGround& tile,
                                 const BiomeRect& clip) {
@@ -218,37 +325,38 @@ double biome_candidate_estimate(const Biome& biome, std::uint32_t index, const B
 }
 
 BiomeTileStats biome_place_tile(const Biome& biome, std::uint32_t index, const BiomeGround& tile,
-                                std::vector<BiomePlacement>& out, const BiomeRect& clip) {
+                                std::vector<BiomePlacement>& out, const BiomeRect& clip,
+                                std::span<const BiomeGround> world) {
     BiomeTileStats stats;
     if (!placeable(biome, index, tile)) return stats;
     const BiomeRecipe& r = biome.recipes[index];
-    const std::uint32_t key = biome_recipe_key(r, index);
-    const float cell = biome_cell_size(r);
-    const float margin = std::min(std::max(r.min_spacing, 0.0F), cell) * 0.5F;
-    const float span = cell - 2.0F * margin;
+    const Lattice l = lattice_of(r, index);
     const BiomeRect area = tile_clip(tile, clip);
     const glm::vec2 lo = area.min;
     const glm::vec2 hi = area.max;
     if (!(lo.x < hi.x) || !(lo.y < hi.y)) return stats;
-    const auto first = [&](float v) { return static_cast<std::int32_t>(std::floor(v / cell)); };
-    const std::int32_t x0 = first(lo.x);
-    const std::int32_t x1 = first(hi.x);
-    const std::int32_t z0 = first(lo.y);
-    const std::int32_t z1 = first(hi.y);
+    const std::int32_t x0 = cell_index(lo.x, l.cell);
+    const std::int32_t x1 = cell_index(hi.x, l.cell);
+    const std::int32_t z0 = cell_index(lo.y, l.cell);
+    const std::int32_t z1 = cell_index(hi.y, l.cell);
     for (std::int32_t iz = z0; iz <= z1; ++iz) {
         for (std::int32_t ix = x0; ix <= x1; ++ix) {
-            const glm::uvec4 h = biome_pcg4d({biome.seed, key ^ k_salt_candidate, bits_of(ix), bits_of(iz)});
-            const glm::vec2 xz(static_cast<float>(ix) * cell + margin + span * unit(h.x),
-                               static_cast<float>(iz) * cell + margin + span * unit(h.y));
+            const Candidate c = candidate(biome.seed, l, ix, iz);
+            const glm::vec2 xz = c.xz;
             // Half-open: each candidate belongs to exactly one tile (and
             // one clip rectangle of a partition).
             if (xz.x < lo.x || xz.x >= hi.x || xz.y < lo.y || xz.y >= hi.y) continue;
             ++stats.candidates;
             const BiomeGroundSample g = biome_sample_ground(tile, xz);
-            const float w = biome_weight(r, biome.seed, key, xz, g);
-            if (!(unit(h.z) < w)) continue;
+            const float w = biome_weight(r, biome.seed, l.key, xz, g);
+            if (!(unit(c.hash.z) < w)) continue;
+            switch (contest(biome, index, xz, tile, world)) {
+            case Contest::beaten: ++stats.suppressed; continue;
+            case Contest::pending: ++stats.pending; continue;
+            case Contest::clear: break;
+            }
             // The look: three more draws from a second round of the hash.
-            const glm::uvec4 d = biome_pcg4d(h);
+            const glm::uvec4 d = biome_pcg4d(c.hash);
             BiomePlacement p;
             p.recipe = index;
             p.scale = r.scale_range.x + (r.scale_range.y - r.scale_range.x) * unit(d.x);

@@ -88,7 +88,8 @@ fn handler(method: &str, params: &Value) -> Action {
             "recent_strokes": [{"op": "add", "centre": [0.0, 0.0], "radius": 2.0, "seed": 17}]})),
         "biome.preview" => Action::Reply(json!({"entity": 4, "seed": 1, "tiles": 1,
             "area_m2": 4096.0, "kept": 2, "recipes": [{"index": 0, "name": "pines",
-            "enabled": true, "candidates": 40, "kept": 2, "per_hectare": 4.9}],
+            "enabled": true, "candidates": 40, "kept": 2, "suppressed": 1, "pending": 0,
+            "per_hectare": 4.9}],
             "samples": [{"recipe": 0, "position": [1.0, 2.0, 3.0],
             "rotation": [0.0, 0.0, 0.0, 1.0], "scale": 1.0}]})),
         // A reply that breaks `physics_get_gravity`'s output schema.

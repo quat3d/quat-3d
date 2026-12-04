@@ -288,7 +288,8 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   are bit-identical on every platform — see [`docs/scatter.md`](docs/scatter.md)
 - Biome recipes on the terrain (`biome` component, in progress): vegetation
   placed by height, slope, aspect, an aspect-shifted tree line, the erosion
-  fields and a clustering noise, on a world-space hashed lattice so streamed
+  fields and a clustering noise, recipes clearing ground for higher-priority
+  ones (canopy clearance), on a world-space hashed lattice so streamed
   tiles meet without seams; preview the counts with `biome.preview` /
   the `biome_preview` MCP tool (the GPU placement pass lands next)
 - NPC navigation (Recast/Detour navmesh), path following, patrol routes

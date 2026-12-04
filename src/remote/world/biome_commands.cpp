@@ -21,8 +21,8 @@ namespace engine::remote::world {
 
 namespace {
 
-// Bounds the main-thread work of one request (about 0.1 s and 36 MB of
-// placements at worst).
+// Bounds the main-thread work of one request: candidate cells plus the
+// competitor cells they read (about 0.1 s and 36 MB of placements at worst).
 constexpr double        k_max_preview_candidates = 1 << 20;
 constexpr std::uint32_t k_max_preview_samples = 512;
 constexpr float         k_max_coordinate = 1.0e7F;
@@ -126,11 +126,15 @@ RpcResult biome_preview(Context& ctx, const Json& params) {
         const glm::vec2 hi = glm::min(glm::vec2(tile.origin.x, tile.origin.z) + glm::vec2(tile.map->tile_size_m),
                                       clip.max);
         area += static_cast<double>(std::max(hi.x - lo.x, 0.0F)) * static_cast<double>(std::max(hi.y - lo.y, 0.0F));
-        for (std::uint32_t i = first; i < last; ++i) estimate += scene::biome_candidate_estimate(biome, i, tile, clip);
+        // Each candidate costs one rule evaluation plus its competitor cells.
+        for (std::uint32_t i = first; i < last; ++i) {
+            estimate += scene::biome_candidate_estimate(biome, i, tile, clip) *
+                        (1.0 + static_cast<double>(scene::biome_contest_cells(biome, i)));
+        }
     }
     if (estimate > k_max_preview_candidates) {
         return bad_params("about " + std::to_string(static_cast<std::uint64_t>(estimate)) +
-                          " candidates to evaluate, more than " +
+                          " candidate and competitor cells to evaluate, more than " +
                           std::to_string(static_cast<std::uint64_t>(k_max_preview_candidates)) +
                           ": pass a smaller region, or one recipe");
     }
@@ -141,8 +145,13 @@ RpcResult biome_preview(Context& ctx, const Json& params) {
     for (std::uint32_t i = first; i < last; ++i) {
         const std::size_t before = placed.size();
         std::uint64_t candidates = 0;
+        std::uint64_t suppressed = 0;
+        std::uint64_t pending = 0;
         for (const scene::BiomeGround& tile : tiles) {
-            candidates += scene::biome_place_tile(biome, i, tile, placed, clip).candidates;
+            const scene::BiomeTileStats st = scene::biome_place_tile(biome, i, tile, placed, clip, tiles);
+            candidates += st.candidates;
+            suppressed += st.suppressed;
+            pending += st.pending;
         }
         const std::size_t kept = placed.size() - before;
         total += kept;
@@ -151,6 +160,8 @@ RpcResult biome_preview(Context& ctx, const Json& params) {
                    {"enabled", biome.recipes[i].enabled},
                    {"candidates", candidates},
                    {"kept", kept},
+                   {"suppressed", suppressed},
+                   {"pending", pending},
                    {"per_hectare", area > 0.0 ? static_cast<double>(kept) * 1.0e4 / area : 0.0}};
         recipes.push_back(std::move(entry));
     }
@@ -180,7 +191,7 @@ void register_biome_commands(RpcServer& server, const ContextPtr& ctx) {
                       "What a biome's recipes place on the resident terrain tiles (CPU reference): {entity? (default: "
                       "the first with a biome), recipe? (index or name), region?: {min: [x, z], max: [x, z]}, "
                       "samples?=32} -> {entity, seed, tiles, area_m2, kept, recipes: [{index, name, enabled, "
-                      "candidates, kept, per_hectare}], samples: [{recipe, position, rotation, scale}], warning?}.",
+                      "candidates, kept, suppressed, pending, per_hectare}], samples: [{recipe, position, rotation, scale}], warning?}.",
                       [ctx](const Json& p) { return biome_preview(*ctx, p); });
 }
 

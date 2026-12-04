@@ -15,6 +15,13 @@
 // it, times its clustering noise (density-driven placement as in van
 // Muijden, "GPU-Based Procedural Placement in Horizon Zero Dawn", GDC 2017).
 //
+// Competition (biome.hpp): a candidate whose own rules keep it is still
+// rejected when a kept-by-its-rules candidate of a higher-priority recipe
+// lies within that recipe's clearance. The competitor's ground comes from
+// whichever resident tile holds it, so the result is the same whichever tile
+// asks; a candidate whose competitors stand on a tile that is not resident is
+// `pending` (not placed, not rejected) until that tile streams in.
+//
 // A candidate belongs to the tile whose half-open square [origin, origin +
 // size) holds it, so each lands in exactly one tile, and its position, hash
 // and draws depend only on its cell: adjacent tiles agree on their shared
@@ -23,6 +30,7 @@
 // floating-point contraction: placements are bit-identical on every platform.
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -81,7 +89,17 @@ struct BiomeGroundSample {
 struct BiomeTileStats {
     std::uint32_t candidates = 0; // cells whose candidate falls in the tile
     std::uint32_t kept = 0;
+    std::uint32_t suppressed = 0; // kept by its rules, rejected by a higher-priority recipe
+    std::uint32_t pending = 0;    // needs a competitor on a tile that is not resident
 };
+
+// The recipe's clearance as placement applies it: clearance_m, at most
+// k_biome_clearance_cells of its cells; 0 when it suppresses nothing.
+[[nodiscard]] float biome_clearance(const BiomeRecipe& recipe);
+
+// At most how many competitor cells one candidate of recipe `index` reads
+// (the higher-priority recipes' clearance discs, 49 cells each at most).
+[[nodiscard]] std::uint32_t biome_contest_cells(const Biome& biome, std::uint32_t index);
 
 // A half-open world XZ rectangle [min, max).
 struct BiomeRect {
@@ -90,10 +108,13 @@ struct BiomeRect {
 };
 
 // Appends recipe `index`'s placements on `tile` to `out`, in cell order
-// (z-major, then x), keeping only candidates inside `clip`. Nothing for a
-// disabled recipe or a tile without heights.
+// (z-major, then x), keeping only candidates inside `clip`. Competitors are
+// looked up on `tile` and the tiles of `world` (the resident tiles; `tile`
+// may be among them). Nothing for a disabled recipe or a tile without
+// heights.
 BiomeTileStats biome_place_tile(const Biome& biome, std::uint32_t index, const BiomeGround& tile,
-                                std::vector<BiomePlacement>& out, const BiomeRect& clip = {});
+                                std::vector<BiomePlacement>& out, const BiomeRect& clip = {},
+                                std::span<const BiomeGround> world = {});
 
 // About how many candidates biome_place_tile visits for recipe `index` on
 // the part of `tile` inside `clip` (area / cell², 0 for a disabled recipe):
