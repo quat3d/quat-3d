@@ -237,7 +237,17 @@ public float probe_chebyshev(ProbeVolumeConstants c, int level, float dist, floa
     // blocks (gi-room, PR #285). The floor is variance shadow maps' minimum
     // variance (Donnelly & Lauritzen 2006, sec. 3.1).
     float error = c.blend.z * c.levels[level].spacing.x;
-    float variance = max(abs(moments.x * moments.x - moments.y), error * error);
+    // A lobe laid over one surface, even at a grazing 75 degrees, spreads its
+    // hit distances by about 0.3 of their mean; more than that means it
+    // straddles an edge or a thin occluder and a far tail (rays that flew
+    // past, a plane seen edge-on) has pulled the mean beyond the occluder.
+    // Chebyshev's bound grows with the variance, so that spread would let the
+    // probe through: cap the spread, never below the tracer's own error (#504:
+    // sigma 1.33 m on a mean of 2.16 m let a probe above a thin roof see the
+    // sky below it at weight 0.955).
+    const float spread_of_mean = 0.3;
+    float spread = max(spread_of_mean * moments.x, error);
+    float variance = clamp(abs(moments.x * moments.x - moments.y), error * error, spread * spread);
     float d = dist - moments.x;
     float chebyshev = variance / (variance + d * d);
     return max(chebyshev * chebyshev * chebyshev, 0.0);
