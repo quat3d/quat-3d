@@ -40,6 +40,10 @@ void draw_recipe(scene::BiomeRecipe& r, const ui::AssetSpec& models) {
     (void)ui::prop_float("Density", r.density,
                          {.speed = 0.001F, .min = 0.0F, .max = scene::k_max_biome_density, .format = "%.4f /m²"},
                          {.reset = defaults.density, .tooltip = "Placements per square metre where every rule is met"});
+    (void)ui::prop_float("Range", r.range_m,
+                         {.speed = 1.0F, .min = 0.0F, .max = scene::k_max_biome_range_m, .format = "%.0f m"},
+                         {.reset = defaults.range_m,
+                          .tooltip = "Placed within this distance of the camera (0: never placed at runtime)"});
     (void)ui::prop_float("Min spacing", r.min_spacing,
                          {.speed = 0.05F, .min = 0.0F, .max = 1000.0F, .format = "%.2f m"},
                          {.reset = 0.0F, .tooltip = "No two placements of this recipe closer (up to the cell size)"});
