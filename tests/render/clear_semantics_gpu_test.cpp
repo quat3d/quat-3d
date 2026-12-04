@@ -18,6 +18,8 @@
 #include <vulkan/vulkan.h>
 
 #include "engine/renderer/mesh_pass.hpp"
+#include "engine/rhi/device.hpp"
+#include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
@@ -249,9 +251,9 @@ namespace {
 // readable), cleared to 1.0, no draw and no cull pass: tells whether the
 // attachment set or the MeshPass's own work (cull compute, indirect draws)
 // makes the depth read zero.
-void six_attachment_probe(quat::test::GpuContext* g, bool storage) {
+void six_attachment_probe(const rhi::Device& device, rhi::GpuAllocator& allocator, bool storage) {
     namespace r = engine::renderer;
-    rhi::TransientImagePool pool(g->device, g->allocator);
+    rhi::TransientImagePool pool(device, allocator);
     rhi::RenderGraph graph(pool);
     const VkImageUsageFlags colour_usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
                                            VK_IMAGE_USAGE_SAMPLED_BIT |
@@ -299,7 +301,7 @@ void six_attachment_probe(quat::test::GpuContext* g, bool storage) {
             vkCmdEndRendering(ctx.cmd());
         });
     const VkDeviceSize bytes = static_cast<VkDeviceSize>(k_extent.width) * k_extent.height * 4;
-    auto readback = quat::test::host_readback_buffer(g->allocator, bytes);
+    auto readback = quat::test::host_readback_buffer(allocator, bytes);
     ASSERT_OK(readback);
     const VkBuffer dst = readback->handle();
     (void)graph.add_pass("probe_readback", rhi::PassType::transfer)
@@ -314,7 +316,7 @@ void six_attachment_probe(quat::test::GpuContext* g, bool storage) {
     if (auto c = graph.compile(); !c) {
         GTEST_SKIP() << "probe images not creatable here: " << c.error().message;
     }
-    auto done = quat::test::submit_and_wait(g->device, [&](VkCommandBuffer cmd) {
+    auto done = quat::test::submit_and_wait(device, [&](VkCommandBuffer cmd) {
         graph.execute(cmd);
         quat::test::transfer_to_host_barrier(cmd);
     });
@@ -329,11 +331,37 @@ void six_attachment_probe(quat::test::GpuContext* g, bool storage) {
 
 TEST(GpuClearSemantics, DepthClearToOneBesideSixGBufferColourAttachments) {
     QUAT_REQUIRE_GPU(g);
-    six_attachment_probe(g, false);
+    six_attachment_probe(g->device, g->allocator, false);
 }
 
 // The same, with STORAGE usage on albedo and material as MeshPass creates them.
 TEST(GpuClearSemantics, DepthClearToOneBesideSixAttachmentsWithStorageUsage) {
     QUAT_REQUIRE_GPU(g);
-    six_attachment_probe(g, true);
+    six_attachment_probe(g->device, g->allocator, true);
+}
+
+namespace {
+
+// The six-attachment probe on a device of its own whose VkApplicationInfo
+// carries `application_name`: drivers keep per-application profiles.
+void six_attachment_probe_named(quat::test::GpuContext* g, const char* application_name) {
+    auto device = rhi::Device::create({.enable_validation = false,
+                                       .application_name = application_name});
+    if (!device) GTEST_SKIP() << "no second device: " << device.error().message;
+    auto allocator = rhi::GpuAllocator::create(*device);
+    ASSERT_OK(allocator);
+    (void)g;
+    six_attachment_probe(*device, *allocator, false);
+}
+
+} // namespace
+
+TEST(GpuClearSemantics, SixAttachmentsOnAFreshDeviceNamedEngineTests) {
+    QUAT_REQUIRE_GPU(g);
+    six_attachment_probe_named(g, "engine_tests");
+}
+
+TEST(GpuClearSemantics, SixAttachmentsOnAFreshDeviceNamedLikeTheGame) {
+    QUAT_REQUIRE_GPU(g);
+    six_attachment_probe_named(g, "quat-3d");
 }
