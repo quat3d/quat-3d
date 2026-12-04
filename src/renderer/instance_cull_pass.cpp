@@ -27,7 +27,7 @@ namespace {
 // instance_cull.slang's resources by name (slots from reflection).
 enum Slot : std::uint8_t {
     s_params, s_instances, s_draws, s_chunks, s_cascades, s_submeshes,
-    s_counts, s_offsets, s_decisions, s_history, s_visible, s_commands, s_draw_counts, s_count
+    s_counts, s_offsets, s_chunk_counts, s_decisions, s_history, s_visible, s_commands, s_draw_counts, s_count
 };
 constexpr std::array<rhi::BindingRequest, s_count> kResources{{
     {"g_params", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
@@ -38,6 +38,7 @@ constexpr std::array<rhi::BindingRequest, s_count> kResources{{
     {"g_submeshes", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_counts", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_offsets", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_chunk_counts", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_decisions", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_history", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_visible", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
@@ -46,7 +47,7 @@ constexpr std::array<rhi::BindingRequest, s_count> kResources{{
 }};
 // Per (view, draw): one counter / offset per bucket, two draw counts.
 constexpr std::uint32_t kHalves = 2;
-// Per (view, instance): two decision entries (bucket | fade, slot) as uint4.
+// Per (view, instance): two decision entries (bucket | fade, rank in the chunk) as uint4.
 constexpr VkDeviceSize kDecisionBytes = 16;
 
 constexpr std::uint32_t kCommandStride = sizeof(VkDrawIndexedIndirectCommand);
@@ -78,6 +79,7 @@ InstanceCuller::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     out.draw_count_ = caps.count && caps.multi_draw;
 
     for (auto [kernel, entry] : {std::pair{&ks.cull, "compute_main"},
+                                 std::pair{&ks.scan, "scan_main"},
                                  std::pair{&ks.finalize, "finalize_main"},
                                  std::pair{&ks.scatter, "scatter_main"}}) {
         auto k = detail::build_compute_kernel(device, ks.fns, cache, cooked_shader_dir,
@@ -168,6 +170,7 @@ std::expected<void, core::Error> InstanceCuller::upload_inputs(const InstancedDr
                     submeshes.emplace_back(range.index_count, range.index_offset);
                 }
             }
+            g.first_chunk = static_cast<std::uint32_t>(chunks.size());
             for (std::uint32_t k = 0; k < d.instance_count; k += cull_chunk_size) {
                 chunks.emplace_back(static_cast<std::uint32_t>(i), k);
             }
@@ -231,6 +234,12 @@ std::expected<void, core::Error> InstanceCuller::upload_inputs(const InstancedDr
         return r;
     }
     if (auto r = ensure(offsets_, per_draw * lod_bucket_count, 0, false); !r) return r;
+    if (auto r = ensure(chunk_counts_,
+                        VkDeviceSize{chunk_count_} * views * lod_bucket_count * sizeof(std::uint32_t),
+                        0, false);
+        !r) {
+        return r;
+    }
     if (auto r = ensure(draw_counts_, per_draw * kHalves, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
                         false);
         !r) {
@@ -261,13 +270,14 @@ void InstanceCuller::write_sets(const InstanceCullInput& in, VkDeviceAddress his
     };
     const VkDeviceSize instance_bytes =
         std::max<VkDeviceSize>(VkDeviceSize{instance_count_} * sizeof(InstanceData), 16);
-    for (Kernel* k : {&kernels_->cull, &kernels_->finalize, &kernels_->scatter}) {
+    for (Kernel* k : {&kernels_->cull, &kernels_->scan, &kernels_->finalize, &kernels_->scatter}) {
         rhi::DescriptorBuffer& set = k->set;
         set.write_uniform_buffer(slots_[s_params], whole(params_).first, sizeof(CullParamsGpu));
         set.write_storage_buffer(slots_[s_instances], in.instances, instance_bytes);
         for (auto [slot, buffer] : {std::pair{s_draws, &draws_}, std::pair{s_chunks, &chunks_},
                                     std::pair{s_submeshes, &submeshes_},
                                     std::pair{s_counts, &counts_}, std::pair{s_offsets, &offsets_},
+                                    std::pair{s_chunk_counts, &chunk_counts_},
                                     std::pair{s_decisions, &decisions_},
                                     std::pair{s_visible, &visible_},
                                     std::pair{s_commands, &commands_},
@@ -309,12 +319,14 @@ std::expected<void, core::Error> InstanceCuller::add_to_graph(rhi::RenderGraph& 
     history_frame_ = history.frame;
     history_slots_ = history.buffer.valid() ? history.slots : 0;
     if (auto r = upload_inputs(list, in); !r) return r;
-    h_counts_ = h_offsets_ = h_decisions_ = h_visible_ = h_commands_ = h_draw_counts_ =
+    h_counts_ = h_offsets_ = h_chunk_counts_ = h_decisions_ = h_visible_ = h_commands_ = h_draw_counts_ =
         rhi::ResourceHandle{};
     h_history_ = history_slots_ != 0 ? history.buffer : rhi::ResourceHandle{};
     if (view_count_ == 0 || chunk_count_ == 0) return {};
     write_sets(in, history_slots_ != 0 ? history.address : 0, history.bytes);
 
+    h_chunk_counts_ =
+        graph.import_buffer("cull_chunk_counts", chunk_counts_.handle(), chunk_counts_.size());
     h_counts_ = graph.import_buffer("cull_counts", counts_.handle(), counts_.size());
     h_offsets_ = graph.import_buffer("cull_offsets", offsets_.handle(), offsets_.size());
     h_decisions_ = graph.import_buffer("cull_decisions", decisions_.handle(), decisions_.size());
@@ -344,9 +356,25 @@ std::expected<void, core::Error> InstanceCuller::add_to_graph(rhi::RenderGraph& 
     if (in.cascades.valid()) cull.reads(in.cascades, rhi::ResourceUsage::buffer_read_compute);
     if (h_history_.valid()) cull.writes(h_history_, rhi::ResourceUsage::buffer_write_compute);
     cull.writes(counts, rhi::ResourceUsage::buffer_write_compute)
+        .writes(h_chunk_counts_, rhi::ResourceUsage::buffer_write_compute)
         .writes(h_decisions_, rhi::ResourceUsage::buffer_write_compute)
         .execute([this, dispatch_chunks](rhi::PassContext& ctx) {
             dispatch_chunks(ctx, kernels_->cull);
+        });
+
+    // The first slot of each chunk's survivors in each bucket: an exclusive
+    // scan over the draw's chunks, so a bucket lists its instances in index
+    // order whatever order the workgroups ran in (#599).
+    (void)graph.add_pass("instance_cull_scan", rhi::PassType::compute)
+        .writes(h_chunk_counts_, rhi::ResourceUsage::buffer_write_compute) // read-modify-write
+        .execute([this](rhi::PassContext& ctx) {
+            const VkCommandBuffer cmd = ctx.cmd();
+            const Kernel& k = kernels_->scan;
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, k.pipeline.handle());
+            k.set.bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, k.pipeline.layout(), 0);
+            vkCmdDispatch(cmd,
+                          detail::groups_of(view_count_ * draw_count_total_ * lod_bucket_count, 64),
+                          1, 1);
         });
 
     (void)graph.add_pass("instance_cull_finalize", rhi::PassType::compute)
@@ -365,6 +393,7 @@ std::expected<void, core::Error> InstanceCuller::add_to_graph(rhi::RenderGraph& 
     (void)graph.add_pass("instance_cull_scatter", rhi::PassType::compute)
         .reads(h_offsets_, rhi::ResourceUsage::buffer_read_compute)
         .reads(h_decisions_, rhi::ResourceUsage::buffer_read_compute)
+        .reads(h_chunk_counts_, rhi::ResourceUsage::buffer_read_compute)
         .writes(h_visible_, rhi::ResourceUsage::buffer_write_compute)
         .execute([this, dispatch_chunks](rhi::PassContext& ctx) {
             dispatch_chunks(ctx, kernels_->scatter);

@@ -79,7 +79,7 @@ inline constexpr std::uint32_t max_cull_views = 1 + max_cascades;
 inline constexpr std::uint32_t cull_chunk_size = 64;
 
 // One draw as the cull shader reads it; mirrors CullDraw in
-// instance_cull.slang (48 bytes, std430).
+// instance_cull.slang (64 bytes, std430).
 struct CullDrawGpu {
     glm::vec4     local_sphere{0.0F}; // object-space bounds: xyz centre, w radius
     std::uint32_t first_instance = 0; // instance array index (visible range at twice it)
@@ -90,8 +90,10 @@ struct CullDrawGpu {
     std::uint32_t flags = 0;              // cull_draw_* bits
     float         lod_bias = 0.0F;        // levels: size scaled by 2^-bias
     std::uint32_t lod_count = 1;          // the mesh's levels (1..max_instance_lods)
+    std::uint32_t first_chunk = 0;        // the draw's first entry in the chunk list
+    std::uint32_t pad[3]{};
 };
-static_assert(sizeof(CullDrawGpu) == 48, "must match instance_cull.slang CullDraw");
+static_assert(sizeof(CullDrawGpu) == 64, "must match instance_cull.slang CullDraw");
 
 inline constexpr std::uint32_t cull_draw_never_cull = 1U; // always visible in every view
 

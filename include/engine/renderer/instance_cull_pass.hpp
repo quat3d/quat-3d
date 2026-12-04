@@ -158,6 +158,7 @@ private:
     struct Kernels {
         rhi::DescriptorBufferFunctions fns{};
         Kernel                         cull;
+        Kernel                         scan;
         Kernel                         finalize;
         Kernel                         scatter;
     };
@@ -194,6 +195,7 @@ private:
     // GPU-written outputs.
     rhi::GpuBuffer counts_;
     rhi::GpuBuffer offsets_;
+    rhi::GpuBuffer chunk_counts_; // per (chunk, view, bucket): survivors, then the chunk's first slot
     rhi::GpuBuffer decisions_;
     rhi::GpuBuffer visible_;
     rhi::GpuBuffer commands_;
@@ -211,6 +213,7 @@ private:
     std::uint32_t             history_slots_ = 0; // history stride per view (0: none)
     rhi::ResourceHandle       h_counts_{};
     rhi::ResourceHandle       h_offsets_{};
+    rhi::ResourceHandle       h_chunk_counts_{};
     rhi::ResourceHandle       h_decisions_{};
     rhi::ResourceHandle       h_history_{};
     rhi::ResourceHandle       h_visible_{};
