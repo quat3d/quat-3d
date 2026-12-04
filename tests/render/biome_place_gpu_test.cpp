@@ -5,6 +5,7 @@
 // the rim), and the look. Every division and square root on both sides is
 // det_float's rcp / rsqrt, so the comparison is exact, not within a margin.
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -135,9 +136,20 @@ bool same_bits(float a, float b) { return std::memcmp(&a, &b, sizeof a) == 0; }
 
 } // namespace
 
-TEST(GpuBiomePlace, MatchesTheCpuReferenceBitForBit) {
-    QUAT_REQUIRE_GPU(g);
-    const rhi::DescriptorBufferFunctions fns = rhi::DescriptorBufferFunctions::load(g->device.handle());
+namespace {
+
+struct Totals {
+    std::uint64_t compared = 0;
+    std::uint64_t suppressed = 0;
+    std::uint64_t pending = 0;
+};
+
+// Every lattice cell of every recipe on every tile of `world`, on the GPU
+// (biome_place_probe.slang) against biome_place_tile with competitors on all
+// of `world`: statuses, counts and placement bits.
+void compare_on_gpu(quat::test::GpuContext& g, const s::Biome& biome, const std::vector<s::BiomeGround>& world,
+                    Totals& totals) {
+    const rhi::DescriptorBufferFunctions fns = rhi::DescriptorBufferFunctions::load(g.device.handle());
     ASSERT_TRUE(fns.valid());
     const std::array<rhi::BindingRequest, 5> bindings{{
         {"g_recipes", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
@@ -146,22 +158,9 @@ TEST(GpuBiomePlace, MatchesTheCpuReferenceBitForBit) {
         {"g_fields", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
         {"g_out", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     }};
-    auto kernel = rd::build_compute_kernel(g->device, fns, g->cache, g->shader_dir, "biome_place_probe", bindings,
+    auto kernel = rd::build_compute_kernel(g.device, fns, g.cache, g.shader_dir, "biome_place_probe", bindings,
                                            sizeof(ProbePush), "biome place probe", "compute_main", true);
     ASSERT_OK(kernel);
-
-    // 2x2 tiles; the diagonal pair are vista tiles with erosion fields.
-    const s::Biome biome = probe_biome();
-    std::vector<t::Heightmap> maps;
-    std::vector<s::BiomeGround> world;
-    for (std::int32_t tz = 0; tz < 2; ++tz) {
-        for (std::int32_t tx = 0; tx < 2; ++tx) maps.push_back(make_tile(tx, tz, tx == tz));
-    }
-    for (std::size_t i = 0; i < maps.size(); ++i) {
-        const float ox = static_cast<float>(i % 2) * k_size;
-        const float oz = static_cast<float>(i / 2) * k_size;
-        world.push_back({&maps[i], glm::vec3(ox - 10.0F, 3.5F, oz + 20.0F)});
-    }
 
     std::vector<s::BiomeRecipeConstants> recipes;
     for (std::uint32_t i = 0; i < biome.recipes.size(); ++i) {
@@ -195,7 +194,7 @@ TEST(GpuBiomePlace, MatchesTheCpuReferenceBitForBit) {
     }
 
     const auto host_buffer = [&](VkDeviceSize bytes) {
-        return g->allocator.create_buffer(
+        return g.allocator.create_buffer(
             bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
             VMA_MEMORY_USAGE_AUTO, VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT);
     };
@@ -216,13 +215,14 @@ TEST(GpuBiomePlace, MatchesTheCpuReferenceBitForBit) {
     ASSERT_OK(height_buf);
     ASSERT_OK(field_buf);
 
-    std::uint64_t compared = 0;
     for (std::uint32_t home = 0; home < world.size(); ++home) {
         for (std::uint32_t ri = 0; ri < biome.recipes.size(); ++ri) {
             SCOPED_TRACE("tile " + std::to_string(home) + " recipe " + biome.recipes[ri].name);
             // The CPU reference, competitors on all four tiles.
             std::vector<s::BiomePlacement> cpu;
             const s::BiomeTileStats stats = s::biome_place_tile(biome, ri, world[home], cpu, {}, world);
+            totals.suppressed += stats.suppressed;
+            totals.pending += stats.pending;
 
             // The same lattice range (one cell of slack on each side: cells
             // off the home tile report status 0 on the GPU and are skipped
@@ -236,16 +236,16 @@ TEST(GpuBiomePlace, MatchesTheCpuReferenceBitForBit) {
             push.home = home;
             push.x0 = static_cast<std::int32_t>(std::floor(world[home].origin.x / cell)) - 1;
             push.z0 = static_cast<std::int32_t>(std::floor(world[home].origin.z / cell)) - 1;
-            push.nx = static_cast<std::uint32_t>(std::ceil(k_size / cell)) + 3U;
+            push.nx = static_cast<std::uint32_t>(std::ceil(world[home].map->tile_size_m / cell)) + 3U;
             push.nz = push.nx;
             const std::uint32_t cells = push.nx * push.nz;
             const VkDeviceSize out_bytes = static_cast<VkDeviceSize>(cells) * 3U * sizeof(glm::vec4);
             auto out_buf = host_buffer(out_bytes);
             ASSERT_OK(out_buf);
-            auto set = rd::make_descriptor(g->device, g->allocator, fns, *kernel);
+            auto set = rd::make_descriptor(g.device, g.allocator, fns, *kernel);
             ASSERT_OK(set);
             const auto bind = [&](std::size_t slot, const rhi::GpuBuffer& b, VkDeviceSize bytes) {
-                set->write_storage_buffer(kernel->slots[slot], rhi::buffer_device_address(g->device.handle(), b),
+                set->write_storage_buffer(kernel->slots[slot], rhi::buffer_device_address(g.device.handle(), b),
                                           bytes);
             };
             bind(0, *recipe_buf, recipes.size() * sizeof(recipes[0]));
@@ -253,7 +253,7 @@ TEST(GpuBiomePlace, MatchesTheCpuReferenceBitForBit) {
             bind(2, *height_buf, heights.size() * sizeof(float));
             bind(3, *field_buf, fields.size() * sizeof(glm::vec4));
             bind(4, *out_buf, out_bytes);
-            ASSERT_OK(quat::test::submit_and_wait(g->device, [&](VkCommandBuffer cmd) {
+            ASSERT_OK(quat::test::submit_and_wait(g.device, [&](VkCommandBuffer cmd) {
                 kernel->dispatch(cmd, *set, &push, rd::groups_of(cells, 64), 1, 1);
                 VkMemoryBarrier2 to_host{};
                 to_host.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
@@ -297,15 +297,137 @@ TEST(GpuBiomePlace, MatchesTheCpuReferenceBitForBit) {
                                   << c.position.z << ") x" << c.scale;
                 if (!same) break;
             }
-            compared += cpu.size();
-            // The probe covers every outcome somewhere across the tiles.
-            if (ri == 1 && home == 0) {
-                EXPECT_GT(stats.suppressed, 0U);
-                EXPECT_GT(stats.pending, 0U);
-            }
+            totals.compared += cpu.size();
         }
     }
+}
+} // namespace
+
+TEST(GpuBiomePlace, MatchesTheCpuReferenceBitForBit) {
+    QUAT_REQUIRE_GPU(g);
+    // 2x2 tiles; the diagonal pair are vista tiles with erosion fields.
+    const s::Biome biome = probe_biome();
+    std::vector<t::Heightmap> maps;
+    std::vector<s::BiomeGround> world;
+    for (std::int32_t tz = 0; tz < 2; ++tz) {
+        for (std::int32_t tx = 0; tx < 2; ++tx) maps.push_back(make_tile(tx, tz, tx == tz));
+    }
+    for (std::size_t i = 0; i < maps.size(); ++i) {
+        const float ox = static_cast<float>(i % 2) * k_size;
+        const float oz = static_cast<float>(i / 2) * k_size;
+        world.push_back({&maps[i], glm::vec3(ox - 10.0F, 3.5F, oz + 20.0F)});
+    }
+
+    Totals totals;
+    compare_on_gpu(*g, biome, world, totals);
     std::printf("[biome place] %llu GPU placements compared with the CPU reference\n",
-                static_cast<unsigned long long>(compared));
-    EXPECT_GT(compared, 3000U);
+                static_cast<unsigned long long>(totals.compared));
+    EXPECT_GT(totals.compared, 3000U);
+    // The probe covers every outcome somewhere across the tiles.
+    EXPECT_GT(totals.suppressed, 0U);
+    EXPECT_GT(totals.pending, 0U);
+}
+
+// The CPU reference's boundary cases (tests/scene/biome_place_test.cpp), on
+// the GPU: a candidate exactly on a tile edge belongs to the +x tile only,
+// and a competitor exactly at the clearance radius does not suppress while
+// one float further out does.
+TEST(GpuBiomePlace, BoundaryCasesMatchTheCpuReference) {
+    QUAT_REQUIRE_GPU(g);
+    s::Biome open;
+    s::BiomeRecipe meadow;
+    meadow.name = "meadow";
+    meadow.density = 0.3F; // no rules: every candidate is kept
+    open.recipes = {meadow};
+    const t::Heightmap base = make_tile(0, 0, false);
+    std::vector<s::BiomePlacement> all;
+    (void)s::biome_place_tile(open, 0, {&base, glm::vec3(0.0F)}, all);
+    const auto it = std::ranges::find_if(all, [](const s::BiomePlacement& p) {
+        return p.position.x > 20.0F && p.position.x < 40.0F && p.position.z > 20.0F && p.position.z < 40.0F;
+    });
+    ASSERT_NE(it, all.end());
+    const float edge = it->position.x;
+    const std::vector<s::BiomeGround> split{{&base, glm::vec3(edge - k_size, 0.0F, 0.0F)},
+                                            {&base, glm::vec3(edge, 0.0F, 0.0F)}};
+    std::vector<s::BiomePlacement> west;
+    std::vector<s::BiomePlacement> east;
+    (void)s::biome_place_tile(open, 0, split[0], west, {}, split);
+    (void)s::biome_place_tile(open, 0, split[1], east, {}, split);
+    const auto has = [&](const std::vector<s::BiomePlacement>& ps) {
+        return std::ranges::any_of(ps, [&](const s::BiomePlacement& p) {
+            return p.position.x == edge && p.position.z == it->position.z;
+        });
+    };
+    ASSERT_FALSE(has(west));
+    ASSERT_TRUE(has(east));
+    Totals edge_totals;
+    compare_on_gpu(*g, open, split, edge_totals); // the GPU's per-tile counts and bits equal the CPU's
+    EXPECT_GT(edge_totals.compared, 0U);
+
+    // Trees clearing shrubs over 2x2 tiles; a shrub whose nearest tree is at
+    // an exactly representable distance.
+    s::Biome wood;
+    wood.seed = 9;
+    s::BiomeRecipe trees = meadow;
+    trees.name = "trees";
+    trees.density = 0.01F;
+    trees.priority = 1;
+    s::BiomeRecipe shrubs = meadow;
+    shrubs.name = "shrubs";
+    shrubs.density = 0.5F;
+    wood.recipes = {trees, shrubs};
+    std::vector<t::Heightmap> maps;
+    for (std::int32_t tz = 0; tz < 2; ++tz) {
+        for (std::int32_t tx = 0; tx < 2; ++tx) maps.push_back(make_tile(tx, tz, false));
+    }
+    std::vector<s::BiomeGround> world;
+    for (std::size_t i = 0; i < maps.size(); ++i) {
+        world.push_back({&maps[i], glm::vec3(static_cast<float>(i % 2) * k_size, 0.0F,
+                                             static_cast<float>(i / 2) * k_size)});
+    }
+    std::vector<s::BiomePlacement> tree_list;
+    std::vector<s::BiomePlacement> shrub_list;
+    for (const s::BiomeGround& tile : world) {
+        (void)s::biome_place_tile(wood, 0, tile, tree_list, {}, world);
+        (void)s::biome_place_tile(wood, 1, tile, shrub_list, {}, world);
+    }
+    float radius = 0.0F;
+    const s::BiomePlacement* target = nullptr;
+    for (const s::BiomePlacement& shrub : shrub_list) {
+        if (shrub.position.x < 40.0F || shrub.position.x > 88.0F || shrub.position.z < 40.0F ||
+            shrub.position.z > 88.0F) {
+            continue;
+        }
+        std::vector<float> ds;
+        for (const s::BiomePlacement& tree : tree_list) {
+            const float dx = tree.position.x - shrub.position.x;
+            const float dz = tree.position.z - shrub.position.z;
+            ds.push_back(dx * dx + dz * dz);
+        }
+        std::ranges::sort(ds);
+        const float r = std::sqrt(ds[0]);
+        for (const float cand : {std::nextafter(r, 0.0F), r, std::nextafter(r, 100.0F)}) {
+            const float up = std::nextafter(cand, 100.0F);
+            if (cand * cand == ds[0] && up * up < ds[1] && cand > 0.5F && cand < 25.0F) radius = cand;
+        }
+        if (radius > 0.0F) {
+            target = &shrub;
+            break;
+        }
+    }
+    ASSERT_NE(target, nullptr);
+    for (const float clearance : {radius, std::nextafter(radius, 100.0F)}) {
+        SCOPED_TRACE("clearance " + std::to_string(clearance));
+        s::Biome c = wood;
+        c.recipes[0].clearance_m = clearance;
+        std::vector<s::BiomePlacement> placed;
+        for (const s::BiomeGround& tile : world) (void)s::biome_place_tile(c, 1, tile, placed, {}, world);
+        const bool kept = std::ranges::any_of(placed, [&](const s::BiomePlacement& p) {
+            return p.position.x == target->position.x && p.position.z == target->position.z;
+        });
+        EXPECT_EQ(kept, clearance == radius); // strict d^2 < r^2 on the CPU ...
+        Totals totals;
+        compare_on_gpu(*g, c, world, totals); // ... and the GPU decides every cell the same way
+        EXPECT_GT(totals.suppressed, 0U);
+    }
 }
