@@ -88,6 +88,23 @@ RpcResult settings_reset(Context& ctx, const Json& params) {
     return scene::encode_render_settings(**settings);
 }
 
+// render.gi.status (#442): the probe spacing the GI cache runs with and how it
+// was chosen, so tools see the engine's pick for the scene they are in.
+RpcResult gi_status(Context& ctx, const Json& params) {
+    core::JsonFields f(params, "");
+    if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
+    if (!ctx.services.gi_status) return unavailable("the GI status");
+    const GiStatus s = ctx.services.gi_status();
+    return Json{{"enabled", s.enabled},
+                {"probe_spacing", s.automatic ? "auto" : "manual"},
+                {"spacing_m", s.spacing_m},
+                {"free_height_m", s.automatic && s.measured ? Json(s.free_height_m) : Json(nullptr)},
+                {"frozen", s.frozen},
+                {"probes_xz", s.probes_xz},
+                {"probes_y", s.probes_y},
+                {"cascades", s.cascades}};
+}
+
 RpcResult settings_schema(Context& /*ctx*/, const Json& params) {
     core::JsonFields f(params, "");
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
@@ -236,6 +253,12 @@ void register_tuning_commands(RpcServer& server, const ContextPtr& ctx) {
                       "Restore the defaults of {group} (every group when omitted); returns every "
                       "group.",
                       [ctx](const Json& p) { return settings_reset(*ctx, p); });
+    server.add_method("render.gi.status",
+                      "The diffuse GI's probe spacing: {enabled, probe_spacing: auto | manual, "
+                      "spacing_m (what the cache runs with), free_height_m (auto, measured: the "
+                      "room height behind the pick; else null), frozen (chosen once for a "
+                      "reproducible run), probes_xz, probes_y, cascades}.",
+                      [ctx](const Json& p) { return gi_status(*ctx, p); });
     server.add_method("render.settings.schema",
                       "Descriptor table: {groups:[{name, label, hint, fields:[{name, type, min, "
                       "max, default, unit, hint}]}], material:[{name, kind, min, max, hint}]}.",

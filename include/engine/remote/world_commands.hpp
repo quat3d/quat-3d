@@ -182,6 +182,21 @@ struct NetStatus {
     std::optional<entt::entity> character;
 };
 
+// The diffuse GI's state (render.gi.status, #442): whether it runs and the
+// probe spacing the cache uses this frame, with how it was chosen. Filled by
+// the app from the frame renderer.
+struct GiStatus {
+    bool          enabled = false;
+    bool          automatic = true;  // gi.probe_spacing_m is 0: the engine picks the spacing
+    bool          frozen = false;    // chosen once (a reproducible run), never changed
+    bool          measured = false;  // the last measurement found a floor and a ceiling
+    float         free_height_m = 0.0F;
+    float         spacing_m = 1.5F;  // what the cache runs with
+    std::uint32_t probes_xz = 0;     // the finest volume's probes across (auto may widen it)
+    std::uint32_t probes_y = 0;
+    std::uint32_t cascades = 0;
+};
+
 // Terrain generation state (terrain.status). Tile counts and bounds are those
 // of the runtime's terrain (the first Terrain entity's); bounds are relative
 // to its anchor (the entity's world position), like terrain_height.
@@ -309,6 +324,8 @@ struct WorldServices {
     std::function<TerrainStatus()>                                    terrain_status;
     // The networked session (net.status, #507). Empty: unavailable.
     std::function<NetStatus()>                                        net_status;
+    // The diffuse GI's state (render.gi.status, #442). Empty: unavailable.
+    std::function<GiStatus()>                                         gi_status;
 
     // Instantiate a glTF/GLB (absolute path, already confined to the project
     // root) into the scene; returns the root entities created.

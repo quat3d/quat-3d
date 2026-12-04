@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "engine/core/async_lockstep.hpp"
 #include "engine/core/profile.hpp"
 #include "engine/renderer/gi_spacing_advice.hpp"
 #include "engine/renderer/terrain_pass.hpp"
@@ -56,20 +57,27 @@ FrameRenderer::add_gi(engine::rhi::RenderGraph& graph, const FrameInputs& in, co
                       const glm::vec3& camera, const engine::renderer::ClusteredLights& lights,
                       const engine::renderer::IblViewSet& ibl,
                       const engine::renderer::LightingTuning& tuning) {
-    const engine::renderer::GiSettings& settings = settings_.gi;
-    if (!gi_probes_ || !gi_tracer_ || !settings.enabled) {
+    const engine::renderer::GiSettings& requested = settings_.gi;
+    if (!gi_probes_ || !gi_tracer_ || !requested.enabled) {
         // Keep the probes' history from going stale while off: the next
         // enable restarts them.
         if (gi_probes_) {
-            (void)gi_probes_->update(graph, frame_, settings, *gi_tracer_, {}, 0);
+            (void)gi_probes_->update(graph, frame_, requested, *gi_tracer_, {}, 0);
         }
         return {};
     }
     QUAT_ZONE_N("frame_gi");
-    // Fewer than four probe rows between floor and ceiling: say so once per
-    // spacing (#442; the spacing stays a per-scene setting).
-    if (const auto warning = gi_spacing_.check(fs.draws, camera, settings.probe_spacing_m)) {
-        std::fprintf(stderr, "[warn] %s\n", warning->c_str());
+    // The settings the cache runs with: probe_spacing_m 0 (auto, the default)
+    // is picked from the free height around the camera; a reproducible run
+    // (a fixed frame time) chooses once and never changes (#442).
+    const engine::renderer::GiSettings settings = gi_auto_.resolve(
+        requested, fs.draws, camera, engine::core::async_lockstep());
+    // A manual spacing with fewer than four probe rows between floor and
+    // ceiling: say so once per spacing.
+    if (!gi_auto_.status().automatic) {
+        if (const auto warning = gi_spacing_.check(fs.draws, camera, settings.spacing_m())) {
+            std::fprintf(stderr, "[warn] %s\n", warning->c_str());
+        }
     }
     const engine::renderer::ProbeCascade& cascade = gi_probes_->place(settings, camera);
 

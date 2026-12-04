@@ -16,9 +16,10 @@ inline constexpr std::array k_gi_fields = {
     RenderSettingDesc{"gi", "enabled", "enabled", T::boolean, 0.0F, 1.0F, 0.0F, "",
                       "Bounced diffuse light from a probe volume that follows the camera",
                       &field_ref<&S::gi, &Gi::enabled>},
-    RenderSettingDesc{"gi", "probe_spacing_m", "probe spacing", T::number, Gi::k_spacing_m.min,
+    RenderSettingDesc{"gi", "probe_spacing_m", "probe spacing", T::number, 0.0F,
                       Gi::k_spacing_m.max, Gi{}.probe_spacing_m, "m",
-                      "Distance between probes (smaller = finer light, smaller volume)",
+                      "Distance between probes; 0 = auto, picked from the room's free height "
+                      "(smaller = finer light, smaller volume; manual: 0.25 to 8)",
                       &field_ref<&S::gi, &Gi::probe_spacing_m>},
     RenderSettingDesc{"gi", "probes_xz", "probes across", T::integer,
                       static_cast<float>(Gi::k_probes_xz.min),

@@ -73,6 +73,7 @@
 #include "engine/renderer/ocean_sim_pass.hpp"
 #include "engine/renderer/ocean_wake_pass.hpp"
 #include "engine/renderer/ocean_surface_pass.hpp"
+#include "engine/renderer/gi_auto_spacing.hpp"
 #include "engine/renderer/gi_spacing_advice.hpp"
 #include "engine/renderer/probe_volume.hpp"
 #include "engine/renderer/shadow_ao_settings.hpp"
@@ -347,6 +348,12 @@ public:
     // group). Read by the passes each frame; the editor's Renderer panel, the
     // remote API and scene files edit it.
     [[nodiscard]] engine::renderer::RenderSettings& render_settings() { return settings_; }
+    // What the GI's spacing chooser did last frame (#442): the spacing the
+    // cache runs with, whether the engine picked it, the free height behind
+    // the choice.
+    [[nodiscard]] const engine::renderer::GiSpacingStatus& gi_spacing_status() const {
+        return gi_auto_.status();
+    }
     // Per-entity derived materials of MaterialOverride components (A8): the
     // remote bridge resolves them each frame, gather() draws them.
     [[nodiscard]] engine::scene::MaterialOverrideStore& material_overrides() {
@@ -689,6 +696,7 @@ private:
     std::unique_ptr<engine::renderer::VoxelTracer>   gi_tracer_;
     bool                                             gi_reset_ = false; // camera cut
     engine::renderer::GiSpacingMonitor               gi_spacing_; // warns once about coarse probes (#442)
+    engine::renderer::GiAutoSpacing                  gi_auto_;    // picks the spacing from the free height (#442)
     // R16.1: the FFT ocean's simulation (shared by both slots: its foam
     // carries over between frames) and the wave time it last ran at.
     std::optional<engine::renderer::OceanSimPass>    ocean_sim_;

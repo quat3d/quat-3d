@@ -53,7 +53,7 @@ ProbeGrid probe_grid_around(const GiSettings& settings, const glm::vec3& camera,
     const GiSettings s = settings.sanitized();
     ProbeGrid grid;
     grid.counts = {s.probes_xz, s.probes_y, s.probes_xz};
-    grid.spacing = s.probe_spacing_m * static_cast<float>(1 << std::clamp(level, 0, 8));
+    grid.spacing = s.spacing_m() * static_cast<float>(1 << std::clamp(level, 0, 8));
     const glm::vec3 half = glm::vec3(grid.counts - 1) * 0.5F;
     const glm::vec3 cell = camera / grid.spacing;
     const bool same_shape = previous != nullptr && previous->counts == grid.counts &&

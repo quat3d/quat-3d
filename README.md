@@ -112,6 +112,9 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   compute, bounces sunlight and sky light — colour bleeding, darker interiors.
   Glass, water, rain, fog and lit particles take the same indirect light, so
   fog in a closed room is lit by the room and not by the sky outside.
+  The probe spacing is picked from the room's free height (0.5 to 1.5 m, a 4 m room
+  gets 0.75 m) unless a scene sets `gi.probe_spacing_m`; `render.gi.status` shows
+  the pick.
   Off by default; turn it on with the `gi` render settings group
 - Temporal anti-aliasing and upscaling (TAAU) with per-object motion vectors for
   moving, skinned, instanced and wind-animated geometry; render scale modes
