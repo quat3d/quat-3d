@@ -108,6 +108,9 @@ struct EditorContext {
     // Stats panel inputs.
     float frame_ms     = 0.0F;
     int   draw_count   = 0;
+    // The window holds the mouse (a fly look, or one a remote client started):
+    // the viewport shows how to give it back (#514).
+    bool  mouse_captured = false;
     int   entity_count = 0;
     FrameResolution resolution; // shown by the viewport overlay, Stats, Profiler
     // Shader hot-reload state (R2), listed in the Stats panel; null when hot
@@ -278,6 +281,10 @@ public:
     // False: start from the default layout and never write the layout file
     // (QUAT_EDITOR_LAYOUT=default; headless captures, tests).
     void use_saved_layout(bool use);
+    // Deterministic captures (QUAT_EDITOR_CAPTURE=1): fixed fps / frame-time
+    // text, and the Assets panel lists the fixture project at `asset_root`
+    // (UTF-8) instead of the live tree. See src/editor/shell/capture_mode.hpp.
+    void set_capture_mode(const std::string& asset_root);
 
     // Frame flow: begin_frame() right after event processing, build_ui() once
     // the frame's numbers are known, end_frame() to obtain the draw data for

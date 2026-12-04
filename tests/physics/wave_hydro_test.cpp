@@ -129,3 +129,58 @@ TEST(WaveHydro, AWaveRelativeFloatMovesWithTheWater) {
                 static_cast<double>(without));
     EXPECT_LT(with, 0.6F * without);
 }
+
+// R16.3: a hull moving through the water leaves foam stamps along its
+// waterline in the frame the renderer draws; none with wake_foam 0, none
+// once physics stopped floating it (stale), none for a hull at rest.
+TEST(WaveHydro, MovingHullsStampFoamForTheFrame) {
+    Sea sea(0.0F);
+    const entt::entity boat = sea.add_box(glm::vec3(0.0F, 0.25F, 0.0F), glm::vec3(2.0F, 0.5F, 1.0F), 1500.0F);
+    sea.frames(120); // settle on calm water
+    EXPECT_TRUE(s::frame_ocean(sea.registry)->wake.empty()) << "at rest: no churn";
+    sea.world->set_linear_velocity(sea.registry.get<s::RigidBody>(boat).body, glm::vec3(3.0F, 0.0F, 0.0F));
+    sea.frames(2);
+    const auto frame = s::frame_ocean(sea.registry);
+    ASSERT_TRUE(frame.has_value());
+    ASSERT_FALSE(frame->wake.empty());
+    ASSERT_EQ(frame->wake.bodies.size(), 1U);
+    // The stamps ring the hull at its waterline: within its footprint plus
+    // their half width.
+    const glm::vec3 p = sea.state(boat).position;
+    const glm::vec4 b = frame->wake.bodies[0].bounds;
+    EXPECT_GT(b.x, p.x - 3.5F);
+    EXPECT_LT(b.z, p.x + 3.5F);
+    EXPECT_GT(b.y, p.z - 2.5F);
+    EXPECT_LT(b.w, p.z + 2.5F);
+    for (const auto& seg : frame->wake.segments) {
+        EXPECT_FLOAT_EQ(seg.k.z, 1.0F); // ~3 m/s through the water: full churn
+    }
+    // A steady slow drift churns in proportion: (1 - 0.25) / 1.75 at 1 m/s
+    // (held for a while so the jump from 3 m/s no longer slams).
+    for (int f = 0; f < 30; ++f) {
+        sea.world->set_linear_velocity(sea.registry.get<s::RigidBody>(boat).body, glm::vec3(1.0F, 0.0F, 0.0F));
+        sea.frames(1);
+    }
+    const auto slow = s::frame_ocean(sea.registry);
+    ASSERT_FALSE(slow->wake.empty());
+    EXPECT_NEAR(slow->wake.segments.front().k.z, 0.75F / 1.75F, 0.05F);
+    // wake_foam above 1 is a gain the surface applies after the map: the
+    // stamps keep their churn (scaling them would saturate this drift at 1).
+    for (auto [e, o] : sea.registry.view<s::Ocean>().each()) o.wake_foam = 3.0F;
+    const auto gained = s::frame_ocean(sea.registry);
+    for (auto [e, o] : sea.registry.view<s::Ocean>().each()) o.wake_foam = 1.0F;
+    ASSERT_EQ(gained->wake.segments.size(), slow->wake.segments.size());
+    for (std::size_t i = 0; i < slow->wake.segments.size(); ++i) {
+        EXPECT_EQ(gained->wake.segments[i].k.z, slow->wake.segments[i].k.z);
+    }
+    sea.world->set_linear_velocity(sea.registry.get<s::RigidBody>(boat).body, glm::vec3(3.0F, 0.0F, 0.0F));
+    sea.frames(1);
+    // wake_foam 0: no stamps.
+    for (auto [e, o] : sea.registry.view<s::Ocean>().each()) o.wake_foam = 0.0F;
+    EXPECT_TRUE(s::frame_ocean(sea.registry)->wake.empty());
+    for (auto [e, o] : sea.registry.view<s::Ocean>().each()) o.wake_foam = 1.0F;
+    EXPECT_FALSE(s::frame_ocean(sea.registry)->wake.empty());
+    // Physics stops (edit mode): the clock moves on, the stamps go stale.
+    s::ocean_system(sea.registry, 0.5F);
+    EXPECT_TRUE(s::frame_ocean(sea.registry)->wake.empty());
+}

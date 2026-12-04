@@ -98,11 +98,16 @@ chain on separate workers; it does not reorder it.
   - [ ] **S11.2 — NVIDIA-only failures.** #389 GI occlusion (high), #388 night
     IBL, #390 instance LOD, #391 cloud-noise bake, #392 terrain height, #393
     PBR blue, #237 half-float ULPs.
-  - [ ] **S11.3 — Headless present mode** (#394; owner: top priority). The app renders without a
-    window surface: an offscreen image ring behind a swapchain interface, on
-    a surface-less device. NVIDIA on Modal has no `VK_EXT_headless_surface`.
-    This unlocks real-GPU profiling (the #285 GI timings on A10G, after
-    #389) and lets the CI screenshots drop Xvfb.
+  - [x] **S11.3 — Headless present mode (#394).** `QUAT_HEADLESS=1`: a
+    surface-less device and an offscreen "virtual swapchain" behind a
+    `PresentTarget` interface shared with the window `Swapchain` (same
+    formats, usage, frames in flight and synchronisation), so the game,
+    screenshots and remote control (`profile_capture`) run on GPUs with no
+    presentable surface and without Xvfb. Frames byte-identical to the
+    windowed path on lavapipe (CI's headless check); one headless frame and
+    one scene capture proven on a Modal L4. Follow-ups: switch the
+    screenshot jobs to headless; a runner mode that drives remote control
+    on Modal (`profile_capture` on the A10G).
   - [ ] **S11.5 — Fast PR feedback** *(owner, 2026-12-02: "don't want to
     wait 60 mins for a PR"; top priority with S11.3)*. Three steps:
     1. PR screenshots in three shards, with a tighter render classifier so
@@ -564,6 +569,18 @@ JSON-RPC over loopback TCP to the engine.
     - [ ] **R15.2.3 Lighting at ray hits:** terrain albedo from the material
       layers, cloud shadows on the sun, sky visibility beyond the probes.
     - [ ] **R15.2.4 Real-GPU timings** and the budget work they call for.
+    - [ ] **R15.2.5 Probe spacing without per-scene tuning** (#442; options
+      3 and 4 of the issue; the owner chose per-scene spacing first, with the
+      rule of thumb and a warning, and this later). Adaptive spacing chosen
+      from the voxel scene (the free height around the camera), probes added
+      where the irradiance gradient is steep, or a lookup that accounts for
+      the falloff (occlusion of the bounce at voxel hits, or per-probe
+      irradiance gradients). **Done when** a room on the settings the engine
+      picks without per-scene tuning reads within the gi-room test's bounds
+      (0.75 to 1.33 of the path tracer) at
+      `GpuGiRoom.IndirectLightMatchesAPathTracedReference`'s points, with the
+      GI cost stated. #504 (moment filtering residual: lobe width, octahedral
+      bilinear, rays per frame, miss clamp) is parked behind it.
 - [ ] **R16 — Water.** FFT ocean (JONSWAP) with single-layer water shading and
   Jolt buoyancy from a deterministic CPU height reference; later heightfield /
   shallow-water local sims and rivers from R10.2 erosion flow. *(medium)*
@@ -578,7 +595,7 @@ JSON-RPC over loopback TCP to the engine.
     float at the right draft) and implicit linear / angular drag;
     `ocean.buoyancy` (remote, Lua, MCP), an inspector readout and an
     `ocean-buoyancy` screenshot row.
-  - [ ] **R16.3 Wave-relative hydrodynamics.** Drag against the waves'
+  - [x] **R16.3 Wave-relative hydrodynamics.** Drag against the waves'
     orbital velocity (the analytic time derivative of the CPU reference's
     spectrum, Airy-decayed with depth), Kerner's slamming force, and hull
     wakes and foam fed into the ocean rendering. Split in two: R16.3a (the
@@ -1282,7 +1299,7 @@ the engine.
   4 km²; two factions of about six unit types, with CC0 stand-in art in the
   public repo and paid art only in packaged builds; skinned instancing for all
   games, lifting `never_cull` in G21.4a with its own tests.
-  - [ ] **G21.0 Simulation core** (L). An `engine_sim` library: `Fix32` and
+  - [x] **G21.0 Simulation core** (L). An `engine_sim` library: `Fix32` and
     `Angle16` math, the fixed-tick scheduler with render interpolation,
     `SimId` storage, the sim RNG, commands and their scheduler, `sim_state`
     serialisation, a per-tick state hash, record and replay, a cross-OS
@@ -1294,7 +1311,7 @@ the engine.
       (#461).
     - [x] **G21.0.3** Record and verified replay, and the cross-OS golden
       skirmish hash test (#462).
-    - [ ] **G21.0.4** The `sim_world` component and the session in Play,
+    - [x] **G21.0.4** The `sim_world` component and the session in Play,
       `units.spawn` / `units.query`, `sim.*` remote / MCP / Lua (#463).
   - [ ] **G21.0b Map bake** (M, after G21.0). An `*.rtsmap` holding the
     movement grid, sectors and portals, baked from terrain, colliders and the

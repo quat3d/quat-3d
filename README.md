@@ -217,7 +217,8 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   boats and crates float on it (`buoyancy` component): their hulls are
   clipped at the waves of a deterministic CPU model of the same sea and
   feel hydrostatic pressure, drag through the waves' moving water, slamming
-  on water entry and added mass per triangle (`ocean.set`, `ocean.velocity`,
+  on water entry and added mass per triangle, and churn up foam that trails
+  behind them on the GPU (`ocean.set`, `ocean.velocity`,
   `ocean.buoyancy`, Lua `ocean`, MCP `ocean_set` / `ocean_velocity` /
   `ocean_buoyancy`)
 - Jolt physics: rigid bodies, character controllers that collide with each
@@ -246,6 +247,15 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - Input actions: JSON action maps over keyboard, mouse and gamepad (chords,
   composites, triggers such as tap / hold / drag, dead zones, contexts),
   rebinding saved per player — see [`docs/input.md`](docs/input.md)
+- Deterministic simulation core for RTS-style games (G21.0): a fixed-point
+  (Q16.16) world ticking at a fixed rate (20 Hz by default) with render
+  interpolation, units created and changed only through commands, a
+  per-tick state hash that matches on Linux, Windows and macOS, and
+  record / verified replay that reports the first diverging tick. Add a
+  `sim_world` component and Play; drive it with `units.spawn` /
+  `units.query` / `sim.*` from Lua, the remote API or MCP — see
+  [`docs/design/rts.md`](docs/design/rts.md) and
+  [`docs/remote-control.md`](docs/remote-control.md#simulation-roadmap-g210)
 - Orbit / strategy camera rig: springs, pitch eased with zoom, grab-the-world
   drag, zoom to the cursor, ground following, bounds — see
   [`docs/camera-rig.md`](docs/camera-rig.md)
@@ -505,6 +515,7 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_NET_MAX_CLIENTS=<n>` | Host: connections held at once (default 8, max 1024); more are refused as "server full" |
 | `QUAT_NET_MAX_PER_ADDRESS=<n>` | Host: connections from one IPv4 address (default 4, max 1024); raise it for players sharing one NAT |
 | `QUAT_NET_RETRY_BACKOFF=<seconds>` | Host: how long an address is refused after one of its clients failed or quit before authenticating (default 2, 0-60). `0` turns the backoff off, and with it the defence against reconnect churn |
+| `QUAT_NET_AUTH_TIMEOUT=<seconds>` | Host: how long a new connection has to present its join token before it is dropped (default 5, 0.1-300). Raise it when clients run on very slow machines |
 | `QUAT_NET_LIMIT_LOOPBACK=1` | Host (`1`/`true`/`yes`/`on`): apply the per-address limits to 127.0.0.1 too (needed behind a local relay or tunnel, where every remote player arrives as 127.0.0.1) |
 | `QUAT_NET_TOKEN=<secret>` | Host: join token every client must present; client: the token it presents |
 | `QUAT_NET_OWNER_TOKEN=<secret>` | Host: only a client presenting this token (as its `QUAT_NET_TOKEN`) controls the player character |
@@ -516,8 +527,10 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_NO_UI=1` | Run without the editor UI |
 | `QUAT_EDITOR_THEME=light` | Start the editor in the light theme |
 | `QUAT_EDITOR_LAYOUT=default` | Start from the default layout and do not save it (captures, tests) |
+| `QUAT_EDITOR_CAPTURE=1` | Deterministic editor captures: fixed fps / frame-time text, and the Assets panel lists `tests/fixtures/editor-capture` instead of the live tree (CI editor rows) |
 | `QUAT_EDITOR_SELECT=<name>` / `QUAT_EDITOR_FOCUS=<panel>` | Select an entity / bring a panel forward at startup (`scripts/editor-screenshots.sh`) |
-| `QUAT_WINDOW_SIZE=<w>x<h>` | Initial window size (default 1280x720) |
+| `QUAT_WINDOW_SIZE=<w>x<h>` | Initial window size (default 1280x720); in headless mode, the render resolution |
+| `QUAT_HEADLESS=1` | Headless present mode: render with no window surface and no display server, into offscreen images on any Vulkan GPU (for GPUs that cannot present, such as NVIDIA on Modal, and CI without Xvfb). Screenshots (`QUAT_SCREENSHOT`), `QUAT_MAX_FRAMES` and remote control work as usual, and frames are byte-identical to windowed ones — see [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#headless-present-mode) |
 | `QUAT_NO_VSYNC=1` | Disable vsync |
 | `QUAT_NO_MUTABLE_SWAPCHAIN=1` | Act as a driver without `VK_KHR_swapchain_mutable_format`: the editor UI composites through a scratch image and a copy instead of a UNORM view of the swapchain (same pixels; for checking that fallback, which MoltenVK older than 1.4.3 always uses) |
 | `QUAT_NO_AUDIO=1` | Mute: run audio without opening a playback device |
@@ -577,8 +590,13 @@ What the host enforces:
   connections from one IPv4 address (default 4), and an address whose client
   failed the hello, timed out or hung up before sending it is refused for
   `QUAT_NET_RETRY_BACKOFF` seconds (default 2). That backoff is also what
-  stops a squatter from reconnecting to stay younger than a newcomer, so
-  `QUAT_NET_RETRY_BACKOFF=0` turns that defence off. A host bound beyond loopback
+  stops a squatter from reconnecting to stay younger than a newcomer: the
+  host remembers how long the address has been connecting (8 backoffs, 16 s
+  by default), and a connection it opens after the backoff is evicted as old
+  as that, not as new. A squatter that rotates between groups of addresses
+  wins one round (a client slower than 2 s to authenticate can be evicted)
+  but then needs fresh addresses every round. `QUAT_NET_RETRY_BACKOFF=0`
+  turns that defence off. A host bound beyond loopback
   notes at startup that 127.0.0.1 is exempt.
 - **IPv4 only:** a peer with any other address is refused ("only IPv4 peers
   are accepted").
@@ -596,7 +614,10 @@ What the host enforces:
   input per frame, so this also caps a joined client's useful frame rate.
 
 A refused or dropped client logs the reason (`server full`, `authentication
-failed`, `authentication timed out`, `rate limited`). The limits are fields of
+failed`, `authentication timed out`, `rate limited`). With `QUAT_REMOTE`, `net.status` (and quat-mcp's `net_status`) reports the
+session: the role, a host's authenticated peers and who controls the player,
+a client's state and why its connection ended. The test
+`net_two_process_e2e` runs a host and a client `game` over loopback this way. The limits are fields of
 `engine::net::HostConfig` (`include/engine/net/session_config.hpp`,
 `host_access.hpp`) for code that hosts through `NetSession::host`.
 

@@ -126,20 +126,24 @@ HostAccess::Decision HostAccess::on_message(ClientId client,
     return {Verdict::authenticated, CloseReason::none};
 }
 
-std::vector<ClientId> HostAccess::tick(float dt) {
+void HostAccess::advance(float dt) {
     if (!std::isfinite(dt) || dt < 0.0F) dt = 0.0F;
     const float message_cap = burst_capacity(config_.max_messages_per_second);
     const float byte_cap = burst_capacity(config_.max_bytes_per_second);
-    std::vector<ClientId> late;
     for (auto& [client, peer] : peers_) {
         peer.message_budget = std::min(
             peer.message_budget + dt * static_cast<float>(config_.max_messages_per_second),
             message_cap);
         peer.byte_budget = std::min(
             peer.byte_budget + dt * static_cast<float>(config_.max_bytes_per_second), byte_cap);
-        if (peer.authenticated) continue;
-        peer.age += dt;
-        if (peer.age >= config_.auth_timeout) late.push_back(client);
+        if (!peer.authenticated) peer.age += dt;
+    }
+}
+
+std::vector<ClientId> HostAccess::expire() {
+    std::vector<ClientId> late;
+    for (const auto& [client, peer] : peers_) {
+        if (!peer.authenticated && peer.age >= config_.auth_timeout) late.push_back(client);
     }
     std::sort(late.begin(), late.end()); // deterministic order for the caller
     for (const ClientId client : late) forget(client);

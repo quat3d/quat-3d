@@ -253,12 +253,13 @@ ProbeVolume::update(rhi::RenderGraph& graph, std::uint32_t slot_index, const GiS
     const rhi::ResourceHandle vis = s.visibility.import(graph, "gi_visibility", false);
     const rhi::ResourceHandle data = s.probe_data.import(graph, "gi_probe_data", false);
     const rhi::ResourceHandle amb = s.ambient.import(graph, "gi_ambient", false);
-    // TRANSFER_DST: a tracer may also fill the rays by copy (tests upload
-    // known ray results to check the cache's passes against their CPU
-    // references).
+    // TRANSFER_DST only for a tracer that fills the rays by copy (tests
+    // upload known ray results to check the cache's passes against their CPU
+    // references; RadianceTracer::fills_rays_by_copy).
+    VkImageUsageFlags ray_usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    if (tracer.fills_rays_by_copy()) ray_usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     const rhi::ResourceHandle rays = graph.create_transient_image(
-        "gi_rays", gi_ray_format, {columns * gi_ray_probes_per_row, ray_rows},
-        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+        "gi_rays", gi_ray_format, {columns * gi_ray_probes_per_row, ray_rows}, ray_usage);
 
     ProbeTraceFrame job;
     job.slot = slot_index;

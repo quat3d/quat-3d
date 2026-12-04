@@ -11,23 +11,65 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{TcpListener, TcpSocket, TcpStream};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
-/// A loopback address where nothing listens, held for as long as the
-/// returned socket lives: bound, never listening, so a connection to it is
-/// refused. Binding a listener to port 0 and dropping it does not hold the
-/// port: a concurrent test's `MockEngine::start` (or any other bind to port
-/// 0) can be handed it, and the "unreachable" engine answers (#517's run).
-/// The socket does not set `SO_REUSEADDR`, so no other bind can share it.
-pub fn closed_port() -> (TcpSocket, SocketAddr) {
-    let socket = TcpSocket::new_v4().expect("loopback socket");
-    socket
-        .bind(SocketAddr::from(([127, 0, 0, 1], 0)))
-        .expect("bind a loopback port");
-    let addr = socket.local_addr().expect("bound address");
-    (socket, addr)
+/// Ports `closed_port` hands out: below every OS's ephemeral range (Linux
+/// from 32768, macOS and Windows from 49152), so a bind to port 0 is never
+/// given one.
+const CLOSED_PORTS: std::ops::Range<u16> = 10_000..30_000;
+
+/// The closed ports this process currently holds.
+static HELD_PORTS: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+
+/// A loopback port that stays reserved for as long as this guard lives (see
+/// [`closed_port`]); dropping it frees the port for the test to bring an
+/// engine up there.
+pub struct ClosedPort {
+    port: u16,
+}
+
+impl Drop for ClosedPort {
+    fn drop(&mut self) {
+        if let Ok(mut held) = HELD_PORTS.lock() {
+            held.retain(|p| *p != self.port);
+        }
+    }
+}
+
+/// A loopback address where nothing listens and nobody else will: a
+/// connection to it is refused at once, and neither a bind to port 0 nor
+/// another `closed_port` call is handed it while the guard lives (#517's run:
+/// a bound-then-dropped port 0 probe was given to a concurrent test's
+/// `MockEngine::start`, and the "unreachable" engine answered).
+///
+/// The port is not held by a socket: macOS drops, instead of resetting, a
+/// SYN sent to a port some socket is bound to but not listening on, so a
+/// held socket made every connect hang for 75 s there. Instead the port comes
+/// from `CLOSED_PORTS`, outside every OS's ephemeral range, and this process
+/// never hands one out twice. Test binaries run in parallel processes: each
+/// starts its search at a different point (by process id), and a port that
+/// can currently be bound is the only candidate, so two processes meet only
+/// by an unlikely coincidence.
+pub fn closed_port() -> (ClosedPort, SocketAddr) {
+    let span = u32::from(CLOSED_PORTS.end - CLOSED_PORTS.start);
+    let start = std::process::id().wrapping_mul(7919) % span;
+    let mut held = HELD_PORTS.lock().expect("closed port registry");
+    for step in 0..span {
+        let port = CLOSED_PORTS.start
+            + u16::try_from((start + step) % span).expect("offset within the range");
+        if held.contains(&port) {
+            continue;
+        }
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        // Free right now: bindable (nothing else listens or is bound there).
+        if std::net::TcpListener::bind(addr).is_ok() {
+            held.push(port);
+            return (ClosedPort { port }, addr);
+        }
+    }
+    panic!("no free loopback port in {CLOSED_PORTS:?}");
 }
 
 /// What the mock does with one request.

@@ -18,6 +18,18 @@
 
 #include <gtest/gtest.h>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <winioctl.h>
+#endif
+
+#include "core/confined_file_internal.hpp"
 #include "engine/core/confined_file.hpp"
 #include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
@@ -476,5 +488,113 @@ TEST(ConfinedFile, WriteCreatesAMissingBase) {
     ASSERT_TRUE(wrote.has_value()) << wrote.error().message;
     EXPECT_EQ(slurp(root.path() / "assets" / "data" / "units.json"), "{}");
 }
+
+// #479: where a Windows link's stored target leads decides whether the walk
+// may follow it; shares, devices and pipes are refused before any open. Pure
+// string logic, so it runs everywhere.
+TEST(ConfinedLinkTarget, ClassifiesStoredTargets) {
+    using engine::core::confined::classify_link_target;
+    using K = engine::core::confined::LinkTarget::Kind;
+    const auto kind_of_target = [](std::wstring_view s, bool relative) { return classify_link_target(s, relative).kind; };
+
+    EXPECT_EQ(kind_of_target(L"real\\sub", true), K::relative);
+    EXPECT_EQ(kind_of_target(L"..\\..", true), K::relative);
+    EXPECT_EQ(kind_of_target(L"\\??\\C:\\proj\\x", false), K::absolute);
+    EXPECT_EQ(classify_link_target(L"\\??\\c:\\proj\\x", false).path, L"c:\\proj\\x");
+    EXPECT_EQ(kind_of_target(L"\\\\?\\D:\\x", false), K::absolute);
+
+    EXPECT_EQ(kind_of_target(L"\\??\\UNC\\host\\share\\a", false), K::refused);
+    EXPECT_EQ(kind_of_target(L"\\??\\unc\\host\\share", false), K::refused);
+    EXPECT_EQ(kind_of_target(L"\\\\host\\share\\a", false), K::refused);
+    EXPECT_EQ(kind_of_target(L"\\??\\pipe\\name", false), K::refused);
+    EXPECT_EQ(kind_of_target(L"\\\\.\\pipe\\name", false), K::refused);
+    EXPECT_EQ(kind_of_target(L"\\??\\Volume{01234567-89ab-cdef-0123-456789abcdef}\\x", false), K::refused);
+    EXPECT_EQ(kind_of_target(L"\\Device\\HarddiskVolume3\\x", false), K::refused);
+    EXPECT_EQ(kind_of_target(L"\\??\\C:x", false), K::refused); // drive-relative
+    EXPECT_EQ(kind_of_target(L"\\x", true), K::refused);          // relative to the volume root
+    EXPECT_EQ(kind_of_target(L"C:x", true), K::refused);
+    EXPECT_EQ(kind_of_target(L"", true), K::refused);
+    EXPECT_FALSE(classify_link_target(L"\\??\\UNC\\h\\s", false).why.empty());
+}
+
+#if defined(_WIN32)
+// #479: Windows reads walk relative to handles and read link targets in user
+// space. Nothing a link names outside the root is opened: not a share (SMB
+// connection with the user's credentials), not a device or named pipe (the
+// server could impersonate the client). These tests exist only on Windows.
+
+// The pipe server sees no client: a read through a link to it is refused
+// before the link's target is opened.
+TEST(ConfinedFileWindows, LinkToANamedPipeIsRefusedUnopened) {
+    quat::test::TempProject root("quat_confined_pipe");
+    const std::wstring pipe = L"\\\\.\\pipe\\quat_confined_" + std::to_wstring(GetCurrentProcessId()) + L"_" +
+                              std::to_wstring(GetTickCount64());
+    const HANDLE server = CreateNamedPipeW(pipe.c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_NOWAIT, 1,
+                                           512, 512, 0, nullptr);
+    ASSERT_NE(server, INVALID_HANDLE_VALUE) << GetLastError();
+    std::error_code ec;
+    fs::create_symlink(fs::path(pipe), root.path() / "pipe.txt", ec);
+    if (ec) {
+        CloseHandle(server);
+        GTEST_SKIP() << "no symlinks here: " << ec.message();
+    }
+    EXPECT_EQ(kind(read_confined(root.path(), "pipe.txt", k_limit)), Kind::escapes);
+    // Still listening: no client connected (a refused-late open would have).
+    EXPECT_EQ(ConnectNamedPipe(server, nullptr), FALSE);
+    EXPECT_EQ(GetLastError(), static_cast<DWORD>(ERROR_PIPE_LISTENING))
+        << "the read connected to the pipe the link names";
+    CloseHandle(server);
+}
+
+// A UNC target is refused as an escape, not opened (which would be an io
+// error from the network stack, after trying to connect).
+TEST(ConfinedFileWindows, LinksToSharesAreRefusedAsEscapes) {
+    quat::test::TempProject root("quat_confined_unc");
+    const fs::path share = L"\\\\127.0.0.1\\quat_confined_no_such_share\\a.txt";
+    std::error_code ec;
+    fs::create_symlink(share, root.path() / "file_link.txt", ec);
+    if (ec) GTEST_SKIP() << "no symlinks here: " << ec.message();
+    fs::create_directory_symlink(share.parent_path(), root.path() / "dir_link", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    EXPECT_EQ(kind(read_confined(root.path(), "file_link.txt", k_limit)), Kind::escapes);
+    EXPECT_EQ(kind(read_confined(root.path(), "dir_link/a.txt", k_limit)), Kind::escapes);
+}
+
+// Sets `tag` (no data worth reading) on the empty directory `dir`.
+[[nodiscard]] bool set_reparse_tag(const fs::path& dir, DWORD tag) {
+    const HANDLE h = CreateFileW(dir.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                                 FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    struct {
+        DWORD tag;
+        WORD  data_length;
+        WORD  reserved;
+        BYTE  data[4];
+    } buf{tag, 4, 0, {}};
+    DWORD     returned = 0;
+    const BOOL ok = DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, &buf, sizeof(buf), nullptr, 0, &returned, nullptr);
+    CloseHandle(h);
+    return ok != FALSE;
+}
+
+// Only name surrogates (symlinks, mount points) are links. A directory with
+// another tag (Cloud Files placeholders, dedup...) is not "a link outside the
+// root": here nothing handles the tag, so opening it fails like any I/O error,
+// and it must not be reported as an escape (which tells a model its path is
+// wrong, when the file system is).
+TEST(ConfinedFileWindows, OtherReparseTagsAreNotLinks) {
+    quat::test::TempProject root("quat_confined_tag");
+    fs::create_directories(root.path() / "odd");
+    constexpr DWORD k_unhandled_tag = 0x8000F123; // Microsoft range, no name-surrogate bit, no driver
+    if (!set_reparse_tag(root.path() / "odd", k_unhandled_tag)) {
+        GTEST_SKIP() << "cannot set a reparse point here: " << GetLastError();
+    }
+    const auto wrote = write_confined(root.path(), "odd/x.txt", bytes_of("x"));
+    EXPECT_NE(kind(wrote), Kind::escapes) << (wrote ? "" : wrote.error().message);
+    const auto read = read_confined(root.path(), "odd/x.txt", k_limit);
+    EXPECT_NE(kind(read), Kind::escapes) << (read ? "" : read.error().message);
+    fs::remove(root.path() / "odd"); // deleting the reparse point itself needs no handler
+}
+#endif
 
 } // namespace

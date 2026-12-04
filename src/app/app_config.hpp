@@ -53,6 +53,12 @@ struct AppConfig {
     std::optional<std::filesystem::path> screenshot_path;
     // False with QUAT_NO_UI=1: no editor shell (deterministic headless renders).
     bool editor_ui = true;
+    // QUAT_HEADLESS=1: headless present mode (S11.3, present_mode.hpp) — no
+    // window surface; frames render into an offscreen ring on a surface-less
+    // device, for GPUs that cannot present (NVIDIA on Modal) and CI without a
+    // display server. Screenshots, QUAT_MAX_FRAMES and remote control work
+    // unchanged.
+    bool headless = false;
     // QUAT_GPU_TIMEOUT_MS: how long a frame may run on the GPU before the
     // frame loop reports a GPU hang (issue #110); none = the default
     // (FrameFences::k_default_timeout_ns, 10 s).
@@ -107,7 +113,8 @@ struct AppConfig {
 };
 
 // QUAT_MAX_FRAMES, QUAT_FIXED_DT, QUAT_SETTLE_EXPOSURE, QUAT_SCREENSHOT,
-// QUAT_NO_UI, QUAT_WINDOW_SIZE, QUAT_FREE_CAMERA and QUAT_GPU_TIMEOUT_MS.
+// QUAT_NO_UI, QUAT_HEADLESS, QUAT_WINDOW_SIZE, QUAT_FREE_CAMERA and
+// QUAT_GPU_TIMEOUT_MS.
 [[nodiscard]] AppConfig app_config_from_environment();
 
 // QUAT_GPU_TIMEOUT_MS's value in nanoseconds: a whole number of milliseconds

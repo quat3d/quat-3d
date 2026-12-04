@@ -307,4 +307,97 @@ TEST(GpuShaderReload, RetiresReplacedPipelinesAfterFramesInFlight) {
     EXPECT_EQ(cache->pipeline_count(spv), 1U);
 }
 
+// A reload whose reflection is unchanged but whose entry point starts using a
+// binding the pipeline's layout lacks (#435): `g_b` is declared from the
+// start, so check_compatible (reflection against reflection) passes, and
+// only the pipeline-layout check (check_slot_layouts) sees the new use. It
+// must refuse the reload before the module is swapped: the old pipeline
+// keeps running and the cache keeps the old module, so pipelines created
+// later with the same layout still build.
+TEST(GpuShaderReload, NewUseOfABindingTheLayoutLacksIsRejected) {
+    QUAT_REQUIRE_GPU(g);
+    if (!rhi::find_slangc()) GTEST_SKIP() << "slangc not found (QUAT_SLANGC / PATH)";
+
+    const auto source_text = [](bool reads_b) {
+        std::string s = "RWStructuredBuffer<uint> g_a;\nRWStructuredBuffer<uint> g_b;\n"
+                        "[shader(\"compute\")]\n[numthreads(1, 1, 1)]\n"
+                        "void compute_main(uint3 tid : SV_DispatchThreadID) {\n";
+        s += reads_b ? "    g_a[0] = 7u + g_b[0];\n" : "    g_a[0] = 7u;\n";
+        return s + "}\n";
+    };
+    quat::test::TempDir root("shader_reload_layout_use");
+    const fs::path src = root.path() / "shaders";
+    const fs::path out = root.path() / "cooked";
+    fs::create_directories(src);
+    fs::create_directories(out);
+    const fs::path source = src / "uses.slang";
+    write_file(source, source_text(false));
+    auto compiler = rhi::ShaderCompiler::create({{}, src, {}, out, {}});
+    ASSERT_OK(compiler);
+    const rhi::ShaderCompileResult first = compiler->compile(source);
+    ASSERT_TRUE(first.ok) << first.diagnostics;
+
+    auto cache = rhi::PipelineCache::create(g->device);
+    ASSERT_OK(cache);
+    const std::string spv = (out / "uses.spv").string();
+    auto shader = cache->load(spv);
+    ASSERT_OK(shader);
+    // The pass binds only what it uses: g_a, at its reflected slot.
+    const std::array<rhi::BindingRequest, 1> requests{
+        {{"g_a", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER}}};
+    auto bindings =
+        rhi::reflected_bindings((*shader)->reflection, requests, VK_SHADER_STAGE_COMPUTE_BIT);
+    ASSERT_OK(bindings);
+    const rhi::DescriptorBinding* b = (*shader)->reflection.find_binding("g_b");
+    ASSERT_NE(b, nullptr) << "g_b must be declared (reflected) before the edit";
+    const std::uint32_t b_slot = b->binding;
+    const rhi::DescriptorBufferFunctions fns =
+        rhi::DescriptorBufferFunctions::load(g->device.handle());
+    auto layout = rhi::DescriptorSetLayout::create(g->device, fns, *bindings);
+    ASSERT_OK(layout);
+    const VkDescriptorSetLayout set_layout = layout->handle();
+    rhi::ComputePipeline::CreateInfo info{};
+    info.shader = *shader;
+    info.set_layouts = {&set_layout, 1};
+    auto pipeline = cache->create_compute_pipeline(info);
+    ASSERT_OK(pipeline);
+    const VkPipeline original = pipeline->handle();
+    const VkShaderModule original_module = (*shader)->module;
+
+    rhi::ShaderHotReload::Config config;
+    config.source_dir = src;
+    config.output_dir = out;
+    config.debounce = std::chrono::milliseconds(0);
+    config.poll_interval = std::chrono::milliseconds(0);
+    config.async = false;
+    auto reload = rhi::ShaderHotReload::create(*cache, config);
+    ASSERT_OK(reload);
+    write_file(source, source_text(true));
+    using State = rhi::ShaderStatus::State;
+    std::uint64_t frame = 10;
+    for (int i = 0; i < 2000; ++i) {
+        (*reload)->update(frame++);
+        const State st = (*reload)->statuses().front().state;
+        if (st != State::cooked && st != State::compiling) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    const rhi::ShaderStatus& status = (*reload)->statuses().front();
+    EXPECT_EQ(status.state, State::error) << status.message;
+    const std::string where = "'g_b' (set 0, binding " + std::to_string(b_slot);
+    EXPECT_NE(status.message.find(where), std::string::npos) << status.message;
+    EXPECT_NE(status.message.find("restart to apply"), std::string::npos) << status.message;
+    EXPECT_EQ(status.pipelines, 0U);
+    // Nothing was swapped: the old pipeline and module stay.
+    EXPECT_EQ(pipeline->generation(), 0U);
+    EXPECT_EQ(pipeline->handle(), original);
+    EXPECT_EQ((*shader)->module, original_module);
+    // A pipeline created now, with the same layout, still builds from the
+    // module the cache kept.
+    auto later = cache->create_compute_pipeline(info);
+    EXPECT_OK(later);
+
+    vkDeviceWaitIdle(g->device.handle());
+    reload->reset();
+}
+
 } // namespace
