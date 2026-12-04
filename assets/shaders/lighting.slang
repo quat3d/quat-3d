@@ -329,21 +329,13 @@ float3 layer_clearcoat_ibl(float3 base, float3 N, float3 V, float cc, float ccr,
 // view).
 float3 sun_visibility(int2 coord, uint2 size, float3 world_pos, float3 n, float3 ldir,
                       out uint cascade) {
-    cascade = CSM_MAX_CASCADES;
     float noise = interleaved_gradient_noise(float2(coord) + g_frame.csm_misc.y);
     float4 clip = mul_cols(g_frame.view_proj, float4(world_pos, 1.0));
-    float3 vis = float3(1.0, 1.0, 1.0);
-    if (g_frame.camera_pos.w > 0.5) {
-        CsmFilter f;
-        f.pcf_radius = g_frame.csm_filter.x;
-        f.light_tan = g_frame.csm_filter.y;
-        f.normal_bias = g_frame.csm_filter.z;
-        f.depth_bias = g_frame.csm_filter.w;
-        // Translucent casters' tint filtered with the same kernel (w > 1.5).
-        vis = csm_visibility(g_cascades[0], g_shadow_map, g_shadow_cmp, g_point_sampler,
-                             g_shadow_transmittance, g_frame.camera_pos.w > 1.5, world_pos, n,
-                             ldir, clip.w, f, noise, cascade);
-    }
+    // Translucent casters' tint filtered with the same kernel (mode 2).
+    float3 vis = csm_sun_visibility(g_cascades[0], g_shadow_map, g_shadow_cmp, g_point_sampler,
+                                    g_shadow_transmittance, g_frame.camera_pos.w,
+                                    g_frame.csm_filter, world_pos, n, ldir, clip.w, noise,
+                                    cascade);
     if (g_frame.contact.x > 0.0 && any(vis > 0.0) && dot(n, ldir) > 0.0) {
         // Start just off the surface so the march does not re-hit its own pixel.
         float3 start = world_pos + n * (clip.w * 0.002);

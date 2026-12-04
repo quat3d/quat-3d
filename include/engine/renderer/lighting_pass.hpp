@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <string>
 
 #include <glm/glm.hpp>
@@ -42,6 +43,10 @@ namespace engine::rhi {
 class Device;
 class GpuAllocator;
 class PipelineCache;
+}
+
+namespace engine::renderer::detail {
+class CsmBinding;
 }
 
 namespace engine::renderer {
@@ -183,8 +188,8 @@ private:
     rhi::DescriptorSetLayout       layout_;
     rhi::ManagedPipeline           pipeline_;
     std::array<std::uint32_t, k_slot_count> slots_{};
-    rhi::Sampler                   shadow_cmp_sampler_; // hardware PCF taps
-    rhi::Sampler                   point_sampler_;      // PCSS blocker search
+    // The sun shadows' samplers and stand-ins (csm_binding.hpp).
+    std::shared_ptr<detail::CsmBinding> csm_;
 
     rhi::GpuBuffer constants_; // LightingConstants, rewritten each call
 
@@ -192,13 +197,6 @@ private:
 
     IblMaps fallback_ibl_; // bound when no real IBL maps are supplied
 
-    // Bound when no cascaded shadows are supplied (never sampled then).
-    rhi::GpuImage  fallback_shadow_;
-    rhi::ImageView fallback_shadow_view_;
-    // Bound when the frame has no translucent shadow casters (never read).
-    rhi::GpuImage  fallback_transmittance_;
-    rhi::ImageView fallback_transmittance_view_;
-    rhi::GpuBuffer fallback_cascades_;
     // Bound when the frame has no radiance cache (zeroed; never read).
     rhi::GpuBuffer fallback_gi_;
 
