@@ -167,7 +167,7 @@ private:
 
     rhi::DescriptorBufferFunctions db_fns_{};
     rhi::DescriptorSetLayout       material_layout_;
-    std::array<std::uint32_t, 27>  slots_{}; // reflected bindings (transparent_pass.cpp Slot)
+    std::array<std::uint32_t, 28>  slots_{}; // reflected bindings (transparent_pass.cpp Slot)
     rhi::ManagedPipeline           blend_pipeline_;        // alpha blend, no depth write
     rhi::ManagedPipeline           transmission_pipeline_; // depth write, dynamic cull
     rhi::Sampler                   sampler_;
