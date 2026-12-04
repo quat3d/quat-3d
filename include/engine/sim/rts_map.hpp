@@ -39,6 +39,10 @@ namespace engine::sim {
 
 inline constexpr std::uint32_t k_rts_map_magic = 0x4D545251U; // "QRTM"
 inline constexpr std::uint16_t k_rts_map_version = 1;
+// Bump when the bake's results change for the same sources (cost formula,
+// erosion rule, portal rules): it is part of the source hash, so existing
+// maps read as stale instead of silently differing from a fresh bake.
+inline constexpr std::uint32_t k_rts_bake_revision = 1;
 // RtsMap::flags: the bake agreed with the navmesh (the stale check then needs
 // it again).
 inline constexpr std::uint16_t k_rts_map_uses_navmesh = 1;

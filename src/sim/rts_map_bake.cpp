@@ -255,6 +255,7 @@ std::expected<void, core::Error> validate_rts_map_source(const RtsMapSource& s) 
 std::uint64_t rts_map_source_hash(const RtsMapSource& s) {
     ByteWriter w;
     w.u32(k_rts_map_magic);
+    w.u32(k_rts_bake_revision);
     w.u32(s.width);
     w.u32(s.height);
     w.vec(s.origin);

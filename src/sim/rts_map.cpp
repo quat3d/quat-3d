@@ -152,7 +152,12 @@ std::expected<RtsMap, core::Error> parse_rts_map(std::span<const std::byte> byte
         if (neighbour_sector(map, p) == std::numeric_limits<std::uint32_t>::max()) {
             return bad("portal " + std::to_string(i) + " leaves the map");
         }
-        if (p.length == 0U || static_cast<std::uint32_t>(p.start) + p.length > k_rts_sector_cells) {
+        // The run lies along the sector's rows (edge 0) or columns (edge 1);
+        // in the last row or column of sectors that is shorter than 32.
+        const std::uint32_t sector_origin = (p.edge == 0U ? (p.sector / map.sectors_x()) * k_rts_sector_cells
+                                                          : (p.sector % map.sectors_x()) * k_rts_sector_cells);
+        const std::uint32_t extent = std::min(k_rts_sector_cells, (p.edge == 0U ? map.height : map.width) - sector_origin);
+        if (p.length == 0U || static_cast<std::uint32_t>(p.start) + p.length > extent) {
             return bad("portal " + std::to_string(i) + " has a bad run");
         }
         if (i > 0U && !portal_key_less(map.portals[i - 1U], p)) return bad("portals are not in order");

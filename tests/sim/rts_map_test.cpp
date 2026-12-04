@@ -331,6 +331,27 @@ TEST(RtsMapParse, LyingHeadersAndCountsAreRefused) {
     EXPECT_FALSE(s::parse_rts_map({}));
 }
 
+TEST(RtsMapParse, PortalRunsStayInsideTheMapInPartialSectors) {
+    // 40 x 33 cells: the bottom sector row holds one row of cells.
+    const s::RtsMapSource src = flat_source(40, 33);
+    const auto good_map = s::bake_rts_map(src);
+    ASSERT_OK(good_map);
+    std::vector<std::byte> good = s::write_rts_map(*good_map);
+    std::size_t index = good_map->portals.size();
+    for (std::size_t i = 0; i < good_map->portals.size(); ++i) {
+        const s::RtsPortal& p = good_map->portals[i];
+        if (p.sector == 2U && p.edge == 0U && p.size_class == 0U) index = i;
+    }
+    ASSERT_LT(index, good_map->portals.size());
+    EXPECT_EQ(good_map->portals[index].length, 1);
+    const std::size_t counts = 44U + 40U * 33U * 6U;
+    const std::size_t length_at = counts + 4U + index * 10U + 8U;
+    auto copy = good;
+    copy[length_at] = static_cast<std::byte>(5); // five rows in a sector with one
+    EXPECT_FALSE(s::parse_rts_map(rehash(copy)));
+    EXPECT_TRUE(s::parse_rts_map(good));
+}
+
 // The cross-platform determinism check (docs/design/rts.md §4.5): a map
 // baked from integer sources hashes to the same values on Linux (clang,
 // libc++), Windows (MSVC) and macOS (Apple clang, arm64). The values were
@@ -340,8 +361,8 @@ TEST(RtsMapGolden, BakedMapHashesMatchOnEveryPlatform) {
     const s::RtsMapSource src = golden_source();
     auto map = s::bake_rts_map(src);
     ASSERT_OK(map);
-    constexpr std::uint64_t k_source_hash = 0x3f611329742c1241ULL;
-    constexpr std::uint64_t k_map_hash = 0x364537b1a4e304aeULL;
+    constexpr std::uint64_t k_source_hash = 0xf1857b86489cd0b2ULL;
+    constexpr std::uint64_t k_map_hash = 0x6b35ca52b26a053bULL;
     constexpr std::size_t k_portals = 80;
     constexpr std::size_t k_links = 144;
     EXPECT_EQ(map->portals.size(), k_portals);

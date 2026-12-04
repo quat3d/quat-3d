@@ -116,8 +116,13 @@ std::expected<sim::RtsMapSource, core::Error> gather_rts_map_source(entt::regist
             hi = glm::max(hi, glm::vec2(t.x0 + t.size, t.z0 + t.size));
         }
         origin = glm::ceil(lo);
-        if (width == 0U) width = static_cast<std::uint32_t>(std::max(0.0F, std::floor(hi.x - origin.x)));
-        if (height == 0U) height = static_cast<std::uint32_t>(std::max(0.0F, std::floor(hi.y - origin.y)));
+        // Clamped before the cast (a huge tile would make it undefined); the
+        // size limit below then reports it.
+        const auto cells = [](float metres) {
+            return static_cast<std::uint32_t>(std::clamp(std::floor(metres), 0.0F, static_cast<float>(sim::k_rts_max_cells_per_side + 1U)));
+        };
+        if (width == 0U) width = cells(hi.x - origin.x);
+        if (height == 0U) height = cells(hi.y - origin.y);
     } else {
         return std::unexpected(core::Error{"rtsmap: a scene without terrain needs an origin and a size"});
     }
