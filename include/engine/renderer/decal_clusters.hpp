@@ -76,8 +76,9 @@ struct DecalViewBox {
 assign_decals_to_clusters(const ClusterParams& params, std::span<const DecalGpu> decals,
                           std::span<const DecalBoundsGpu> bounds);
 
-// The compact lists decal_cluster_pack.slang writes: `grid` holds (offset,
-// count) per cluster, `indices` the decal indices those ranges point into.
+// The compact lists decal_cluster_offsets.slang and decal_cluster_pack.slang
+// write: `grid` holds (offset, count) per cluster, `indices` the decal indices
+// those ranges point into.
 struct PackedClusterDecals {
     std::vector<std::uint32_t> grid;    // 2 x cluster_count
     std::vector<std::uint32_t> indices; // ranges of the stored lists, in cluster order
@@ -86,9 +87,9 @@ struct PackedClusterDecals {
     [[nodiscard]] bool truncated() const { return indices.size() < requested; }
 };
 
-// CPU reference of decal_cluster_pack.slang: `lists` (one per cluster, as
-// assign_decals_to_clusters returns them) packed into at most `capacity`
-// indices. A cluster's offset is the sum of the lists before it, whether or
+// CPU reference of decal_cluster_offsets.slang and decal_cluster_pack.slang:
+// `lists` (one per cluster, as assign_decals_to_clusters returns them) packed
+// into at most `capacity` indices. A cluster's offset is the sum of the lists before it, whether or
 // not they fit; it stores min(count, capacity - offset) entries (none once
 // the offset reaches `capacity`).
 [[nodiscard]] PackedClusterDecals
