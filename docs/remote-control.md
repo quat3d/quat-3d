@@ -2034,7 +2034,8 @@ in play, with or without a simulation.
   another and read as stale there. Bake on the machine that checks it; the
   `hash` is what lockstep peers compare, and it is a corruption check, not
   tamper-proof (xxhash64). A bake-logic change bumps `k_rts_bake_revision`,
-  which is part of `source_hash`, so older maps read as stale.
+  which is part of `source_hash`, so older maps read as stale. A file is
+  refused when its portals are not the ones its own grid implies.
 - **Errors.** A path outside the project or not ending in `.rtsmap` is
   `invalid_params`; a missing file is `not_found`; a damaged file names what
   is wrong (the parser checks every count, index and the trailing hash).
