@@ -8,6 +8,8 @@
 // are created on first use, so a scene without decals pays nothing. A decal
 // draws only once every texture it names has loaded (and fits the frame's
 // texture table); until then it is skipped, never drawn untextured.
+// R24.2: add_cluster_cull bins the same decals into the frame's light
+// clusters for the transparent pass.
 
 #include <cstdint>
 #include <filesystem>
@@ -22,6 +24,7 @@
 #include "engine/renderer/decal.hpp"
 #include "engine/renderer/decal_pass.hpp"
 #include "engine/renderer/decal_textures.hpp"
+#include "engine/renderer/light_cull_pass.hpp"
 #include "engine/renderer/mesh_pass.hpp"
 #include "engine/rhi/render_graph.hpp"
 
@@ -54,6 +57,13 @@ public:
                       const entt::registry& registry, engine::renderer::GBufferTargets& gbuffer,
                       VkExtent2D extent, const glm::mat4& view_proj, const glm::mat4& inv_view_proj,
                       const glm::vec3& camera);
+
+    // R24.2: after the light cull, the decals of this frame's add_to_graph
+    // binned into `lights`' clusters, for the forward passes (none when it
+    // drew nothing or the clusters are missing).
+    [[nodiscard]] engine::renderer::ClusteredDecals
+    add_cluster_cull(engine::rhi::RenderGraph& graph, std::uint32_t slot,
+                     const engine::renderer::ClusteredLights& lights);
 
     // Decals drawn by the last frame (debug stats).
     [[nodiscard]] std::uint32_t drawn() const { return drawn_; }

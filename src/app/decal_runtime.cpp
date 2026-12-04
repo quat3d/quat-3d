@@ -129,4 +129,16 @@ void DecalRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t s
     drawn_ = static_cast<std::uint32_t>(list_.size());
 }
 
+engine::renderer::ClusteredDecals
+DecalRuntime::add_cluster_cull(engine::rhi::RenderGraph& graph, std::uint32_t slot,
+                               const engine::renderer::ClusteredLights& lights) {
+    if (drawn_ == 0 || slot >= passes_.size() || !passes_[slot]) return {};
+    auto clustered = passes_[slot]->add_cluster_cull(graph, lights);
+    if (!clustered) {
+        std::fprintf(stderr, "[warn] decal clusters: %s\n", clustered.error().message.c_str());
+        return {};
+    }
+    return *clustered;
+}
+
 } // namespace quat::app
