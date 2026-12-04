@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -76,3 +77,43 @@ TEST_F(NavMeshWall, PathStaysOnThePlate) {
 }
 
 } // namespace
+
+namespace {
+
+// #466: Recast's 13-bit span heights clamp anything above ~1638 m (8191 cells
+// of 0.2 m) over the lowest vertex onto one layer. A low plate and a high plate
+// 2000 m above it must bake as two distinct levels.
+TEST(NavMeshSpanHeight, TallTwoLevelWorldKeepsUpperLevelHeight) {
+    std::vector<glm::vec3>     verts;
+    std::vector<std::uint32_t> idx;
+    const auto plate = [&](float y, float x0, float x1) {
+        const auto base = static_cast<std::uint32_t>(verts.size());
+        verts.insert(verts.end(), {{x0, y, -10.0F}, {x0, y, 10.0F}, {x1, y, 10.0F}, {x1, y, -10.0F}});
+        idx.insert(idx.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+    };
+    constexpr float kUpper = 2000.0F;
+    plate(0.0F, -10.0F, 10.0F);
+    plate(kUpper, 30.0F, 50.0F);
+
+    auto built = NavMesh::build(verts, idx);
+    ASSERT_OK(built);
+    const auto lower = built->surface_height(0.0F, 0.0F, 0.0F);
+    ASSERT_OK(lower);
+    EXPECT_NEAR(*lower, 0.0F, 0.5F);
+    const auto upper = built->surface_height(40.0F, 0.0F, kUpper);
+    ASSERT_OK(upper);
+    EXPECT_NEAR(*upper, kUpper, 0.5F);
+}
+
+TEST(NavMeshSpanHeight, ExtentBeyondAgentClimbIsAPreciseError) {
+    std::vector<glm::vec3> verts = {{-5.0F, 0.0F, -5.0F}, {-5.0F, 0.0F, 5.0F}, {5.0F, 0.0F, 5.0F},
+                                    {5.0F, 0.0F, -5.0F},  {-5.0F, 90000.0F, -5.0F},
+                                    {-5.0F, 90000.0F, 5.0F}, {5.0F, 90000.0F, 5.0F},
+                                    {5.0F, 90000.0F, -5.0F}};
+    const std::vector<std::uint32_t> idx = {0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7};
+    const auto built = NavMesh::build(verts, idx);
+    ASSERT_FALSE(built.has_value());
+    EXPECT_NE(built.error().message.find("max climb"), std::string::npos);
+}
+
+}  // namespace
