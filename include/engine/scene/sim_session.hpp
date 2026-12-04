@@ -41,7 +41,7 @@ struct SimWorldSettings {
     std::uint32_t tick_hz = 20;
     // The baked map (*.rtsmap, project-relative; docs/design/rts.md §11) the
     // editor's Simulation section bakes and checks; empty: none chosen.
-    std::string map;
+    std::string map{};
 };
 
 // Presentation mirror of a sim unit (play only; never saved).
