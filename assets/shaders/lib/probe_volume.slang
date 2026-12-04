@@ -250,6 +250,14 @@ public float probe_chebyshev(ProbeVolumeConstants c, int level, float dist, floa
     float variance = clamp(abs(moments.x * moments.x - moments.y), error * error, spread * spread);
     float d = dist - moments.x;
     float chebyshev = variance / (variance + d * d);
+    // Light-bleeding reduction (Lauritzen, "Summed-Area Variance Shadow Maps",
+    // GPU Gems 3 ch. 8, sec. 8.4.3): Chebyshev's bound is an upper bound, high
+    // even where the surface is nearly certain to occlude; remap the share
+    // below `amount` to zero and the rest to 0..1. 0.5 is where the bound
+    // stands one standard deviation past the mean. The #504 roof probe read
+    // 0.745 (weight 0.41 cubed), now 0.49 (0.12).
+    const float bleed_amount = 0.5;
+    chebyshev = saturate((chebyshev - bleed_amount) / (1.0 - bleed_amount));
     return max(chebyshev * chebyshev * chebyshev, 0.0);
 }
 

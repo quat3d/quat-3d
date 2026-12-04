@@ -91,7 +91,11 @@ float probe_chebyshev(const GpuProbeVolume& c, int level, float dist, const glm:
     const float variance =
         std::clamp(std::abs(moments.x * moments.x - moments.y), error * error, spread * spread);
     const float d = dist - moments.x;
-    const float chebyshev = variance / (variance + d * d);
+    float chebyshev = variance / (variance + d * d);
+    // Light-bleeding reduction, as lib/probe_volume.slang (Lauritzen, GPU Gems 3
+    // ch. 8, sec. 8.4.3).
+    constexpr float bleed_amount = 0.5F;
+    chebyshev = std::clamp((chebyshev - bleed_amount) / (1.0F - bleed_amount), 0.0F, 1.0F);
     return std::max(chebyshev * chebyshev * chebyshev, 0.0F);
 }
 

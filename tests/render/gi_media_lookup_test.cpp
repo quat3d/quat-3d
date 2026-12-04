@@ -493,7 +493,8 @@ TEST(GpuGiMediaLookup, InactiveProbesMomentsFollowTheirFixedRays) {
 // weight of the upper pair: 5.8 % of the sky. The surfaces' lookup reads the
 // same moments. Points 0.2 and 0.1 m lower (y 2.8, 2.7) read 0.2 %. Fix: hit
 // distances clamp at one cell diagonal (gi_probe_blend.slang) and the
-// Chebyshev variance is capped at 0.3 of the mean (probe_chebyshev).
+// Chebyshev variance is capped at 0.3 of the mean and its bound remapped by
+// Lauritzen's light-bleeding reduction (probe_chebyshev).
 TEST(GpuGiMediaLookup, AClosedRoomsMediumSeesNoSkyThroughTheRoof) {
     QUAT_REQUIRE_GPU(g);
     namespace gi = quat::test::gi;
