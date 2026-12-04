@@ -667,3 +667,13 @@ TEST(GpuClearSemantics, TheGraphNeverReadsBackDepthThroughAnUndefinedTransition)
         EXPECT_EQ(depth_barriers, 2U) << "colour attachments: " << colours << "\n" << dump;
     }
 }
+
+// The graph with the raw probe's create info on every count: depth created
+// first, usage attachment | transfer-src, colour without SAMPLED.
+TEST(GpuClearSemantics, GraphWithTheRawProbesImageCreateInfo) {
+    QUAT_REQUIRE_GPU(g);
+    six_attachment_probe(g->device, g->allocator,
+                         ProbeShape{.colours = 1, .colour_sampled = false, .depth_first = true,
+                                    .depth_usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                                                   VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
+}
