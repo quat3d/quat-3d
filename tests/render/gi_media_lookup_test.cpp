@@ -549,4 +549,48 @@ TEST(GpuGiMediaLookup, AClosedRoomsMediumSeesNoSkyThroughTheRoof) {
     }
 }
 
+// Particles and froxel fog read the cache through the media lookup, which
+// counts the inactive probes' ambient (an inactive probe keeps the sky's
+// ambient and its moments, only its irradiance is not traced). In open air
+// above a floor, where every probe above the first rows is inactive, the
+// medium must read the sky's light, not black (#598). The same room, with its
+// roof, is the closed-room test above; here there is nothing above the floor.
+TEST(GpuGiMediaLookup, TheMediumInOpenAirAboveAFloorReadsTheSky) {
+    QUAT_REQUIRE_GPU(g);
+    namespace gi = quat::test::gi;
+    const quat::test::occlusion::Camera cam =
+        quat::test::occlusion::look_at({0.0F, 2.0F, 0.0F}, {0.0F, 1.0F, -3.0F});
+    const std::vector<gi::Box> floor{{{-40.0F, -0.5F, -40.0F}, {40.0F, 0.0F, 40.0F}, 0}};
+    auto scene = gi::make_scene(*g, floor, {glm::vec3(0.7F)}, cam);
+    ASSERT_OK(scene);
+    auto passes = gi::make_passes(*g);
+    ASSERT_OK(passes);
+    r::GiSettings s = gi::test_gi();
+    s.cascades = 1;
+    s.probe_spacing_m = 2.0F;
+    r::DirectionalLightParams light;
+    light.direction = {0.3F, 1.0F, 0.2F, 0.0F};
+    light.color = {1.0F, 1.0F, 1.0F, 3.0F};
+    light.ambient = {0.5F, 0.5F, 0.5F, 0.0F};
+    ASSERT_OK(gi::render(*g, *passes, *scene, light, s, 12));
+    const r::ProbeCascade& cascade = passes->probes.cascade();
+    const r::GpuProbeVolume c = r::make_gpu_probe_volume(cascade, cascade, false, s, 11,
+                                                         passes->tracer->hit_distance_error());
+    // 4 to 5 m above the floor: beyond every probe the floor keeps active.
+    const std::vector<glm::vec3> points{{0.3F, 4.6F, -0.2F}, {-0.6F, 5.0F, 0.5F}, {0.4F, 4.4F, 0.9F}};
+    auto got = gpu_media(*g, passes->probes, c, points);
+    ASSERT_OK(got);
+    std::string dump;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const glm::vec4 m = got->out[i];
+        dump += "y " + std::to_string(points[i].y) + ": " + std::to_string(gi::luminance(glm::vec3(m))) +
+                " (alpha " + std::to_string(m.a) + ")\n";
+    }
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        // The sky and the sun's ambient together read about 0.7 above the
+        // closed-room test's roof; half of that rules out black.
+        EXPECT_GT(gi::luminance(glm::vec3(got->out[i])), 0.3F) << "point " << i << "\n" << dump;
+    }
+}
+
 } // namespace
