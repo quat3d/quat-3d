@@ -35,13 +35,19 @@
 namespace engine::renderer {
 
 // Capacity of the compact cluster -> decal index list: an average of 32
-// decals per cluster (432 KiB). Like the light list, clusters reserve
-// exactly their count; past the capacity the clusters whose reservation
-// lands beyond it keep a truncated (or empty) list. Which clusters those are
-// depends on the order of the GPU's atomics, so it can change from frame to
-// frame: only a pathological scene reaches it. decal_cluster_cull.slang
+// decals per cluster (432 KiB). The lists lie in cluster order (a cluster's
+// offset is the sum of every earlier cluster's untruncated count), so past
+// the capacity it is always the same clusters that lose entries: the first
+// clusters keep their lists, the one that straddles the end keeps a prefix,
+// the rest are empty (pack_cluster_decal_lists). decal_cluster_pack.slang
 // reads the capacity from the bound buffer's length.
 inline constexpr std::uint32_t max_cluster_decal_indices = cluster_count * 32;
+
+// Words of per-cluster decal mask decal_cluster_cull.slang writes: one bit
+// per decal (lib/decal_cluster.slang DECAL_CLUSTER_MASK_WORDS).
+inline constexpr std::uint32_t decal_cluster_mask_words = decal_max_count / 32;
+static_assert(decal_cluster_mask_words * 32 == decal_max_count,
+              "the cluster masks hold whole words");
 
 // A decal box in view space: its centre and its three full edge vectors
 // (the box columns; the box spans centre ± edges / 2).
@@ -69,6 +75,25 @@ struct DecalViewBox {
 [[nodiscard]] std::vector<std::vector<std::uint32_t>>
 assign_decals_to_clusters(const ClusterParams& params, std::span<const DecalGpu> decals,
                           std::span<const DecalBoundsGpu> bounds);
+
+// The compact lists decal_cluster_pack.slang writes: `grid` holds (offset,
+// count) per cluster, `indices` the decal indices those ranges point into.
+struct PackedClusterDecals {
+    std::vector<std::uint32_t> grid;    // 2 x cluster_count
+    std::vector<std::uint32_t> indices; // ranges of the stored lists, in cluster order
+    std::uint32_t              requested = 0; // untruncated total
+
+    [[nodiscard]] bool truncated() const { return indices.size() < requested; }
+};
+
+// CPU reference of decal_cluster_pack.slang: `lists` (one per cluster, as
+// assign_decals_to_clusters returns them) packed into at most `capacity`
+// indices. A cluster's offset is the sum of the lists before it, whether or
+// not they fit; it stores min(count, capacity - offset) entries (none once
+// the offset reaches `capacity`).
+[[nodiscard]] PackedClusterDecals
+pack_cluster_decal_lists(std::span<const std::vector<std::uint32_t>> lists,
+                         std::uint32_t capacity = max_cluster_decal_indices);
 
 // ---- the forward apply (lib/forward_decal.slang) -----------------------------
 

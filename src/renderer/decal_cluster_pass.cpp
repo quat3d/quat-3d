@@ -18,27 +18,39 @@ namespace engine::renderer {
 
 namespace {
 
-enum ClusterSlot : std::uint8_t {
-    k_params, k_frame, k_decals, k_bounds, k_grid, k_indices, k_counter, k_slot_count
-};
-constexpr std::array<rhi::BindingRequest, k_slot_count> k_cluster_bindings{{
+// decal_cluster_cull.slang: the box tests, one bit per decal per cluster.
+enum CullSlot : std::uint8_t { k_params, k_frame, k_decals, k_bounds, k_masks, k_cull_slot_count };
+constexpr std::array<rhi::BindingRequest, k_cull_slot_count> k_cull_bindings{{
     {"g_params", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
     {"g_frame", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
     {"g_decals", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_bounds", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
-    {"g_grid", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
-    {"g_indices", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
-    {"g_counter", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_masks", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
 }};
 
-constexpr std::uint32_t k_cluster_group = 64; // decal_cluster_cull.slang numthreads
+// decal_cluster_pack.slang: the masks packed into the grid + index list.
+enum PackSlot : std::uint8_t {
+    k_pack_params, k_pack_frame, k_pack_masks, k_pack_grid, k_pack_indices, k_pack_slot_count
+};
+constexpr std::array<rhi::BindingRequest, k_pack_slot_count> k_pack_bindings{{
+    {"g_params", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+    {"g_frame", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+    {"g_masks", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_grid", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_indices", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+}};
+
+constexpr std::uint32_t k_cluster_group = 64; // numthreads of both cluster kernels
 constexpr VkDeviceSize  k_frame_bytes = sizeof(detail::DecalFrameConstants);
 constexpr VkDeviceSize  k_decals_bytes = sizeof(DecalGpu) * decal_max_count;
 constexpr VkDeviceSize  k_bounds_bytes = sizeof(DecalBoundsGpu) * decal_max_count;
 constexpr VkDeviceSize  k_grid_bytes = VkDeviceSize{cluster_count} * 2 * sizeof(std::uint32_t);
 constexpr VkDeviceSize  k_indices_bytes =
     VkDeviceSize{max_cluster_decal_indices} * sizeof(std::uint32_t);
-constexpr VkDeviceSize  k_counter_bytes = sizeof(std::uint32_t);
+// Every cluster's mask words, then every cluster's untruncated hit count
+// (lib/decal_cluster.slang).
+constexpr VkDeviceSize k_masks_bytes =
+    VkDeviceSize{cluster_count} * (decal_cluster_mask_words + 1) * sizeof(std::uint32_t);
 
 } // namespace
 
@@ -119,30 +131,37 @@ void read_clustered_decals(rhi::RenderGraph::PassBuilder& pass, const ClusteredD
 
 std::expected<void, core::Error> DecalPass::create_clusters(rhi::PipelineCache& cache,
                                                             const std::string& dir) {
-    auto kernel = detail::build_compute_kernel(*device_, *fns_, cache, dir, "decal_cluster_cull",
-                                               k_cluster_bindings, 0, "decal cluster cull");
-    if (!kernel) return std::unexpected(kernel.error());
-    cluster_ = std::make_unique<detail::ComputeKernel>(std::move(*kernel));
+    auto cull = detail::build_compute_kernel(*device_, *fns_, cache, dir, "decal_cluster_cull",
+                                             k_cull_bindings, 0, "decal cluster cull");
+    if (!cull) return std::unexpected(cull.error());
+    cluster_ = std::make_unique<detail::ComputeKernel>(std::move(*cull));
+    auto pack = detail::build_compute_kernel(*device_, *fns_, cache, dir, "decal_cluster_pack",
+                                             k_pack_bindings, 0, "decal cluster pack");
+    if (!pack) return std::unexpected(pack.error());
+    pack_ = std::make_unique<detail::ComputeKernel>(std::move(*pack));
     // GPU-written; TRANSFER_SRC lets tests and tools read them back.
-    const auto device_buffer = [&](VkDeviceSize size, VkBufferUsageFlags extra) {
+    const auto device_buffer = [&](VkDeviceSize size) {
         return allocator_->create_buffer(size,
                                          VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                                              VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
-                                             VK_BUFFER_USAGE_TRANSFER_SRC_BIT | extra,
+                                             VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                          VMA_MEMORY_USAGE_AUTO);
     };
-    auto grid = device_buffer(k_grid_bytes, 0);
+    auto grid = device_buffer(k_grid_bytes);
     if (!grid) return std::unexpected(grid.error());
     grid_ = std::move(*grid);
-    auto indices = device_buffer(k_indices_bytes, 0);
+    auto indices = device_buffer(k_indices_bytes);
     if (!indices) return std::unexpected(indices.error());
     indices_ = std::move(*indices);
-    auto counter = device_buffer(k_counter_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-    if (!counter) return std::unexpected(counter.error());
-    counter_ = std::move(*counter);
-    auto set = detail::make_descriptor(*device_, *allocator_, *fns_, *cluster_);
-    if (!set) return std::unexpected(set.error());
-    cluster_set_ = std::move(*set);
+    auto masks = device_buffer(k_masks_bytes);
+    if (!masks) return std::unexpected(masks.error());
+    masks_ = std::move(*masks);
+    auto cull_set = detail::make_descriptor(*device_, *allocator_, *fns_, *cluster_);
+    if (!cull_set) return std::unexpected(cull_set.error());
+    cluster_set_ = std::move(*cull_set);
+    auto pack_set = detail::make_descriptor(*device_, *allocator_, *fns_, *pack_);
+    if (!pack_set) return std::unexpected(pack_set.error());
+    pack_set_ = std::move(*pack_set);
 
     const VkDevice vk = device_->handle();
     const auto& s = cluster_->slots;
@@ -152,12 +171,17 @@ std::expected<void, core::Error> DecalPass::create_clusters(rhi::PipelineCache& 
                                       k_decals_bytes);
     cluster_set_.write_storage_buffer(s[k_bounds], rhi::buffer_device_address(vk, bounds_),
                                       k_bounds_bytes);
-    cluster_set_.write_storage_buffer(s[k_grid], rhi::buffer_device_address(vk, grid_),
-                                      k_grid_bytes);
-    cluster_set_.write_storage_buffer(s[k_indices], rhi::buffer_device_address(vk, indices_),
-                                      k_indices_bytes);
-    cluster_set_.write_storage_buffer(s[k_counter], rhi::buffer_device_address(vk, counter_),
-                                      k_counter_bytes);
+    cluster_set_.write_storage_buffer(s[k_masks], rhi::buffer_device_address(vk, masks_),
+                                      k_masks_bytes);
+    const auto& q = pack_->slots;
+    pack_set_.write_uniform_buffer(q[k_pack_frame], rhi::buffer_device_address(vk, constants_),
+                                   k_frame_bytes);
+    pack_set_.write_storage_buffer(q[k_pack_masks], rhi::buffer_device_address(vk, masks_),
+                                   k_masks_bytes);
+    pack_set_.write_storage_buffer(q[k_pack_grid], rhi::buffer_device_address(vk, grid_),
+                                   k_grid_bytes);
+    pack_set_.write_storage_buffer(q[k_pack_indices], rhi::buffer_device_address(vk, indices_),
+                                   k_indices_bytes);
     return {};
 }
 
@@ -170,6 +194,8 @@ DecalPass::add_cluster_cull(rhi::RenderGraph& graph, const ClusteredLights& ligh
     // pass, so its address is written every frame).
     cluster_set_.write_uniform_buffer(cluster_->slots[k_params], lights.buffers.params,
                                       lights.buffers.params_size);
+    pack_set_.write_uniform_buffer(pack_->slots[k_pack_params], lights.buffers.params,
+                                   lights.buffers.params_size);
 
     const VkDevice vk = device_->handle();
     ClusteredDecals out;
@@ -188,23 +214,27 @@ DecalPass::add_cluster_cull(rhi::RenderGraph& graph, const ClusteredLights& ligh
     out.indices_handle =
         graph.import_buffer("decal_cluster_indices", indices_.handle(), k_indices_bytes);
     out.count = frame_count_;
-    const rhi::ResourceHandle counter =
-        graph.import_buffer("decal_cluster_counter", counter_.handle(), k_counter_bytes);
+    const rhi::ResourceHandle masks =
+        graph.import_buffer("decal_cluster_masks", masks_.handle(), k_masks_bytes);
 
-    (void)graph.add_pass("decal_cluster_reset", rhi::PassType::transfer)
-        .writes(counter, rhi::ResourceUsage::transfer_dst)
-        .execute([counter](rhi::PassContext& ctx) {
-            vkCmdFillBuffer(ctx.cmd(), ctx.resolve(counter).buffer, 0, k_counter_bytes, 0);
-        });
+    // Every decal/cluster pair is tested once, into the masks; the pack then
+    // lays the lists out in cluster order (decal_cluster_pack.slang).
     (void)graph.add_pass("decal_cluster_cull", rhi::PassType::compute)
         .reads(lights.params, rhi::ResourceUsage::buffer_read_compute)
         .reads(out.bounds_handle, rhi::ResourceUsage::buffer_read_compute)
-        .writes(counter, rhi::ResourceUsage::buffer_write_compute)
-        .writes(out.grid_handle, rhi::ResourceUsage::buffer_write_compute)
-        .writes(out.indices_handle, rhi::ResourceUsage::buffer_write_compute)
+        .writes(masks, rhi::ResourceUsage::buffer_write_compute)
         .execute([this](rhi::PassContext& ctx) {
             cluster_->dispatch(ctx.cmd(), cluster_set_, nullptr,
                                detail::groups_of(cluster_count, k_cluster_group), 1, 1);
+        });
+    (void)graph.add_pass("decal_cluster_pack", rhi::PassType::compute)
+        .reads(lights.params, rhi::ResourceUsage::buffer_read_compute)
+        .reads(masks, rhi::ResourceUsage::buffer_read_compute)
+        .writes(out.grid_handle, rhi::ResourceUsage::buffer_write_compute)
+        .writes(out.indices_handle, rhi::ResourceUsage::buffer_write_compute)
+        .execute([this](rhi::PassContext& ctx) {
+            pack_->dispatch(ctx.cmd(), pack_set_, nullptr,
+                            detail::groups_of(cluster_count, k_cluster_group), 1, 1);
         });
     return out;
 }
