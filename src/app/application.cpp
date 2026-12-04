@@ -746,7 +746,7 @@ bool Application::run_frame() {
                       world_.capture_holds(capture_settle_,
                                            static_cast<double>(SDL_GetTicksNS()) * 1e-9);
     const float run_dt = config_.fixed_dt.value_or(measured_dt);
-    const float dt = hold ? 0.0F : run_dt;
+    const float dt = capture_frame_dt(config_.fixed_dt, measured_dt, hold);
     renderer_.advance_time(dt);
     const float sim_dt = remote_->advance_sim(dt); // A5: pause / step / time scale
 

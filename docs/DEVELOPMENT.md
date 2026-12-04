@@ -886,7 +886,11 @@ Gates and policies:
   scripts use 1/15 s, the span their frame counts were tuned for), and its
   auto exposure settles every frame (`QUAT_SETTLE_EXPOSURE`). The
   simulation, wind, weather, water, clouds, the material clock and TAA
-  history follow that frame clock. Asynchronous work finishes in wall-clock
+  history follow that frame clock (`capture_frame_dt()` is the one place a
+  frame's dt is chosen: a fixed-dt run never reads the measured frame time).
+  Each CI shard also publishes `meta.txt` (runner CPU model, lavapipe / LLVM
+  build) so a row that differs between runs of one commit can be traced to its
+  runner. Asynchronous work finishes in wall-clock
   time instead (terrain tiles, the vista, the far field, terrain texture
   sets, particle flipbooks), so a capture **settles** first
   (`src/app/capture_settle.hpp`, #408 / #409 / #215). When the next frame
