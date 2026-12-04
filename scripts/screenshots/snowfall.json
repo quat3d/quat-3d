@@ -8,7 +8,7 @@
     "QUAT_SCENE": "assets/scenes/snowfall.json"
   },
   "caption": "Snowfall (R13.2): tumbling flakes and snow puffs; no snow under the porch roof",
-  "shard": 2,
+  "shard": 1,
   "notes": [
     "Precipitation (R13.2), third-person camera behind a capsule character.",
     "storm-lightning forces a strike on its last frame (QUAT_STRIKE=<frame>:<seed>)",

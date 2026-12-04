@@ -7,7 +7,6 @@
     "QUAT_WEATHER": "clear"
   },
   "caption": "Clouds v2: clear sky, fair-weather cumuli under cirrus",
-  "shard": 2,
   "checks": [
     {
       "args": "--min-cloud-form 4.0",

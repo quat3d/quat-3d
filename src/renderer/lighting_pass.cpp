@@ -10,6 +10,7 @@
 
 #include <glm/glm.hpp>
 
+#include "csm_binding.hpp"
 #include "engine/renderer/ibl_pass.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
@@ -24,8 +25,6 @@ namespace {
 }
 
 constexpr VkShaderStageFlags kComputeStage = VK_SHADER_STAGE_COMPUTE_BIT;
-// Bound when the frame has no sun shadows (never sampled then).
-constexpr VkFormat kFallbackShadowFormat = VK_FORMAT_D16_UNORM;
 
 // Mirrors LightingConstants in lighting.slang (std140, 480 bytes).
 struct LightingConstants {
@@ -118,14 +117,9 @@ void fill_occlusion(LightingConstants& c, const LightingOcclusion& occlusion) {
     const CsmSettings csm = occlusion.csm.sanitized();
     const bool shadows = occlusion.shadows.valid();
     // 0 unshadowed, 1 cascaded shadows, 2 plus the translucent casters' tint.
-    c.camera_pos.w =
-        flag(shadows) + flag(shadows && occlusion.shadows.transmittance.valid());
-    const float sun_tan = std::tan(glm::radians(csm.light_size_deg));
-    c.csm_filter = {csm.pcf_radius, sun_tan, csm.normal_bias, csm.depth_bias};
-    // Noise offset: a different interleaved-gradient pattern each frame (the
-    // 5.588238 step of Jimenez 2014), for TAA to accumulate.
-    const float noise_offset =
-        5.588238F * static_cast<float>(occlusion.frame_index % 64U);
+    c.camera_pos.w = detail::CsmBinding::mode_of(occlusion.shadows);
+    c.csm_filter = detail::CsmBinding::filter_of(csm);
+    const float noise_offset = detail::CsmBinding::noise_offset(occlusion.frame_index);
     const glm::mat4& p = occlusion.projection;
     const bool perspective = p[2][3] == -1.0F && p[3][3] == 0.0F;
     c.csm_misc = {flag(shadows && csm.debug_cascades), noise_offset, p[2][2], p[3][2]};
@@ -171,20 +165,9 @@ LightingPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!pipeline) return std::unexpected(pipeline.error());
     out.pipeline_ = std::move(*pipeline);
 
-    const VkDevice vk = device.handle();
-    rhi::SamplerDesc cmp;
-    cmp.compare = true;
-    cmp.compare_op = VK_COMPARE_OP_LESS_OR_EQUAL;
-    cmp.mip_mode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-    auto cmp_sampler = rhi::create_sampler(vk, cmp);
-    if (!cmp_sampler) return std::unexpected(cmp_sampler.error());
-    out.shadow_cmp_sampler_ = std::move(*cmp_sampler);
-    rhi::SamplerDesc point;
-    point.filter = VK_FILTER_NEAREST;
-    point.mip_mode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-    auto point_sampler = rhi::create_sampler(vk, point);
-    if (!point_sampler) return std::unexpected(point_sampler.error());
-    out.point_sampler_ = std::move(*point_sampler);
+    auto csm = detail::CsmBinding::create(device, allocator);
+    if (!csm) return std::unexpected(csm.error());
+    out.csm_ = std::move(*csm);
 
     auto constants = mapped_buffer(allocator, sizeof(LightingConstants),
                                    VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
@@ -202,30 +185,6 @@ LightingPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!fallback) return std::unexpected(fallback.error());
     out.fallback_ibl_ = std::move(*fallback);
 
-    // Unshadowed frames bind a 1x1 depth array + zero cascades (never read).
-    auto shadow = allocator.create_image(kFallbackShadowFormat, {1, 1}, VK_IMAGE_USAGE_SAMPLED_BIT);
-    if (!shadow) return std::unexpected(shadow.error());
-    out.fallback_shadow_ = std::move(*shadow);
-    auto shadow_view = rhi::create_image_view(vk, out.fallback_shadow_.handle(),
-                                              kFallbackShadowFormat, VK_IMAGE_ASPECT_DEPTH_BIT, 1,
-                                              VK_IMAGE_VIEW_TYPE_2D_ARRAY, 0, 0, 1);
-    if (!shadow_view) return std::unexpected(shadow_view.error());
-    out.fallback_shadow_view_ = std::move(*shadow_view);
-    auto cascades =
-        mapped_buffer(allocator, sizeof(GpuCascades), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    if (!cascades) return std::unexpected(cascades.error());
-    out.fallback_cascades_ = std::move(*cascades);
-    std::memset(out.fallback_cascades_.mapped(), 0, sizeof(GpuCascades));
-    auto transmittance = allocator.create_image(translucent_shadow_format, {1, 1},
-                                                VK_IMAGE_USAGE_SAMPLED_BIT);
-    if (!transmittance) return std::unexpected(transmittance.error());
-    out.fallback_transmittance_ = std::move(*transmittance);
-    auto transmittance_view = rhi::create_image_view(
-        vk, out.fallback_transmittance_.handle(), translucent_shadow_format,
-        VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_VIEW_TYPE_2D_ARRAY, 0, 0, 1);
-    if (!transmittance_view) return std::unexpected(transmittance_view.error());
-    out.fallback_transmittance_view_ = std::move(*transmittance_view);
-    if (auto f = out.fallback_cascades_.flush(); !f) return std::unexpected(f.error());
     auto gi = mapped_buffer(allocator, sizeof(GpuProbeVolume), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     if (!gi) return std::unexpected(gi.error());
     out.fallback_gi_ = std::move(*gi);
@@ -313,24 +272,7 @@ LightingPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& gbuffe
     std::memcpy(constants_.mapped(), &c, sizeof(c));
     if (auto f = constants_.flush(0, sizeof(c)); !f) return std::unexpected(f.error());
 
-    const bool has_shadow = occlusion.shadows.valid();
-    const rhi::ResourceHandle shadow_map =
-        has_shadow ? occlusion.shadows.shadow_map
-                   : graph.import_image("csm_fallback", fallback_shadow_.handle(),
-                                        fallback_shadow_view_.handle(), kFallbackShadowFormat, {1, 1},
-                                        VK_IMAGE_LAYOUT_UNDEFINED,
-                                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    const bool has_transmittance = has_shadow && occlusion.shadows.transmittance.valid();
-    const rhi::ResourceHandle transmittance =
-        has_transmittance
-            ? occlusion.shadows.transmittance
-            : graph.import_image("csm_transmittance_fallback", fallback_transmittance_.handle(),
-                                 fallback_transmittance_view_.handle(), translucent_shadow_format,
-                                 {1, 1}, VK_IMAGE_LAYOUT_UNDEFINED,
-                                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    const VkDeviceAddress cascades =
-        has_shadow ? occlusion.shadows.cascades_address
-                   : rhi::buffer_device_address(device_->handle(), fallback_cascades_);
+    const detail::CsmFrame csm = csm_->prepare(graph, occlusion.shadows);
     const rhi::ResourceHandle ao = occlusion.ao;
 
     auto pass = graph.add_pass("lighting", rhi::PassType::compute);
@@ -340,12 +282,9 @@ LightingPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& gbuffe
         .reads(gbuffer.clearcoat, rhi::ResourceUsage::sampled_compute)
         .reads(gbuffer.emissive, rhi::ResourceUsage::sampled_compute)
         .reads(gbuffer.depth, rhi::ResourceUsage::sampled_compute)
-        .reads(shadow_map, rhi::ResourceUsage::sampled_compute)
-        .reads(transmittance, rhi::ResourceUsage::sampled_compute)
         .writes(hdr, rhi::ResourceUsage::storage_write);
-    if (has_shadow) {
-        pass.reads(occlusion.shadows.cascades, rhi::ResourceUsage::buffer_read_compute);
-    }
+    detail::CsmBinding::declare(pass, csm, rhi::ResourceUsage::sampled_compute,
+                                rhi::ResourceUsage::buffer_read_compute);
     if (ao.valid()) pass.reads(ao, rhi::ResourceUsage::sampled_compute);
     const rhi::ResourceHandle cloud_map = tuning.cloud_shadow.texture;
     if (cloud_map.valid()) pass.reads(cloud_map, rhi::ResourceUsage::sampled_compute);
@@ -371,7 +310,7 @@ LightingPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& gbuffe
     const VkDeviceAddress constants_address =
         rhi::buffer_device_address(device_->handle(), constants_);
     const VkImageView environment = has_hdri ? tuning.environment : maps.prefiltered;
-    pass.execute([this, gbuffer, hdr, shadow_map, transmittance, cascades, ao, extent, maps,
+    pass.execute([this, gbuffer, hdr, csm, ao, extent, maps,
                   skyview_view, transmittance_view, cl, constants_address, cloud_map,
                   reflections, environment, rain_map, gi, gi_constants,
                   water](rhi::PassContext& ctx) {
@@ -386,11 +325,9 @@ LightingPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& gbuffe
         d.write_sampled_image(s[s_depth], ctx.resolve(gbuffer.depth).view, ro);
         d.write_storage_image(s[s_hdr], ctx.resolve(hdr).view, VK_IMAGE_LAYOUT_GENERAL);
         d.write_sampled_image(s[s_clearcoat], ctx.resolve(gbuffer.clearcoat).view, ro);
-        d.write_sampled_image(s[s_shadow_map], ctx.resolve(shadow_map).view, ro);
-        d.write_sampled_image(s[s_shadow_transmittance], ctx.resolve(transmittance).view, ro);
-        d.write_sampler(s[s_shadow_cmp], shadow_cmp_sampler_.handle());
-        d.write_sampler(s[s_point], point_sampler_.handle());
-        d.write_storage_buffer(s[s_cascades], cascades, sizeof(GpuCascades));
+        csm_->write(d, {s[s_shadow_map], s[s_shadow_transmittance], s[s_shadow_cmp], s[s_point],
+                        s[s_cascades]},
+                    csm, ctx);
         // Without GTAO the (black) fallback BRDF LUT stands in (never read).
         d.write_sampled_image(s[s_ao], ao.valid() ? ctx.resolve(ao).view : maps.brdf_lut, ro);
         d.write_sampled_image(s[s_irradiance], maps.irradiance, ro);

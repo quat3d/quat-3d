@@ -601,18 +601,18 @@ all shards' rows, so it does not depend on where they land. **The shards are
 balanced by measured time (#606):** `scripts/screenshot_shards.py` assigns
 the scenes longest first to the least loaded shard (greedy
 longest-processing-time) from `scripts/screenshot_timings.json`, the seconds
-each scene took in a full-tier run, counting the Determinism scenes twice
+each scene took (the median over ten full-tier runs), counting the Determinism scenes twice
 (the shard renders them again). A slow shard 3/3 had set the critical path at
-~55 minutes against ~20 for the others; the plan puts all three at about 34
+~55 minutes against ~20 for the others; the plan puts all three at about 32
 minutes of captures. After adding a scene or when one gets slower, take the
-`results.tsv` of each shard artifact of a recent master run (artifacts
-`linux-screenshots-shard-*`), run `scripts/screenshot_shards.py refresh
+`results.tsv` of each shard artifact of several recent runs (artifacts
+`linux-screenshots-shard-*`; the median is taken over the files), run `scripts/screenshot_shards.py refresh
 <results.tsv>...` and then `apply` (it rewrites the rows' `"shard"` fields;
 `plan` shows the loads, `check` fails when the rows are not the plan).
 `tests/scripts/screenshot_rows_shards_test.py` requires a measured time for
 every row and the committed shards within 10 % of each other. Runner speed
 varies by about 1.5x, so the plan aims at balance on average. The determinism
-step fails if `mountain-forest`, `showcase` or `vista` is no longer a scene.
+step fails if `mountain-forest`, `showcase`, `scatter-curves` or `vista` is no longer a scene.
 
 **Re-runs and artifacts.** "Re-run failed jobs" re-runs only the failed jobs
 and their dependents, so a job re-run in attempt 2 must find the artifacts
@@ -923,8 +923,8 @@ Gates and policies:
   the async work, and lavapipe's seconds-long frames hid it: an NVIDIA L4
   rendered the vista scene in 2 s and captured its placeholder. The
   `Determinism check`
-  step renders `mountain-forest`, `showcase` and `vista` a second time, in
-  the screenshot shard that rendered them, with the same binary, and requires
+  step renders `mountain-forest`, `showcase`, `scatter-curves` and `vista` a second
+  time, in the screenshot shard that rendered them, with the same binary, and requires
   the PPM to be bit-identical to the Screenshots step's
   (`scripts/compare_ppm.py`); on failure the PPMs are uploaded as
   `linux-determinism-<shard index>`. New per-frame state must read the frame
