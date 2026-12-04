@@ -99,6 +99,7 @@ private:
     struct Flipbook {
         engine::asset::TextureAsset     texture;
         std::future<Decoded>            pending;
+        std::uint32_t                   pending_polls = 0; // core::async_result_ready
         bool                            ready = false;
         bool                            failed = false;
         Clock::time_point               retry_at{};

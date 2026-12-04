@@ -137,6 +137,7 @@ public:
 private:
     struct Entry {
         std::future<std::expected<asset::TextureData, core::Error>> pending;
+        std::uint32_t pending_polls = 0; // core::async_result_ready
         std::shared_ptr<asset::TextureAsset> texture;
         std::string error;
         std::string stamp; // size and time of the file the load started from

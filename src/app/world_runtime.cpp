@@ -578,6 +578,10 @@ void WorldRuntime::update_terrain(engine::scene::Scene& scene, const glm::vec3& 
     // The Terrain entity went away mid-generation: nothing wants the tile,
     // and a GPU job would not progress without the terrain pass (audit D1).
     if (!terrain_present_ && terrain_job_.valid()) abandon_terrain_job();
+    // Not core::async_result_ready (#604): generate_tile_async hands out a GPU
+    // job when it can (R10.2), whose producer only progresses between frames
+    // (audit D1), so a lockstep wait here would deadlock the main thread. The
+    // GPU path lands on a frame-driven schedule; the CPU path is a worker.
     if (terrain_job_.valid() &&
         terrain_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         engine::terrain::Heightmap map = terrain_job_.get();

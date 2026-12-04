@@ -25,6 +25,11 @@ TerrainStreamer::Events TerrainStreamer::update(glm::vec2 local_xz, bool block) 
     }
 
     do {
+        // Not core::async_result_ready (#604): the job is often an external
+        // GPU job (`job_external_`) whose producer only progresses between
+        // frames, so a lockstep wait on it would deadlock the main thread.
+        // Its arrival is frame-driven (the GPU tile source's slices), not
+        // wall-clock driven.
         const bool ready =
             job_active_ && job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
         if (block && job_active_ && job_external_ && !ready) {
