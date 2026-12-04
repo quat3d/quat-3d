@@ -190,6 +190,29 @@ void float_bodies(entt::registry& r, physics::PhysicsWorld& world, const Ocean& 
         if (torque != glm::vec3(0.0F)) world.add_torque(rb.body, torque, step_dt);
         rt.applied_force = force;
         rt.applied_torque = torque;
+        // The waterline as foam stamps (R16.3): white water where the hull
+        // moves through the water or hits it. Churn starts past 0.25 m/s of
+        // horizontal motion through the water (a bobbing hull leaves none)
+        // and is full at 2 m/s; a slam adds from a tenth of the hull's
+        // weight to all of it.
+        rt.wake.clear();
+        rt.wake_time_s = ort.time_s;
+        const glm::vec2 through = glm::vec2(st->linear_velocity.x - f.water_velocity.x,
+                                            st->linear_velocity.z - f.water_velocity.z);
+        const float weight = st->mass * water.gravity;
+        const float slam = weight > 0.0F ? glm::length(f.slamming_force) / weight : 0.0F;
+        const float moving = std::max((glm::length(through) - 0.25F) / 1.75F, 0.0F);
+        const float slamming = std::max((slam - 0.1F) / 0.9F, 0.0F);
+        const float churn = std::min(moving + slamming, 1.0F);
+        if (churn > 0.0F) {
+            const float half_width = std::max(0.5F, 0.12F * hull->length);
+            const glm::vec2 at(st->position.x, st->position.z);
+            for (std::size_t i = 0; i + 1 < scratch.waterline.size(); i += 2) {
+                rt.wake.push_back({at + glm::vec2(scratch.waterline[i].x, scratch.waterline[i].z),
+                                   at + glm::vec2(scratch.waterline[i + 1].x, scratch.waterline[i + 1].z),
+                                   half_width, churn});
+            }
+        }
     }
 }
 

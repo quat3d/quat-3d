@@ -132,6 +132,7 @@ async fn ocean_tools_are_listed_with_their_fields() {
         "cascade_m",
         "absorption",
         "foam",
+        "wake_foam",
         "density_kg_m3",
         "physics_cascades",
     ] {

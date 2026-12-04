@@ -19,6 +19,7 @@
 #include <thread>
 
 #include <execinfo.h>
+#include <time.h>
 #include <pthread.h>
 #include <unistd.h>
 
@@ -37,6 +38,10 @@ namespace {
 constexpr int k_dump_signal = SIGUSR2;
 constexpr int k_max_frames = 64;
 constexpr std::chrono::seconds k_stack_wait{2};
+// How long a handler waits for the print lock before printing without it
+// (#370): a handler stuck holding the lock (say inside backtrace()'s loader
+// lock) must not cost every later thread its stack.
+constexpr std::int64_t k_print_lock_wait_ns = 100'000'000;
 
 // The thread whose stack is being printed answers with its own id, so an
 // answer that arrives after its wait ran out is never credited to the next
@@ -44,7 +49,7 @@ constexpr std::chrono::seconds k_stack_wait{2};
 std::atomic<std::uint64_t> g_answered{0};
 std::atomic<std::uint64_t> g_hung_thread{0};
 // One handler prints at a time: a late answer does not interleave with the
-// current one.
+// current one. The wait for it is bounded (k_print_lock_wait_ns).
 std::atomic_flag g_printing = ATOMIC_FLAG_INIT;
 
 // Formats `value` in decimal into the end of `buf`; returns the first digit
@@ -58,11 +63,29 @@ char* format_u64(std::uint64_t value, char* end) {
     return p;
 }
 
+// Monotonic nanoseconds; clock_gettime is async-signal-safe (POSIX).
+std::int64_t monotonic_ns() {
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<std::int64_t>(ts.tv_sec) * 1'000'000'000 + ts.tv_nsec;
+}
+
+// Takes the print lock, giving up after k_print_lock_wait_ns; false when it
+// gave up (the caller then prints unlocked, which may interleave with the
+// stuck handler's output, better than losing the stack).
+bool acquire_print_lock() {
+    if (!g_printing.test_and_set(std::memory_order_acquire)) return true;
+    const std::int64_t deadline = monotonic_ns() + k_print_lock_wait_ns;
+    while (g_printing.test_and_set(std::memory_order_acquire)) {
+        if (monotonic_ns() >= deadline) return false;
+    }
+    return true;
+}
+
 void print_own_stack(int /*signal*/) {
     const int saved_errno = errno;
     const std::uint64_t self = current_thread_ref().value;
-    while (g_printing.test_and_set(std::memory_order_acquire)) {
-    }
+    const bool locked = acquire_print_lock();
     char digits[24];
     char* const end = digits + sizeof(digits);
     const char* first = format_u64(self, end);
@@ -72,7 +95,7 @@ void print_own_stack(int /*signal*/) {
     void* frames[k_max_frames];
     const int n = backtrace(frames, k_max_frames);
     backtrace_symbols_fd(frames, n, STDERR_FILENO);
-    g_printing.clear(std::memory_order_release);
+    if (locked) g_printing.clear(std::memory_order_release);
     g_answered.store(self, std::memory_order_release);
     errno = saved_errno;
 }
@@ -163,6 +186,10 @@ void write_stderr(std::string_view text) {
             return;
         }
     }
+}
+
+void hold_dump_print_lock_for_test() {
+    g_printing.test_and_set(std::memory_order_acquire);
 }
 
 void prepare_thread_dump() {

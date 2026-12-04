@@ -176,7 +176,7 @@ void stats_overlay(EditorShell& shell, const ImVec2& min, const ImVec2& max) {
     const EditorContext& ctx = *shell.ctx;
     const ui::Theme& t = ui::tokens();
     ui::FontScope mono(ui::FontRole::mono);
-    const float fps = ImGui::GetIO().Framerate;
+    const float fps = displayed_fps(shell.capture, ImGui::GetIO().Framerate);
     // Resolutions in framebuffer pixels: the scene's render size (before the
     // upscaler) and the output it is resolved to (the panel's pixel size).
     const FrameResolution& res = ctx.resolution;
@@ -187,7 +187,7 @@ void stats_overlay(EditorShell& shell, const ImVec2& min, const ImVec2& max) {
     constexpr int k_lines = 5;
     char lines[k_lines][64];
     std::snprintf(lines[0], sizeof(lines[0]), "%6.1f fps", static_cast<double>(fps));
-    std::snprintf(lines[1], sizeof(lines[1]), "%6.2f ms cpu", static_cast<double>(ctx.frame_ms));
+    std::snprintf(lines[1], sizeof(lines[1]), "%6.2f ms cpu", static_cast<double>(displayed_frame_ms(shell.capture, ctx.frame_ms)));
     std::snprintf(lines[2], sizeof(lines[2]), "%6d draws", ctx.draw_count);
     std::snprintf(lines[3], sizeof(lines[3]), "render %u x %u", render_w, render_h);
     std::snprintf(lines[4], sizeof(lines[4]), "output %u x %u", out_w, out_h);
@@ -208,6 +208,20 @@ void stats_overlay(EditorShell& shell, const ImVec2& min, const ImVec2& max) {
 }
 
 } // namespace
+
+// Bottom-centre note while the window holds the mouse: the cursor is hidden,
+// so say how it comes back (the look ends when the right button is released).
+void draw_mouse_capture_hint(const ImVec2& min, const ImVec2& max) {
+    constexpr const char* k_text = "Mouse captured: release the right mouse button to get it back";
+    const ui::Theme& t = ui::tokens();
+    const ImVec2 size = ImGui::CalcTextSize(k_text);
+    const float pad = ui::scaled(ui::Spacing::sm);
+    const ImVec2 box_min((min.x + max.x - size.x) * 0.5F - pad, max.y - size.y - pad * 3.0F);
+    const ImVec2 box_max(box_min.x + size.x + pad * 2.0F, box_min.y + size.y + pad * 2.0F);
+    overlay_backdrop(box_min, box_max);
+    ImGui::GetWindowDrawList()->AddText(ImVec2(box_min.x + pad, box_min.y + pad),
+                                        ui::to_u32(t.text), k_text);
+}
 
 void draw_viewport(EditorShell& shell) {
     const EditorContext& ctx = *shell.ctx;
@@ -279,6 +293,7 @@ void draw_viewport(EditorShell& shell) {
     overlay_toolbar(shell, min);
     if (ctx.scene != nullptr) spline_gizmo_overlay(*ctx.scene, shell.selected, min, max, shell.spline_gizmo);
     stats_overlay(shell, min, max);
+    if (ctx.mouse_captured) draw_mouse_capture_hint(min, max);
     ImGui::End();
 }
 

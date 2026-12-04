@@ -16,6 +16,10 @@
 
 namespace engine::rhi {
 
+namespace detail {
+class SetLayoutRegistry;
+}
+
 // Which descriptor model the device was created with. ext_descriptor_buffer is
 // the engine's mandated model (CLAUDE.md). classic_sets exists only as the
 // ENGINE_DESCRIPTOR_SETS_FALLBACK compatibility path for drivers that do not
@@ -140,6 +144,10 @@ public:
     };
     // shaderSampledImageArrayNonUniformIndexing (enabled whenever offered).
     [[nodiscard]] bool non_uniform_image_indexing() const { return non_uniform_image_indexing_; }
+    // shaderSampledImageArrayDynamicIndexing (enabled whenever offered):
+    // arrays of sampled images indexed by a dynamically uniform value (R24.1
+    // decals index theirs by a workgroup-uniform slot).
+    [[nodiscard]] bool dynamic_image_indexing() const { return dynamic_image_indexing_; }
     [[nodiscard]] IndirectCaps indirect_caps() const {
         if (!simulate_indirect_) return indirect_caps_;
         return {indirect_caps_.first_instance && simulated_indirect_.first_instance,
@@ -160,6 +168,14 @@ public:
     [[nodiscard]] DescriptorBackend descriptor_backend() const { return descriptor_backend_; }
     [[nodiscard]] bool uses_descriptor_buffer() const {
         return descriptor_backend_ == DescriptorBackend::ext_descriptor_buffer;
+    }
+
+    // The bindings of every live DescriptorSetLayout created on this device
+    // (rhi-internal; pipeline creation checks set layouts against the
+    // shaders with it, #435). Null only for a default-constructed or
+    // moved-from Device.
+    [[nodiscard]] const std::shared_ptr<detail::SetLayoutRegistry>& set_layout_registry() const {
+        return set_layout_registry_;
     }
 
     // Checks that shader storage images with these declared formats (see
@@ -249,6 +265,7 @@ private:
     FloatControls32          float_controls_f32_{};
     IndirectCaps             indirect_caps_{};
     bool                     non_uniform_image_indexing_ = false;
+    bool                     dynamic_image_indexing_ = false;
     IndirectCaps             simulated_indirect_{};
     bool                     simulate_indirect_ = false;
     TextureCaps              texture_caps_{};
@@ -267,6 +284,7 @@ private:
     // instance's pNext-chained messenger, used until vkDestroyInstance
     // returns) hold its address as user data, which must survive moves.
     std::unique_ptr<DebugMessageFn> debug_message_fn_;
+    std::shared_ptr<detail::SetLayoutRegistry> set_layout_registry_;
 };
 
 } // namespace engine::rhi

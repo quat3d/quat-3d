@@ -42,11 +42,15 @@ float SimClock::advance(float real_dt) {
     return dt;
 }
 
-void SimClock::resume() {
-    paused_ = false;
+void SimClock::cancel_steps() {
     run_head_ = 0;
     run_count_ = 0;
     pending_steps_ = 0;
+}
+
+void SimClock::resume() {
+    paused_ = false;
+    cancel_steps();
 }
 
 std::expected<std::uint64_t, Error> SimClock::step(std::uint32_t frames, float dt) {

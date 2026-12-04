@@ -47,6 +47,10 @@ public:
     static void declare(rhi::RenderGraph::PassBuilder& pass, const RadianceCacheView& gi,
                         const GiSlots& slots, rhi::ResourceUsage usage);
 
+    // The view the passes bind where the frame has no cache (tests: bindings
+    // of one device share it).
+    [[nodiscard]] VkImageView stand_in_view() const { return stand_in_->views().brdf_lut; }
+
     // Writes the descriptors at execute time (the images' views resolve
     // then).
     void write(rhi::DescriptorBuffer& set, const GiSlots& slots, const RadianceCacheView& gi,
@@ -55,7 +59,9 @@ public:
 private:
     const rhi::Device* device_ = nullptr; // non-owning
     rhi::GpuBuffer     off_;              // zeroed ProbeVolumeConstants
-    IblMaps            stand_in_;         // its BRDF LUT stands in for the images
+    // Its BRDF LUT stands in for the images: one for the device, shared by
+    // every GiBinding (#495; it was a full fallback IBL set per pass).
+    std::shared_ptr<const IblMaps> stand_in_;
 };
 
 } // namespace engine::renderer::detail

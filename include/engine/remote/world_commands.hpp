@@ -158,6 +158,30 @@ struct HdriInfo {
     std::string   error; // why the last load failed
 };
 
+// The networked session's state (net.status, #507): which role this process
+// plays and what its session holds. Filled by the app from its NetSession;
+// the commands never touch the transport.
+struct NetStatus {
+    enum class Role : std::uint8_t { offline, host, client };
+    Role role = Role::offline;
+    // Host: peers connected (handshaking or authenticated), peers that
+    // proved the join token, and the client id controlling the player
+    // character (nullopt: none; the host plays it).
+    std::uint32_t                peers = 0;
+    std::uint32_t                authenticated = 0;
+    std::optional<std::uint32_t> player_owner;
+    // Client: connected with its hello sent (inputs flow), why the last
+    // connection ended (CloseReason / transport code and its name; 0 while
+    // connected or before a disconnect), and host poses held.
+    bool          in_session = false;
+    std::int32_t  end_reason = 0;
+    std::string   end_reason_name;
+    std::uint32_t replicated_targets = 0;
+    // The player character the session drives (host: steps the remote
+    // player's inputs on it; client: predicts it), when there is one.
+    std::optional<entt::entity> character;
+};
+
 // Terrain generation state (terrain.status). Tile counts and bounds are those
 // of the runtime's terrain (the first Terrain entity's); bounds are relative
 // to its anchor (the entity's world position), like terrain_height.
@@ -208,6 +232,23 @@ struct ScreenshotRequest {
     std::uint32_t                       max_size = 1024; // longer side of the reply, pixels
     std::optional<CameraPose>           camera;
     std::optional<scene::DebugOverlays> overlays;
+};
+
+// A view.record request, validated by the handler (A14, #545): `count`
+// consecutive frames, every `stride`th one, written as numbered images into
+// `directory`.
+inline constexpr std::uint32_t k_max_record_frames = 3600;  // a minute at 60 fps
+inline constexpr std::uint32_t k_max_record_stride = 600;
+inline constexpr std::uint64_t k_max_record_span = 216'000; // count * stride: an hour at 60 fps
+enum class RecordFormat : std::uint8_t { png, ppm };
+struct RecordRequest {
+    std::uint32_t         count = 1;
+    std::uint32_t         stride = 1;
+    std::filesystem::path project_root;       // the files are written confined to it
+    std::filesystem::path directory;          // absolute, below project_root (space checks)
+    std::string           directory_relative; // the same, as the client wrote it (normalised)
+    std::string           prefix = "frame_";  // file names are <prefix>00000.<ext>
+    RecordFormat          format = RecordFormat::png;
 };
 
 // One GPU memory heap for profile.counters (bytes; see rhi::GpuHeapStats).
@@ -263,6 +304,8 @@ struct WorldServices {
     // transform, so edits earlier in a batch apply at once (issue #39).
     std::function<std::optional<float>(float local_x, float local_z)> terrain_height;
     std::function<TerrainStatus()>                                    terrain_status;
+    // The networked session (net.status, #507). Empty: unavailable.
+    std::function<NetStatus()>                                        net_status;
 
     // Instantiate a glTF/GLB (absolute path, already confined to the project
     // root) into the scene; returns the root entities created.
@@ -278,6 +321,13 @@ struct WorldServices {
     // downscaled so its longer side is at most request.max_size, and reply
     // {mime, width, height, data} later.
     std::function<void(const ScreenshotRequest& request, Responder responder)> screenshot;
+    // view.record: the application writes the frames and replies when the last
+    // one is on disk (or at once with an error: a recording is already
+    // running, or the frames cannot be captured).
+    std::function<void(const RecordRequest& request, Responder responder)> record_frames;
+    // view.record_cancel: ends the running or waiting recording (its own reply
+    // is an error saying it was cancelled); false when none was running.
+    std::function<bool()> cancel_record;
     // render.pick (#333): picks on the next rendered frame and calls `reply`
     // (main thread) once its readback landed; unset without a renderer.
     std::function<void(const PickRequest& request, PickReply reply)> pick;

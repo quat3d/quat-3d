@@ -79,6 +79,17 @@ template <typename T> [[nodiscard]] bool pending_until_consumed(const std::futur
     return job.valid();
 }
 
+// The dt a frame advances the simulation by. A capture (fixed_dt set) never
+// reads the measured frame time, so physics, animation and every other system
+// see the same dt however a runner's real frames jitter (#529); a held frame
+// (the captured frame is still ahead) advances nothing. Normal play (no
+// fixed_dt) uses the measured time unchanged.
+[[nodiscard]] inline float capture_frame_dt(std::optional<float> fixed_dt, float measured_dt,
+                                            bool held) {
+    if (held) return 0.0F;
+    return fixed_dt.value_or(measured_dt);
+}
+
 // Logs the settle on stderr ("[capture] settled after ..." or "[capture]
 // settle timed out after ...; still pending: ...") and writes the report
 // next to the screenshot (errors are logged, not fatal: the image stands).

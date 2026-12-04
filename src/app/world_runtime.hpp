@@ -27,6 +27,7 @@
 #include "app/demo_scenes.hpp"
 #include "app/module_runtime.hpp"
 #include "app/play_mode.hpp"
+#include "app/decal_runtime.hpp"
 #include "app/grass_runtime.hpp"
 #include "app/particle_runtime.hpp"
 #include "app/precipitation_runtime.hpp"
@@ -106,13 +107,22 @@ public:
     [[nodiscard]] const engine::scene::SceneEnvironment& startup_environment() const {
         return demo_.environment;
     }
-    // Terrain pass + its upload context, the network session and the
-    // QUAT_TERRAIN tile. After the renderer's environment exists.
-    // `project_root` holds assets/ (particle flipbooks resolve against it).
+    // Terrain pass + its upload context and the QUAT_TERRAIN tile. After the
+    // renderer's environment exists.
+    // `project_root` holds assets/ (particle flipbooks and decal textures
+    // resolve against it); `engine_root` (the data root) is the decals'
+    // fallback for built-in textures.
     void init(const engine::rhi::Device& device, engine::rhi::GpuAllocator& allocator,
               engine::rhi::PipelineCache& pipeline_cache, const std::string& shader_dir,
-              const std::filesystem::path& project_root, engine::scene::Scene& scene);
+              const std::filesystem::path& project_root,
+              const std::filesystem::path& engine_root, engine::scene::Scene& scene);
     void init_audio(const std::filesystem::path& asset_root);
+    // The network session (QUAT_HOST / QUAT_JOIN). The last step of startup:
+    // a host's auth deadline runs on its own clock from the moment a client
+    // connects, so a joining client opens its connection only once its frame
+    // loop is about to poll it and send the hello, never before seconds of
+    // remaining startup (#507: Windows lavapipe outlasted the 5 s deadline).
+    void start_network(engine::scene::Scene& scene);
     // Gameplay scripts under <project_root>/assets/scripts. Hot reload is on
     // in editor builds (QUAT_SCRIPT_HOT_RELOAD=0 turns it off, =1 on in
     // non-editor builds). `services` (input, glTF spawning) are completed
@@ -141,6 +151,8 @@ public:
     // Demo modes own their physics world (and so have no editor Play mode).
     [[nodiscard]] bool has_demo_physics() const { return demo_.physics_world.has_value(); }
     [[nodiscard]] entt::entity character_entity() const { return demo_.character_entity; }
+    // The networked session (QUAT_HOST / QUAT_JOIN), for net.status.
+    [[nodiscard]] const engine::net::NetSession& net() const { return net_; }
     // The showcase's root entity (point lights hang under it); null otherwise.
     [[nodiscard]] entt::entity demo_root() const { return demo_.root; }
     // What the opening camera framing leaves out (the showcase's pedestal).
@@ -241,6 +253,8 @@ public:
     [[nodiscard]] engine::renderer::TerrainPass& terrain_pass() { return terrain_pass_; }
     // GPU grass (R9.3); null before init().
     [[nodiscard]] GrassRuntime* grass() { return grass_ ? &*grass_ : nullptr; }
+    // Deferred decals (R24.1); null before init().
+    [[nodiscard]] DecalRuntime* decals() { return decals_ ? &*decals_ : nullptr; }
     // GPU particles (R10.3); null before init().
     [[nodiscard]] ParticleRuntime* particles() { return particles_ ? &*particles_ : nullptr; }
 
@@ -306,6 +320,7 @@ private:
     engine::rhi::TransferContext             terrain_transfer_{};
     engine::renderer::TerrainPass            terrain_pass_;
     std::optional<GrassRuntime>              grass_; // samples terrain_pass_'s tiles
+    std::optional<DecalRuntime>              decals_; // uploads textures via terrain_transfer_
     std::optional<ParticleRuntime>           particles_; // uploads flipbooks via terrain_transfer_
     std::optional<PrecipitationRuntime>      precipitation_;
     std::future<engine::terrain::Heightmap>  terrain_job_;

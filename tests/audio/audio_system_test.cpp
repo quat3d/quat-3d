@@ -14,6 +14,7 @@
 
 #include "audio/wav_file.hpp"
 #include "engine/audio/audio_engine.hpp"
+#include "engine/scene/audio_mix.hpp"
 #include "engine/scene/audio_system.hpp"
 #include "engine/scene/components.hpp"
 #include "support/expect_ok.hpp"
@@ -67,6 +68,24 @@ protected:
     std::string                   clip;
     std::string                   other_clip;
 };
+
+// The scene's bus mix (A14.3, #336) reaches the engine: audio_system pushes
+// it every frame, a mute as gain 0 (the volume is kept for the unmute).
+TEST_F(AudioSystemTest, TheSceneMixDrivesTheBusGains) {
+    tick(false);
+    EXPECT_FLOAT_EQ(engine->bus_volume(a::AudioBus::music), 1.0F) << "no mix: unity";
+    s::AudioMix& mix = s::audio_mix_mut(r);
+    mix[a::AudioBus::music].volume = 0.5F;
+    mix[a::AudioBus::sfx].muted = true;
+    mix[a::AudioBus::master].volume = 0.8F;
+    tick(false);
+    EXPECT_FLOAT_EQ(engine->bus_volume(a::AudioBus::music), 0.5F);
+    EXPECT_FLOAT_EQ(engine->bus_volume(a::AudioBus::sfx), 0.0F);
+    EXPECT_FLOAT_EQ(engine->bus_volume(a::AudioBus::master), 0.8F);
+    mix[a::AudioBus::sfx].muted = false;
+    tick(true);
+    EXPECT_FLOAT_EQ(engine->bus_volume(a::AudioBus::sfx), 1.0F) << "unmuted at its volume";
+}
 
 TEST_F(AudioSystemTest, PlayOnStartPlaysInPlayModeOnly) {
     const entt::entity e = make_source();

@@ -14,6 +14,7 @@
 #include <imgui.h>
 #include <imgui_stdlib.h>
 
+#include "engine/core/confined_file.hpp"
 #include "engine/terrain/material.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/terrain/texture_set.hpp"
@@ -83,7 +84,7 @@ bool texture_set_combo(const char* label, std::string& set, const std::filesyste
             if (state_of != typed) {
                 state_of = typed;
                 state = terrain::to_string(
-                    terrain::texture_set_state(root / core::path_from_utf8(typed)));
+                    terrain::texture_set_state(core::ConfinedRoot{root, typed}));
             }
             ImGui::TextDisabled("%s", state.c_str());
         }

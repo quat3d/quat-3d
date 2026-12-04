@@ -22,6 +22,7 @@
 #include "app/remote_bridge.hpp"
 #include "engine/core/event_ring.hpp"
 #include "engine/core/sim_clock.hpp"
+#include "engine/scene/anim_state_machine.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
 #include "engine/scene/dynamic_mesh.hpp"
@@ -29,6 +30,7 @@
 #include "engine/scene/components.hpp"
 #include "engine/scene/ground_placement.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/sim_session.hpp"
 #include "engine/scene/spline.hpp"
 #include "engine/scene/view_clip.hpp"
 #include "engine/script/script_source.hpp"
@@ -161,7 +163,8 @@ bool WorldRuntime::build_scene(engine::scene::Scene& scene, engine::asset::Asset
 
 void WorldRuntime::init(const engine::rhi::Device& device, engine::rhi::GpuAllocator& allocator,
                         engine::rhi::PipelineCache& pipeline_cache, const std::string& shader_dir,
-                        const std::filesystem::path& project_root, engine::scene::Scene& scene) {
+                        const std::filesystem::path& project_root,
+                        const std::filesystem::path& engine_root, engine::scene::Scene& scene) {
     // Terrain (Phase 12): the pass owns the heightmap texture + LOD index
     // buffers; the frame loop generates async whenever a Terrain component
     // asks and uploads the result here. Uploads need a transfer pool that
@@ -187,16 +190,20 @@ void WorldRuntime::init(const engine::rhi::Device& device, engine::rhi::GpuAlloc
     }
     grass_.emplace(device, allocator, pipeline_cache, terrain_transfer_, shader_dir,
                    k_frames_in_flight);
+    decals_.emplace(device, allocator, pipeline_cache, terrain_transfer_, shader_dir,
+                    k_frames_in_flight, project_root, engine_root);
     particles_.emplace(device, allocator, pipeline_cache, terrain_transfer_, shader_dir,
                        project_root, k_frames_in_flight);
     precipitation_.emplace(device, allocator, pipeline_cache, shader_dir, k_frames_in_flight);
-
-    net_ = engine::net::NetSession::from_environment(scene.registry());
 
     // QUAT_TERRAIN=1: drop a procedural terrain tile under the showcase scene
     // (sunken so its mid heights sit near the platform) — exercises the full
     // async generate -> upload -> chunked LOD draw path without the editor.
     add_env_terrain(scene);
+}
+
+void WorldRuntime::start_network(engine::scene::Scene& scene) {
+    net_ = engine::net::NetSession::from_environment(scene.registry());
 }
 
 void WorldRuntime::init_audio(const std::filesystem::path& asset_root) {
@@ -322,6 +329,15 @@ void WorldRuntime::simulate(engine::scene::Scene& scene, std::uint64_t frame_num
     const bool run_modules = play != nullptr && modules_.active();
     engine::physics::PhysicsWorld* const physics = simulated_physics();
     if (run_modules) modules_.run(Phase::input, scene, physics, frame_number, sim_dt);
+    // The deterministic simulation (G21.0): after input, before the physics
+    // slices. Its ticks follow the debug clock (paused with it, scaled by its
+    // time scale); the sim's own scheduler turns that time into whole ticks.
+    if (play != nullptr) {
+        if (auto* sim = engine::scene::find_sim_session(scene.registry())) {
+            QUAT_ZONE_C("sim_tick", engine::core::ProfileCategory::system);
+            sim->frame(scene.registry(), std::llround(static_cast<double>(sim_dt) * 1.0e6));
+        }
+    }
     engine::core::SimSlices slices =
         engine::core::slice_sim_dt(sim_dt, engine::physics::PhysicsWorld::max_update_dt);
     if (slices.count == 0) slices = {.count = 1, .dt = 0.0F};
@@ -337,6 +353,13 @@ void WorldRuntime::simulate(engine::scene::Scene& scene, std::uint64_t frame_num
     if (run_modules && !simulates) { // no physics this frame: once, on the frame's time
         modules_.run(Phase::pre_physics, scene, physics, frame_number, sim_dt);
         modules_.run(Phase::post_physics, scene, physics, frame_number, sim_dt);
+    }
+    // Animation state machines (A14.3) are gameplay: in play, after scripts
+    // and modules set this frame's parameters, before the scene tick samples
+    // the clips they switch to.
+    if (play != nullptr) {
+        QUAT_ZONE_C("anim_state_machine_system", engine::core::ProfileCategory::system);
+        engine::scene::anim_state_machine_system(scene.registry(), sim_dt);
     }
     // Advances any Animators by simulated time; modules' post_transform and
     // pre_render phases run inside it. Splines (G18): world-space curves and
@@ -712,6 +735,12 @@ std::expected<void, engine::core::Error> WorldRuntime::begin_play(engine::scene:
         }
     }
     nav_.auto_bake = true; // bake now if agents have no mesh
+    // A scene with a sim_world component runs the deterministic simulation.
+    if (engine::scene::start_sim_if_configured(scene.registry())) {
+        const auto* sim = engine::scene::find_sim_session(scene.registry());
+        std::fprintf(stderr, "[sim] simulation started (seed %llu, %u Hz)\n",
+                     static_cast<unsigned long long>(sim->settings().seed), sim->world().tick_hz());
+    }
     if (scripts_) {
         engine::script::ScriptServices services = script_services_;
         services.physics = &*play_physics_;
@@ -728,7 +757,12 @@ std::expected<void, engine::core::Error> WorldRuntime::begin_play(engine::scene:
 bool WorldRuntime::apply_play(PlayMode& mode, engine::scene::Scene& scene) {
     const bool was_active = mode.active();
     (void)mode.apply(scene, {.begin = [this](engine::scene::Scene& s) { return begin_play(s); },
-                             .end = [this] { end_play(); }});
+                             .end =
+                                 [this, &scene] {
+                                     // The simulation and its mirror entities end with play.
+                                     engine::scene::stop_sim_session(scene.registry());
+                                     end_play();
+                                 }});
     if (mode.active() == was_active) return false;
     reset_particles();
     return true;

@@ -6,6 +6,7 @@
 
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
+#include "pipeline_layout_check.hpp"
 
 namespace engine::rhi {
 
@@ -27,6 +28,13 @@ ComputePipeline::create(const Device& device, VkPipelineCache cache, const Creat
                                                      info.shader->path);
         !ok) {
         return std::unexpected(ok.error());
+    }
+    // The set layouts must cover what the entry point uses (#435).
+    if (auto ok = check_pipeline_layout(device, info.set_layouts, *info.shader,
+                                        info.entry != nullptr ? info.entry : "",
+                                        VK_SHADER_STAGE_COMPUTE_BIT);
+        !ok) {
+        return fail("ComputePipeline::create: " + ok.error().message);
     }
 
     VkPipelineLayoutCreateInfo layout_info{};

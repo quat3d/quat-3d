@@ -1,6 +1,7 @@
 // The Entity type scripts use — see docs/scripting.md ("Entity").
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -10,6 +11,7 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/physics/physics_world.hpp"
+#include "engine/scene/anim_state_machine.hpp"
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/navigation.hpp"
@@ -434,6 +436,63 @@ void bind_skeleton(sol::usertype<ScriptEntity>& t, lua_State* L, ApiContext& c) 
           }));
 }
 
+// Animation state machine parameters and state (A14.3, #336): what the
+// machine's transitions read; the machine switches clips in play.
+void bind_animation(sol::usertype<ScriptEntity>& t, lua_State* L, ApiContext& c) {
+    ApiContext* ctx = &c;
+    const auto machine = [ctx](const ScriptEntity& e) {
+        return component_of<scene::AnimStateMachineComponent>(*ctx, e, "anim_state_machine",
+                                                              "add an anim_state_machine to the model root");
+    };
+    const auto declared = [](const scene::AnimStateMachineComponent& sm) {
+        std::string out;
+        for (const scene::AnimSmParameter& p : sm.parameters) out += (out.empty() ? "" : ", ") + p.name;
+        return out.empty() ? std::string("none") : out;
+    };
+    t.set("anim_param", bind(L, [machine, declared](const ScriptEntity& e, const std::string& name) -> Result<float> {
+              auto sm = machine(e);
+              if (!sm.value) return std::unexpected(sm.value.error());
+              const scene::AnimSmParameter* p = scene::find_parameter(**sm.value, name);
+              if (p == nullptr) {
+                  return fail("anim_param: no parameter '" + name + "' (declared: " + declared(**sm.value) + ")");
+              }
+              return p->value;
+          }));
+    t.set("set_anim_param", bind(L, [machine, declared](const ScriptEntity& e, const std::string& name,
+                                                        sol::object value) -> Result<void> {
+              auto sm = machine(e);
+              if (!sm.value) return std::unexpected(sm.value.error());
+              float v = 0.0F;
+              if (value.is<bool>()) {
+                  v = value.as<bool>() ? 1.0F : 0.0F;
+              } else if (value.get_type() == sol::type::number) {
+                  v = value.as<float>();
+              } else {
+                  return fail("set_anim_param: value must be a number or a boolean");
+              }
+              if (!std::isfinite(v)) return fail("set_anim_param: value must be finite");
+              if (!scene::set_parameter(**sm.value, name, v)) {
+                  return fail("set_anim_param: no parameter '" + name + "' (declared: " + declared(**sm.value) + ")");
+              }
+              return {};
+          }));
+    t.set("anim_state", bind(L, [machine](const ScriptEntity& e, sol::this_state s) -> Result<sol::object> {
+              auto sm = machine(e);
+              if (!sm.value) return std::unexpected(sm.value.error());
+              if ((*sm.value)->current.empty()) return sol::make_object(s.lua_state(), sol::lua_nil);
+              return sol::make_object(s.lua_state(), (*sm.value)->current);
+          }));
+    t.set("set_anim_state", bind(L, [machine](const ScriptEntity& e, const std::string& name) -> Result<void> {
+              auto sm = machine(e);
+              if (!sm.value) return std::unexpected(sm.value.error());
+              if (scene::find_state(**sm.value, name) == nullptr) {
+                  return fail("set_anim_state: no state '" + name + "'");
+              }
+              scene::jump_to_state(**sm.value, name); // entered on the machine's next update
+              return {};
+          }));
+}
+
 } // namespace
 
 void register_entity(LuaVm& vm, ApiContext& c) {
@@ -464,6 +523,7 @@ void register_entity(LuaVm& vm, ApiContext& c) {
     bind_hierarchy(t, L, c);
     bind_physics(t, L, c);
     bind_skeleton(t, L, c);
+    bind_animation(t, L, c);
 }
 
 } // namespace engine::script::detail

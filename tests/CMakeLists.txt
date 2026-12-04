@@ -26,9 +26,13 @@ add_executable(engine_tests
     ${PROJECT_SOURCE_DIR}/src/app/game_boot.cpp
     ${PROJECT_SOURCE_DIR}/src/app/fly_camera_events.cpp # mouse-look routing (#235), SDL events only
     ${PROJECT_SOURCE_DIR}/src/app/app_config.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/present_mode.cpp # S11.3 present-mode selection
     ${PROJECT_SOURCE_DIR}/src/app/debug_overlays.cpp # debug overlay toggles and collection (#277)
+    ${PROJECT_SOURCE_DIR}/src/app/model_reload.cpp # asset.reload keys (#514)
     ${PROJECT_SOURCE_DIR}/src/app/module_methods.cpp # G17.1 (app layer, remote-only)
     ${PROJECT_SOURCE_DIR}/src/app/pick_requests.cpp # render.pick's queue and deadline (#333)
+    ${PROJECT_SOURCE_DIR}/src/app/frame_recorder.cpp # view.record: the recording state machine (#545)
+    ${PROJECT_SOURCE_DIR}/src/app/screenshot_capture.cpp # which frame a screenshot is taken from (#510)
     ${ENGINE_TEST_SOURCES})
 # SDL3: the fly-look tests (#235) build SDL events and run the camera's event
 # handling, without SDL_Init (calls on a null window fail harmlessly).
@@ -104,7 +108,7 @@ set(ENGINE_GPU_SMOKE_SUITES
     GpuDevicePresent GpuRhi GpuAllocator GpuDescriptorBuffer
     GpuDeviceDebugMessages
     GpuRenderGraph GpuTransientPool
-    GpuSkinning GpuCsm GpuGBuffer GpuLighting GpuAtmosphere GpuParticleDraw
+    GpuSkinning GpuCsm GpuGBuffer GpuGBufferVaryings GpuLighting GpuAtmosphere GpuParticleDraw
     GpuBloom GpuTonemap GpuImGuiPass GpuTerrainPass GpuInstanceCull
     GpuMaterialShader GpuRenderScene GpuWetGBuffer)
 if(NOT ENGINE_EDITOR)
@@ -214,6 +218,21 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME check_capture_guards
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_capture_test.py)
+    # Two game processes over loopback (#507): a host and a client driven
+    # through their remote endpoints. A Python driver rather than a GoogleTest:
+    # it starts the real `game` twice (startup path and frame loop included),
+    # which engine_tests cannot link, and the standard library gives it
+    # processes, sockets and JSON on every OS. Skips (77) without a Vulkan
+    # device or a display unless QUAT_REQUIRE_GPU=1; its self-test checks the
+    # driver itself without a game.
+    add_test(NAME net_two_process_e2e
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/scripts/net_two_process_e2e.py
+                --game $<TARGET_FILE:game> --source-dir ${PROJECT_SOURCE_DIR})
+    set_tests_properties(net_two_process_e2e PROPERTIES
+        SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS e2e)
+    add_test(NAME net_two_process_e2e_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/scripts/net_two_process_e2e.py
+                --self-test)
     # A partial re-run finds the artifacts of the jobs it didn't re-run
     # (ci.yml: producer-named downloads, each shard's newest attempt).
     add_test(NAME ci_rerun_artifacts
@@ -234,15 +253,63 @@ if(Python3_Interpreter_FOUND)
     # (tools/modal/gpu_guard.py); no network, no Modal client.
     add_test(NAME modal_gpu_guard
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_gpu_guard_test.py)
+    # CI's real-GPU job: Modal or the lavapipe fallback, and the daily
+    # pacing cap (tools/modal/ci_policy.py, gpu_guard.py); no network.
+    add_test(NAME modal_ci_policy
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_ci_policy_test.py)
+    # ci_gpu.py's failure paths: an error that quotes the credentials reaches
+    # neither the log, the summary nor the annotation (#565).
+    add_test(NAME modal_ci_gpu
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_ci_gpu_test.py)
+    # Who may start a Modal run: lease admission over the app list, the
+    # token-bucket pacing, per-app reconciliation, deadlines (admission.py).
+    add_test(NAME modal_admission
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_admission_test.py)
+    # No workflow lets anyone without write access spend Modal credit
+    # (scripts/check-modal-ci.py; the changes job runs it too).
+    add_test(NAME modal_ci_isolation
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-modal-ci.py
+                --root ${PROJECT_SOURCE_DIR})
+    add_test(NAME modal_ci_isolation_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-modal-ci.py --self-test)
+    # The PPM comparison of CI's determinism and headless checks (S11.3).
+    add_test(NAME compare_ppm
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_ppm_test.py)
     # scripts/check-compile.sh compiles each file with its own target's
     # include directories, so a path the target can't resolve fails (#241).
     add_test(NAME check_compile_include_paths
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_compile_test.py)
+    # CI's Modal screenshot job: path=modal or the lavapipe fallback for each
+    # outcome (L4 ok, budget or pacing cap, Modal error, failed scene).
+    add_test(NAME modal_ci_screenshots
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_ci_screenshots_test.py)
+    # One scene as a video on the GPU (tools/modal/frame_sequence.py, #455):
+    # the scene environment, the ffmpeg encode on fake frames, the CLI against
+    # the real cost guard, the shared launch path and the ffmpeg image layer.
+    add_test(NAME modal_frame_sequence
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_frame_sequence_test.py)
+    # Which screenshot jobs run per MODAL_SCREENSHOTS setting and Modal
+    # outcome: ci.yml's real conditions (S11.5 phase B).
+    add_test(NAME ci_modal_screenshots_flow
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci_modal_screenshots_flow_test.py)
+    # Without PyYAML the test can't read ci.yml: reported as skipped.
+    set_tests_properties(ci_modal_screenshots_flow PROPERTIES SKIP_RETURN_CODE 77)
+    # GPU vs lavapipe screenshot sets, scene by scene (S11.5 phase B).
+    # Which renderer drew a screenshot set (look targets and publishing are
+    # per renderer: tests/looks/<renderer>/).
+    add_test(NAME renderer_id_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/renderer_id.py --self-test)
+    add_test(NAME compare_png_sets_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/compare_png_sets.py --self-test)
     # ci.yml's Windows jobs: the GPU suite's shards, the required check
     # names and the aggregate job that needs every shard.
     add_test(NAME ci_windows_shards
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci_windows_shards_test.py)
     set_tests_properties(ci_windows_shards PROPERTIES SKIP_RETURN_CODE 77) # no PyYAML off CI
+    # ci.yml's quat-mcp job off Linux (#520): macOS and Windows, gated on `rust`.
+    add_test(NAME ci_rust_platforms
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci_rust_platforms_test.py)
+    set_tests_properties(ci_rust_platforms PROPERTIES SKIP_RETURN_CODE 77) # no PyYAML off CI
     # Expensive cache restores go through the retrying wrapper (#465): a
     # rate-limited restore reads as a miss.
     add_test(NAME ci_cache_restore_retry

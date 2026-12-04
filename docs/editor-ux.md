@@ -218,6 +218,13 @@ these and take colours and sizes from the tokens.
   toolbar opens the overlays menu (colliders by motion type, navmesh,
   joints) and toggles the statistics overlay. Dropping a glTF places it; any
   other file is refused with a hint.
+- **Scene panel** (`scene_settings.cpp`, #560): the scene-level settings
+  that are not components. Today the audio bus mix: a volume slider (0..4,
+  linear) and a mute toggle per bus (master, music, sfx, ui, ambience). It
+  edits through `scene::audio_mix_mut()` like `audio.set_mix`, so Stop
+  reverts it, and the scene file carries the mix only while it differs from
+  the default. Closed by default (View > Scene, or the command palette), in
+  the bottom dock group.
 - **Layout**: `layout.cpp` builds the default dock tree; View > Reset Layout
   rebuilds it. ImGui's ini goes to `<project>/.quat/editor.ini` (git-ignored)
   with a `[QuatEditor][Prefs]` section for the theme, closed panels,

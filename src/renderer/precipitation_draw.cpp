@@ -44,7 +44,10 @@ declare_precipitation_draw(PrecipitationPass::State& s, PrecipitationSlot& slot,
     set.write_sampler(b[pd_sampler].binding, s.sampler.handle());
     const ClusteredLightBuffers lights =
         targets.lights.valid() ? targets.lights.buffers : s.empty_lights.buffers();
-    write_clustered_light_descriptors(set, b[pd_cluster_params].binding, lights);
+    write_clustered_light_descriptors(set,
+                                      {b[pd_cluster_params].binding, b[pd_lights].binding,
+                                       b[pd_cluster_grid].binding, b[pd_cluster_indices].binding},
+                                      lights);
     if (!s.gi) {
         auto gi = detail::GiBinding::create(*s.device, *s.allocator);
         if (!gi) return std::unexpected(gi.error());

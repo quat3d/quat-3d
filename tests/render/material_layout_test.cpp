@@ -129,6 +129,7 @@ TEST(MaterialContract, ParamsLayoutMatchesInEveryPass) {
         GTEST_SKIP() << "no cooked shaders at " << QUAT_COOKED_SHADER_DIR;
     }
     expect_params_layout("transparent");
+    expect_params_layout("transparent_decals"); // R24.2 variant
     expect_params_layout("shadow_material");
 }
 

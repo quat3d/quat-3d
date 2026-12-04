@@ -44,9 +44,33 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import look_target_schema as schema  # noqa: E402
+import renderer_id  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_TARGETS = ROOT / "tests" / "looks"
+# Targets are per renderer (review of #407, C4): a reference and its bands
+# hold for the renderer they were blessed from. lavapipe's live in the
+# target directory itself, every other renderer's in <targets>/<renderer>/
+# (renderer_id.py: nvidia-l4, ...). A run is checked only against its own
+# renderer's targets, named by its renderer.txt, never by a setting.
+
+
+def renderer_dir(targets, renderer):
+    """The target directory of `renderer` (None or "" means lavapipe)."""
+    if renderer in (None, "", renderer_id.LAVAPIPE):
+        return Path(targets)
+    if not renderer_id.ID_RE.match(renderer) or renderer in (renderer_id.UNKNOWN,
+                                                              renderer_id.MIXED):
+        raise ValueError(f"no look targets for renderer {renderer!r}")
+    return Path(targets) / renderer
+
+
+def renderer_dirs(targets):
+    """Every renderer's target directory: lavapipe's, then each subdirectory."""
+    base = Path(targets)
+    subs = sorted(p for p in base.iterdir() if p.is_dir() and renderer_id.ID_RE.match(p.name)) \
+        if base.is_dir() else []
+    return [base, *subs]
 
 # Seeded bands (bless --new): tolerance around the measured value, per
 # metric, as (relative share, absolute floor). Run-to-run noise on lavapipe
@@ -156,6 +180,14 @@ def check_scene(scene, png, targets, refs_dir, refs_rev):
 def run_check(args):
     import look_metrics as lm
     images = Path(args.images)
+    renderer = args.renderer
+    if renderer is None and (images / "renderer.txt").is_file():
+        renderer = (images / "renderer.txt").read_text(encoding="utf-8").strip()
+    try:
+        targets = renderer_dir(args.targets, renderer)
+    except ValueError as e:
+        targets = None
+        refused = f"{e}: the run's renderer could not be determined (renderer.txt)"
     rows = read_results(args.results) if args.results else None
     if rows is not None:
         scenes = [r[0] for r in rows if len(r) >= 2]
@@ -171,24 +203,29 @@ def run_check(args):
         if status.get(scene, "ok") != "ok":
             outcomes[scene] = ("skipped", [], f"not checked: {status[scene]}")
             continue
+        if targets is None:
+            outcomes[scene] = ("fail", [], refused)
+            continue
         if not png.is_file():
-            if (Path(args.targets) / f"{scene}.json").is_file():
+            if (targets / f"{scene}.json").is_file():
                 outcomes[scene] = ("skipped", [], "no image")
             continue
-        outcomes[scene] = check_scene(scene, png, args.targets, args.refs, args.refs_rev)
-    stale = sorted(p.stem for p in Path(args.targets).glob("*.json")
-                   if rows is not None and p.stem not in status)
+        outcomes[scene] = check_scene(scene, png, targets, args.refs, args.refs_rev)
+    stale = sorted(p.stem for p in targets.glob("*.json")
+                   if rows is not None and p.stem not in status) if targets is not None else []
     failed = [s for s, (r, _, _) in outcomes.items() if r == "fail"]
     for scene in failed:
         print(f"look_targets: {scene}: {first_failure(outcomes[scene])}", file=sys.stderr)
     for scene, (result, _, _) in outcomes.items():
         if result == "none":
-            print(f"look_targets: {scene}: no look target (tests/looks/{scene}.json); "
+            where = targets.relative_to(ROOT) if targets.is_relative_to(ROOT) else targets
+            print(f"look_targets: {scene}: no look target ({where}/{scene}.json); "
                   "bless one from this run", file=sys.stderr)
     for scene in stale:
         print(f"look_targets: {scene}: target for a scene this run has no row for", file=sys.stderr)
     if args.report:
-        Path(args.report).write_text(render_report(outcomes, stale, lm), encoding="utf-8")
+        Path(args.report).write_text(render_report(outcomes, stale, lm, renderer),
+                                     encoding="utf-8")
     if args.summary:
         with open(args.summary, "w", encoding="utf-8") as f:
             for scene, (result, checks, _) in outcomes.items():
@@ -220,10 +257,12 @@ def first_failure(outcome):
     return bad[0].describe() + more
 
 
-def render_report(outcomes, stale, lm):
+def render_report(outcomes, stale, lm, renderer=None):
+    where = ("tests/looks/<scene>.json" if renderer in (None, "", renderer_id.LAVAPIPE)
+             else f"tests/looks/{renderer}/<scene>.json")
     out = ["### Look targets", "",
-           "Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; "
-           "bless: docs/DEVELOPMENT.md, \"Look targets\").", "",
+           f"Renderer `{renderer or renderer_id.LAVAPIPE}`: each capture against `{where}` "
+           "(`scripts/look_targets.py`; bless: docs/DEVELOPMENT.md, \"Look targets\").", "",
            "| Scene | Look | Checks | FLIP mean | Failed |", "|---|---|---|---|---|"]
     details = []
     for scene, (result, checks, error) in outcomes.items():
@@ -296,6 +335,27 @@ def run_bless(args):
     if not scenes:
         print(f"look_targets: no captures in {args.run}", file=sys.stderr)
         return 2
+    # A target is blessed only from its own renderer's run: the run records
+    # it (renderer.txt, ci-screenshots.sh). Runs from before that record
+    # were all lavapipe's.
+    if args.images:
+        rec = Path(args.images) / "renderer.txt"
+        recorded = rec.read_text(encoding="utf-8").strip() if rec.is_file() else None
+    else:
+        raw = _git_show(args.rev, f"{args.run}/renderer.txt")
+        recorded = raw.decode("utf-8", "replace").strip() if raw is not None else None
+    if (recorded or renderer_id.LAVAPIPE) != args.renderer:
+        print(f"look_targets: {args.run} was rendered by {recorded or 'an unrecorded renderer'} "
+              f"(renderer.txt), not {args.renderer}: bless it with --renderer {recorded}"
+              if recorded else
+              f"look_targets: {args.run} records no renderer (renderer.txt): only lavapipe "
+              f"targets can be blessed from it, not {args.renderer}", file=sys.stderr)
+        return 2
+    try:
+        targets = renderer_dir(args.targets, args.renderer)
+    except ValueError as e:
+        print(f"look_targets: {e}", file=sys.stderr)
+        return 2
     status = 0
     for scene in scenes:
         if args.images:
@@ -309,9 +369,15 @@ def run_bless(args):
             continue
         rgb = lm.load_png(io.BytesIO(data))
         frame = lm.Frame(rgb, rgb)
-        path = target_path(args.targets, scene)
+        path = target_path(targets, scene)
+        # Another renderer's first target starts from lavapipe's: its regions,
+        # relations, FLIP budgets and hand-set invariants (min / max) carry
+        # over, and the bless below rewrites every measured value.
+        base = target_path(args.targets, scene)
         try:
-            doc = schema.load(path)[1] if path.is_file() else None
+            doc = schema.load(path)[1] if path.is_file() else (
+                schema.load(base)[1] if targets != Path(args.targets) and base.is_file()
+                else None)
         except schema.TargetError as e:
             print(f"look_targets: {e}", file=sys.stderr)
             status = 2
@@ -370,7 +436,13 @@ def load_all(targets):
 
 
 def run_refs(args):
-    for t in load_all(args.targets):
+    try:
+        dirs = renderer_dirs(args.targets) if args.renderer is None else \
+            [renderer_dir(args.targets, args.renderer)]
+    except ValueError as e:  # `check` fails every scene for it
+        print(f"look_targets: {e}: no references to fetch", file=sys.stderr)
+        return 0
+    for t in (t for d in dirs for t in load_all(d)):
         if t.reference is not None:
             print(f"{schema.store_path(t.scene, t.reference.sha256)}\t{t.reference.run}/{t.scene}.png")
     return 0
@@ -378,7 +450,7 @@ def run_refs(args):
 
 def run_store(args):
     tree = Path(args.tree)
-    for t in load_all(args.targets):
+    for t in (t for d in renderer_dirs(args.targets) for t in load_all(d)):
         if t.reference is None:
             continue
         dest = tree / schema.store_path(t.scene, t.reference.sha256)
@@ -413,6 +485,8 @@ def main(argv=None):
     refs.add_argument("--refs", help="directory laid out like the ci-screenshots branch")
     refs.add_argument("--refs-rev", help="git revision of the ci-screenshots branch")
     c.add_argument("--scenes", nargs="*", help="only these scenes")
+    c.add_argument("--renderer", help="the run's renderer (default: --images/renderer.txt, "
+                   "else lavapipe): its targets are checked")
     b = sub.add_parser("bless", help="rewrite targets from a published run")
     b.add_argument("--run", required=True, help="runs/<pr-N or branch>/<8-hex sha>")
     src = b.add_mutually_exclusive_group()
@@ -420,7 +494,11 @@ def main(argv=None):
     src.add_argument("--rev", default="origin/ci-screenshots", help="git revision holding the run")
     b.add_argument("--scenes", nargs="*", help="only these scenes")
     b.add_argument("--new", action="store_true", help="seed targets for scenes without one")
-    sub.add_parser("refs", help="print the reference paths CI fetches")
+    b.add_argument("--renderer", default=renderer_id.LAVAPIPE,
+                   help="whose targets to write (default lavapipe); must be the run's own "
+                   "(its renderer.txt)")
+    r = sub.add_parser("refs", help="print the reference paths CI fetches")
+    r.add_argument("--renderer", help="only this renderer's (default: every renderer's)")
     s = sub.add_parser("store", help="copy blessed references into a ci-screenshots tree")
     s.add_argument("--tree", required=True, help="ci-screenshots worktree")
     s.add_argument("--run-dir", required=True, help="this run's runs/<key>/<sha>")

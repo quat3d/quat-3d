@@ -20,6 +20,15 @@ using engine::core::ProfileScope;
 using engine::core::ZoneSort;
 using engine::core::ZoneSummary;
 
+// A time source the test advances explicitly (FrameProfiler::Config::clock):
+// zone times are then exact, whatever the runner's scheduling does (#522).
+struct FakeClock {
+    std::uint64_t ns = 1'000'000; // not 0: the first frame has no start time
+    static std::uint64_t read(void* self) noexcept { return static_cast<FakeClock*>(self)->ns; }
+    void advance_us(std::uint64_t us) { ns += us * 1000; }
+    [[nodiscard]] engine::core::ProfileClock clock() { return {.now = &FakeClock::read, .context = this}; }
+};
+
 void spin_for_us(int us) {
     const std::uint64_t until =
         engine::core::profile_now_ns() + static_cast<std::uint64_t>(us) * 1000;
@@ -42,19 +51,21 @@ struct Bound {
 };
 
 TEST(ProfileSelfTime, ParentSelfTimeExcludesItsChildren) {
-    FrameProfiler profiler(FrameProfiler::Config{.window = 4, .scope_capacity = 64});
+    FakeClock     clock;
+    FrameProfiler profiler(
+        FrameProfiler::Config{.window = 4, .scope_capacity = 64, .clock = clock.clock()});
     const Bound bound(profiler);
     const auto parent = engine::core::intern_profile_name("self.parent", ProfileCategory::system);
     const auto child = engine::core::intern_profile_name("self.child");
     const auto grandchild = engine::core::intern_profile_name("self.grandchild");
     {
         const ProfileScope p(parent);
-        spin_for_us(500); // parent's own work
+        clock.advance_us(500); // parent's own work
         for (int i = 0; i < 2; ++i) {
             const ProfileScope c(child);
-            spin_for_us(1000);
+            clock.advance_us(1000);
             const ProfileScope g(grandchild);
-            spin_for_us(1000);
+            clock.advance_us(1000);
         }
     }
     profiler.end_frame();
@@ -65,41 +76,31 @@ TEST(ProfileSelfTime, ParentSelfTimeExcludesItsChildren) {
     const ZoneSummary* g = find(zones, "self.grandchild");
     ASSERT_TRUE(p && c && g);
     EXPECT_EQ(c->calls, 2U);
-    // Leaves: self == inclusive.
-    EXPECT_FLOAT_EQ(g->cpu_self.avg, g->cpu.avg);
-    // Each level's self time is its inclusive time minus its direct
-    // children's inclusive time (both child calls summed).
-    EXPECT_NEAR(c->cpu_self.avg, c->cpu.avg - g->cpu.avg, 1e-3F);
-    EXPECT_NEAR(p->cpu_self.avg, p->cpu.avg - c->cpu.avg, 1e-3F);
-    EXPECT_GE(p->cpu_self.avg, 0.45F); // ~0.5 ms of its own
-    EXPECT_LT(p->cpu_self.avg, p->cpu.avg * 0.5F);
-    EXPECT_GE(c->cpu_self.avg, 1.9F); // 2 x ~1 ms
-}
+    // Exact times in ms: the grandchild ran 2 x 1, the child 2 x 2 inclusive
+    // (2 x 1 of its own), the parent 4.5 inclusive (0.5 of its own).
+    EXPECT_FLOAT_EQ(g->cpu.avg, 2.0F);
+    EXPECT_FLOAT_EQ(g->cpu_self.avg, 2.0F); // leaf: self == inclusive
+    EXPECT_FLOAT_EQ(c->cpu.avg, 4.0F);
+    EXPECT_FLOAT_EQ(c->cpu_self.avg, 2.0F);
+    EXPECT_FLOAT_EQ(p->cpu.avg, 4.5F);
+    EXPECT_FLOAT_EQ(p->cpu_self.avg, 0.5F);
 
-// The ranking is tested on constructed values, not on measured durations: an
-// order that rests on wall-clock spins reorders under preemption on a shared
-// runner (#522).
-TEST(ProfileSelfTime, CostRanksByOwnTimeAndCpuAvgByInclusiveTime) {
-    std::vector<ZoneSummary> zones(3);
-    zones[0].name = "self.parent"; // wrapper: 4.5 ms inclusive, 0.5 ms of its own
-    zones[0].cpu.avg = 4.5F;
-    zones[0].cpu_self.avg = 0.5F;
-    zones[1].name = "self.child"; // 2 ms own
-    zones[1].cpu.avg = 4.0F;
-    zones[1].cpu_self.avg = 2.0F;
-    zones[2].name = "self.grandchild"; // leaf: 2 ms
-    zones[2].cpu.avg = 2.0F;
-    zones[2].cpu_self.avg = 2.0F;
-
-    engine::core::sort_zones(zones, ZoneSort::cost);
-    ASSERT_EQ(zones.size(), 3U);
-    EXPECT_EQ(zones.back().name, "self.parent");
-    engine::core::sort_zones(zones, ZoneSort::cpu_avg);
-    EXPECT_EQ(zones.front().name, "self.parent") << "the inclusive order is still available";
+    // `cost` ranks by self time: the child (2 ms own) and grandchild (2 ms)
+    // come before the parent wrapper (0.5 ms own, 4.5 ms inclusive).
+    std::vector<ZoneSummary> by_cost = zones;
+    std::erase_if(by_cost, [](const ZoneSummary& z) { return !z.name.starts_with("self."); });
+    engine::core::sort_zones(by_cost, ZoneSort::cost);
+    ASSERT_EQ(by_cost.size(), 3U);
+    EXPECT_EQ(by_cost.back().name, "self.parent");
+    std::vector<ZoneSummary> by_cpu = by_cost;
+    engine::core::sort_zones(by_cpu, ZoneSort::cpu_avg);
+    EXPECT_EQ(by_cpu.front().name, "self.parent") << "the inclusive order is still available";
 }
 
 TEST(ProfileSelfTime, SiblingsDoNotLeakIntoEachOthersParents) {
-    FrameProfiler profiler(FrameProfiler::Config{.window = 4, .scope_capacity = 64});
+    FakeClock     clock;
+    FrameProfiler profiler(
+        FrameProfiler::Config{.window = 4, .scope_capacity = 64, .clock = clock.clock()});
     const Bound bound(profiler);
     const auto a = engine::core::intern_profile_name("self.sibling_a");
     const auto b = engine::core::intern_profile_name("self.sibling_b");
@@ -107,19 +108,44 @@ TEST(ProfileSelfTime, SiblingsDoNotLeakIntoEachOthersParents) {
     {
         const ProfileScope s(a);
         const ProfileScope l(leaf);
-        spin_for_us(1500);
+        clock.advance_us(1500);
     }
     {
         const ProfileScope s(b); // no children: its self time is all of it
-        spin_for_us(800);
+        clock.advance_us(800);
     }
     profiler.end_frame();
     const std::vector<ZoneSummary> zones = profiler.zones();
     const ZoneSummary* za = find(zones, "self.sibling_a");
     const ZoneSummary* zb = find(zones, "self.sibling_b");
     ASSERT_TRUE(za && zb);
-    EXPECT_LT(za->cpu_self.avg, 0.2F);
-    EXPECT_FLOAT_EQ(zb->cpu_self.avg, zb->cpu.avg);
+    EXPECT_FLOAT_EQ(za->cpu.avg, 1.5F);
+    EXPECT_FLOAT_EQ(za->cpu_self.avg, 0.0F); // its leaf took all of it
+    EXPECT_FLOAT_EQ(zb->cpu.avg, 0.8F);
+    EXPECT_FLOAT_EQ(zb->cpu_self.avg, 0.8F);
+}
+
+// The one wall-clock check: the default clock (no injected one) still times
+// zones. It asserts only what a preempted runner cannot break: a spun zone
+// takes at least the time it spun, and self time never exceeds inclusive.
+TEST(ProfileSelfTime, DefaultClockTimesRealZones) {
+    FrameProfiler profiler(FrameProfiler::Config{.window = 4, .scope_capacity = 64});
+    const Bound bound(profiler);
+    const auto outer = engine::core::intern_profile_name("self.real_outer");
+    const auto inner = engine::core::intern_profile_name("self.real_inner");
+    {
+        const ProfileScope o(outer);
+        const ProfileScope i(inner);
+        spin_for_us(1000);
+    }
+    profiler.end_frame();
+    const std::vector<ZoneSummary> zones = profiler.zones();
+    const ZoneSummary* zo = find(zones, "self.real_outer");
+    const ZoneSummary* zi = find(zones, "self.real_inner");
+    ASSERT_TRUE(zo && zi);
+    EXPECT_GE(zi->cpu.avg, 1.0F);
+    EXPECT_GE(zo->cpu.avg, zi->cpu.avg);
+    EXPECT_LE(zo->cpu_self.avg, zo->cpu.avg);
 }
 
 TEST(ProfileNameCache, ASecondLookupIsAHitWithTheSameId) {

@@ -12,6 +12,7 @@ another GPU is asked for explicitly.
 import datetime as dt
 import importlib.util
 import pathlib
+import subprocess
 import sys
 import unittest
 from decimal import Decimal
@@ -84,6 +85,31 @@ class Args(unittest.TestCase):
         with self.assertRaises(guard.GuardError):
             guard.parse_args(["--filter", "Gpu*; rm -rf /"])
 
+    def test_no_capture_by_default(self):
+        a = guard.parse_args([])
+        self.assertEqual(a.capture_frames, 0)
+        self.assertEqual(a.capture_env, {})
+
+    def test_capture_takes_engine_settings_only(self):
+        a = guard.parse_args(["--capture-frames", "30", "--capture-env",
+                              "QUAT_SCENE=assets/scenes/gi_room.json",
+                              "--capture-env", "QUAT_NO_UI=1"])
+        self.assertEqual(a.capture_frames, 30)
+        self.assertEqual(a.capture_env, {"QUAT_SCENE": "assets/scenes/gi_room.json",
+                                         "QUAT_NO_UI": "1"})
+        for bad in ["LD_PRELOAD=/x.so", "VK_ICD_FILENAMES=/x.json", "QUAT_SCENE",
+                    "quat_scene=x", "QUAT_HEADLESS=0", "QUAT_SCREENSHOT=/etc/x",
+                    "QUAT_MAX_FRAMES=9", "QUAT_SCENE=a\nb"]:
+            with self.assertRaises(guard.GuardError, msg=bad):
+                guard.parse_args(["--capture-frames", "30", "--capture-env", bad])
+
+    def test_capture_frames_are_bounded(self):
+        for bad in ["-1", str(guard.MAX_CAPTURE_FRAMES + 1)]:
+            with self.assertRaises(guard.GuardError):
+                guard.parse_args(["--capture-frames", bad])
+        with self.assertRaises(guard.GuardError):
+            guard.parse_args(["--capture-env", "QUAT_NO_UI=1"])  # without a capture
+
     def test_gtest_args(self):
         self.assertEqual(guard.gtest_args(guard.parse_args([])),
                          ["--gtest_filter=Gpu*", "--require-gpu", "--validation"])
@@ -137,10 +163,10 @@ class Cost(unittest.TestCase):
     def test_estimate_is_worst_case(self):
         r = guard.rates_for("L4", RATES_JSON)
         # (0.80 + 4 * 0.05 + 8 * 0.01) $/h (the published floors are above the
-        # fetched CPU and memory rates) * (600 + 180) s, twice: one preemption
-        # restart.
+        # fetched CPU and memory rates) * (600 + 180) s, once: the client
+        # deadline bounds a preemption restart too (review of #406, B2).
         expected = (Decimal("0.80") + 4 * Decimal("0.05") + 8 * Decimal("0.01")) \
-            * Decimal(780) / Decimal(3600) * 2
+            * Decimal(780) / Decimal(3600)
         got = guard.estimate_usd(r, 600, 4.0, 8)
         self.assertAlmostEqual(float(got), float(expected), places=4)
         self.assertGreater(guard.estimate_usd(r, 1200, 4.0, 8), got)
@@ -201,15 +227,6 @@ class Cost(unittest.TestCase):
         self.assertEqual(guard.month_window_start(dt.datetime(2026, 12, 31, 20, 0, tzinfo=tz)),
                          dt.datetime(2026, 12, 31, tzinfo=UTC))
 
-    def test_ledger_and_reserve_keep_counting_across_the_1st(self):
-        # A worst-case run launched at 23:50 on the 31st is still charged at
-        # 00:10 on the 1st, before the report has it.
-        just_after = dt.datetime(2027, 1, 1, 0, 10, tzinfo=UTC)
-        entry = {"started_at": "2026-12-31T23:50:00+00:00", "worst_case_usd": "4.70"}
-        self.assertEqual(guard.ledger_pending([entry], just_after), Decimal("4.70"))
-        straddler = app("stopped", "2026-12-31 23:50:00+00:00", "2027-01-01 00:05:00+00:00")
-        self.assertGreater(guard.lag_allowance([straddler], just_after, Decimal("40")),
-                           guard.LAG_RESERVE_MIN_USD)
 
 
 def app(state, created, stopped=None, desc="quat-gpu-tests"):
@@ -217,46 +234,97 @@ def app(state, created, stopped=None, desc="quat-gpu-tests"):
             "created_at": created, "stopped_at": stopped}
 
 
-class ConcurrencyAndLag(unittest.TestCase):
-    def test_running_or_deployed_apps_refuse_a_launch(self):
-        guard.check_no_running_apps([app("stopped", "2026-12-03 11:00:00+00:00",
-                                         "2026-12-03 11:01:00+00:00")])
-        for state in ("ephemeral", "deployed", "initializing", None):
-            with self.assertRaises(guard.GuardError, msg=state):
-                guard.check_no_running_apps([app(state, "2026-12-03 11:00:00+00:00")])
+class RunnerAndReport(unittest.TestCase):
+    def test_results_stream_back_in_chunks_under_modals_inline_limit(self):
+        spec = importlib.util.spec_from_file_location("suite_remote",
+                                                      SCRIPT.parent / "suite_remote.py")
+        remote = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(remote)
+        big = bytes(range(256)) * 20000  # ~5 MB, so several chunks
+        result = {"returncode": 0, "log_tail": "ok\n",
+                  "capture": {"ppm": b"P6 1 1 255\n\x00\x00\x00"}, "output_tar_gz": big}
+        items = list(remote.encode_result(result))
+        self.assertGreater(len(items), 3)
+        # Sync generator outputs are inlined up to 2 MiB; leave room for framing.
+        self.assertTrue(all(len(i) <= remote.STREAM_CHUNK for i in items[1:]))
+        self.assertLess(remote.STREAM_CHUNK, 2 * 1024 * 1024)
+        self.assertEqual(remote.decode_result(items), result)
+        for bad in (items[:-1],                                # short
+                    items + [b"x"],                            # long
+                    [{"stream": 99, "length": 1}, b"x"],       # unknown version
+                    [items[0]] + ["text"] * (len(items) - 1),  # wrong piece type
+                    []):
+            with self.assertRaises(ValueError):
+                remote.decode_result(bad)
+        with self.assertRaises(ValueError):
+            list(remote.stream("os.system", "true"))
 
-    def test_ledger_counts_recent_launches_at_their_worst_case(self):
-        entries = [
-            {"started_at": "2026-12-03T11:55:00+00:00", "worst_case_usd": "0.46"},
-            {"started_at": "2026-12-03T01:00:00+00:00", "worst_case_usd": "0.30"},
-            {"started_at": "2026-12-01T12:00:00+00:00", "worst_case_usd": "5.00"},  # > 24 h
-        ]
-        self.assertEqual(guard.ledger_pending(entries, NOW), Decimal("0.76"))
-        # Two sessions on the same spend: the second sees the first's entry.
-        spend = Decimal("24.50")
-        guard.check_budget(spend, Decimal("0.46"), Decimal("25"))
-        with self.assertRaises(guard.GuardError):
-            guard.check_budget(spend + guard.ledger_pending(entries[:1], NOW),
-                               Decimal("0.46"), Decimal("25"))
+    def test_unpacked_results_keep_every_row(self):
+        # results.tsv has no header (ci-screenshots.sh): the first scene
+        # must not be dropped (it was, until the #412 worker spotted it).
+        import io
+        import tarfile
+        import tempfile
+        sys.path.insert(0, str(SCRIPT.parent))
+        try:
+            import gpu_tests
+            rows = "showcase-editor\tok\t14\tShowcase\t300\nnight\tbad capture: x\t9\tNight\t300\n"
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+                data = rows.encode()
+                info = tarfile.TarInfo("screenshots/results.tsv")
+                info.size = len(data)
+                tf.addfile(info, io.BytesIO(data))
+            with tempfile.TemporaryDirectory() as tmp:
+                got = gpu_tests.unpack_screenshots({"output_tar_gz": buf.getvalue()},
+                                                   pathlib.Path(tmp))
+            self.assertEqual([r[0] for r in got], ["showcase-editor", "night"])
+            self.assertEqual(got[1][1], "bad capture: x")
+        finally:
+            sys.path.remove(str(SCRIPT.parent))
 
-    def test_unreadable_ledger_refuses(self):
-        for bad in ({"worst_case_usd": "1"}, {"started_at": "x", "worst_case_usd": "1"},
-                    {"started_at": "2026-12-03T11:00:00+00:00", "worst_case_usd": "?"}):
-            with self.assertRaises(guard.GuardError, msg=bad):
-                guard.ledger_pending([bad], NOW)
+    def test_app_list_runs_the_cli_of_this_interpreter(self):
+        # CI installs the client in a venv whose bin/ is not on PATH: a bare
+        # `modal` was not found and every CI run fell back to lavapipe.
+        sys.path.insert(0, str(SCRIPT.parent))
+        try:
+            import gpu_tests
+            calls = []
 
-    def test_recently_stopped_apps_are_charged_for_the_report_lag(self):
-        apps = [
-            app("stopped", "2026-12-03 11:50:00+00:00", "2026-12-03 11:56:00+00:00"),  # 6 min
-            app("stopped", "2026-12-03 08:00:00+00:00", "2026-12-03 09:00:00+00:00"),  # old
-        ]
-        self.assertEqual(guard.lag_allowance(apps, NOW, Decimal("6.00")), Decimal("0.6000"))
+            def fake_run(cmd, **_):
+                calls.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr="")
+            real = gpu_tests.subprocess.run
+            gpu_tests.subprocess.run = fake_run
+            try:
+                self.assertEqual(gpu_tests.list_apps(), [])
+            finally:
+                gpu_tests.subprocess.run = real
+            self.assertEqual(calls[0][:3], [sys.executable, "-m", "modal"])
+            self.assertEqual(calls[0][3:5], ["app", "list"])
+        finally:
+            sys.path.remove(str(SCRIPT.parent))
 
-    def test_lag_reserve_has_a_floor(self):
-        # Another machine's run that no app listing or ledger here shows yet.
-        self.assertEqual(guard.lag_allowance([], NOW, Decimal("3.00")),
-                         guard.LAG_RESERVE_MIN_USD)
-        self.assertGreaterEqual(guard.LAG_RESERVE_MIN_USD, Decimal("0.50"))
+    def test_function_options_suit_a_generator_and_stay_locked_down(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        try:
+            import gpu_tests
+            import suite_remote
+            opts = gpu_tests.function_options(guard.parse_args(["--bundle", "b.tar"]))
+            self.assertNotIn("retries", opts)  # Modal: "Generator Functions do not support retries"
+            for key in ("restrict_modal_access", "block_network", "single_use_containers"):
+                self.assertIs(opts[key], True, key)
+            self.assertEqual(opts["max_containers"], 1)
+            try:
+                import modal
+            except ImportError:
+                return  # CI's test job has no Modal client; the checks above still ran
+            if getattr(modal, "App", None) is None or not hasattr(modal, "__version__"):
+                return  # another test's fake
+            # Declaring the function is local: no app, nothing billed.
+            modal.App("options-test").function(name="t", **opts)(suite_remote.stream)
+        finally:
+            sys.path.remove(str(SCRIPT.parent))
 
     def test_empty_report_with_past_apps_refuses(self):
         guard.check_report_plausible(0, [], NOW)

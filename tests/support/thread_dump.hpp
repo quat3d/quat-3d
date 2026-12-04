@@ -41,6 +41,13 @@ void print_stderr(const char* format, ...);
 // (signal handler, symbol handler, backtrace's lazy library load).
 void prepare_thread_dump();
 
+#if !defined(_WIN32)
+// Test seam (#370): takes the stack-print lock and never releases it, as a
+// signal handler stuck inside backtrace() would. dump_threads() must still
+// print every thread's stack.
+void hold_dump_print_lock_for_test();
+#endif
+
 // Lists every thread (marking `hung`) and their stacks to stderr. Threads
 // in `skip` (the watchdog's own) are listed without a stack.
 void dump_threads(ThreadRef hung, ThreadRef skip_a, ThreadRef skip_b);

@@ -26,6 +26,7 @@ param_groups! {
     camera,
     crash,
     debug,
+    decal,
     editor,
     geometry,
     gi,
@@ -39,6 +40,7 @@ param_groups! {
     profile,
     project,
     query,
+    rts,
     scatter,
     script,
     script_debug,
@@ -50,6 +52,7 @@ param_groups! {
     terrain_shape,
     time,
     tuning,
+    view,
     weather,
     world,
 }

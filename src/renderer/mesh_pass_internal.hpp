@@ -1,13 +1,23 @@
 #pragma once
 
-// Private to MeshPass (mesh_pass.cpp, mesh_pass_pick.cpp).
+// Private to MeshPass (mesh_pass.cpp, mesh_pass_pick.cpp, mesh_pass_pipelines.cpp).
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 
 #include <vulkan/vulkan.h>
 
+#include "engine/core/error.hpp"
 #include "engine/renderer/mesh_pass.hpp"
+#include "engine/rhi/managed_pipeline.hpp"
+#include "engine/rhi/shader_reflection.hpp"
+
+namespace engine::rhi {
+class PipelineCache;
+struct LoadedShader;
+} // namespace engine::rhi
 
 namespace engine::renderer::mesh_pass_detail {
 
@@ -24,6 +34,21 @@ inline constexpr std::uint32_t k_draw_push_end = offsetof(GBufferPushConstants, 
 static_assert(k_draw_push_begin < k_draw_push_end);
 // The other per-draw push constant: the draw's foliage wind record (R14.2).
 inline constexpr std::uint32_t k_wind_push_offset = offsetof(GBufferPushConstants, wind_draw);
+
+inline constexpr std::array<GBufferAlphaMode, 3> kAlphaModes{
+    GBufferAlphaMode::opaque, GBufferAlphaMode::masked, GBufferAlphaMode::seasonal};
+
+// Material descriptor set 0 (PbrMaterial in material.slang).
+[[nodiscard]] std::array<rhi::DescriptorBinding, 8> material_bindings();
+
+// The GBuffer pipeline for `program` (the built-in gbuffer.spv, one per alpha
+// mode, or an authored material's variant, whose only fragment entry point is
+// fragment_main: they share this exact layout). `pick` builds the pick twin.
+[[nodiscard]] std::expected<rhi::ManagedPipeline, core::Error>
+create_gbuffer_pipeline(rhi::PipelineCache& cache, const rhi::LoadedShader& program,
+                        VkDescriptorSetLayout set_layout,
+                        GBufferAlphaMode alpha = GBufferAlphaMode::opaque,
+                        bool dithered = false, bool parallax = false, bool pick = false);
 
 // The pick pipelines of one frame draw (MeshPass::add_pick_to_graph): the
 // authored material's own pick program when it is built (`authored`), else

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <tuple>
 
 namespace engine::net {
 
@@ -40,8 +41,34 @@ std::size_t ConnectionAdmission::unauthenticated_count() const {
         [](const auto& entry) { return !entry.second.authenticated; }));
 }
 
+std::unordered_map<ConnectionKey, ConnectionAdmission::Connection>::const_iterator
+ConnectionAdmission::oldest_evictable() const {
+    auto victim = connections_.end();
+    for (auto it = connections_.begin(); it != connections_.end(); ++it) {
+        if (!evictable(it->second)) continue;
+        // Oldest origin first, then oldest admission, then lowest key.
+        const auto order = [](const auto& entry) {
+            return std::tuple(entry.second.origin, entry.second.since, entry.first);
+        };
+        if (victim == connections_.end() || order(*it) < order(*victim)) victim = it;
+    }
+    return victim;
+}
+
 void ConnectionAdmission::prune_backoff(double now) {
-    std::erase_if(backoff_until_, [now](const auto& entry) { return entry.second <= now; });
+    std::erase_if(backoff_, [now](const auto& entry) { return entry.second.remember_until <= now; });
+}
+
+bool ConnectionAdmission::evictable(const Connection& c) const {
+    if (c.authenticated) return false;
+    const double grace = static_cast<double>(config_.eviction_grace);
+    // previous_poll_ - since >= grace: a whole poll ran after the grace
+    // expired (admission.hpp). `now` alone would count time the host spent
+    // stalled with the peer's hello unread.
+    if (previous_poll_ - c.since >= grace) return true;
+    // A remembered address: its origin's grace counts, once one whole poll
+    // has run since this connection was admitted.
+    return c.origin < c.since && previous_poll_ >= c.since && previous_poll_ - c.origin >= grace;
 }
 
 ConnectionAdmission::Decision ConnectionAdmission::request(ConnectionKey key,
@@ -51,7 +78,7 @@ ConnectionAdmission::Decision ConnectionAdmission::request(ConnectionKey key,
 
     if (limited(address)) {
         prune_backoff(now);
-        if (backoff_until_.contains(address)) {
+        if (const auto it = backoff_.find(address); it != backoff_.end() && now < it->second.until) {
             d.refusal = CloseReason::retry_later;
             return d;
         }
@@ -64,24 +91,13 @@ ConnectionAdmission::Decision ConnectionAdmission::request(ConnectionKey key,
         }
     }
 
-    if (connections_.size() >= config_.max_clients) {
-        // Full: make room by evicting the oldest unauthenticated connection
-        // that has had its grace period; never an authenticated one.
-        auto victim = connections_.end();
-        for (auto it = connections_.begin(); it != connections_.end(); ++it) {
-            const Connection& c = it->second;
-            // previous_poll_ - since >= grace: a whole poll ran after the
-            // grace expired (admission.hpp). `now` alone would count time
-            // the host spent stalled with the peer's hello unread.
-            if (c.authenticated ||
-                previous_poll_ - c.since < static_cast<double>(config_.eviction_grace)) {
-                continue;
-            }
-            if (victim == connections_.end() || c.since < victim->second.since ||
-                (c.since == victim->second.since && it->first < victim->first)) {
-                victim = it;
-            }
-        }
+    // Over the pending cap, or no slot left: make room by evicting the oldest
+    // unauthenticated connection that has had its grace period; never an
+    // authenticated one. Evicting for the cap frees a slot too, so at most
+    // one eviction serves both limits.
+    if (unauthenticated_count() >= effective_max_pending(config_) ||
+        connections_.size() >= config_.max_clients) {
+        const auto victim = oldest_evictable();
         if (victim == connections_.end()) {
             d.refusal = CloseReason::server_full;
             return d;
@@ -90,7 +106,13 @@ ConnectionAdmission::Decision ConnectionAdmission::request(ConnectionKey key,
         connections_.erase(victim);
     }
 
-    connections_.emplace(key, Connection{address, now, false});
+    double origin = now;
+    if (limited(address)) {
+        if (const auto it = backoff_.find(address); it != backoff_.end()) {
+            origin = std::min(origin, it->second.origin);
+        }
+    }
+    connections_.emplace(key, Connection{address, now, origin, false});
     d.admit = true;
     return d;
 }
@@ -98,15 +120,16 @@ ConnectionAdmission::Decision ConnectionAdmission::request(ConnectionKey key,
 void ConnectionAdmission::authenticated(ConnectionKey key) {
     if (const auto it = connections_.find(key); it != connections_.end()) {
         it->second.authenticated = true;
+        backoff_.erase(it->second.address); // a proven peer's address has no history to inherit
     }
 }
 
 void ConnectionAdmission::closed(ConnectionKey key, CloseReason reason, double now) {
     const auto it = connections_.find(key);
     if (it == connections_.end()) return;
-    const std::uint32_t address = it->second.address;
+    const Connection c = it->second;
     connections_.erase(it);
-    if (backoff_reason(reason)) back_off(address, now);
+    if (backoff_reason(reason) && !c.authenticated) back_off(c.address, c.origin, now);
 }
 
 void ConnectionAdmission::closed_by_peer(ConnectionKey key, double now) {
@@ -114,20 +137,23 @@ void ConnectionAdmission::closed_by_peer(ConnectionKey key, double now) {
     if (it == connections_.end()) return;
     const Connection c = it->second;
     connections_.erase(it);
-    if (!c.authenticated) back_off(c.address, now);
+    if (!c.authenticated) back_off(c.address, c.origin, now);
 }
 
-void ConnectionAdmission::back_off(std::uint32_t address, double now) {
+void ConnectionAdmission::back_off(std::uint32_t address, double origin, double now) {
     if (!(config_.failure_backoff > 0.0F) || !limited(address)) return;
     prune_backoff(now);
-    if (!backoff_until_.contains(address) && backoff_until_.size() >= max_backoff_entries) {
+    const double backoff = static_cast<double>(config_.failure_backoff);
+    if (const auto it = backoff_.find(address); it != backoff_.end()) {
+        origin = std::min(origin, it->second.origin);
+    } else if (backoff_.size() >= max_backoff_entries) {
         // Bounded: forget the entry closest to expiring.
-        const auto soonest = std::min_element(
-            backoff_until_.begin(), backoff_until_.end(),
-            [](const auto& a, const auto& b) { return a.second < b.second; });
-        backoff_until_.erase(soonest);
+        const auto soonest = std::min_element(backoff_.begin(), backoff_.end(), [](const auto& a, const auto& b) {
+            return a.second.remember_until < b.second.remember_until;
+        });
+        backoff_.erase(soonest);
     }
-    backoff_until_[address] = now + static_cast<double>(config_.failure_backoff);
+    backoff_[address] = Backoff{now + backoff, origin, now + backoff * address_memory_factor};
 }
 
 } // namespace engine::net

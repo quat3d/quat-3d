@@ -1,8 +1,9 @@
 // FrameRenderer, per frame: gathers the ticked scene into draw lists and builds
 // the render graph. Pass order (graph declaration order):
 //   sky-view LUT update, HDRI bake or dynamic IBL step, wind field, GBuffer,
-//   terrain, grass, background velocity, Hi-Z, cascaded shadows (GPU fit +
-//   cascades), GTAO, screen-space reflections, light culling, cloud shadow
+//   terrain, grass, decals, wet surfaces, background velocity, Hi-Z, cascaded
+//   shadows (GPU fit + cascades), GTAO, screen-space reflections, light
+//   culling, cloud shadow
 //   map, lighting, volumetrics (aerial perspective, clouds, fog), transparent,
 //   particles, reflection colour copy (all at
 //   the render extent), upscaler (render -> display extent), depth of field,
@@ -12,6 +13,7 @@
 
 #include "app/frame_renderer.hpp"
 #include "app/frame_deform.hpp"
+#include "app/decal_runtime.hpp"
 #include "app/grass_runtime.hpp"
 #include "app/particle_runtime.hpp"
 #include "app/precipitation_runtime.hpp"
@@ -33,7 +35,7 @@
 #include "engine/renderer/ibl_pass.hpp"
 #include "engine/renderer/terrain_pass.hpp"
 #include "engine/rhi/device.hpp"
-#include "engine/rhi/swapchain.hpp"
+#include "engine/rhi/present_target.hpp"
 #include "engine/scene/dynamic_mesh_gpu.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/instanced_mesh.hpp"
@@ -230,7 +232,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
     QUAT_ZONE_N("record_frame");
     const engine::rhi::Device& device = *device_;
     engine::rhi::GpuAllocator& allocator = *allocator_;
-    engine::rhi::Swapchain& swapchain = *swapchain_;
+    engine::rhi::PresentTarget& swapchain = *present_target_; // window or offscreen
     const FrameScene& fs = *in.scene;
     const engine::scene::CameraMatrices& cam = *in.cam;
     const VkExtent2D draw_extent = in.draw_extent;
@@ -416,6 +418,13 @@ bool FrameRenderer::record(const FrameInputs& in) {
                                fs.jittered_vp, cam, in.terrain, in.terrain_anchor, in.sim_dt,
                                wind, water);
     }
+    // R24.1: deferred decals into the GBuffer, after every opaque writer and
+    // before the wet surfaces (a decal on wet ground gets wet with it),
+    // GTAO, SSR and the lighting.
+    if (in.decals != nullptr) {
+        in.decals->add_to_graph(graph, frame_, *in.registry, *gbuffer, render_extent,
+                                fs.jittered_vp, fs.jittered_inv_vp, cam.position);
+    }
     // R14.1: wet ground into the GBuffer, after every opaque writer and
     // before GTAO and the screen-space reflections, so they and the lighting
     // see the puddles' still water. On the terrain tiles nearest the camera
@@ -558,10 +567,15 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // against the opaque GBuffer depth.
     if (!fs.transparent_draws.empty()) {
         fr.transparent.set_pre_exposure(pre_exposure_);
+        // R24.2: the frame's decals binned into the same clusters paint them.
+        const engine::renderer::ClusteredDecals decals =
+            in.decals != nullptr ? in.decals->add_cluster_cull(graph, frame_, clustered)
+                                 : engine::renderer::ClusteredDecals{};
         if (auto r = fr.transparent.add_to_graph(graph, *hdr, gbuffer->depth, render_extent,
                                                  fs.jittered_vp, fs.light, cam.position,
                                                  fs.transparent_draws, ibl_views, clustered,
-                                                 settings.ibl.intensity, frame_media(), tuning.gi);
+                                                 settings.ibl.intensity, frame_media(), tuning.gi,
+                                                 decals);
             !r) {
             std::fprintf(stderr, "[fatal] transparent pass: %s\n", r.error().message.c_str());
             return false;
@@ -629,12 +643,13 @@ bool FrameRenderer::record(const FrameInputs& in) {
     const engine::rhi::ResourceHandle backbuffer = graph.import_image(
         "swapchain", swapchain.images()[image_index], swapchain.image_views()[image_index],
         swapchain.format(), present_extent, VK_IMAGE_LAYOUT_UNDEFINED,
-        VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+        swapchain.present_layout(),
         // The first barrier waits on the acquire semaphore's stage, so
         // every first touch (layout transition, the present copy) is ordered
         // after the presentation engine releases the image (audit A3).
         k_acquire_wait_stage, /*available_access=*/0,
-        // The final PRESENT_SRC transition is ordered before the stage the
+        // The final transition to the present layout (PRESENT_SRC for a
+        // window, TRANSFER_SRC offscreen) is ordered before the stage the
         // render-finished semaphore is signalled at, which present waits
         // on (issue #9).
         k_present_signal_stage);

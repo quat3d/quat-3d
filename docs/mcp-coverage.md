@@ -12,7 +12,7 @@ orchestrator's docs PR.
 ## Summary
 
 - **Strict parity is close to complete.**
-  - Every remote method has a typed quat-mcp tool (132 tools in 24 groups),
+  - Every remote method has a typed quat-mcp tool (134 tools in 24 groups),
     and `engine_call` reaches anything else.
   - Every scene-JSON codec can be read and written through
     `scene.get` / `scene.update`, except the glTF-owned `mesh` (not
@@ -24,8 +24,8 @@ orchestrator's docs PR.
   - **Debug:** no eval or inspect, no predicate queries, no diffs, no replay,
     no crash reports.
   - **Editing:** no undo, no atomic transactions, no prefabs, and no
-    authoring path for animation state machines, audio buses, input maps or
-    `game.json`.
+    authoring path for input maps or `game.json`. (Animation state machines
+    and the audio bus mix have one since #336.)
 
 ## Inventory (by area)
 
@@ -37,7 +37,7 @@ orchestrator's docs PR.
 | Profile | 4 | `profile.*` |
 | Physics and events | 10 | `physics.*`, `character.move`, `events.poll` |
 | Input and camera rig | 8 | `input.*`, `camera.rig.*` |
-| World | 12 | `environment.*`, `world.*`, `terrain.status`, `camera.*`, `render.screenshot`, `asset.*` |
+| World | 14 | `environment.*`, `world.*`, `terrain.status`, `camera.*`, `render.screenshot`, `view.record` / `view.record_cancel`, `asset.*` |
 | Terrain | 7 | `terrain.get/set`, `terrain.edit.*` |
 | Scatter, spline, geometry | 18 | `scatter.*`, `spline.*`, `geometry.*`, `mesh.dynamic.*` |
 | Weather, season, time, ocean | 11 | `weather.*`, `season.*`, `time.*`, `ocean.*` |
@@ -53,6 +53,11 @@ orchestrator's docs PR.
   each script's status.
 - **Screenshots.** From the editor camera or an explicit one. They never
   include UI or overlays (#277).
+- **Recordings.** `view_record` writes up to 3600 consecutive (or every nth)
+  rendered frames as numbered PNG or PPM files under the project root and
+  replies with the file list, size and total bytes when the last is on disk
+  (#545). It is the remote form of `QUAT_SCREENSHOT_SEQUENCE`; frames are live,
+  so pair it with `debug_pause` / `debug_step` for reproducible ones.
 - **Profiling.** Per-zone CPU/GPU p95 for every system, multi-frame
   captures, counters, GPU memory.
 - **State.**
@@ -84,6 +89,6 @@ orchestrator's docs PR.
 | A14.3 | Atomic `scene.batch` with rollback | #334 | M |
 | A14.3 | Prefabs (E3) | ROADMAP E3 | L |
 | A14.3 | Input-map definition, `game.json` editing, confined data-file writes, `project.build` for a chosen folder | #335 | S–M |
-| A14.3 | Animation state machines and the audio bus mix | #336 | L |
+| A14.3 | Animation state machines and the audio bus mix (done: `anim_state_machine` codec, `animation.params` / `set_params`, `audio.mix` / `set_mix`, Lua) | #336 | L |
 | A14.3 | Quality presets | #287 | S |
 | A14.4 | RTS: `scene.instantiate_many`, orders, game-side selection, crowd and fog-of-war views, replay | #337 (with G21; design [`rts.md`](design/rts.md)) | M–L |

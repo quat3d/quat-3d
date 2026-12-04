@@ -42,22 +42,22 @@ struct PushConstants {
 
 // Set 0: the bucket's tile (or the far field's defaults). The heightmap is
 // the tile's own page; per-tile material layers bind here too.
-[[vk::binding(0)]] Texture2D    g_heightmap; // R32F, metres
-[[vk::binding(1)]] SamplerState g_sampler;   // linear clamp
+Texture2D    g_heightmap; // R32F, metres
+SamplerState g_sampler;   // linear clamp
 // Edit paint (G19 terrain edits): r dirt, g gravel, b garden soil weights,
 // a grass-density mask (read by the grass pass, not here). A 1x1 "unpainted"
 // texel for tiles without edits.
-[[vk::binding(2)]] Texture2D    g_paint;
+Texture2D    g_paint;
 // Per-tile attributes (terrain_attributes.slang): r = concavity * 0.5 + 0.5,
 // g = flow (0 dry .. 1 water collects).
-[[vk::binding(3)]] Texture2D    g_attributes;
-[[vk::binding(4)]] ConstantBuffer<TerrainMaterialParams> g_material;
+Texture2D    g_attributes;
+ConstantBuffer<TerrainMaterialParams> g_material;
 // Layer texture sets, one array slice per textured set: sRGB albedo, X/Y
 // normal (RG), packed R roughness / G occlusion / B height.
-[[vk::binding(5)]] Texture2DArray g_albedo;
-[[vk::binding(6)]] Texture2DArray g_normal;
-[[vk::binding(7)]] Texture2DArray g_packed;
-[[vk::binding(8)]] SamplerState   g_wrap; // trilinear + anisotropic, repeat
+Texture2DArray g_albedo;
+Texture2DArray g_normal;
+Texture2DArray g_packed;
+SamplerState   g_wrap; // trilinear + anisotropic, repeat
 
 struct VsOut {
     float4 clip      : SV_Position;

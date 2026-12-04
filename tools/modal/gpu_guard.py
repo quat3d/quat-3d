@@ -1,18 +1,16 @@
-"""Pure logic for tools/modal/gpu_tests.py: arguments, the cost guard, the
-CI artifact choice and the gtest summary. Imports nothing from Modal, so
-tests/scripts/modal_gpu_guard_test.py runs it without network or the client.
+"""Pure logic for tools/modal/gpu_tests.py: arguments, rates and the worst
+case of a run, the billing window, the CI artifact choice and the gtest
+summary. Imports nothing from Modal, so tests/scripts/modal_gpu_guard_test.py
+runs it without network or the client. Who may start a run (the lease
+admission over Modal's app list, the token-bucket pacing and the monthly cap)
+is tools/modal/admission.py.
 
 The guard protects the owner's monthly Modal allowance (MONTHLY_ALLOWANCE_USD,
 resetting on the 1st). Spend is counted over the current billing month,
 started a day early (Modal does not document the cycle boundary's time zone,
 so the last day of the previous month counts twice rather than not at all).
-Before a launch it adds up:
-- the billing report for that window, which is pre-credit and lags a few minutes;
-- this machine's ledger of recent launches, at their worst case;
-- an allowance for apps that stopped within the report's lag;
-- this run's worst case, which assumes one preemption restart.
-The launch goes ahead only if the total stays under --budget-usd. That cap
-is at most MAX_BUDGET_USD: raising it is a reviewed code change, not a flag.
+The cap is --budget-usd, at most MAX_BUDGET_USD: raising it is a reviewed code
+change, not a flag.
 """
 
 from __future__ import annotations
@@ -43,21 +41,26 @@ MAX_BUDGET_USD = Decimal("25")
 # 1st, so the window starts this much earlier.
 MONTH_START_MARGIN = dt.timedelta(days=1)
 DEFAULT_BUDGET_USD = Decimal("25")
+# The floor of the daily pacing cap: about $25 over a 31-day month. The cap
+# grows when earlier days left budget unused (pacing_cap).
+DEFAULT_DAILY_BUDGET_USD = Decimal("0.80")
 DEFAULT_CPU_CORES = 4.0
 DEFAULT_MEMORY_GIB = 8
 DEFAULT_FILTER = "Gpu*"
+# --capture-frames: a headless scene capture after the tests (ROADMAP S11.3)
+# runs the bundle's game for at most this many frames.
+MAX_CAPTURE_FRAMES = 600
+# --capture-env names only engine settings (no LD_*, PATH, VK_* overrides).
+CAPTURE_ENV_NAME = re.compile(r"QUAT_[A-Z0-9_]+")
+# Set by the runner itself; a --capture-env may not replace them.
+CAPTURE_ENV_RESERVED = ("QUAT_HEADLESS", "QUAT_MAX_FRAMES", "QUAT_SCREENSHOT")
 # Container start and image pull are billed but not covered by the timeout.
 STARTUP_ALLOWANCE_S = 180
-# Modal restarts a preempted function on the same input whatever `retries`
-# says, and `nonpreemptible` is not offered for GPU functions
-# (modal.com/docs/guide/preemption). The worst case assumes one restart.
-PREEMPTION_RESTARTS = 1
-# Ledger entries this recent are added to the reported spend; apps stopped
-# this recently are assumed not yet in the report.
-LEDGER_WINDOW = dt.timedelta(hours=24)
+# Apps stopped this recently may be only partly in the billing report.
 REPORT_LAG = dt.timedelta(hours=1)
-# Every estimate reserves at least this much for runs the report doesn't
-# have yet, from sessions on other machines (their ledgers aren't visible).
+# The month's check always counts at least this much as not yet reported:
+# runs whose apps the app list no longer shows (it keeps recently stopped
+# apps only) while the report still lags.
 LAG_RESERVE_MIN_USD = Decimal("0.50")
 # Runs whose bundles may be executed: CI's workflow, on these events.
 CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
@@ -108,11 +111,34 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     p.add_argument("--budget-usd", type=Decimal, default=DEFAULT_BUDGET_USD,
                    help="cap on this billing month's spend including this run "
                    f"(at most {MAX_BUDGET_USD})")
+    p.add_argument("--daily-budget-usd", type=Decimal, default=DEFAULT_DAILY_BUDGET_USD,
+                   help="floor of today's pacing cap: max(this, the month's remaining "
+                   "budget / days left)")
     p.add_argument("--filter", default=DEFAULT_FILTER, help="gtest filter (default Gpu*)")
     p.add_argument("--no-validation", action="store_true",
                    help="run without the Khronos validation layer")
+    p.add_argument("--capture-frames", type=int, default=0,
+                   help="after the tests, run the bundle's game in headless present mode "
+                   "(QUAT_HEADLESS=1) for this many frames and fetch the last frame as PPM "
+                   f"(1-{MAX_CAPTURE_FRAMES}; default 0: no capture)")
+    p.add_argument("--capture-env", action="append", default=[], metavar="QUAT_X=VALUE",
+                   help="an engine setting for the capture (repeatable), e.g. "
+                   "QUAT_SCENE=assets/scenes/gi_room.json")
+    p.add_argument("--capture-out", default="modal-capture.ppm",
+                   help="where the captured frame is written (default modal-capture.ppm)")
     p.add_argument("--also-run-disabled", action="store_true",
                    help="also run DISABLED_ tests the filter names (GPU timings)")
+    p.add_argument("--screenshots", metavar="DIR",
+                   help="instead of the tests, render CI's screenshot suite headless "
+                   "(scripts/ci-screenshots.sh, HEADLESS=1) and write it to DIR/screenshots")
+    p.add_argument("--scenes", default="",
+                   help="with --screenshots: only these scenes (space-separated)")
+    p.add_argument("--determinism", default="",
+                   help="with --screenshots: render these scenes (space-separated) a second "
+                   "time and require byte-identical frames (CI's full tier, #128)")
+    p.add_argument("--assets-from", metavar="CHECKOUT",
+                   help="with --screenshots: bake this checkout's showcase assets into a "
+                   "cached image layer (they are not in the bundle)")
     p.add_argument("--dry-run", action="store_true",
                    help="check the budget and the bundle, launch nothing")
     p.add_argument("--spend", action="store_true",
@@ -139,8 +165,36 @@ def validate_args(args: argparse.Namespace) -> None:
         raise GuardError(f"--budget-usd {args.budget_usd}: above the hard cap ${MAX_BUDGET_USD} "
                          f"(allowance ${MONTHLY_ALLOWANCE_USD} a month); "
                          "raising it is a code change in tools/modal/gpu_guard.py")
+    daily = args.daily_budget_usd
+    if not daily.is_finite() or daily <= 0 or daily > args.budget_usd:
+        raise GuardError(f"--daily-budget-usd {daily}: must be positive and at most "
+                         f"--budget-usd ({args.budget_usd})")
+    for flag, value in (("--scenes", args.scenes), ("--determinism", args.determinism)):
+        if value and not re.fullmatch(r"[A-Za-z0-9_ .-]+", value):
+            raise GuardError(f"{flag} {value!r}: unexpected characters")
     if not re.fullmatch(r"[A-Za-z0-9_*?.:/\-]+", args.filter):
         raise GuardError(f"--filter {args.filter!r}: unexpected characters")
+    if not 0 <= args.capture_frames <= MAX_CAPTURE_FRAMES:
+        raise GuardError(f"--capture-frames {args.capture_frames}: must be 0-{MAX_CAPTURE_FRAMES}")
+    args.capture_env = parse_capture_env(args.capture_env)
+    if args.capture_env and not args.capture_frames:
+        raise GuardError("--capture-env needs --capture-frames")
+
+
+def parse_capture_env(items: Sequence[str]) -> dict[str, str]:
+    """--capture-env QUAT_X=VALUE words as a dict: engine settings only, none
+    of the ones the runner sets itself, printable values."""
+    env: dict[str, str] = {}
+    for item in items:
+        name, sep, value = item.partition("=")
+        if not sep or not CAPTURE_ENV_NAME.fullmatch(name):
+            raise GuardError(f"--capture-env {item!r}: expected QUAT_<NAME>=<value>")
+        if name in CAPTURE_ENV_RESERVED:
+            raise GuardError(f"--capture-env {name}: set by the runner itself")
+        if not value.isprintable():
+            raise GuardError(f"--capture-env {name}: the value has control characters")
+        env[name] = value
+    return env
 
 
 def gtest_args(args: argparse.Namespace) -> list[str]:
@@ -203,19 +257,20 @@ def hourly_usd(rates: Rates, cpu_cores: float, memory_gib: float) -> Decimal:
 
 def estimate_usd(rates: Rates, timeout_s: int, cpu_cores: float, memory_gib: float) -> Decimal:
     """Worst case: GPU, CPU and memory (which the function caps at the
-    requested amounts) billed for the whole timeout plus start-up, once per
-    attempt (one preemption restart)."""
+    requested amounts) billed for the whole timeout plus start-up. Modal
+    restarts a preempted function whatever `retries` says, but with
+    `max_containers=1` the restart replaces the container, and the client
+    deadline (timeout + start-up) cancels the call either way, so a restart
+    stays inside the same wall-clock bound (review of #406, B2)."""
     hours = Decimal(timeout_s + STARTUP_ALLOWANCE_S) / Decimal(3600)
-    attempts = 1 + PREEMPTION_RESTARTS
-    return (hourly_usd(rates, cpu_cores, memory_gib) * hours * attempts).quantize(
-        Decimal("0.0001"))
+    return (hourly_usd(rates, cpu_cores, memory_gib) * hours).quantize(Decimal("0.0001"))
 
 
 def month_window_start(now: dt.datetime) -> dt.datetime:
     """Start of the spend window: the 1st of the current UTC month, minus
     MONTH_START_MARGIN. A run is charged to the month it starts in; one
     that straddles midnight on the 1st is also seen by the next month's
-    checks, through the margin day, the ledger and the lag reserve."""
+    checks, through the margin day and the not-yet-reported reserve."""
     now = now.astimezone(UTC)
     first = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     return first - MONTH_START_MARGIN
@@ -257,30 +312,46 @@ def _app_time(app: Mapping[str, object], key: str) -> dt.datetime | None:
     return t if t.tzinfo else t.replace(tzinfo=UTC)
 
 
-def check_no_running_apps(apps: Iterable[Mapping[str, object]]) -> None:
-    """Refuses while any app is not stopped: another session's run (whose
-    cost the guard can't see yet) or a deployment, which this workflow never
-    makes."""
-    busy = [f"{a.get('description')} ({a.get('app_id')}, {a.get('state')})"
-            for a in apps if a.get("state") != "stopped"]
-    if busy:
-        raise GuardError("refusing to start while Modal apps are running: " + ", ".join(busy))
 
 
-def lag_allowance(apps: Iterable[Mapping[str, object]], now: dt.datetime,
-                  per_hour: Decimal) -> Decimal:
-    """Apps that stopped within REPORT_LAG may be missing from the report;
-    each counts for its lifetime at `per_hour` (the dearest allowed GPU).
-    Never less than LAG_RESERVE_MIN_USD."""
-    total = Decimal(0)
-    for app in apps:
-        stopped = _app_time(app, "stopped_at")
-        created = _app_time(app, "created_at")
-        if stopped is None or created is None or now - stopped > REPORT_LAG:
-            continue
-        seconds = max(0.0, (stopped - created).total_seconds())
-        total += per_hour * Decimal(str(seconds)) / Decimal(3600)
-    return max(total, LAG_RESERVE_MIN_USD).quantize(Decimal("0.0001"))
+
+
+def split_today(rows: Iterable[Mapping[str, object]], now: dt.datetime
+                ) -> tuple[Decimal, Decimal]:
+    """(the whole window's spend, today's spend) from daily report rows
+    (`cost`, `interval_start`); today is the current UTC day."""
+    today = now.astimezone(UTC).date()
+    total, todays = Decimal(0), Decimal(0)
+    for row in rows:
+        cost = _decimal(row.get("cost"))
+        if cost is None:
+            raise GuardError(f"billing report row without a usable cost: {row!r}")
+        start = row.get("interval_start")
+        if not isinstance(start, dt.datetime):
+            raise GuardError(f"billing report row without an interval start: {row!r}")
+        total += cost
+        if start.astimezone(UTC).date() == today:
+            todays += cost
+    return total, todays
+
+
+def days_left_in_month(now: dt.datetime) -> int:
+    """Days from today to the end of the UTC month, today included."""
+    now = now.astimezone(UTC)
+    first_next = (now.replace(day=1) + dt.timedelta(days=32)).replace(day=1)
+    return (first_next.date() - now.date()).days
+
+
+def pacing_cap(monthly_budget: Decimal, spent_before_today: Decimal, now: dt.datetime,
+               floor: Decimal) -> Decimal:
+    """Today's cap: max(floor, what the month has left / the days left), so
+    budget left unused early in the month is not lost at its end. The
+    monthly check still applies on top."""
+    remaining = max(Decimal(0), monthly_budget - spent_before_today)
+    paced = remaining / Decimal(days_left_in_month(now))
+    return max(floor, paced).quantize(Decimal("0.0001"))
+
+
 
 
 def check_report_plausible(report_rows: int, apps: Iterable[Mapping[str, object]],
@@ -298,22 +369,6 @@ def check_report_plausible(report_rows: int, apps: Iterable[Mapping[str, object]
                              f"{start:%Y-%m-%d}; refusing rather than counting $0")
 
 
-def ledger_pending(entries: Iterable[Mapping[str, object]], now: dt.datetime) -> Decimal:
-    """Worst cases of this machine's launches within LEDGER_WINDOW. They are
-    added on top of the report, which may not have them yet (better
-    over-counted than under)."""
-    total = Decimal(0)
-    for e in entries:
-        try:
-            started = dt.datetime.fromisoformat(str(e["started_at"]))
-        except (KeyError, ValueError) as err:
-            raise GuardError(f"unreadable ledger entry {e!r}") from err
-        cost = _decimal(e.get("worst_case_usd"))
-        if cost is None:
-            raise GuardError(f"ledger entry without a usable cost: {e!r}")
-        if now - started <= LEDGER_WINDOW:
-            total += cost
-    return total
 
 
 def check_budget(spend: Decimal, estimate: Decimal, budget: Decimal) -> str:
@@ -415,6 +470,8 @@ def slang_pin(action_yml: str) -> tuple[str, str]:
 
 
 _RESULT = re.compile(r"^\[\s+(OK|FAILED|SKIPPED)\s+\]\s+(\S+?\.\S+?)(?:\s+\(\d+ ms\))?$")
+# gtest's closing line; a process that crashed or aborted never prints it.
+_FOOTER = re.compile(r"^\[==========\] (\d+) tests? from \d+ test suites? ran\.")
 _VALIDATION = re.compile(r"Vulkan validation error")
 
 
@@ -424,6 +481,7 @@ class Summary:
     failed: list[str] = dataclasses.field(default_factory=list)
     skipped: list[str] = dataclasses.field(default_factory=list)
     validation_errors: int = 0
+    ran: int | None = None  # gtest's closing count; None when it never printed one
 
     def line(self) -> str:
         return (f"{len(self.passed)} passed, {len(self.failed)} failed, "
@@ -439,9 +497,38 @@ def summarize_gtest(output: str) -> Summary:
         line = raw.rstrip()
         if _VALIDATION.search(line):
             s.validation_errors += 1
+        f = _FOOTER.match(line)
+        if f:
+            s.ran = int(f.group(1))
         m = _RESULT.match(line)
         if m and m.group(2) not in seen:
             seen[m.group(2)] = m.group(1)
     for name, status in seen.items():
         {"OK": s.passed, "FAILED": s.failed, "SKIPPED": s.skipped}[status].append(name)
     return s
+
+
+def count_listed_tests(listing: str, include_disabled: bool = False) -> int | None:
+    """The number of tests `--gtest_list_tests` printed that gtest will run
+    (DISABLED_ suites and tests are listed but run only with
+    `include_disabled`, i.e. --also-run-disabled), or None when the
+    listing is not gtest's (the command failed). The listing is suite lines
+    ("Suite.") followed by indented test lines; parameterised ones carry a
+    "  # GetParam() = ..." comment."""
+    count, suite_disabled, saw_suite = 0, False, False
+    for raw in listing.splitlines():
+        if not raw.strip():
+            continue
+        if not raw.startswith(" "):
+            name = raw.split("#", 1)[0].strip()
+            if not name.endswith("."):
+                return None
+            saw_suite = True
+            suite_disabled = name.startswith("DISABLED_") or "/DISABLED_" in name
+            continue
+        if not saw_suite:
+            return None
+        test = raw.split("#", 1)[0].strip()
+        if include_disabled or (not suite_disabled and not test.startswith("DISABLED_")):
+            count += 1
+    return count if saw_suite else None

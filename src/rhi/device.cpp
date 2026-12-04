@@ -17,6 +17,7 @@
 #include "engine/core/env.hpp"
 #include "engine/core/log.hpp"
 #include "engine/rhi/driver_info.hpp"
+#include "set_layout_registry.hpp"
 
 namespace engine::rhi {
 
@@ -321,6 +322,7 @@ constexpr std::uint32_t k_vendor_apple = 0x106B;
 
 std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
     Device dev;
+    dev.set_layout_registry_ = std::make_shared<detail::SetLayoutRegistry>();
 
     const bool want_validation = info.enable_validation && validation_layer_available();
 
@@ -508,6 +510,11 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
     if (supported_core.samplerAnisotropy == VK_TRUE) {
         dev.max_sampler_anisotropy_ = candidate.properties.limits.maxSamplerAnisotropy;
     }
+    // Decals (R24.1) index an array of sampled images by a workgroup-uniform
+    // slot; offered by every desktop driver, lavapipe and MoltenVK.
+    core_features.shaderSampledImageArrayDynamicIndexing =
+        supported_core.shaderSampledImageArrayDynamicIndexing;
+    dev.dynamic_image_indexing_ = supported_core.shaderSampledImageArrayDynamicIndexing == VK_TRUE;
     core_features.independentBlend = supported_core.independentBlend;
     dev.independent_blend_ = supported_core.independentBlend == VK_TRUE;
     // GPU-driven draws (R6 / R9.4 instance culling): indirect commands with a
@@ -790,6 +797,7 @@ Device& Device::operator=(Device&& other) noexcept {
         instance_        = std::exchange(other.instance_, VK_NULL_HANDLE);
         debug_messenger_ = std::exchange(other.debug_messenger_, VK_NULL_HANDLE);
         debug_message_fn_ = std::move(other.debug_message_fn_);
+        set_layout_registry_ = std::move(other.set_layout_registry_);
         surface_         = std::exchange(other.surface_, VK_NULL_HANDLE);
         create_surface_  = std::exchange(other.create_surface_, CreateSurfaceFn{});
         physical_device_ = std::exchange(other.physical_device_, VK_NULL_HANDLE);
@@ -807,6 +815,7 @@ Device& Device::operator=(Device&& other) noexcept {
         float_controls_f32_      = other.float_controls_f32_;
         indirect_caps_           = other.indirect_caps_;
         non_uniform_image_indexing_ = other.non_uniform_image_indexing_;
+        dynamic_image_indexing_  = other.dynamic_image_indexing_;
         simulated_indirect_      = other.simulated_indirect_;
         simulate_indirect_       = other.simulate_indirect_;
         texture_caps_            = other.texture_caps_;

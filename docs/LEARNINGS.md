@@ -1269,3 +1269,95 @@ the queue is empty, or land them first and only then start the others' CI.
   - #486: put per-element diagnostics into a GPU test kernel before paying for a remote GPU run; one diagnostic run found what a rerun would only have repeated.
   - #516: the first two-process net e2e found a bug loopback unit tests missed: the host aged unauthenticated peers before polling the frame's messages, so a host frame over 5 s (a lavapipe pipeline compile) dropped a client whose hello was already queued. → Run e2e tests on slow devices, and check timeouts after the frame's events are processed. Measured connect times: Windows CI 10–12 s, Linux 0.5–0.7 s (#523).
   - #522: a test must not assert an ordering that rests on wall-clock durations on shared runners; test the sort with constructed inputs.
+- **PR CI renders the PR merged with master at the time it ran** (#533, 2026-12-03). An ocean-buoyancy "regression" on #518 was #482's intended change, already on master. → Before calling a render diff nondeterminism or a regression, find the run's actual merge parent (the `+<sha>:refs/remotes/pull/N/merge` line in a screenshot job's checkout log; its first parent is master) and diff against a run on that same master. The newest master run can predate a render-changing merge (#536 against #513's parallax change).
+- **parallax-closeup and parallax-courtyard have master variants too** (ba182009 vs 10ca54a1/4680e311/bc6d8cfa, mean 0.08). → Add them to the known-noise rows with vista, vista-valley, scatter-curves and the editor fps text; compare against several master runs before calling a parallax change real.
+- **Read step timestamps before naming the step that ate a job timeout** (#516/#531). "The cache restore hung" was really a 48-min sccache-rate-limited build. → Diagnose from the log's step start/end times, not from the last step printed.
+- **Check open and queued PRs for overlap before assigning** (#517 vs #531: both added an apt retry). → grep open PR diffs for the files and functions an assignment will touch, and sequence or merge the work.
+- **Check an issue's attribution before fixing it** (#504, from #536). "The tracer leaks under thin roofs" came from one probe read-back; driving the same shaders with known geometry showed no leak. → Reproduce with the real shaders and controlled inputs first (slangpy + lavapipe runs the engine's Slang without an engine build).
+- **A worker whose brief says "stop after X" refuses new work sent later by message** (#523, 2026-12-03), and one told "don't push" can have later pushes refused by its own session's permission check even after the orchestrator lifts it (#516). → Put every item a worker should do in its initial prompt; hand follow-ups to a fresh worker instead of relaying permission.
+- **A new CI job can pass on its own PR and then fail on every PR after it** (#527's macOS quat-mcp job: `closed_port` connects time out on macOS instead of being refused; fixed in #547). → Run a new OS job several times and on a second PR before queueing; keep new jobs out of the required set until they have a clean day.
+- **Wall-clock assertions flake on shared runners in every form** (#522 reopened: a 0.5 ms spin measured 6.8 ms on macOS). → Test timing arithmetic through an injected clock; keep at most one coarse wall-clock smoke check.
+- **Descriptor slots and sets come from reflection** (#439):
+  - Search for literal slots with `(\.|->)write_\w+\([0-9]`; `\.write_` alone missed 9 writes through `DescriptorBuffer*`.
+  - Slang's JSON reflection lists every global for every entry point. For what an entry point uses, read the SPIR-V 1.4+ `OpEntryPoint` interface.
+  - A shared `ParameterBlock` lands after the importing shader's own globals, so its set differs per shader (#524's forward decals: set 1). Take the set from reflection.
+  - Slang emits aliased SPIR-V variables (same name and slot) for a `ByteAddressBuffer` read at several widths; tools that walk descriptors must merge them.
+- **KTX-Software in a cloud vcpkg build** (#439, #367): reproducing GitHub's tarball with `git archive` fails the SHA (LFS content). A local `vcpkg_from_git` overlay portfile (FETCH_REF v4.4.2) builds it; afterwards turn `VCPKG_MANIFEST_INSTALL` off in the build cache and restore the portfile.
+- **Warn about a setting where the engine already has the measurement, once per value** (#542). A per-frame or camera-keyed log flaps between rooms.
+- **An override for comparisons must leave the default path byte-identical, and CI proves it** (#544). Make comparison renders with a dispatch input; the PR's own look checks show nothing moved.
+- **Net e2e lessons** (#516, #507):
+  - Advance clocks before a frame's events and judge deadlines after them.
+  - Open a connection only once the loop that answers it is running.
+  - A deadline must cover a slow client's first frames, not just the network.
+  - Log the quantity in question early: two speculative fixes cost two CI cycles where one log line settled it. Print an e2e's key timings on a pass too.
+- **Worker hygiene** (#516):
+  - Verify each step of a multi-step git command before the next: `git revert -q` printed usage, and the following `--amend` rewrote a commit.
+  - Send a status message after the action's result, never in parallel with it.
+  - After a class layout change, rebuild every includer; stale objects gave garbage values.
+  - With no `.clang-format` in the repo, never run clang-format.
+- **Tonemap comparison through CI** (#544, #367):
+  - When adding a cross-file helper, grep every caller for the header's include before pushing. The missing `app/app_config.hpp` include passed the Linux dispatch builds and broke macOS and the shipping target.
+  - KTX-Software v4.4.2's `git archive` tarball does not reproduce the SHA-512 pinned in `ports/ktx/portfile.cmake` in a cloud container (any gzip level, LFS smudge skipped). Use a `vcpkg_from_git` overlay or take renders from CI; never edit the pinned hash.
+  - `workflow_dispatch` comparison runs need a concurrency group per input value: with one group per ref, GitHub cancelled the middle of three queued dispatches.
+  - Comparison renders come from CI with an env override and a per-run artifact (about 1 h for three parallel full-tier runs), with no local build.
+  - A push cancels the in-progress PR run (`cancel-in-progress`); hold a push when a result you need is about to land.
+- **Hydrodynamics tests** (#482, #483):
+  - Each behavioural clause needs a case that fails under its revert. Mutation runs found six reverts the tests let through (drag limiter on absolute rather than relative velocity, Reynolds number from absolute velocity, cos θ dropped from the slam, slam torque dropped). "Relative to X" switches are pinned cheaply by Galilean pairs, oblique entries and off-centre impacts.
+  - Per-tick state that resets on rebuild needs a seeding rule: a fresh slam state compared against "nothing" turned a body spawned afloat in moving water into a slam.
+  - Choose the metric that fails clearly under the mutation: correlation barely separated "rides the waves" from "ignores them"; RMS(v−u)/RMS(u) separates them by more than 2×.
+  - Clamp each term of a sum at its own floor and test an intermediate value: only the foam sum was clamped, so below its threshold the slam term went negative and silently subtracted foam, and the saturated-only tests missed it.
+  - Declare `[format("…")]` on a new compute shader's `RWTexture2D`: slangc compiles it without, and only the engine's pipeline loader rejects it, so in CI the GPU tests were the first check.
+  - A GPU-versus-CPU test must exercise the data layout's indirection (nonzero offsets, several entries); with one stamped body it cannot catch a shader that ignores per-body ranges.
+  - After setting a body's velocity abruptly, hold the state a few ticks before measuring a steady-state quantity; the jump itself triggers slamming.
+- **Capture determinism** (#534, #529):
+  - Log whether a fix actually runs on the row it targets before claiming it works: the converge phase ran 0 frames on vista.
+  - Gate a capture-wide behaviour change per row and check a full run before generalising; it moves unrelated rows (weather, seasons, fog).
+  - Compare a PR's own runs with each other (PR renders are merged with master). Shards now record the runner CPU in `meta.txt`: vista's two stable outputs followed the runner CPU model across attempts.
+- **Real-GPU CI** (#406, #554):
+  - The first real NVIDIA run of the GPU suite in the merge queue failed 183 tests that lavapipe passes. Bisect on the cheapest discriminator (one test filter, about $0.01 per L4 run) across old CI bundles before reading code. Bundles expire, so record the bundle SHA of every run worth comparing against.
+  - A GPU assert that fails must print what it read (min/max, the first failing texel and its value, the clear value). "Expected true" on a read-back gives nothing to diagnose without another paid run (#555).
+  - The Modal client reaches Modal through the agent proxy only with `pip install 'modal[api-proxy-support]'`; plain `modal` fails with "Could not connect to the Modal server".
+- **Orchestration** (2026-12-03):
+  - An approval relayed from another session is not the user's approval in the receiving session. Workers refuse it, and the classifier refuses the orchestrator's attempt to stretch an owner rule (the bless branch). Ask the owner to act in the worker's session, or to state the exception explicitly.
+  - GitHub's `mergeable_state` reads `unknown` while it recomputes after master moves. A watchdog that compares states must keep the last known value through `unknown`, or every restart re-reports old conflicts.
+- **Orchestration** (2026-12-04 night):
+  - A cancelled duplicate of a required check masks an earlier success (#453). The PR's `pull_request` run was cancelled by concurrency after a dispatched run had passed `quat-mcp (Rust fmt, clippy, tests)`; GitHub counts the newest check run of each name, so the PR read `blocked` with every check green. → Re-run just the cancelled job (`POST actions/jobs/<id>/rerun`), not the whole run (that would include the Modal job).
+  - Before relaying a follow-up, check which worker owns the PR (#407 went to the #554 worker first, which refused it as outside its brief). → Keep a PR → session map in the orchestrator notes; look the owner up in `list_sessions` rather than guessing from the track name.
+  - Hand the reviewer's cheap non-blocking findings back to the worker before queueing (#524: a descriptor buffer allocated every frame, a shader capacity literal duplicated from C++). Fixing them cost one CI cycle; the rest goes to one follow-up issue.
+- **Bisecting a GPU regression through CI** (#554):
+  - `gpu_tests.py`'s cost guard only accepts bundles from `push`, `pull_request` and `merge_group` runs, not `workflow_dispatch`. Don't bypass it with `--bundle`.
+  - A `pull_request` run builds `refs/pull/N/merge`, the head merged into the base. Bisecting against master would pull today's master (and the bug) into every point. → Open a scratch draft PR whose base branch sits at the bisect point (or its parent), and check `<merge>^{tree}` equals the point's tree before spending Modal.
+  - Points older than the bundle-upload change need it cherry-picked; check that the tree differs only in those CI files.
+  - `workflow_dispatch` runs the `modal-gpu` job (about $0.035) on any branch whose `ci.yml` has it; count it against the worker's cap.
+  - Narrow the symptom first: three ~$0.01 runs separated "draw path broken" from "depth cleared to 0" (z = 0 draws, z = 0.5 is rejected, an empty pass reads 0).
+- **Worker lessons:**
+  - #558: test timing arithmetic with an injected clock that the test advances; never spin and compare wall-clock durations on shared runners.
+  - #557: a red-run mutation that leaves a parameter unused fails the `-Werror` build instead of the test. Reference every parameter in the mutation. Before starting a review follow-up, diff its list against master; most of #515's points were already fixed.
+  - #453: an async resource that defines a draw's shape (a decal's albedo alpha) must gate the draw until it is resident, not fall back to a neutral value. After merging master, list the API or security migrations it brought and check the branch's new code follows them (#385's `read_confined`). A new top-level asset folder shifts every editor screenshot.
+  - #453: a push that resolves a merge conflict may start no `pull_request` CI run. Check `actions/runs?head_sha=` within ~10 min and dispatch `ci.yml` if none appears; never push an empty commit or close and reopen the PR.
+- **Orchestration** (2026-12-04 morning):
+  - Launch the watchdog with the tool's background mode, never with `&` inside a foreground command. The `&` copy wrote its events to /dev/null and had to be killed.
+  - Batch probes per CI cycle. A diagnostic branch costs about 45 minutes of CI per push. When a probe result is about to come in, add the next likely discriminators in the same push, and cancel the superseded run; cancelling superseded runs is allowed.
+  - Workers cannot delete branches through the proxy (403). Scratch branches are listed for the owner to delete.
+- **Diagnosing a GPU-only failure** (#554):
+  - If the code of a run that once passed now fails on the same GPU type, the environment changed (driver, host, harness). Stop bisecting engine history.
+  - Build up the failing setup piece by piece from a passing probe: clear value, image usage, barriers, attachment count, then the passes around it. Each step costs one L4 run (about $0.01) and removes one hypothesis.
+  - Read the code path before naming a suspect. The culler returns before creating any pass for an empty draw list, which ruled it out for the empty-frame test.
+- **A fix that removes an over-bright term exposes old artefacts** (#569): the sunlit pane was near-saturated, which hid a GI step (#572). Auto-exposure moves every pixel when a large bright region darkens, so a 94 % pixel change can come from that alone. Before suspecting a global effect, compare per-region ratios and the pre-fix row profile.
+- **Real assets and engine features** (#455 video): Poly Haven GLBs carry no engine extras, so the foliage wind never applied to them. A feature that relies on per-material extras needs a cook-manifest or import path before real content can use it. Render feature videos locally on lavapipe ($0) with CI's game artifact before spending Modal.
+- **Worker lessons:**
+  - #548: keep heavy one-off tooling (ffmpeg) in an image layer only its feature requests. Encode frames where they are rendered instead of streaming raw frames back.
+  - #568: never quote exception messages in anything a CI job publishes. Name the type and site; put detail in a private file. A sanitizer builds its output from slices between matches rather than editing its input, which CodeQL also accepts as a barrier.
+  - #571: a bounded lock wait in a signal handler uses `clock_gettime`, not `std::chrono`, and releases only a lock it acquired.
+  - #574: a varying struct shared by several fragment variants leaves outputs unconsumed. Declare optional varyings through generics (an empty struct means no varying) and give each combination its own vertex entry point.
+  - #575: a cloud container can build a reduced GPU test binary (the module dirs plus tests/support, flags from `scripts/check-compile.sh`'s compile_commands, libktx stubbed, shaders cooked with slangc, lavapipe ICD). lavapipe timestamps leak between zones, so time the whole graph with and without the pass. A GPU-vs-CPU test needs a "reverted channel differs" check so it cannot pass by being insensitive.
+  - #566: navmesh.cpp and its test build standalone with Recast, glm and googletest, a fast loop without vcpkg.
+  - #569: a new consumer of a shared lookup (the CSM) reuses one Slang function and one binding class, never a second copy of the stand-in resources.
+- **Orchestration** (2026-12-04 midday):
+  - Diff a PR's renders against the run of its **exact** base. The nearest `runs/master/*` ancestor can predate a merged PR whose run is stored only as `runs/pr-N/<sha>`; #569's diff then showed #524's new glass pane as a #569 change. → Walk the PR's first-parent history and take the first commit with any run directory.
+  - A worker blocked on a question may never message. The GI worker waited 2.5 h on a permission refusal (overriding a vcpkg SHA-512 pin, rightly refused). → Each check-in reads `list_sessions(children)` and the last result of every idle worker, not only the inbox.
+  - Workers without vcpkg use CI as their build: open a draft PR with the diagnostic as a normal test that prints and asserts, then read the job log.
+  - Know which bless path a rule is about: `feat/modal-screenshots-bless` is the L4 reference set only; look changes bless from the PR's own lavapipe run.
+- **Untrusted binary formats** (#586): a checksum guards against corruption, not a crafted file. When a format stores derived data (portals from a grid), re-derive it on parse and require equality; that covers range, order, duplicates and extent at once. Put a bake-revision constant in any stale key.
+- **Probe classification and unvoxelised geometry** (#572): DDGI-style classification switches off probes with no voxelised surface nearby, so blended or transmissive draws (glass, water, particles) sample only inactive probes and read zero. Fix the classification input, not the lookup.
+- **Creation order as a GPU discriminator** (#554): when a GPU-only bug depends on the order images are created, assert on the allocations' placement (memory block, offset, size) on lavapipe for free before spending L4 runs.

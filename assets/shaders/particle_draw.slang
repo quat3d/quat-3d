@@ -6,7 +6,8 @@
 // for lit emitters — lights the corner with the sun, the ambient term and the
 // clustered point / spot lights of its froxel (R10.1), treating the particle
 // as a small isotropic volume (no N.L); R15.2: the ambient is the radiance
-// cache's mean radiance where it covers the particle. The fragment shader blends two
+// cache's mean radiance where it covers the particle (evaluated by
+// particle_sim.slang once per particle, not per corner). The fragment shader blends two
 // flipbook frames and fades the particle out near the scene depth (soft
 // particles), then writes either
 //   fragment_additive — premultiplied light, blended ONE, ONE into the HDR, or
@@ -27,8 +28,6 @@ import particle_common;
 import clustered_lights;
 import instancing; // instance_index() / vertex_index(): Vulkan builtins (no DrawParameters)
 import media;
-import probe_volume;
-import gi_lookup;
 
 ConstantBuffer<ParticleFrame> g_frame;
 StructuredBuffer<Emitter>     g_emitters;
@@ -47,12 +46,6 @@ Texture3D                     g_media_ap;
 Texture3D                     g_media_fog;
 Texture2D                     g_media_transmittance;
 TextureCube                   g_media_irradiance;
-// R15.2: the radiance cache (zeroed constants without one) and each probe's
-// mean radiance, the ambient of a lit particle where the cache covers it.
-ConstantBuffer<ProbeVolumeConstants> g_gi_volume;
-Texture2D                     g_gi_ambient;
-Texture2D                     g_gi_visibility;
-Texture2D                     g_gi_probe_data;
 
 // Mirrors engine::renderer ParticlePush (particle_pass.cpp).
 struct PushConstants {
@@ -142,15 +135,10 @@ VsOut vertex_main() {
     float3 rgb = color.rgb;
     if ((e.config.y & PARTICLE_FLAG_LIT) != 0) {
         float3 light = g_frame.sun_color.rgb + clustered_radiance(world_pos);
-        // A small isotropic volume scatters the mean incident radiance:
-        // the cache's where it covers the particle (lib/gi_lookup.slang).
-        ProbeMediaCache gi;
-        gi.c = g_gi_volume;
-        gi.ambient = g_gi_ambient;
-        gi.visibility_atlas = g_gi_visibility;
-        gi.probe_data = g_gi_probe_data;
-        gi.linear_clamp = g_sampler; // clamp to edge; sampled at level 0
-        float3 ambient = gi_media(gi, world_pos, g_frame.ambient.rgb);
+        // A small isotropic volume scatters the mean incident radiance; the
+        // ambient part (the radiance cache's where it covers the particle,
+        // R15.2) was evaluated once for the particle by the simulation.
+        float3 ambient = p.ambient;
         rgb *= ambient + light * INV_PI;
     } else {
         rgb *= e.render.y;

@@ -70,6 +70,8 @@ fn handler(method: &str, params: &Value) -> Action {
         "terrain.status" => Action::Reply(json!({"present": true, "entity": 4, "streaming": true,
             "generating": false, "tiles_loaded": 9, "tiles_wanted": 9, "anchor": [0.0, 0.0],
             "tile_size": 64.0, "bounds": {"min": [-96, 0, -96], "max": [96, 40, 96]}})),
+        "net.status" => Action::Reply(json!({"role": "host", "character": 7, "peers": 1,
+            "authenticated": 1, "player_owner": 2})),
         "physics.set_gravity" => {
             Action::Reply(json!({"gravity": [0.0, -9.81, 0.0], "magnitude": 9.81}))
         }
@@ -575,6 +577,7 @@ async fn structured_content_matches_the_declared_schemas() {
             json!({"points": [[0.0, 0.0], [5.0, 5.0]]}),
         ),
         ("terrain_status", json!({})),
+        ("net_status", json!({})),
         ("physics_set_gravity", json!({"gravity": [0.0, -9.81, 0.0]})),
         ("script_list", json!({})),
         ("shader_list", json!({})),

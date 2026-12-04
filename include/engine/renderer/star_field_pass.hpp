@@ -14,6 +14,7 @@
 // covers its pixels with sum(L * Omega_pixel) = E, pre-exposed like every
 // light, so daylight hides the stars by exposure alone.
 
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -114,6 +115,7 @@ private:
 
     rhi::DescriptorBufferFunctions db_fns_{};
     rhi::DescriptorSetLayout       layout_;
+    std::array<std::uint32_t, 9>   slots_{}; // reflected bindings (star_field_pass.cpp Slot)
     rhi::ManagedPipeline           splat_pipeline_;
     rhi::ManagedPipeline           resolve_pipeline_;
     rhi::Sampler                   sampler_;

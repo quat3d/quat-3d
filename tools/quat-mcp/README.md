@@ -199,6 +199,8 @@ Windows the command ends in `quat-mcp.exe`.
 | `render_pick` | `render.pick` | What the view shows at a viewport point: entity (or instance / terrain), world point, normal, distance (GPU, pixel-exact) |
 | `scene_query` | `scene.query` | Find entities by component set, field predicates (`and`/`or`/`not`) and position (`near`, `box`), sorted and paged |
 | `animation_pose` | `animation.pose` | A skinned model's current joint transforms (world or parent-relative) |
+| `animation_params` / `animation_set_params` | `animation.params` / `animation.set_params` | An animation state machine's state and parameters; set parameters or jump to a state |
+| `audio_mix` / `audio_set_mix` | `audio.mix` / `audio.set_mix` | The scene's audio bus volumes and mutes (master, music, sfx, ui, ambience) |
 | `scene_create` / `scene_update` | `scene.create` / `scene.update` | Create; rename / merge-update components |
 | `scene_remove_components` | `scene.remove_components` | Remove components |
 | `scene_destroy` / `scene_clear` | `scene.destroy` / `scene.clear` | Delete one subtree / everything |
@@ -227,12 +229,17 @@ Windows the command ends in `quat-mcp.exe`.
 | `input_mouse` | `input.mouse` | Whether the window holds the mouse (fly look), and hand it back |
 | `input_inject_device` | `input.inject_device` | Hold keys, mouse / gamepad buttons, or move the mouse and sticks for N frames as raw device input (playtests of scripts that read the devices) |
 | `screenshot` | `render.screenshot` | The viewport (or an explicit camera, leaving the viewport alone) as an MCP **image** (PNG) plus a caption; `overlays` draws colliders, the navmesh, bones or routes into it |
+| `view_record` | `view.record` | Record `count` rendered frames (every `stride`th) as numbered PNG or PPM files in a folder under the project root; replies with the file list, frame size and total bytes when the last file is written |
+| `view_record_cancel` | `view.record_cancel` | Stop the running `view_record` early (files already written stay) |
 | `asset_list` | `asset.list` | List the project's assets by kind (model, animation, texture, hdri, audio, scene, data, script, ...), folder or glob |
 | `asset_list_models` / `asset_spawn_model` | `asset.*` | Find and spawn glTF models (`asset_list_models` is the models-only form of `asset_list`) |
 | `asset_reload` | `asset.reload` | Forget a model's cached data so the next spawn reads the file again (overwritten files reload on their own) |
 | `asset_search` / `asset_fetch` | — (Poly Haven API) | Search CC0 models on Poly Haven (or, with `source`, ambientCG, Sketchfab or Poly Pizza); download a Poly Haven model (glTF + includes, size-capped, checksummed, with `LICENSE.md` / `polyhaven.json`) into `assets/meshes/polyhaven/<id>/`, cooked with `quat-cook` when it is on PATH |
 | `asset_import` | — (the sources' sites) | Import models, textures, HDRIs or audio from an asset page, a direct https link or a local file, licence-checked, validated and recorded (see "Importing assets") |
 | `sim_play` / `sim_stop` | `sim.*` | Enter / leave play mode |
+| `sim_status` / `sim_step` / `sim_pause` / `sim_speed` | `sim.*` | The deterministic fixed-tick simulation (scenes with a `sim_world` component, in play): status, run ticks now, pause, game speed |
+| `sim_hash` / `sim_record` / `sim_replay` | `sim.*` | Per-tick state hashes; record a replay file; replay one and report the first tick whose hash differs |
+| `units_spawn` / `units_query` | `units.*` | Spawn simulation units (a command applied at the next tick); read them by team, owner, definition, id or region |
 | `scene_save` / `scene_load` | `scene.save` / `scene.load` | Project-relative JSON scene files |
 | `nav_bake` | `nav.bake` | Bake the navmesh for NPC agents |
 | `debug_log` | `debug.log` | Engine log tail (levels, categories, Vulkan validation, per-entity script output), incremental via a cursor |
@@ -264,6 +271,8 @@ Windows the command ends in `quat-mcp.exe`.
 | `weather_get` / `weather_set` | `weather.get` / `weather.set` | The scene's weather: wind, cloud cover, rain / snow, wetness, snow cover, temperature; wind velocity at points |
 | `script_list` / `script_get` | `script.list` / `script.get` | Lua scripts with their status (errors with file:line); read one |
 | `script_inspect` / `script_call` / `script_eval` | `script.inspect` / `script.call` / `script.eval` | A running script's `self`; call its functions; run sandboxed Lua in the play session (call and eval ask the user first) |
+| `script_break` / `script_watch` | `script.break` / `script.watch` | Breakpoints (with conditions) and per-frame watches over `self` that pause the game; `debug_resume` / `debug_step` continue |
+| `script_debug` | `script.debug` | Breakpoints, watches and where the game stopped (stack with locals) |
 | `script_create` / `script_update` | `script.create` / `script.update` | Write a script (compiled first, syntax errors name the line); updates hot-reload while playing |
 | `script_delete` / `script_check` | `script.delete` / `script.check` | Delete a script; compile a draft without saving |
 | `shader_list` | `shader.list` | Material shaders (built-in + authored) and their compile state |

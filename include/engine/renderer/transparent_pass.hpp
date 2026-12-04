@@ -17,7 +17,12 @@
 //    up environment reflections.
 // Each object is a draw of the same instanced form as the GBuffer pass (R9.1);
 // sorted objects are kept as single-instance draws in their given order.
+// R24.2: both paint the decals binned into their fragment's light cluster
+// (DecalPass::add_cluster_cull) onto the surface before lighting — on devices
+// with shaderSampledImageArrayNonUniformIndexing (transparent_decals.slang,
+// whose set 1 holds the decals); others draw without decals.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -32,6 +37,7 @@
 #include "engine/asset/material_asset.hpp"
 #include "engine/asset/texture_asset.hpp"
 #include "engine/core/error.hpp"
+#include "engine/renderer/decal_pass.hpp"
 #include "engine/renderer/draw_batching.hpp"
 #include "engine/renderer/ibl_pass.hpp"
 #include "engine/renderer/instance_buffer.hpp"
@@ -53,6 +59,7 @@ class PipelineCache;
 namespace engine::renderer::detail {
 class MediaBinding;
 class GiBinding;
+class ForwardDecalBinding;
 }
 
 namespace engine::renderer {
@@ -70,16 +77,17 @@ namespace engine::renderer {
 struct TransparentPushConstants {
     glm::mat4       view_proj{1.0F};
     VkDeviceAddress instances = 0;
-    std::uint32_t   pad[2]{};
+    std::uint32_t   decal_count = 0; // R24.2: forward decals bound (0: none)
+    std::uint32_t   pad = 0;
     glm::vec4       camera_pos{0.0F};
     glm::vec4       light_direction{0.0F, 0.0F, 1.0F, 0.0F};
     glm::vec4       light_color{1.0F};
     glm::vec4       ambient{0.0F};
 };
-static_assert(sizeof(TransparentPushConstants) == 144, "must match transparent.slang PushConstants");
+static_assert(sizeof(TransparentPushConstants) == 144, "must match lib/transparent_shading.slang PushConstants");
 static_assert(offsetof(TransparentPushConstants, instances) == 64 &&
                   offsetof(TransparentPushConstants, camera_pos) == 80,
-              "must match transparent.slang PushConstants");
+              "must match lib/transparent_shading.slang PushConstants");
 
 class TransparentPass {
 public:
@@ -99,14 +107,15 @@ public:
     // bound when empty. `lights` is this frame's LightCullPass output (none
     // when default). `ibl_intensity` scales the environment reflection and
     // irradiance (RenderSettings::ibl). No-op (but still valid) when there are
-    // no draws.
+    // no draws. `decals` (R24.2) are this frame's clustered decals, binned
+    // into `lights`' clusters; none by default.
     [[nodiscard]] std::expected<void, core::Error>
     add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr, rhi::ResourceHandle depth,
                  VkExtent2D extent, const glm::mat4& view_proj, const DirectionalLightParams& light,
                  const glm::vec3& camera_pos, const InstancedDrawList& list,
                  IblViewSet ibl = {}, const ClusteredLights& lights = {},
                  float ibl_intensity = 1.0F, const FrameMedia& media = {},
-                 const RadianceCacheView& gi = {});
+                 const RadianceCacheView& gi = {}, const ClusteredDecals& decals = {});
 
     // Convenience: draws `draws` (supplied back-to-front) one object per draw,
     // preserving their order (unbatched_draws()).
@@ -116,7 +125,10 @@ public:
                  const glm::vec3& camera_pos, std::span<const DrawItem> draws,
                  IblViewSet ibl = {}, const ClusteredLights& lights = {},
                  float ibl_intensity = 1.0F, const FrameMedia& media = {},
-                 const RadianceCacheView& gi = {});
+                 const RadianceCacheView& gi = {}, const ClusteredDecals& decals = {});
+
+    // Whether this device's pipelines apply clustered decals (R24.2).
+    [[nodiscard]] bool applies_decals() const { return decals_ != nullptr; }
 
     // Texture LOD bias of the material sampler, as MeshPass::set_texture_lod_bias
     // (R11: negative below display resolution). Call between frames of this
@@ -155,6 +167,7 @@ private:
 
     rhi::DescriptorBufferFunctions db_fns_{};
     rhi::DescriptorSetLayout       material_layout_;
+    std::array<std::uint32_t, 27>  slots_{}; // reflected bindings (transparent_pass.cpp Slot)
     rhi::ManagedPipeline           blend_pipeline_;        // alpha blend, no depth write
     rhi::ManagedPipeline           transmission_pipeline_; // depth write, dynamic cull
     rhi::Sampler                   sampler_;
@@ -165,6 +178,11 @@ private:
     asset::MaterialAsset           default_material_;
     IblMaps                        fallback_ibl_;
     EmptyLightClusters             empty_lights_; // bound when no culled lights are given
+    // R24.2: set 1 of the decal variant, one descriptor buffer rewritten in
+    // place each frame (this pass belongs to one frame-in-flight slot). Null:
+    // the device lacks non-uniform texture indexing and the pass draws
+    // without decals.
+    std::shared_ptr<detail::ForwardDecalBinding> decals_;
     // R27.4: the aerial perspective and fog in front of what this pass draws
     // (shared_ptr: the type is renderer-internal).
     std::shared_ptr<detail::MediaBinding> media_;

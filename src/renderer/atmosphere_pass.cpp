@@ -11,6 +11,7 @@
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
 #include "engine/rhi/queue_submit.hpp"
+#include "post_stage.hpp"
 
 namespace engine::renderer {
 
@@ -82,19 +83,37 @@ constexpr VkPipelineStageFlags2 k_sample_stages = VK_PIPELINE_STAGE_2_VERTEX_SHA
     return push;
 }
 
-[[nodiscard]] std::expected<rhi::ManagedPipeline, core::Error>
-make_pipeline(rhi::PipelineCache& cache, const std::string& spv,
-              const rhi::DescriptorSetLayout& layout, std::uint32_t push_size) {
-    auto shader = cache.load(spv);
-    if (!shader) return std::unexpected(shader.error());
-    const VkDescriptorSetLayout set_layout = layout.handle();
-    const VkPushConstantRange pc{kComputeStage, 0, push_size};
-    rhi::ComputePipeline::CreateInfo info{};
-    info.shader = *shader;
-    info.set_layouts = {&set_layout, 1};
-    if (push_size > 0) info.push_constants = {&pc, 1};
-    return cache.create_compute_pipeline(info);
-}
+// Each LUT kernel's resources, bound by name (slots from the shader's
+// reflection, CLAUDE.md); each enum indexes its table and slot array.
+enum TransmittanceSlot : std::size_t { t_out, t_count };
+constexpr std::array<rhi::BindingRequest, t_count> kTransmittanceResources{{
+    {"g_out", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+}};
+enum MultiscatterSlot : std::size_t { m_transmittance, m_samp, m_out, m_count };
+constexpr std::array<rhi::BindingRequest, m_count> kMultiscatterResources{{
+    {"g_transmittance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_samp", VK_DESCRIPTOR_TYPE_SAMPLER},
+    {"g_out", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+}};
+// Sky irradiance: transmittance, multiple scattering, sampler, output.
+enum IrradianceSlot : std::size_t { i_transmittance, i_multiscatter, i_samp, i_out, i_count };
+constexpr std::array<rhi::BindingRequest, i_count> kIrradianceResources{{
+    {"g_transmittance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_multiscatter", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_samp", VK_DESCRIPTOR_TYPE_SAMPLER},
+    {"g_out", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+}};
+// Sky view: the same, plus the sky irradiance LUT (ground lighting).
+enum SkyViewSlot : std::size_t {
+    v_transmittance, v_multiscatter, v_samp, v_out, v_sky_irradiance, v_count
+};
+constexpr std::array<rhi::BindingRequest, v_count> kSkyViewResources{{
+    {"g_transmittance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_multiscatter", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_samp", VK_DESCRIPTOR_TYPE_SAMPLER},
+    {"g_out", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+    {"g_sky_irradiance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+}};
 
 void transition(VkCommandBuffer cmd, VkImage image, VkImageLayout old_layout,
                 VkImageLayout new_layout, VkPipelineStageFlags2 src_stage,
@@ -176,51 +195,32 @@ AtmospherePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
         return fail("atmosphere: descriptor buffer functions unavailable");
     }
 
-    using rhi::DescriptorBinding;
-    const std::array<DescriptorBinding, 1> lut_b{
-        {{0, 0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, kComputeStage}}};
-    const std::array<DescriptorBinding, 3> ms_b{{
-        {0, 0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kComputeStage},
-        {0, 1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kComputeStage},
-        {0, 2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, kComputeStage},
-    }};
-    // Sky irradiance: transmittance, multiple scattering, sampler, output.
-    const std::array<DescriptorBinding, 4> irr_b{{
-        {0, 0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kComputeStage},
-        {0, 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kComputeStage},
-        {0, 2, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kComputeStage},
-        {0, 3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, kComputeStage},
-    }};
-    // Sky view: the same, plus the sky irradiance LUT (ground lighting).
-    const std::array<DescriptorBinding, 5> sky_b{{
-        {0, 0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kComputeStage},
-        {0, 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kComputeStage},
-        {0, 2, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kComputeStage},
-        {0, 3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, kComputeStage},
-        {0, 4, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kComputeStage},
-    }};
-
-    auto trans_layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, lut_b);
-    if (!trans_layout) return std::unexpected(trans_layout.error());
-    auto ms_layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, ms_b);
-    if (!ms_layout) return std::unexpected(ms_layout.error());
-    auto irr_layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, irr_b);
-    if (!irr_layout) return std::unexpected(irr_layout.error());
-    auto sky_layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, sky_b);
-    if (!sky_layout) return std::unexpected(sky_layout.error());
-
-    auto trans_pipe = make_pipeline(cache, cooked_shader_dir + "/atmos_transmittance.spv",
-                                    *trans_layout, sizeof(MediumPush));
-    if (!trans_pipe) return std::unexpected(trans_pipe.error());
-    auto ms_pipe = make_pipeline(cache, cooked_shader_dir + "/atmos_multiscatter.spv",
-                                 *ms_layout, sizeof(MediumPush));
-    if (!ms_pipe) return std::unexpected(ms_pipe.error());
-    auto irr_pipe = make_pipeline(cache, cooked_shader_dir + "/atmos_sky_irradiance.spv",
-                                  *irr_layout, sizeof(MediumPush));
-    if (!irr_pipe) return std::unexpected(irr_pipe.error());
-    auto sky_pipe = make_pipeline(cache, cooked_shader_dir + "/atmos_skyview.spv",
-                                  *sky_layout, sizeof(SkyViewPush));
-    if (!sky_pipe) return std::unexpected(sky_pipe.error());
+    // Builds a kernel's layout and pipeline from its reflection and records
+    // its slots.
+    const auto stage = [&](const char* name, std::span<const rhi::BindingRequest> resources,
+                           std::uint32_t push_size, std::span<std::uint32_t> slots)
+        -> std::expected<post::ComputeStage, core::Error> {
+        auto built = post::make_compute_stage(device, out.db_fns_, cache, cooked_shader_dir, name,
+                                              resources, push_size);
+        if (!built) return fail("atmosphere: " + built.error().message);
+        std::copy_n(built->slots.begin(), slots.size(), slots.begin());
+        return built;
+    };
+    auto trans = stage("atmos_transmittance", kTransmittanceResources, sizeof(MediumPush),
+                       out.transmittance_slots_);
+    if (!trans) return std::unexpected(trans.error());
+    auto ms = stage("atmos_multiscatter", kMultiscatterResources, sizeof(MediumPush),
+                    out.multiscatter_slots_);
+    if (!ms) return std::unexpected(ms.error());
+    auto irr = stage("atmos_sky_irradiance", kIrradianceResources, sizeof(MediumPush),
+                     out.sky_irradiance_slots_);
+    if (!irr) return std::unexpected(irr.error());
+    auto sky = stage("atmos_skyview", kSkyViewResources, sizeof(SkyViewPush), out.skyview_slots_);
+    if (!sky) return std::unexpected(sky.error());
+    static_assert(std::tuple_size_v<decltype(out.transmittance_slots_)> == t_count);
+    static_assert(std::tuple_size_v<decltype(out.multiscatter_slots_)> == m_count);
+    static_assert(std::tuple_size_v<decltype(out.sky_irradiance_slots_)> == i_count);
+    static_assert(std::tuple_size_v<decltype(out.skyview_slots_)> == v_count);
 
     constexpr VkImageUsageFlags lut_usage = VK_IMAGE_USAGE_STORAGE_BIT |
                                             VK_IMAGE_USAGE_SAMPLED_BIT |
@@ -258,14 +258,14 @@ AtmospherePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!sampler) return std::unexpected(sampler.error());
     out.sampler_ = std::move(*sampler);
 
-    out.transmittance_layout_ = std::move(*trans_layout);
-    out.transmittance_pipeline_ = std::move(*trans_pipe);
-    out.multiscatter_layout_ = std::move(*ms_layout);
-    out.multiscatter_pipeline_ = std::move(*ms_pipe);
-    out.skyview_layout_ = std::move(*sky_layout);
-    out.skyview_pipeline_ = std::move(*sky_pipe);
-    out.sky_irradiance_layout_ = std::move(*irr_layout);
-    out.sky_irradiance_pipeline_ = std::move(*irr_pipe);
+    out.transmittance_layout_ = std::move(trans->layout);
+    out.transmittance_pipeline_ = std::move(trans->pipeline);
+    out.multiscatter_layout_ = std::move(ms->layout);
+    out.multiscatter_pipeline_ = std::move(ms->pipeline);
+    out.skyview_layout_ = std::move(sky->layout);
+    out.skyview_pipeline_ = std::move(sky->pipeline);
+    out.sky_irradiance_layout_ = std::move(irr->layout);
+    out.sky_irradiance_pipeline_ = std::move(irr->pipeline);
 
     // Static LUTs: transmittance, then multiple scattering (reads it), then
     // the sky irradiance (reads both). The
@@ -284,14 +284,20 @@ AtmospherePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!irr_db) return std::unexpected(irr_db.error());
     constexpr VkImageLayout gen = VK_IMAGE_LAYOUT_GENERAL;
     constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    trans_db->write_storage_image(0, out.transmittance_view_.handle(), gen);
-    ms_db->write_sampled_image(0, out.transmittance_view_.handle(), ro);
-    ms_db->write_sampler(1, out.sampler_.handle());
-    ms_db->write_storage_image(2, out.multiscatter_view_.handle(), gen);
-    irr_db->write_sampled_image(0, out.transmittance_view_.handle(), ro);
-    irr_db->write_sampled_image(1, out.multiscatter_view_.handle(), ro);
-    irr_db->write_sampler(2, out.sampler_.handle());
-    irr_db->write_storage_image(3, out.sky_irradiance_view_.handle(), gen);
+    trans_db->write_storage_image(out.transmittance_slots_[t_out], out.transmittance_view_.handle(),
+                                  gen);
+    ms_db->write_sampled_image(out.multiscatter_slots_[m_transmittance],
+                               out.transmittance_view_.handle(), ro);
+    ms_db->write_sampler(out.multiscatter_slots_[m_samp], out.sampler_.handle());
+    ms_db->write_storage_image(out.multiscatter_slots_[m_out], out.multiscatter_view_.handle(),
+                               gen);
+    irr_db->write_sampled_image(out.sky_irradiance_slots_[i_transmittance],
+                                out.transmittance_view_.handle(), ro);
+    irr_db->write_sampled_image(out.sky_irradiance_slots_[i_multiscatter],
+                                out.multiscatter_view_.handle(), ro);
+    irr_db->write_sampler(out.sky_irradiance_slots_[i_samp], out.sampler_.handle());
+    irr_db->write_storage_image(out.sky_irradiance_slots_[i_out], out.sky_irradiance_view_.handle(),
+                                gen);
 
     auto readback = AtmosphereAmbientReadback::create(allocator);
     if (!readback) return std::unexpected(readback.error());
@@ -397,20 +403,24 @@ std::expected<void, core::Error> AtmospherePass::ensure_static_descriptors() {
     if (!trans_db) return std::unexpected(trans_db.error());
     auto ms_db = rhi::DescriptorBuffer::create(*device_, *allocator_, db_fns_, multiscatter_layout_);
     if (!ms_db) return std::unexpected(ms_db.error());
-    trans_db->write_storage_image(0, transmittance_view_.handle(), VK_IMAGE_LAYOUT_GENERAL);
-    ms_db->write_sampled_image(0, transmittance_view_.handle(),
+    trans_db->write_storage_image(transmittance_slots_[t_out], transmittance_view_.handle(),
+                                  VK_IMAGE_LAYOUT_GENERAL);
+    ms_db->write_sampled_image(multiscatter_slots_[m_transmittance], transmittance_view_.handle(),
                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    ms_db->write_sampler(1, sampler_.handle());
-    ms_db->write_storage_image(2, multiscatter_view_.handle(), VK_IMAGE_LAYOUT_GENERAL);
+    ms_db->write_sampler(multiscatter_slots_[m_samp], sampler_.handle());
+    ms_db->write_storage_image(multiscatter_slots_[m_out], multiscatter_view_.handle(),
+                               VK_IMAGE_LAYOUT_GENERAL);
     auto irr_db =
         rhi::DescriptorBuffer::create(*device_, *allocator_, db_fns_, sky_irradiance_layout_);
     if (!irr_db) return std::unexpected(irr_db.error());
-    irr_db->write_sampled_image(0, transmittance_view_.handle(),
+    irr_db->write_sampled_image(sky_irradiance_slots_[i_transmittance],
+                                transmittance_view_.handle(),
                                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    irr_db->write_sampled_image(1, multiscatter_view_.handle(),
+    irr_db->write_sampled_image(sky_irradiance_slots_[i_multiscatter], multiscatter_view_.handle(),
                                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    irr_db->write_sampler(2, sampler_.handle());
-    irr_db->write_storage_image(3, sky_irradiance_view_.handle(), VK_IMAGE_LAYOUT_GENERAL);
+    irr_db->write_sampler(sky_irradiance_slots_[i_samp], sampler_.handle());
+    irr_db->write_storage_image(sky_irradiance_slots_[i_out], sky_irradiance_view_.handle(),
+                                VK_IMAGE_LAYOUT_GENERAL);
     transmittance_db_ = std::move(*trans_db);
     multiscatter_db_ = std::move(*ms_db);
     sky_irradiance_db_ = std::move(*irr_db);
@@ -434,11 +444,11 @@ std::expected<void, core::Error> AtmospherePass::ensure_skyview(const glm::vec3&
     if (!db) return std::unexpected(db.error());
     constexpr VkImageLayout gen = VK_IMAGE_LAYOUT_GENERAL;
     constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    db->write_sampled_image(0, transmittance_view_.handle(), ro);
-    db->write_sampled_image(1, multiscatter_view_.handle(), ro);
-    db->write_sampler(2, sampler_.handle());
-    db->write_storage_image(3, skyview_view_.handle(), gen);
-    db->write_sampled_image(4, sky_irradiance_view_.handle(), ro);
+    db->write_sampled_image(skyview_slots_[v_transmittance], transmittance_view_.handle(), ro);
+    db->write_sampled_image(skyview_slots_[v_multiscatter], multiscatter_view_.handle(), ro);
+    db->write_sampler(skyview_slots_[v_samp], sampler_.handle());
+    db->write_storage_image(skyview_slots_[v_out], skyview_view_.handle(), gen);
+    db->write_sampled_image(skyview_slots_[v_sky_irradiance], sky_irradiance_view_.handle(), ro);
     const SkyViewPush push = make_push(sun, lights, view);
     if (rebake && ambient_readback_) ambient_readback_->request();
     auto submitted = submit_blocking(*device_, [&](VkCommandBuffer cmd) {
@@ -496,11 +506,11 @@ AtmospherePass::add_skyview_update_to_graph(rhi::RenderGraph& graph, const glm::
     if (!db) return std::unexpected(db.error());
     constexpr VkImageLayout gen = VK_IMAGE_LAYOUT_GENERAL;
     constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    db->write_sampled_image(0, transmittance_view_.handle(), ro);
-    db->write_sampled_image(1, multiscatter_view_.handle(), ro);
-    db->write_sampler(2, sampler_.handle());
-    db->write_storage_image(3, skyview_view_.handle(), gen);
-    db->write_sampled_image(4, sky_irradiance_view_.handle(), ro);
+    db->write_sampled_image(skyview_slots_[v_transmittance], transmittance_view_.handle(), ro);
+    db->write_sampled_image(skyview_slots_[v_multiscatter], multiscatter_view_.handle(), ro);
+    db->write_sampler(skyview_slots_[v_samp], sampler_.handle());
+    db->write_storage_image(skyview_slots_[v_out], skyview_view_.handle(), gen);
+    db->write_sampled_image(skyview_slots_[v_sky_irradiance], sky_irradiance_view_.handle(), ro);
     ring_ = (ring_ + 1) % db_ring_.size();
     db_ring_[ring_] = std::move(*db);
 

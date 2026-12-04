@@ -92,6 +92,9 @@ public:
 
     void reply(RpcResult result);
     [[nodiscard]] bool pending() const { return state_ != nullptr && !done_; }
+    // False once the client that sent the request has disconnected (or the
+    // server is gone): a long-running request can stop working for nobody.
+    [[nodiscard]] bool client_connected() const;
 
 private:
     friend class RpcServer;

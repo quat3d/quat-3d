@@ -21,14 +21,17 @@ add_library(engine_renderer STATIC
     non_finite_counters.cpp
     mesh_pass.cpp
     mesh_pass_pick.cpp
+    mesh_pass_pipelines.cpp
     material_pipelines.cpp
     lighting_pass.cpp
     probe_ambient.cpp
     probe_grid.cpp
+    gi_spacing_advice.cpp
     probe_volume.cpp
     voxel_regions.cpp
     voxel_scene.cpp
     voxel_scene_changes.cpp
+    voxel_scene_terrain.cpp
     voxel_tracer.cpp
     light_clusters.cpp
     light_cull_pass.cpp
@@ -80,6 +83,12 @@ add_library(engine_renderer STATIC
     terrain_material_gpu.cpp
     standing_water.cpp
     weather_gbuffer_pass.cpp
+    decal.cpp
+    decal_cluster_pass.cpp
+    forward_decal_binding.cpp
+    decal_clusters.cpp
+    decal_pass.cpp
+    decal_textures.cpp
     terrain_pass.cpp
     terrain_pass_material.cpp
     terrain_textures.cpp
@@ -99,6 +108,7 @@ add_library(engine_renderer STATIC
     ocean_lod.cpp
     ocean_sim_pass.cpp
     ocean_surface_pass.cpp
+    ocean_wake_pass.cpp
     cloud_shadow_pass.cpp
     cloud_noise.cpp
     cloud_noise_pass.cpp

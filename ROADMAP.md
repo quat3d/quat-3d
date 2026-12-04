@@ -98,11 +98,16 @@ chain on separate workers; it does not reorder it.
   - [ ] **S11.2 — NVIDIA-only failures.** #389 GI occlusion (high), #388 night
     IBL, #390 instance LOD, #391 cloud-noise bake, #392 terrain height, #393
     PBR blue, #237 half-float ULPs.
-  - [ ] **S11.3 — Headless present mode** (#394; owner: top priority). The app renders without a
-    window surface: an offscreen image ring behind a swapchain interface, on
-    a surface-less device. NVIDIA on Modal has no `VK_EXT_headless_surface`.
-    This unlocks real-GPU profiling (the #285 GI timings on A10G, after
-    #389) and lets the CI screenshots drop Xvfb.
+  - [x] **S11.3 — Headless present mode (#394).** `QUAT_HEADLESS=1`: a
+    surface-less device and an offscreen "virtual swapchain" behind a
+    `PresentTarget` interface shared with the window `Swapchain` (same
+    formats, usage, frames in flight and synchronisation), so the game,
+    screenshots and remote control (`profile_capture`) run on GPUs with no
+    presentable surface and without Xvfb. Frames byte-identical to the
+    windowed path on lavapipe (CI's headless check); one headless frame and
+    one scene capture proven on a Modal L4. Follow-ups: switch the
+    screenshot jobs to headless; a runner mode that drives remote control
+    on Modal (`profile_capture` on the A10G).
   - [ ] **S11.5 — Fast PR feedback** *(owner, 2026-12-02: "don't want to
     wait 60 mins for a PR"; top priority with S11.3)*. Three steps:
     1. PR screenshots in three shards, with a tighter render classifier so
@@ -111,11 +116,18 @@ chain on separate workers; it does not reorder it.
        GPU instead of GitHub's CPU runners.** Phase A: the GPU test suite
        on a Modal L4 in CI now. Phase B: the screenshot suite once S11.3
        lands, with GPU-blessed references (the owner approves the re-bless).
-       It runs on PRs from this repo (never forks), the merge queue and
-       master, with the token in Actions secrets. The cost guard enforces a
-       daily cap ($0.80) and falls back to lavapipe, so budget never blocks
-       a merge.
+       **Owner's allocation (2026-12-02): the merge queue, master pushes and
+       manual runs only; pull requests keep lavapipe** and start no Modal
+       job. The token is in Actions secrets. The cost guard (lease admission
+       over Modal's app list, a token bucket refilling ≈ $0.83/day, the $25
+       monthly cap) falls back to lavapipe, so budget never blocks a merge.
     3. Lavapipe screenshots drop to a small sanity subset on PRs.
+  - [x] **S11.6 — Frame-sequence capture** (#455's wind video). `QUAT_SCREENSHOT_SEQUENCE=<first>:<last>`
+    with a `QUAT_SCREENSHOT=out/frame_%05d.ppm` pattern writes every frame of the range
+    from a readback ring that never stalls the GPU per frame (`src/app/capture_sequence.hpp`);
+    frame k equals the single capture of frame k. Works wherever a run renders, so it needs
+    no window once S11.3 lands. The remote `view.screenshot` stays one image per call (see
+    the PR for why, and the follow-up issue).
   - [ ] **S11.4 — Synchronisation validation in CI.** Run the GPU tests with
     the validation layer's synchronization validation on lavapipe, so
     hazards fail before they reach real hardware.
@@ -591,7 +603,8 @@ JSON-RPC over loopback TCP to the engine.
       precipitation read the cache's irradiance and normalise their
       environment specular through one shared lookup (`lib/gi_lookup.slang`);
       froxel fog and lit particles read each probe's mean radiance (L0,
-      `blend_ambient`), interpolated between the lattice probes and weighted
+      `blend_ambient`; a particle's once per frame in the simulation, #495),
+      interpolated between the lattice probes and weighted
       by DDGI's Chebyshev visibility from the point (so probes beyond a wall
       do not light the medium).
     - [ ] **R15.2.2 Toroidal voxel scrolling** (#344), terrain tiles
@@ -599,6 +612,18 @@ JSON-RPC over loopback TCP to the engine.
     - [ ] **R15.2.3 Lighting at ray hits:** terrain albedo from the material
       layers, cloud shadows on the sun, sky visibility beyond the probes.
     - [ ] **R15.2.4 Real-GPU timings** and the budget work they call for.
+    - [ ] **R15.2.5 Probe spacing without per-scene tuning** (#442; options
+      3 and 4 of the issue; the owner chose per-scene spacing first, with the
+      rule of thumb and a warning, and this later). Adaptive spacing chosen
+      from the voxel scene (the free height around the camera), probes added
+      where the irradiance gradient is steep, or a lookup that accounts for
+      the falloff (occlusion of the bounce at voxel hits, or per-probe
+      irradiance gradients). **Done when** a room on the settings the engine
+      picks without per-scene tuning reads within the gi-room test's bounds
+      (0.75 to 1.33 of the path tracer) at
+      `GpuGiRoom.IndirectLightMatchesAPathTracedReference`'s points, with the
+      GI cost stated. #504 (moment filtering residual: lobe width, octahedral
+      bilinear, rays per frame, miss clamp) is parked behind it.
 - [ ] **R16 — Water.** FFT ocean (JONSWAP) with single-layer water shading and
   Jolt buoyancy from a deterministic CPU height reference; later heightfield /
   shallow-water local sims and rivers from R10.2 erosion flow. *(medium)*
@@ -613,7 +638,7 @@ JSON-RPC over loopback TCP to the engine.
     float at the right draft) and implicit linear / angular drag;
     `ocean.buoyancy` (remote, Lua, MCP), an inspector readout and an
     `ocean-buoyancy` screenshot row.
-  - [ ] **R16.3 Wave-relative hydrodynamics.** Drag against the waves'
+  - [x] **R16.3 Wave-relative hydrodynamics.** Drag against the waves'
     orbital velocity (the analytic time derivative of the CPU reference's
     spectrum, Airy-decayed with depth), Kerner's slamming force, and hull
     wakes and foam fed into the ocean rendering. Split in two: R16.3a (the
@@ -837,6 +862,28 @@ JSON-RPC over loopback TCP to the engine.
   SIGGRAPH 2012), instanced and culled like instances; clustered decals for
   the forward pass later (on R10.1). Remote / MCP / Lua placement. *(needs
   R12's depth inputs)*
+  - [x] **R24.1 Deferred decals in the GBuffer.** A `decal` component (the
+    transform places the box) applied between the GBuffer writers and the
+    wet surfaces: a GPU cull, then a tiled compute apply (one bit per decal
+    per 16x16 tile, so the list keeps the draw order) writing albedo /
+    normal (re-oriented onto the GBuffer normal) / roughness / metallic per
+    channel mask, with angle, edge and distance fades, sort order and
+    ray-differential texture LOD (no mip artefacts at depth edges). PNG /
+    JPEG / KTX2 textures by path, hot-reloaded. Scene JSON, Inspector, Lua
+    `decals`, remote `decal.*` and quat-mcp `decal_*` (place, edit,
+    remove, query). The `decals-courtyard` screenshot row.
+  - [x] **R24.2 Clustered decals for the forward pass.** Transparent and
+    forward-shaded surfaces take decals binned into R10.1's clusters: a GPU
+    cull bins every visible decal box into the light froxels (an exact
+    box-vs-AABB separating-axis test, draw order kept), and the transparent
+    pass paints its fragment's cluster list onto blended and glass surfaces
+    before lighting (an opaque "over" layer: a sticker on glass stops it
+    transmitting; texture footprints from the surface's derivatives).
+    Devices without non-uniform texture-array indexing draw transparents
+    without decals. *(needs R24.1, R10.1)*
+  - [ ] **R24.3 Decal receivers and emissive decals.** A receiver mask
+    (GBuffer bit or stencil) so characters and dynamic objects passing
+    through a decal box are not painted; an emissive channel. *(needs R24.1)*
 - [ ] **R25 — Seasons** (design:
   [`docs/design/cozy-builder.md` §4.14](docs/design/cozy-builder.md#414-seasons-r25)).
   Generic season machinery; games supply per-asset content.
@@ -1317,7 +1364,7 @@ the engine.
   4 km²; two factions of about six unit types, with CC0 stand-in art in the
   public repo and paid art only in packaged builds; skinned instancing for all
   games, lifting `never_cull` in G21.4a with its own tests.
-  - [ ] **G21.0 Simulation core** (L). An `engine_sim` library: `Fix32` and
+  - [x] **G21.0 Simulation core** (L). An `engine_sim` library: `Fix32` and
     `Angle16` math, the fixed-tick scheduler with render interpolation,
     `SimId` storage, the sim RNG, commands and their scheduler, `sim_state`
     serialisation, a per-tick state hash, record and replay, a cross-OS
@@ -1329,7 +1376,7 @@ the engine.
       (#461).
     - [x] **G21.0.3** Record and verified replay, and the cross-OS golden
       skirmish hash test (#462).
-    - [ ] **G21.0.4** The `sim_world` component and the session in Play,
+    - [x] **G21.0.4** The `sim_world` component and the session in Play,
       `units.spawn` / `units.query`, `sim.*` remote / MCP / Lua (#463).
   - [ ] **G21.0b Map bake** (M, after G21.0). An `*.rtsmap` holding the
     movement grid, sectors and portals, baked from terrain, colliders and the

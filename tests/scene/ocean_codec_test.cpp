@@ -39,7 +39,8 @@ TEST_F(OceanCodec, RoundTripsEveryField) {
                            {"absorption", {0.5, 0.1, 0.05}},
                            {"scattering", {0.01, 0.02, 0.03}},
                            {"subsurface", 0.5},        {"foam", 2.0},
-                           {"foam_decay_s", 4.0},      {"roughness", 0.05},
+                           {"foam_decay_s", 4.0},      {"wake_foam", 0.5},
+                           {"roughness", 0.05},
                            {"density_kg_m3", 1000.0},  {"physics_cascades", 3}};
     ASSERT_OK(apply(authored));
     EXPECT_FALSE(ocean().enabled);

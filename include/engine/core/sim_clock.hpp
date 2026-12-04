@@ -76,6 +76,10 @@ public:
     [[nodiscard]] float advance(float real_dt);
 
     void pause() { paused_ = true; }
+    // Drops the queued single steps and leaves the clock as it is otherwise
+    // (paused stays paused): what a breakpoint stop does so the game does not
+    // step on past it (#511).
+    void cancel_steps();
     // Resumes real-time simulation; pending single steps are dropped.
     void resume();
     // Pauses (if running) and queues `frames` single steps of `dt` seconds

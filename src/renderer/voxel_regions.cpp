@@ -81,6 +81,12 @@ std::vector<VoxelRegion> scroll_slabs(const VoxelVolume& before, const VoxelVolu
     return out;
 }
 
+std::vector<VoxelRegion> clip_boxes(std::vector<VoxelRegion> boxes, const VoxelVolume& volume) {
+    std::erase_if(boxes, [](const VoxelRegion& r) { return r.empty(); });
+    if (boxes.size() > static_cast<std::size_t>(k_voxel_clip_slots)) return {full_region(volume)};
+    return boxes;
+}
+
 int voxel_clip_owner(std::span<const VoxelRegion> clips, const glm::ivec3& p) {
     for (std::size_t i = 0; i < clips.size(); ++i) {
         if (contains(clips[i], p)) return static_cast<int>(i);

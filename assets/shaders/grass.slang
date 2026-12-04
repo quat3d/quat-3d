@@ -29,11 +29,11 @@ import shading_model;
 import velocity;
 import wind_common;
 
-[[vk::binding(0)]] ConstantBuffer<GrassParams>  g_params;
-[[vk::binding(1)]] StructuredBuffer<GrassBlade> g_blades;
-[[vk::binding(2)]] Texture2D                    g_wind;         // WindFieldPass output
-[[vk::binding(3)]] SamplerState                 g_wind_sampler; // linear clamp
-[[vk::binding(4)]] Texture2D                    g_wind_prev;    // last frame's field, same rect (velocity)
+ConstantBuffer<GrassParams>  g_params;
+StructuredBuffer<GrassBlade> g_blades;
+Texture2D                    g_wind;         // WindFieldPass output
+SamplerState                 g_wind_sampler; // linear clamp
+Texture2D                    g_wind_prev;    // last frame's field, same rect (velocity)
 
 // Mirrors engine::renderer GrassDrawPush (16 bytes).
 struct PushConstants {

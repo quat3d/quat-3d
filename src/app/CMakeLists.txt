@@ -19,11 +19,13 @@
 # with ENGINE_EDITOR for `game`, game_world_runtime without it for the players.
 set(GAME_WORLD_SOURCES
     world_runtime.cpp
+    net_status.cpp
     module_runtime.cpp
     world_terrain_edits.cpp
     world_terrain_far.cpp
     world_pending_work.cpp
     capture_settle.cpp
+    capture_sequence.cpp
     demo_scenes.cpp
     env_weather.cpp
     demo_season_env.cpp
@@ -34,6 +36,7 @@ set(GAME_WORLD_SOURCES
     swapchain_rebuild.cpp
     device_loss.cpp
     grass_runtime.cpp
+    decal_runtime.cpp
     particle_runtime.cpp
     precipitation_lightning.cpp
     precipitation_runtime.cpp
@@ -82,12 +85,15 @@ set(QUAT_APP_SOURCES
     frame_ocean.cpp
     volumetrics_runtime.cpp
     frame_renderer.cpp
+    frame_recorder.cpp
     frame_screenshot.cpp
     frame_swapchain.cpp
     frame_profiling.cpp
     game_boot.cpp
     game_startup.cpp
     input_sampler.cpp
+    model_reload.cpp
+    present_mode.cpp
     module_methods.cpp
     pick_readback.cpp
     pick_requests.cpp
@@ -133,6 +139,7 @@ quat_app_library(engine_player
 set(QUAT_SHIPPING_APP_SOURCES ${QUAT_APP_SOURCES})
 list(REMOVE_ITEM QUAT_SHIPPING_APP_SOURCES
     screenshot_capture.cpp # remote render.screenshot only
+    frame_recorder.cpp     # remote view.record only
     pick_requests.cpp      # remote render.pick only
     build_service.cpp      # project.build / the editor's export only
     module_methods.cpp)    # module methods on the remote endpoint

@@ -1,0 +1,1 @@
+Remove a decal (`entity`: id or exact name). The entity is destroyed with it when nothing else is on it (only its transform and name, no children); `keep_entity: true` removes just the decal. Returns `{removed, destroyed}`.

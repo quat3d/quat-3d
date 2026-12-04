@@ -16,6 +16,7 @@
 #include "../panels/profiler.hpp"
 #include "../physics_debug.hpp"
 #include "../scene_hierarchy.hpp"
+#include "../scene_settings.hpp"
 #include "engine/renderer/render_settings.hpp"
 #include "engine/scene/scene_snapshot.hpp"
 #include "../tuning_panels.hpp"
@@ -59,6 +60,7 @@ EditorShell::EditorShell(SDL_Window* window, std::filesystem::path root,
                          const std::filesystem::path& data_root)
     : project_root(std::move(root)) {
     panel_open.fill(true);
+    panel_open[static_cast<std::size_t>(Panel::scene_settings)] = false; // opened when wanted
     inspector.project_root = project_root;
     appearance_.init(window, data_root, ui::ThemeId::dark);
     console = std::make_unique<panels::ConsoleState>();
@@ -435,7 +437,7 @@ void EditorShell::draw_panels() {
                              panel_window_name(Panel::hierarchy).c_str(), open(Panel::hierarchy));
     }
     if (!c.project_root.empty() && c.instantiate_request != nullptr) {
-        draw_asset_browser(c.project_root, *c.instantiate_request, assets,
+        draw_asset_browser(displayed_asset_root(capture, c.project_root), *c.instantiate_request, assets,
                            panel_window_name(Panel::assets).c_str(), open(Panel::assets));
     }
     panels::draw_console(*console, panel_window_name(Panel::console).c_str(), open(Panel::console));
@@ -446,6 +448,10 @@ void EditorShell::draw_panels() {
         draw_physics_debug(c.debug_overlays, c.build_navmesh_request, c.nav_edges, c.nav_status);
     }
     draw_stats_panel(*this);
+    if (c.scene != nullptr) {
+        draw_scene_settings(*c.scene, panel_window_name(Panel::scene_settings).c_str(),
+                            open(Panel::scene_settings));
+    }
     if (!profiler->frozen) profiler->resolution = ui::resolution_text(c.resolution);
     panels::draw_profiler(c.profiler, *profiler, panel_window_name(Panel::profiler).c_str(),
                           open(Panel::profiler));
