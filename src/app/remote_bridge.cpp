@@ -795,7 +795,13 @@ float RemoteBridge::advance_sim(float real_dt) {
     return m.clock.advance(real_dt);
 }
 
-engine::scene::RtsMapTerrain RemoteBridge::rts_map_terrain() { return impl_->rts_map_terrain(); }
+engine::scene::RtsMapTerrain RemoteBridge::rts_map_terrain() {
+#if defined(QUAT_SHIPPING)
+    return {}; // the bridge holds the world handles and is compiled out: no map bake from Lua here
+#else
+    return impl_->rts_map_terrain();
+#endif
+}
 
 std::expected<std::vector<entt::entity>, engine::core::Error>
 RemoteBridge::spawn_model(const std::filesystem::path& absolute) {
