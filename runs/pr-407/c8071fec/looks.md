@@ -47,14 +47,14 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 | `season-autumn` | pass | 22/22 | 0.0038 | - |
 | `season-winter` | pass | 20/20 | 0.0038 | - |
 | `follow-wall` | no target | 0/0 | - | - |
-| `scatter-curves` | pass | 11/11 | 0.0024 | - |
+| `scatter-curves` | pass | 11/11 | 0.0030 | - |
 | `morph-birds` | no target | 0/0 | - | - |
 | `parallax-courtyard` | pass | 11/11 | 0.0122 | - |
 | `parallax-courtyard-off` | pass | 11/11 | 0.0035 | - |
 | `parallax-closeup` | pass | 11/11 | 0.0167 | - |
 | `parallax-closeup-off` | pass | 11/11 | 0.0031 | - |
 | `vista` | pass | 23/23 | 0.0056 | - |
-| `vista-valley` | pass | 29/29 | 0.0047 | - |
+| `vista-valley` | pass | 29/29 | 0.0046 | - |
 
 <details><summary><code>showcase-editor</code>: 11/11</summary>
 
@@ -919,16 +919,16 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0024 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0142 | <= 0.2500 | ok |
-| `global.mean_luma` | 136.24 | [129.66, 142.82] | ok |
+| `reference.flip_mean` | 0.0030 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0197 | <= 0.2500 | ok |
+| `global.mean_luma` | 136.25 | [129.66, 142.82] | ok |
 | `global.median_luma` | 138.94 | [132.23, 145.65] | ok |
 | `global.p5_luma` | 93.75 | [89.29, 98.21] | ok |
-| `global.p95_luma` | 146.11 | [139.06, 153.16] | ok |
+| `global.p95_luma` | 146.15 | [139.06, 153.16] | ok |
 | `global.clipped` | 0.0000 | [-0.0100, 0.0100] | ok |
 | `global.crushed` | 0.0000 | [-0.0100, 0.0100] | ok |
 | `global.contrast` | 0.0691 | [0.0591, 0.0791] | ok |
-| `global.chroma` | 52.09 | [47.02, 57.14] | ok |
+| `global.chroma` | 52.08 | [47.02, 57.14] | ok |
 | `global.noise` | 5.20 | [3.79, 6.61] | ok |
 
 </details>
@@ -1039,8 +1039,8 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0047 | <= 0.0150 | ok |
-| `reference.flip_p99` | 0.0159 | <= 0.1200 | ok |
+| `reference.flip_mean` | 0.0046 | <= 0.0150 | ok |
+| `reference.flip_p99` | 0.0157 | <= 0.1200 | ok |
 | `global.mean_luma` | 144.79 | [140.58, 149.00] | ok |
 | `global.median_luma` | 129.79 | [125.70, 133.88] | ok |
 | `global.p5_luma` | 88.32 | [85.77, 90.87] | ok |
@@ -1052,21 +1052,21 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 | `global.noise` | 3.15 | [2.56, 3.74] | ok |
 | `regions.sky.mean_luma` | 93.57 | [88.75, 98.37] | ok |
 | `regions.sky.chroma` | 32.63 | [29.39, 35.87] | ok |
-| `regions.sky.colour_delta_e` | 0.0030 | [0.0000, 3.00] | ok |
+| `regions.sky.colour_delta_e` | 0.0021 | [0.0000, 3.00] | ok |
 | `regions.sky.hue` | 275.41 | [255.00, 285.00] | ok |
 | `regions.far_range.mean_luma` | 100.01 | [95.92, 104.10] | ok |
-| `regions.far_range.chroma` | 11.01 | [8.93, 13.11] | ok |
-| `regions.far_range.colour_delta_e` | 0.0116 | [0.0000, 4.00] | ok |
-| `regions.far_range.hue` | 278.58 | [255.00, 290.00] | ok |
+| `regions.far_range.chroma` | 11.02 | [8.93, 13.11] | ok |
+| `regions.far_range.colour_delta_e` | 0.0058 | [0.0000, 4.00] | ok |
+| `regions.far_range.hue` | 278.61 | [255.00, 290.00] | ok |
 | `regions.valley_floor.mean_luma` | 123.27 | [117.88, 128.66] | ok |
 | `regions.valley_floor.chroma` | 38.68 | [34.72, 42.64] | ok |
-| `regions.valley_floor.colour_delta_e` | 0.0036 | [0.0000, 3.00] | ok |
+| `regions.valley_floor.colour_delta_e` | 0.0032 | [0.0000, 3.00] | ok |
 | `regions.valley_floor.hue` | 97.81 | [85.00, 110.00] | ok |
 | `regions.near_cloud.mean_luma` | 201.34 | [195.60, 207.08] | ok |
 | `regions.near_cloud.chroma` | 3.81 | [2.21, 5.41] | ok |
-| `regions.near_cloud.colour_delta_e` | 0.0044 | [0.0000, 4.00] | ok |
+| `regions.near_cloud.colour_delta_e` | 0.0037 | [0.0000, 4.00] | ok |
 | `regions.cloud_specks.speckle` | 0.0000 | <= 0.0020 | ok |
-| `regions.cloud_specks.flip_p99` | 0.0158 | <= 0.0500 | ok |
+| `regions.cloud_specks.flip_p99` | 0.0159 | <= 0.0500 | ok |
 | `relations[0] (far_range - valley_floor lab_b)` | -48.14 | <= -30.00 | ok |
 
 </details>
