@@ -97,6 +97,7 @@ tool_groups! {
     camera_tools,
     crash_tools,
     debug_tools,
+    decal_tools,
     editor_tools,
     geometry_tools,
     import_tools,

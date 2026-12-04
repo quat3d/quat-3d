@@ -27,6 +27,7 @@
 #include "app/demo_scenes.hpp"
 #include "app/module_runtime.hpp"
 #include "app/play_mode.hpp"
+#include "app/decal_runtime.hpp"
 #include "app/grass_runtime.hpp"
 #include "app/particle_runtime.hpp"
 #include "app/precipitation_runtime.hpp"
@@ -108,10 +109,13 @@ public:
     }
     // Terrain pass + its upload context and the QUAT_TERRAIN tile. After the
     // renderer's environment exists.
-    // `project_root` holds assets/ (particle flipbooks resolve against it).
+    // `project_root` holds assets/ (particle flipbooks and decal textures
+    // resolve against it); `engine_root` (the data root) is the decals'
+    // fallback for built-in textures.
     void init(const engine::rhi::Device& device, engine::rhi::GpuAllocator& allocator,
               engine::rhi::PipelineCache& pipeline_cache, const std::string& shader_dir,
-              const std::filesystem::path& project_root, engine::scene::Scene& scene);
+              const std::filesystem::path& project_root,
+              const std::filesystem::path& engine_root, engine::scene::Scene& scene);
     void init_audio(const std::filesystem::path& asset_root);
     // The network session (QUAT_HOST / QUAT_JOIN). The last step of startup:
     // a host's auth deadline runs on its own clock from the moment a client
@@ -249,6 +253,8 @@ public:
     [[nodiscard]] engine::renderer::TerrainPass& terrain_pass() { return terrain_pass_; }
     // GPU grass (R9.3); null before init().
     [[nodiscard]] GrassRuntime* grass() { return grass_ ? &*grass_ : nullptr; }
+    // Deferred decals (R24.1); null before init().
+    [[nodiscard]] DecalRuntime* decals() { return decals_ ? &*decals_ : nullptr; }
     // GPU particles (R10.3); null before init().
     [[nodiscard]] ParticleRuntime* particles() { return particles_ ? &*particles_ : nullptr; }
 
@@ -314,6 +320,7 @@ private:
     engine::rhi::TransferContext             terrain_transfer_{};
     engine::renderer::TerrainPass            terrain_pass_;
     std::optional<GrassRuntime>              grass_; // samples terrain_pass_'s tiles
+    std::optional<DecalRuntime>              decals_; // uploads textures via terrain_transfer_
     std::optional<ParticleRuntime>           particles_; // uploads flipbooks via terrain_transfer_
     std::optional<PrecipitationRuntime>      precipitation_;
     std::future<engine::terrain::Heightmap>  terrain_job_;

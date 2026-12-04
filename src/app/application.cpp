@@ -372,7 +372,8 @@ bool Application::init_subsystems() {
     renderer_.create_gi(pipeline_cache_, shader_dir_);          // R15.1: probe-volume GI
     load_startup_hdri();
     // Terrain, networking (QUAT_HOST / QUAT_JOIN) and the QUAT_TERRAIN tile.
-    world_.init(device_, allocator_, pipeline_cache_, shader_dir_, project_root(), scene_);
+    world_.init(device_, allocator_, pipeline_cache_, shader_dir_, project_root(), data_root(),
+                scene_);
     // Terrain layer texture sets (R26.2, #295): the game's own sets (project
     // folders, or its copy of a built-in set) first, else the engine's.
     world_.terrain_pass().set_texture_roots(project_root(), data_root());
@@ -812,6 +813,7 @@ bool Application::run_frame() {
     frame_inputs.debug_lines =
         debug_overlays_.collect(scene_.registry(), &world_.navmesh().mesh, shot_overlays);
     frame_inputs.grass = world_.grass();
+    frame_inputs.decals = world_.decals();
     frame_inputs.particles = world_.particles();
     if (PrecipitationRuntime* precipitation = world_.precipitation()) {
         precipitation->collect_requests(scene_.registry()); // weather.strike (R13.2)

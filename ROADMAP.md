@@ -826,6 +826,22 @@ JSON-RPC over loopback TCP to the engine.
   SIGGRAPH 2012), instanced and culled like instances; clustered decals for
   the forward pass later (on R10.1). Remote / MCP / Lua placement. *(needs
   R12's depth inputs)*
+  - [x] **R24.1 Deferred decals in the GBuffer.** A `decal` component (the
+    transform places the box) applied between the GBuffer writers and the
+    wet surfaces: a GPU cull, then a tiled compute apply (one bit per decal
+    per 16x16 tile, so the list keeps the draw order) writing albedo /
+    normal (re-oriented onto the GBuffer normal) / roughness / metallic per
+    channel mask, with angle, edge and distance fades, sort order and
+    ray-differential texture LOD (no mip artefacts at depth edges). PNG /
+    JPEG / KTX2 textures by path, hot-reloaded. Scene JSON, Inspector, Lua
+    `decals`, remote `decal.*` and quat-mcp `decal_*` (place, edit,
+    remove, query). The `decals-courtyard` screenshot row.
+  - [ ] **R24.2 Clustered decals for the forward pass.** Transparent and
+    forward-shaded surfaces take decals binned into R10.1's clusters.
+    *(needs R24.1, R10.1)*
+  - [ ] **R24.3 Decal receivers and emissive decals.** A receiver mask
+    (GBuffer bit or stencil) so characters and dynamic objects passing
+    through a decal box are not painted; an emissive channel. *(needs R24.1)*
 - [ ] **R25 — Seasons** (design:
   [`docs/design/cozy-builder.md` §4.14](docs/design/cozy-builder.md#414-seasons-r25)).
   Generic season machinery; games supply per-asset content.

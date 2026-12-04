@@ -1,0 +1,16 @@
+{
+  "order": 2760,
+  "frames": 40,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_SCENE": "assets/scenes/decals_courtyard.json"
+  },
+  "caption": "Deferred decals (R24.1): road paint over a crack (sort order), a normal-mapped crack and metal drain grate, an oil stain kept off the crate's sides by the angle fade, moss projected onto the wall",
+  "notes": [
+    "R24.1: every decal writes the GBuffer before lighting, so it is lit and",
+    "shadowed with the surface. The arrow (sort_order 1) paints over the crack",
+    "(0); the oil stain's box reaches up the crate, whose vertical sides the",
+    "angle fade leaves clean; the grate writes metallic; the moss box is turned",
+    "to project onto the wall. Textures: scripts/gen-decal-textures.py."
+  ]
+}

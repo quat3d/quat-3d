@@ -892,7 +892,7 @@ Gates and policies:
   build) so a row that differs between runs of one commit can be traced to its
   runner. Asynchronous work finishes in wall-clock
   time instead (terrain tiles, the vista, the far field, terrain texture
-  sets, particle flipbooks), so a capture **settles** first
+  sets, particle flipbooks, decal textures), so a capture **settles** first
   (`src/app/capture_settle.hpp`, #408 / #409 / #215). When the next frame
   would be the captured one and that work is still pending, the app keeps
   rendering it with simulation and render time frozen. Only terrain tile

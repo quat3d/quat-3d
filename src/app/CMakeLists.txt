@@ -36,6 +36,7 @@ set(GAME_WORLD_SOURCES
     swapchain_rebuild.cpp
     device_loss.cpp
     grass_runtime.cpp
+    decal_runtime.cpp
     particle_runtime.cpp
     precipitation_lightning.cpp
     precipitation_runtime.cpp

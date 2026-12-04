@@ -455,6 +455,7 @@ shading, `stream_radius` resizes the streaming window keeping loaded tiles,
 `gpu` picks the generator of the next tile), `net_replicated`,
 `fog_volume` (a local fog volume placed by the transform: `shape` box/ellipsoid,
 `density` 0..1 /m, `albedo`, `edge_fade` 0..1, `height_falloff` 0..20),
+`decal` (a deferred box-projected decal placed by the transform; see "Decals" below),
 `ocean` (the scene's FFT ocean, one per scene; see "Ocean" below),
 `buoyancy` (floats the entity's dynamic rigid body on the ocean; see "Ocean"
 below: `hull` collider/box, `half_extents` (the box hull), `resolution_m`
@@ -2144,6 +2145,53 @@ keys mark them as R16.1, so they float their `half_extents` box
 | `ocean.height` | `{x, z}` or `{points: [[x, z], ...]}` (at most 1024) | `{height}` or `{heights: [...]}`: the surface's world y from the CPU reference (every cascade) |
 | `ocean.velocity` | `{x, z}` or `{points: [[x, z], ...]}` (at most 1024) | `{velocity: [x, y, z]}` or `{velocities: [...]}`: the water's orbital velocity (m/s, world) at the surface, from the CPU reference (every cascade) |
 | `ocean.buoyancy` | `{entity}` (id or unique name) | the last physics tick of its `buoyancy` body: `entity`, `simulated` (false, with `hull` null, before one), `step`, `hull` `{triangles, vertices, volume_m3, area_m2, length_m}`, `submerged_volume_m3`, `submerged_fraction`, `wetted_area_m2`, `centre_of_buoyancy`, `hydrostatic_force`, `drag_force` (with `slamming_force`, its water-entry part), `water_velocity` (mean over the wetted hull), `added_mass_kg`, and the `force` / `torque` the water applied (N, N m, world). Fails without a `buoyancy` component |
+
+## Decals (ROADMAP R24.1)
+
+Deferred box-projected decals (the `decal` component; Kim, SIGGRAPH 2012):
+paint, dirt, cracks, signs, footprints. A decal is the unit box its entity's
+transform places (scale x = width, z = height, y = how far it projects); it
+projects along the box's -Y onto every opaque surface inside it and writes
+the GBuffer's albedo, normal, roughness and metallic there before the wet
+surfaces, GTAO, SSR and the lighting, so it is lit, shadowed, wet and
+reflected with the surface. Culled on the GPU and applied per 16x16 screen
+tile (`DecalPass`), at most 1024 per frame (the nearest) and 64 distinct
+textures in view. A decal draws only once every texture it names has loaded:
+while one is loading it is skipped. When one fails (a wrong path, a broken
+image, or a path through a link out of the project: reads are confined to
+it, #385) it stays hidden, and the log says once which file failed and why.
+A decal whose textures would pass the 64 is skipped too, with one warning.
+
+Placement (the `decal.*` methods, world space): `position` (the box centre on
+the surface, required by `decal.place`), `normal` (the surface's normal:
+the box's +Y; default [0, 1, 0]), `size` ([width, height] m or one number,
+0.01..1000; default 1), `depth` (m, default 0.5), `rotation_deg` (a turn
+about the normal, -360..360). With no turn the texture's top edge faces -Z on
+floors and ceilings and up on walls (|normal.y| < 0.7).
+
+Fields: `albedo`, `normal_map`, `orm` (project-relative .png / .jpg / .jpeg /
+.ktx2; the decal.* methods check each names an image file in the project;
+the albedo's alpha is the decal's shape even when the albedo channel is off;
+the orm is glTF-packed: G roughness, B metallic), `color` (tint: `"#rrggbb"`
+or linear [r, g, b]), `opacity` (0..1), `roughness` / `metallic` (0..1:
+factors on the orm texture, or the values without one), `normal_strength`
+(0..4), `channels` (any of `albedo`, `normal`, `roughness`, `metallic`;
+default the first three), `angle_fade` ([start, end] degrees, 0..90,
+default [60, 80]: full opacity on surfaces tilted less than start from the
+projector, none past end), `edge_fade` (0..1 of the depth fading toward the
+box's faces, default 0.1), `sort_order` (integer; higher draws on top, equal
+orders in entity order), `fade_distance` (m; not drawn beyond it, 0 = always)
+and `fade_length` (m faded over before it, default 5).
+
+A decal report is `{entity, name, position, normal, size, depth,
+rotation_deg, decal: {fields}}`.
+
+| Method | Params | Result |
+|---|---|---|
+| `decal.place` | placement + any field + `name?` (default "decal") | the new decal's report; a root entity; all or nothing |
+| `decal.edit` | `{entity, ...}`: any placement field (the others keep their value) or field | its report; all or nothing |
+| `decal.remove` | `{entity, keep_entity?}` | `{removed, destroyed}`: the entity goes too when only its transform and name are left and it has no children (unless `keep_entity`) |
+| `decal.query` | `{entity}`, `{at: [x, y, z]}` (boxes containing the point), `{near: [x, y, z], radius?}` (default 10 m) or `{}`; `limit?` (1..4096, default 256) | `{decals: [report...], total}` in draw order; `total` counts matches before the limit |
 
 ## Crash reports (ROADMAP A14.2)
 
