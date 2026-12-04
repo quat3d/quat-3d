@@ -28,6 +28,13 @@ constexpr std::array<rhi::BindingRequest, k_cull_slot_count> k_cull_bindings{{
     {"g_masks", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
 }};
 
+// decal_cluster_offsets.slang: every cluster's list offset, one workgroup.
+enum OffsetsSlot : std::uint8_t { k_offsets_params, k_offsets_masks, k_offsets_slot_count };
+constexpr std::array<rhi::BindingRequest, k_offsets_slot_count> k_offsets_bindings{{
+    {"g_params", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+    {"g_masks", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+}};
+
 // decal_cluster_pack.slang: the masks packed into the grid + index list.
 enum PackSlot : std::uint8_t {
     k_pack_params, k_pack_frame, k_pack_masks, k_pack_grid, k_pack_indices, k_pack_slot_count
@@ -47,10 +54,10 @@ constexpr VkDeviceSize  k_bounds_bytes = sizeof(DecalBoundsGpu) * decal_max_coun
 constexpr VkDeviceSize  k_grid_bytes = VkDeviceSize{cluster_count} * 2 * sizeof(std::uint32_t);
 constexpr VkDeviceSize  k_indices_bytes =
     VkDeviceSize{max_cluster_decal_indices} * sizeof(std::uint32_t);
-// Every cluster's mask words, then every cluster's untruncated hit count
-// (lib/decal_cluster.slang).
+// Every cluster's mask words, then every cluster's untruncated hit count and
+// its list offset (lib/decal_cluster.slang).
 constexpr VkDeviceSize k_masks_bytes =
-    VkDeviceSize{cluster_count} * (decal_cluster_mask_words + 1) * sizeof(std::uint32_t);
+    VkDeviceSize{cluster_count} * (decal_cluster_mask_words + 2) * sizeof(std::uint32_t);
 
 } // namespace
 
@@ -135,6 +142,10 @@ std::expected<void, core::Error> DecalPass::create_clusters(rhi::PipelineCache& 
                                              k_cull_bindings, 0, "decal cluster cull");
     if (!cull) return std::unexpected(cull.error());
     cluster_ = std::make_unique<detail::ComputeKernel>(std::move(*cull));
+    auto offsets = detail::build_compute_kernel(*device_, *fns_, cache, dir, "decal_cluster_offsets",
+                                                k_offsets_bindings, 0, "decal cluster offsets");
+    if (!offsets) return std::unexpected(offsets.error());
+    offsets_ = std::make_unique<detail::ComputeKernel>(std::move(*offsets));
     auto pack = detail::build_compute_kernel(*device_, *fns_, cache, dir, "decal_cluster_pack",
                                              k_pack_bindings, 0, "decal cluster pack");
     if (!pack) return std::unexpected(pack.error());
@@ -159,6 +170,9 @@ std::expected<void, core::Error> DecalPass::create_clusters(rhi::PipelineCache& 
     auto cull_set = detail::make_descriptor(*device_, *allocator_, *fns_, *cluster_);
     if (!cull_set) return std::unexpected(cull_set.error());
     cluster_set_ = std::move(*cull_set);
+    auto offsets_set = detail::make_descriptor(*device_, *allocator_, *fns_, *offsets_);
+    if (!offsets_set) return std::unexpected(offsets_set.error());
+    offsets_set_ = std::move(*offsets_set);
     auto pack_set = detail::make_descriptor(*device_, *allocator_, *fns_, *pack_);
     if (!pack_set) return std::unexpected(pack_set.error());
     pack_set_ = std::move(*pack_set);
@@ -173,6 +187,8 @@ std::expected<void, core::Error> DecalPass::create_clusters(rhi::PipelineCache& 
                                       k_bounds_bytes);
     cluster_set_.write_storage_buffer(s[k_masks], rhi::buffer_device_address(vk, masks_),
                                       k_masks_bytes);
+    offsets_set_.write_storage_buffer(offsets_->slots[k_offsets_masks],
+                                      rhi::buffer_device_address(vk, masks_), k_masks_bytes);
     const auto& q = pack_->slots;
     pack_set_.write_uniform_buffer(q[k_pack_frame], rhi::buffer_device_address(vk, constants_),
                                    k_frame_bytes);
@@ -193,6 +209,8 @@ DecalPass::add_cluster_cull(rhi::RenderGraph& graph, const ClusteredLights& ligh
     // The light cull's ClusterParams (it may live in another frame slot's
     // pass, so its address is written every frame).
     cluster_set_.write_uniform_buffer(cluster_->slots[k_params], lights.buffers.params,
+                                      lights.buffers.params_size);
+    offsets_set_.write_uniform_buffer(offsets_->slots[k_offsets_params], lights.buffers.params,
                                       lights.buffers.params_size);
     pack_set_.write_uniform_buffer(pack_->slots[k_pack_params], lights.buffers.params,
                                    lights.buffers.params_size);
@@ -217,8 +235,9 @@ DecalPass::add_cluster_cull(rhi::RenderGraph& graph, const ClusteredLights& ligh
     const rhi::ResourceHandle masks =
         graph.import_buffer("decal_cluster_masks", masks_.handle(), k_masks_bytes);
 
-    // Every decal/cluster pair is tested once, into the masks; the pack then
-    // lays the lists out in cluster order (decal_cluster_pack.slang).
+    // Every decal/cluster pair is tested once, into the masks; the offsets
+    // pass scans the hit counts in cluster order and the pack lays the lists
+    // out at those offsets (decal_cluster_offsets / _pack.slang).
     (void)graph.add_pass("decal_cluster_cull", rhi::PassType::compute)
         .reads(lights.params, rhi::ResourceUsage::buffer_read_compute)
         .reads(out.bounds_handle, rhi::ResourceUsage::buffer_read_compute)
@@ -226,6 +245,12 @@ DecalPass::add_cluster_cull(rhi::RenderGraph& graph, const ClusteredLights& ligh
         .execute([this](rhi::PassContext& ctx) {
             cluster_->dispatch(ctx.cmd(), cluster_set_, nullptr,
                                detail::groups_of(cluster_count, k_cluster_group), 1, 1);
+        });
+    (void)graph.add_pass("decal_cluster_offsets", rhi::PassType::compute)
+        .reads(lights.params, rhi::ResourceUsage::buffer_read_compute)
+        .writes(masks, rhi::ResourceUsage::buffer_write_compute)
+        .execute([this](rhi::PassContext& ctx) {
+            offsets_->dispatch(ctx.cmd(), offsets_set_, nullptr, 1, 1, 1);
         });
     (void)graph.add_pass("decal_cluster_pack", rhi::PassType::compute)
         .reads(lights.params, rhi::ResourceUsage::buffer_read_compute)

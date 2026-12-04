@@ -6,8 +6,12 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <fstream>
 #include <limits>
 #include <random>
+#include <sstream>
+#include <string>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -202,6 +206,22 @@ TEST(DecalClusters, KeepsTheDrawOrderInEveryCluster) {
 }
 
 // ---- packing past the capacity -----------------------------------------------
+
+// The Slang and C++ sides of the mask layout name the same width: a change to
+// decal_max_count fails here rather than as a silently short mask.
+TEST(DecalClusters, MaskWordsAreTheSameInTheShaderAndInCpp) {
+    std::ifstream f(std::string(QUAT_SHADER_SOURCE_DIR) + "/lib/decal_cluster.slang");
+    ASSERT_TRUE(f.good());
+    std::stringstream text;
+    text << f.rdbuf();
+    const std::string source = text.str();
+    const std::string key = "DECAL_CLUSTER_MASK_WORDS = ";
+    const std::size_t at = source.find(key);
+    ASSERT_NE(at, std::string::npos);
+    const unsigned long words = std::strtoul(source.c_str() + at + key.size(), nullptr, 10);
+    EXPECT_EQ(words, r::decal_cluster_mask_words);
+    EXPECT_EQ(words * 32UL, r::decal_max_count);
+}
 
 TEST(DecalClusters, PackLaysTheListsOutInClusterOrder) {
     const std::vector<std::vector<std::uint32_t>> lists{{0, 2}, {}, {1, 2, 3}, {0}};
