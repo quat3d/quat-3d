@@ -2046,6 +2046,12 @@ in play, with or without a simulation.
   tamper-proof (xxhash64). A bake-logic change bumps `k_rts_bake_revision`,
   which is part of `source_hash`, so older maps read as stale. A file is
   refused when its portals are not the ones its own grid implies.
+- **Blocking, and shipping builds.** Both methods run on the main thread and
+  block the frame while they work (`nav.bake`'s precedent; a bake of a
+  1024 x 1024 map takes about 1.5 s of integer work plus the gather, and
+  `rts.map.status` re-gathers the scene on every call, so do not poll it).
+  Remote control is compiled out of shipping builds, and so is the terrain
+  source Lua's `rts.map.*` reads: there they report `unavailable`.
 - **Errors.** A path outside the project or not ending in `.rtsmap` is
   `invalid_params`; a missing file is `not_found`; a damaged file names what
   is wrong (the parser checks every count, index and the trailing hash).

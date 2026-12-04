@@ -143,8 +143,8 @@ SimApiResult rts_map_status(entt::registry& registry, const json& params, const 
     std::string path;
     f.string("path", path, 1024);
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
-    if (!terrain) return fail(SimApiFailure::unavailable, "rts.map.status: no terrain source in this build");
     if (auto ok = check_map_path(project_root, "rts.map.status.path", path); !ok) return std::unexpected(ok.error());
+    if (!terrain) return fail(SimApiFailure::unavailable, "rts.map.status: no terrain source in this build");
     auto bytes = core::read_confined(project_root, path, k_max_file_bytes);
     if (!bytes) return std::unexpected(confined_failure(bytes.error(), "rts.map.status.path", path));
     auto map = sim::parse_rts_map(*bytes);

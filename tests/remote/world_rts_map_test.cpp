@@ -117,6 +117,41 @@ TEST_F(RtsMapCommands, ParametersAreValidatedAndNamed) {
     EXPECT_FALSE(std::filesystem::exists(dir.path() / "x.rtsmap"));
 }
 
+TEST_F(RtsMapCommands, NumbersMustBeWholeAndInRange) {
+    const auto bad = [&](Json extra, const char* field) {
+        Json p = {{"path", "n.rtsmap"}};
+        p.update(extra);
+        const std::string msg = err("rts.map.bake", p, code::invalid_params);
+        EXPECT_TRUE(contains(msg, field)) << msg;
+    };
+    bad({{"size", {8.5, 8}}}, "size");
+    bad({{"size", {8, 4097}}}, "size");
+    bad({{"radii_cm", {50, 150, 300.5, 600}}}, "radii_cm");
+    bad({{"radii_cm", {50, 150, 300, 70000}}}, "radii_cm");
+    bad({{"radii_cm", {50, 150, -1, 600}}}, "radii_cm");
+    bad({{"max_slope_cm_per_m", 0}}, "max_slope_cm_per_m");
+    bad({{"max_slope_cm_per_m", 100001}}, "max_slope_cm_per_m");
+    bad({{"unknown_field", 1}}, "unknown_field");
+    err("rts.map.status", {{"path", "n.rtsmap"}, {"unknown_field", 1}}, code::invalid_params);
+    EXPECT_FALSE(std::filesystem::exists(dir.path() / "n.rtsmap"));
+}
+
+TEST_F(RtsMapCommands, AMapBakedWithTheNavmeshIsStaleWithoutOne) {
+    // Write a map whose flags say it agreed with a navmesh; no navmesh exists.
+    ok("rts.map.bake", {{"path", "nav.rtsmap"}});
+    auto map = engine::sim::parse_rts_map(read_bytes(dir.path() / "nav.rtsmap"));
+    ASSERT_TRUE(map.has_value());
+    map->flags = engine::sim::k_rts_map_uses_navmesh;
+    const auto bytes = engine::sim::write_rts_map(*map);
+    {
+        std::ofstream out(dir.path() / "nav.rtsmap", std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    const Json status = ok("rts.map.status", {{"path", "nav.rtsmap"}});
+    EXPECT_EQ(status["stale"], true);
+    EXPECT_TRUE(contains(status["stale_reason"], "navmesh")) << status.dump();
+}
+
 TEST_F(RtsMapCommands, OriginMustBeFiniteAndInRange) {
     for (const double bad : {1.0e30, -1.0e30, 16385.0}) {
         EXPECT_TRUE(contains(err("rts.map.bake", {{"path", "o.rtsmap"}, {"origin", {bad, 0}}, {"size", {8, 8}}},
@@ -175,9 +210,26 @@ protected:
     }
 };
 
+class RtsMapCommandsWithoutRoot : public quat::test::WorldCommands {
+protected:
+    void SetUp() override {
+        services.rts_map_terrain = [] { return s::RtsMapTerrain{}; };
+        register_commands(); // no project_root service
+    }
+};
+
+TEST_F(RtsMapCommandsWithoutRoot, ThereIsNowhereToWrite) {
+    err("rts.map.bake", {{"path", "x.rtsmap"}}, code::unavailable);
+    // A bad path is reported as such first, in both methods.
+    err("rts.map.bake", {{"path", "x.json"}}, code::invalid_params);
+    err("rts.map.status", {{"path", "x.json"}}, code::invalid_params);
+}
+
 TEST_F(RtsMapCommandsWithoutTerrain, TheMethodsAreUnavailable) {
     err("rts.map.bake", {{"path", "x.rtsmap"}}, code::unavailable);
     err("rts.map.status", {{"path", "x.rtsmap"}}, code::unavailable);
+    // The path is checked before the terrain source, as in rts.map.bake.
+    err("rts.map.status", {{"path", "x.json"}}, code::invalid_params);
 }
 
 } // namespace
