@@ -430,6 +430,55 @@ TEST(BiomePlace, CompetitorsOnMissingTilesLeaveCandidatesPending) {
     }
 }
 
+// Streaming order does not matter: a 3x3 region loaded in different orders
+// (one with the centre's neighbours arriving last) ends with the same
+// placements, and at every step what is placed is a subset of the final set
+// (nothing is placed and later removed).
+TEST(BiomePlace, PlacementsDoNotDependOnTileLoadOrder) {
+    const s::Biome b = woodland();
+    std::vector<t::Heightmap> maps;
+    std::vector<s::BiomeGround> tiles;
+    maps.reserve(9);
+    for (std::int32_t tz = -1; tz <= 1; ++tz) {
+        for (std::int32_t tx = -1; tx <= 1; ++tx) maps.push_back(tile(tx, tz));
+    }
+    for (std::size_t i = 0; i < 9; ++i) {
+        tiles.push_back(ground_of(maps[i], static_cast<std::int32_t>(i % 3) - 1, static_cast<std::int32_t>(i / 3) - 1));
+    }
+    // Every recipe on every resident tile, competitors among the resident.
+    const auto placed = [&](const std::vector<s::BiomeGround>& resident) {
+        std::set<Key> out;
+        for (const s::BiomeGround& g : resident) {
+            for (std::uint32_t i = 0; i < b.recipes.size(); ++i) {
+                std::vector<s::BiomePlacement> ps;
+                (void)s::biome_place_tile(b, i, g, ps, {}, resident);
+                for (const auto& p : ps) out.insert(key_of(p));
+            }
+        }
+        return out;
+    };
+    const std::set<Key> reference = placed(tiles);
+    ASSERT_GT(reference.size(), 500U);
+    const std::vector<std::vector<std::size_t>> orders = {
+        {0, 1, 2, 3, 4, 5, 6, 7, 8},
+        {8, 7, 6, 5, 4, 3, 2, 1, 0},
+        {4, 0, 2, 6, 8, 1, 3, 5, 7}, // the centre first, its edge neighbours last
+        {1, 3, 4, 5, 7, 0, 2, 6, 8},
+    };
+    for (const auto& order : orders) {
+        std::vector<s::BiomeGround> resident;
+        std::set<Key> before;
+        for (const std::size_t i : order) {
+            resident.push_back(tiles[i]);
+            const std::set<Key> now = placed(resident);
+            for (const Key& k : before) EXPECT_TRUE(now.contains(k)) << "a placement disappeared";
+            for (const Key& k : now) EXPECT_TRUE(reference.contains(k)) << "placed, but not in the final set";
+            before = now;
+        }
+        EXPECT_EQ(before, reference);
+    }
+}
+
 TEST(BiomeCodec, RoundTripsAndRejectsMalformedRecipes) {
     entt::registry r;
     const entt::entity e = r.create();

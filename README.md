@@ -291,7 +291,8 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   fields and a clustering noise, recipes clearing ground for higher-priority
   ones (canopy clearance), on a world-space hashed lattice so streamed
   tiles meet without seams; preview the counts with `biome.preview` /
-  the `biome_preview` MCP tool (the GPU placement pass lands next)
+  the `biome_preview` MCP tool (the GPU placement pass lands next) — see
+  [`docs/biome.md`](docs/biome.md)
 - NPC navigation (Recast/Detour navmesh), path following, patrol routes
 - Data-driven behaviour trees (JSON)
 - Multiplayer foundations: client/server transport, state replication,
@@ -999,6 +1000,7 @@ The plan lives in [`ROADMAP.md`](ROADMAP.md), grouped into tracks:
 | [`docs/geometry.md`](docs/geometry.md) | Runtime procedural geometry: polygons, straight-skeleton roofs, sweeps, stones, determinism |
 | [`docs/splines.md`](docs/splines.md) | Splines, curve networks and stroke capture (library, component, editor, remote, Lua) |
 | [`docs/scatter.md`](docs/scatter.md) | Scatter: terrain areas, curves, surfaces, masks and brush layers (components, determinism, remote, MCP, Lua) |
+| [`docs/biome.md`](docs/biome.md) | Biomes: vegetation recipes placed by terrain rules, competition by priority and clearance, determinism, the streaming rim strip, remote and MCP |
 | [`docs/cinematic-showcase.md`](docs/cinematic-showcase.md) | The CC0 cinematic forest scene: assets and credits, fetching, renders, the MCP recipe |
 | [`docs/reading/README.md`](docs/reading/README.md) | Reading list: the papers and talks behind the engine's techniques, with where each lives in the code |
 | [`docs/remote-control.md`](docs/remote-control.md) | The remote-control protocol AI tools use to drive the engine |
