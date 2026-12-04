@@ -137,6 +137,79 @@ TEST_F(AnimStateMachine, SettingCurrentJumpsThere) {
     EXPECT_FLOAT_EQ(sm().state_time, 0.0F);
 }
 
+// #515: entering a state whose clip is already playing starts the clip over
+// (it used to stay where it was, clamped at the end of a non-looping clip).
+TEST_F(AnimStateMachine, ASelfTransitionRestartsItsClip) {
+    json m = machine();
+    m["transitions"].push_back({{"from", "jump"}, {"to", "jump"},
+                                {"when", {{{"parameter", "again"}, {"op", "=="}, {"value", 1}}}}});
+    m["parameters"] = {{"again", 0.0}, {"jump", 0.0}, {"speed", 0.0}};
+    ASSERT_OK(s::apply_component(reg, e, "anim_state_machine", m, true));
+    tick();
+    s::jump_to_state(sm(), "jump");
+    tick();
+    ASSERT_EQ(sm().current, "jump");
+    animator().time = 0.95F; // near the end of the 1 s clip
+    tick(3);
+    ASSERT_GT(sm().state_time, 0.0F);
+    ASSERT_TRUE(s::set_parameter(sm(), "again", 1.0F));
+    tick();
+    EXPECT_EQ(sm().current, "jump");
+    EXPECT_FLOAT_EQ(animator().time, 0.0F) << "the clip plays again from its start";
+    EXPECT_FLOAT_EQ(sm().state_time, 0.0F);
+}
+
+// ... but a transition between two different states that share a clip keeps
+// the clip where it is (walk and jog are one clip at two speeds).
+TEST_F(AnimStateMachine, StatesSharingAClipCarryItOn) {
+    json m = machine();
+    m["states"] = {{{"name", "walk"}, {"clip", "walk"}, {"speed", 1.0}},
+                   {{"name", "jog"}, {"clip", "walk"}, {"speed", 2.0}}};
+    m["transitions"] = {{{"from", "walk"}, {"to", "jog"},
+                         {"when", {{{"parameter", "speed"}, {"op", ">"}, {"value", 0.5}}}}}};
+    m["initial"] = "walk";
+    ASSERT_OK(s::apply_component(reg, e, "anim_state_machine", m, true));
+    tick();
+    ASSERT_EQ(sm().current, "walk");
+    animator().time = 0.6F; // the walk cycle is part way through
+    ASSERT_TRUE(s::set_parameter(sm(), "speed", 1.0F));
+    tick();
+    ASSERT_EQ(sm().current, "jog");
+    EXPECT_FLOAT_EQ(animator().speed, 2.0F) << "the new state's speed";
+    EXPECT_FLOAT_EQ(animator().time, 0.6F) << "the shared clip carries on";
+    EXPECT_FLOAT_EQ(sm().state_time, 0.0F) << "the machine's time in state restarts";
+}
+
+TEST_F(AnimStateMachine, JumpingToTheCurrentStateRestartsIt) {
+    tick();
+    animator().time = 0.7F;
+    tick(2);
+    ASSERT_GT(sm().state_time, 0.0F);
+    s::jump_to_state(sm(), "idle"); // the state already playing
+    tick();
+    EXPECT_FLOAT_EQ(animator().time, 0.0F);
+    EXPECT_FLOAT_EQ(sm().state_time, 0.0F);
+    EXPECT_FALSE(sm().reenter) << "one request, one restart";
+    tick();
+    EXPECT_GT(sm().state_time, 0.0F) << "and it carries on afterwards";
+}
+
+// #515: an edit to the running state (the inspector) reaches the Animator on
+// the next update, keeping the state's time; other states wait until entered.
+TEST_F(AnimStateMachine, EditsToTheRunningStateApplyAtOnce) {
+    tick(3);
+    const float time_in_state = sm().state_time;
+    sm().states[0].speed = 3.0F; // idle, the running state
+    sm().states[1].speed = 4.0F; // walk
+    s::state_edited(sm(), "walk");
+    tick();
+    EXPECT_FLOAT_EQ(animator().speed, 1.0F) << "walk is not running";
+    s::state_edited(sm(), "idle");
+    tick();
+    EXPECT_FLOAT_EQ(animator().speed, 3.0F);
+    EXPECT_NEAR(sm().state_time, time_in_state + 2 * k_dt, 1e-5F) << "the state kept counting";
+}
+
 // A saved (or snapshotted) playing machine resumes where it was on load:
 // the decoded `current` is not a jump, so state_time keeps counting.
 TEST_F(AnimStateMachine, ARestoredMachineResumesMidState) {

@@ -82,12 +82,16 @@ struct ComponentInspector<scene::AnimStateMachineComponent> {
                 }
                 if (ui::prop_enum("Clip", selected, items) && selected >= 0) {
                     s.clip = clips[static_cast<std::size_t>(selected)];
+                    scene::state_edited(sm, s.name);
                 }
             } else {
                 ui::prop_value("Clip", s.clip);
             }
-            (void)ui::prop_float("Speed", s.speed, {.speed = 0.01F, .min = -10.0F, .max = 10.0F});
-            (void)ui::prop_bool("Looping", s.looping);
+            // An edit to the running state reaches the Animator at once.
+            if (ui::prop_float("Speed", s.speed, {.speed = 0.01F, .min = -10.0F, .max = 10.0F})) {
+                scene::state_edited(sm, s.name);
+            }
+            if (ui::prop_bool("Looping", s.looping)) scene::state_edited(sm, s.name);
             ImGui::PopID();
         }
 

@@ -95,7 +95,7 @@ RpcResult animation_set_params(Context& ctx, const Json& params) {
             for (const auto& s : next.states) states += (states.empty() ? "" : ", ") + s.name;
             return bad_params("state: no state '" + state + "' (states: " + states + ")");
         }
-        next.current = state; // entered on the machine's next update (play mode)
+        scene::jump_to_state(next, state); // entered on the next update (play mode); re-entering the current state restarts it
     }
     **sm = std::move(next);
     return report(r, *e, **sm);

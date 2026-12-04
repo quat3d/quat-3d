@@ -333,7 +333,9 @@ Scripts drive it through its parameters:
 | `e:anim_param(name)` | A parameter's value (an error names the declared ones when `name` is not). |
 | `e:set_anim_param(name, value)` | Set a declared parameter: a number, or a boolean (1 / 0). Transitions read it this frame. |
 | `e:anim_state()` | The state the machine is in, or `nil` before it starts. |
-| `e:set_anim_state(name)` | Jump to a state (entered on the machine's next update). |
+| `e:set_anim_state(name)` | Jump to a state (entered on the machine's next update). Jumping to the state already running restarts its clip from the start. |
+
+A state starts its clip from the beginning when the clip changes or when the same state is entered again (a transition from a state to itself, or a jump to the running state). Two different states that share one clip (walk and jog as one clip at two speeds) hand the clip over where it is.
 
 ### The audio mix
 

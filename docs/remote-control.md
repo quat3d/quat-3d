@@ -722,7 +722,10 @@ An `anim_state_machine` component (on a model root, beside its `animator`)
 is authored like any component, through `scene.update`; its format is in
 the components reference (quat-mcp `content/components.md`). In play mode
 it switches the animator's clips when its transitions' conditions over
-named parameters hold. These methods are the gameplay-time reads and
+named parameters hold; entering a state starts its clip from the beginning,
+also when a self-transition or `animation.set_params {state}` names the state
+already running (a hard restart: the blend applies to a change of clip). These
+methods are the gameplay-time reads and
 writes, as Lua's `e:set_anim_param` does them. The audio mix is scene data
 (a versioned `"audio_mix"` block in scene files, reverted on Stop like the
 rest of the scene) that the audio system applies every frame.
