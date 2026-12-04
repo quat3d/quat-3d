@@ -271,8 +271,10 @@ GBufferOut fragment_main(VsOut input) {
     o.albedo = float4(saturate(albedo), 1.0);
     o.normal = oct_encode(n);
     o.material = float4(0.0, GRASS_ROUGHNESS, occlusion, 1.0);
-    // Foliage shading; blades are thin leaves: no canopy extinction.
-    o.clearcoat = shading_foliage(GRASS_SCATTER_G, GRASS_WRAP, 0.0);
+    // Foliage shading; blades are thin leaves: no canopy extinction. They take
+    // no decals (R24.3): a ground decal paints the ground under the blades,
+    // not the blades standing in its box.
+    o.clearcoat = shading_foliage(GRASS_SCATTER_G, GRASS_WRAP, 0.0, true);
     // Diffuse transmission (lighting.slang, lib/diffuse_transmission.slang):
     // blades thin toward the tip, which lets more light through.
     o.emissive = float4(0.0, 0.0, 0.0, g_params.cover_color.w * lerp(0.75, 1.0, t));

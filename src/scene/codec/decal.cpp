@@ -119,7 +119,7 @@ std::expected<void, core::Error> register_decal(ComponentRegistry& registry) {
             f.number("roughness", d.roughness, 0.0F, 1.0F)
                 .number("metallic", d.metallic, 0.0F, 1.0F)
                 .number("normal_strength", d.normal_strength, 0.0F, 4.0F);
-            f.color3("emissive_nits", d.emissive_nits);
+            f.color3("emissive_nits", d.emissive_nits, 1.0e6F);
             read_channels(f, d.channels);
             glm::vec2 angles(d.angle_fade_start, d.angle_fade_end);
             read_range(f, "angle_fade", angles, 0.0F, 90.0F);

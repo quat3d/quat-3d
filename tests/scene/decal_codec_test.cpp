@@ -84,6 +84,7 @@ TEST_F(DecalCodec, EmissiveChannelAndLuminanceRoundTrip) {
     const json encoded = s::encode_components(r, e)["decal"];
     EXPECT_EQ(encoded["channels"], json({"albedo", "emissive"}));
     EXPECT_EQ(encoded["emissive_nits"], json({400.0, 200.0, 0.0}));
+    ASSERT_OK(apply({{"emissive_nits", {100000.0, 0.0, 0.0}}})); // sun-scale emitters
     auto bad = apply({{"emissive_nits", {-1.0, 0.0, 0.0}}});
     ASSERT_FALSE(bad.has_value());
     EXPECT_NE(bad.error().message.find("emissive_nits"), std::string::npos) << bad.error().message;
