@@ -1891,7 +1891,7 @@ GPU job, whose own check (once its app exists) is binding.
 
 The GPU path counts only when the run finished (exit 0, no timeout) with a
 row for every scene `ci-screenshots.sh --list` names, each `ok`. On the full
-tier, the determinism scenes (`mountain-forest`, `showcase`) are rendered a
+tier, the determinism scenes (`mountain-forest`, `showcase`, `scatter-curves`) are rendered a
 second time in the same container and must match byte for byte (#128, the
 shards' Determinism check). Anything else falls back. Under `replace`, the
 headless check (headless frame = windowed frame on lavapipe, S11.3) runs as

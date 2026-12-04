@@ -1743,7 +1743,7 @@ jobs:
           # must match byte for byte (#128), as the shards' check does.
           det=""
           if [ "${{ needs.changes.outputs.full != 'false' }}" = true ]; then
-            det="mountain-forest showcase"
+            det="mountain-forest showcase scatter-curves"
           fi
           "$py" tools/modal/ci_screenshots.py --bundle "$RUNNER_TEMP/shots-bundle.tar" \
             --screenshots "$RUNNER_TEMP/modal-shots" --assets-from "$GITHUB_WORKSPACE" \
