@@ -111,7 +111,11 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   volume that follows the camera, traced through a voxel copy of the scene in
   compute, bounces sunlight and sky light — colour bleeding, darker interiors.
   Glass, water, rain, fog and lit particles take the same indirect light, so
-  fog in a closed room is lit by the room and not by the sky outside.
+  fog in a closed room is lit by the room and not by the sky outside. The
+  probes around glass, water and precipitation stay on even in open air; the
+  ocean's surface and the rain volume are large, so over open water or in rain
+  most probes trace rays (a ray cost, not a visual one), and at most 128
+  blended boxes are kept, the nearest the camera first.
   Off by default; turn it on with the `gi` render settings group
 - Temporal anti-aliasing and upscaling (TAAU) with per-object motion vectors for
   moving, skinned, instanced and wind-animated geometry; render scale modes

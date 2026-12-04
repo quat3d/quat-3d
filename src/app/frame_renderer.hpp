@@ -689,6 +689,7 @@ private:
     std::unique_ptr<engine::renderer::VoxelTracer>   gi_tracer_;
     bool                                             gi_reset_ = false; // camera cut
     engine::renderer::GiSpacingMonitor               gi_spacing_; // warns once about coarse probes (#442)
+    bool                                             gi_boxes_warned_ = false; // lit boxes past the cap (#598)
     // R16.1: the FFT ocean's simulation (shared by both slots: its foam
     // carries over between frames) and the wave time it last ran at.
     std::optional<engine::renderer::OceanSimPass>    ocean_sim_;
