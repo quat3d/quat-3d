@@ -49,6 +49,8 @@ constexpr std::size_t k_max_path_bytes = 1024;
 EditorPrefs default_prefs() {
     EditorPrefs p;
     p.panel_open.fill(true);
+    // The Scene panel (scene-level settings) is opened when wanted, not by default.
+    p.panel_open[static_cast<std::size_t>(Panel::scene_settings)] = false;
     return p;
 }
 

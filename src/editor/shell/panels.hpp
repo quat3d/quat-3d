@@ -26,8 +26,9 @@ enum class Panel : std::uint8_t {
     renderer,
     stats,
     profiler,
+    scene_settings,
 };
-inline constexpr std::size_t k_panel_count = 11;
+inline constexpr std::size_t k_panel_count = 12;
 
 struct PanelInfo {
     Panel       id;
