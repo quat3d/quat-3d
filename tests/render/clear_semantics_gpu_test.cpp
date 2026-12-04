@@ -13,6 +13,7 @@
 #include <cstring>
 #include <functional>
 #include <string>
+#include <utility>
 #include <string_view>
 #include <vector>
 
@@ -261,19 +262,17 @@ namespace {
 // barriers and VkRenderingInfo, one depth cleared to 1.0 with or without one
 // colour attachment beside it, then a copy out. A failure here with the
 // colour attachment is the driver's; a pass puts the fault in the graph.
-void raw_vulkan_probe(quat::test::GpuContext *g, bool with_colour, VkImageUsageFlags depth_extra) {
+// Clears `depth_vk` to 1.0 with hand-built Vulkan, beside `colour_vk` when
+// `with_colour`, and returns its depth bytes (empty on failure).
+std::vector<std::uint8_t> raw_depth_clear_readback(quat::test::GpuContext *g, VkImage depth_vk,
+                                                   VkImage colour_vk, bool with_colour) {
     const VkDevice vk = g->device.handle();
-    auto depth_image = g->allocator.create_image(VK_FORMAT_D32_SFLOAT, k_extent,
-                                                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
-                                                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT | depth_extra);
-    ASSERT_OK(depth_image);
-    auto colour_image = g->allocator.create_image(VK_FORMAT_R8G8B8A8_UNORM, k_extent,
-                                                  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-                                                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-    ASSERT_OK(colour_image);
     const VkDeviceSize bytes = static_cast<VkDeviceSize>(k_extent.width) * k_extent.height * 4;
     auto readback = quat::test::host_readback_buffer(g->allocator, bytes);
-    ASSERT_OK(readback);
+    if (!readback) {
+        ADD_FAILURE() << readback.error().message;
+        return {};
+    }
 
     const auto make_view = [&](VkImage image, VkFormat format, VkImageAspectFlags aspect) {
         VkImageViewCreateInfo vi{};
@@ -287,9 +286,9 @@ void raw_vulkan_probe(quat::test::GpuContext *g, bool with_colour, VkImageUsageF
         return view;
     };
     const VkImageView depth_view =
-        make_view(depth_image->handle(), VK_FORMAT_D32_SFLOAT, VK_IMAGE_ASPECT_DEPTH_BIT);
+        make_view(depth_vk, VK_FORMAT_D32_SFLOAT, VK_IMAGE_ASPECT_DEPTH_BIT);
     const VkImageView colour_view =
-        make_view(colour_image->handle(), VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT);
+        make_view(colour_vk, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT);
 
     const auto barrier = [](VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
                             VkImageLayout from, VkImageLayout to, VkPipelineStageFlags2 src_stage,
@@ -316,16 +315,16 @@ void raw_vulkan_probe(quat::test::GpuContext *g, bool with_colour, VkImageUsageF
 
     const VkBuffer dst = readback->handle();
     auto done = quat::test::submit_and_wait(g->device, [&](VkCommandBuffer cmd) {
-        barrier(cmd, depth_image->handle(), VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+        barrier(cmd, depth_vk, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
                 VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0,
                 VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
                     VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT);
         if (with_colour) {
-            barrier(cmd, colour_image->handle(), VK_IMAGE_ASPECT_COLOR_BIT,
-                    VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                    VK_PIPELINE_STAGE_2_NONE, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            barrier(cmd, colour_vk, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0,
+                    VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
         }
         VkRenderingAttachmentInfo colour{};
@@ -351,8 +350,8 @@ void raw_vulkan_probe(quat::test::GpuContext *g, bool with_colour, VkImageUsageF
         info.pDepthAttachment = &depth;
         vkCmdBeginRendering(cmd, &info);
         vkCmdEndRendering(cmd);
-        barrier(cmd, depth_image->handle(), VK_IMAGE_ASPECT_DEPTH_BIT,
-                VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        barrier(cmd, depth_vk, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                 VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
                     VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
@@ -360,16 +359,37 @@ void raw_vulkan_probe(quat::test::GpuContext *g, bool with_colour, VkImageUsageF
         VkBufferImageCopy region{};
         region.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
         region.imageExtent = {k_extent.width, k_extent.height, 1};
-        vkCmdCopyImageToBuffer(cmd, depth_image->handle(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                               dst, 1, &region);
+        vkCmdCopyImageToBuffer(cmd, depth_vk, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, 1,
+                               &region);
         quat::test::transfer_to_host_barrier(cmd);
     });
     vkDestroyImageView(vk, depth_view, nullptr);
     vkDestroyImageView(vk, colour_view, nullptr);
-    ASSERT_OK(done);
-    ASSERT_OK(readback->invalidate_mapped());
+    if (!done) {
+        ADD_FAILURE() << done.error().message;
+        return {};
+    }
+    if (auto inv = readback->invalidate_mapped(); !inv) {
+        ADD_FAILURE() << inv.error().message;
+        return {};
+    }
     std::vector<std::uint8_t> out(static_cast<std::size_t>(bytes));
     std::memcpy(out.data(), readback->mapped(), out.size());
+    return out;
+}
+
+void raw_vulkan_probe(quat::test::GpuContext *g, bool with_colour, VkImageUsageFlags depth_extra) {
+    auto depth_image = g->allocator.create_image(VK_FORMAT_D32_SFLOAT, k_extent,
+                                                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                                                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT | depth_extra);
+    ASSERT_OK(depth_image);
+    auto colour_image = g->allocator.create_image(VK_FORMAT_R8G8B8A8_UNORM, k_extent,
+                                                  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+    ASSERT_OK(colour_image);
+    const std::vector<std::uint8_t> out =
+        raw_depth_clear_readback(g, depth_image->handle(), colour_image->handle(), with_colour);
+    ASSERT_FALSE(out.empty());
     expect_all_depth(out, 1.0F);
 }
 
@@ -579,4 +599,218 @@ TEST(GpuClearSemantics, StorageImagesAndVolumesGetTheirOwnDeviceMemory) {
     EXPECT_EQ(storage_info.offset, 0U) << "a storage image shares a block";
     EXPECT_EQ(volume_info.offset, 0U) << "a volume shares a block";
     EXPECT_NE(storage_info.deviceMemory, volume_info.deviceMemory);
+}
+
+namespace {
+
+// A VMA pool of one block, to put images at chosen offsets of a shared block:
+// fillers push the next image's offset to the wanted value.
+class SharedBlock {
+public:
+    explicit SharedBlock(VmaAllocator allocator) : allocator_(allocator) {}
+    SharedBlock(const SharedBlock &) = delete;
+    SharedBlock &operator=(const SharedBlock &) = delete;
+    ~SharedBlock() {
+        for (const auto &[image, allocation] : images_) {
+            vmaDestroyImage(allocator_, image, allocation);
+        }
+        for (const VmaAllocation allocation : fillers_)
+            vmaFreeMemory(allocator_, allocation);
+        if (pool_ != nullptr)
+            vmaDestroyPool(allocator_, pool_);
+    }
+
+    // The pool uses the memory type `sample` would get.
+    [[nodiscard]] bool init(const VkImageCreateInfo &sample) {
+        VmaAllocationCreateInfo ac{};
+        ac.usage = VMA_MEMORY_USAGE_AUTO;
+        if (vmaFindMemoryTypeIndexForImageInfo(allocator_, &sample, &ac, &type_) != VK_SUCCESS) {
+            return false;
+        }
+        VmaPoolCreateInfo pi{};
+        pi.memoryTypeIndex = type_;
+        pi.blockSize = VkDeviceSize{4} << 20;
+        pi.maxBlockCount = 1;
+        if (vmaCreatePool(allocator_, &pi, &pool_) != VK_SUCCESS)
+            return false;
+        alloc_.pool = pool_;
+        return true;
+    }
+
+    [[nodiscard]] bool filler(VkDeviceSize bytes) {
+        VkMemoryRequirements requirements{};
+        requirements.size = bytes;
+        requirements.alignment = 1;
+        requirements.memoryTypeBits = 1U << type_;
+        VmaAllocation allocation = nullptr;
+        if (vmaAllocateMemory(allocator_, &requirements, &alloc_, &allocation, nullptr) !=
+            VK_SUCCESS) {
+            return false;
+        }
+        fillers_.push_back(allocation);
+        return true;
+    }
+
+    // Creates `ci` in the block; its offset and size land in `info`.
+    [[nodiscard]] VkImage image(const VkImageCreateInfo &ci, VmaAllocationInfo &info) {
+        VkImage created = VK_NULL_HANDLE;
+        VmaAllocation allocation = nullptr;
+        if (vmaCreateImage(allocator_, &ci, &alloc_, &created, &allocation, &info) != VK_SUCCESS) {
+            return VK_NULL_HANDLE;
+        }
+        images_.emplace_back(created, allocation);
+        return created;
+    }
+
+private:
+    VmaAllocator allocator_;
+    VmaPool pool_ = nullptr;
+    std::uint32_t type_ = 0;
+    VmaAllocationCreateInfo alloc_{};
+    std::vector<std::pair<VkImage, VmaAllocation>> images_;
+    std::vector<VmaAllocation> fillers_;
+};
+
+[[nodiscard]] VkImageCreateInfo image_info(VkImageType type, VkFormat format, VkExtent3D extent,
+                                           VkImageUsageFlags usage) {
+    VkImageCreateInfo ci{};
+    ci.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    ci.imageType = type;
+    ci.format = format;
+    ci.extent = extent;
+    ci.mipLevels = 1;
+    ci.arrayLayers = 1;
+    ci.samples = VK_SAMPLE_COUNT_1_BIT;
+    ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ci.usage = usage;
+    ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    return ci;
+}
+
+// vkCmdClearColorImage to 0.75 of a single-channel float storage image (2D or
+// 3D, `extent`), read back; true when every texel holds it.
+[[nodiscard]] bool clear_storage_and_check(quat::test::GpuContext *g, VkImage image,
+                                           VkExtent3D extent) {
+    const VkDeviceSize bytes =
+        static_cast<VkDeviceSize>(extent.width) * extent.height * extent.depth * 4;
+    auto readback = quat::test::host_readback_buffer(g->allocator, bytes);
+    if (!readback)
+        return false;
+    const VkBuffer dst = readback->handle();
+    const auto barrier = [image](VkCommandBuffer cmd, VkImageLayout from, VkImageLayout to,
+                                 VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access,
+                                 VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access) {
+        VkImageMemoryBarrier2 b{};
+        b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+        b.srcStageMask = src_stage;
+        b.srcAccessMask = src_access;
+        b.dstStageMask = dst_stage;
+        b.dstAccessMask = dst_access;
+        b.oldLayout = from;
+        b.newLayout = to;
+        b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = image;
+        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        VkDependencyInfo dep{};
+        dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        dep.imageMemoryBarrierCount = 1;
+        dep.pImageMemoryBarriers = &b;
+        vkCmdPipelineBarrier2(cmd, &dep);
+    };
+    auto done = quat::test::submit_and_wait(g->device, [&](VkCommandBuffer cmd) {
+        barrier(cmd, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_NONE,
+                0, VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        const VkClearColorValue value{{k_clear, 0.0F, 0.0F, 0.0F}};
+        const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdClearColorImage(cmd, image, VK_IMAGE_LAYOUT_GENERAL, &value, 1, &range);
+        barrier(cmd, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+        VkBufferImageCopy region{};
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageExtent = extent;
+        vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, 1, &region);
+        quat::test::transfer_to_host_barrier(cmd);
+    });
+    if (!done || !readback->invalidate_mapped())
+        return false;
+    std::vector<float> texels(static_cast<std::size_t>(bytes / 4));
+    std::memcpy(texels.data(), readback->mapped(), static_cast<std::size_t>(bytes));
+    for (const float t : texels) {
+        if (t != k_clear)
+            return false;
+    }
+    return true;
+}
+
+} // namespace
+
+// Diagnostic for #554: images suballocated in one shared VMA block at chosen
+// offsets (1 KiB-, 4 KiB- and 64 KiB-aligned), each cleared and read back: a
+// depth image beside a colour attachment, a 2D storage image and a 3D storage
+// image. Prints pass or fail per image and offset; it asserts only that the
+// images landed where intended.
+TEST(GpuClearSemantics, SharedBlockImagesAtOneKibFourKibAndSixtyFourKibOffsets) {
+    QUAT_REQUIRE_GPU(g);
+    namespace r = engine::renderer;
+    (void)r::gbuffer_depth_format;
+    const VkImageCreateInfo colour_ci =
+        image_info(VK_IMAGE_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM, {32, 32, 1},
+                   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+    const VkImageCreateInfo depth_ci =
+        image_info(VK_IMAGE_TYPE_2D, VK_FORMAT_D32_SFLOAT, {32, 32, 1},
+                   VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+    const VkImageCreateInfo storage2d_ci =
+        image_info(VK_IMAGE_TYPE_2D, VK_FORMAT_R32_SFLOAT, {32, 32, 1},
+                   VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                       VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+    const VkImageCreateInfo storage3d_ci =
+        image_info(VK_IMAGE_TYPE_3D, VK_FORMAT_R32_SFLOAT, {16, 16, 16},
+                   VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                       VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+    const VmaAllocator allocator = g->allocator.handle();
+
+    struct Case {
+        const char *what;
+        VkDeviceSize offset;
+    };
+    for (const Case c : {Case{"1 KiB-aligned, not 4 KiB", 5120},
+                         Case{"4 KiB-aligned, not 64 KiB", 12288}, Case{"64 KiB-aligned", 65536}}) {
+        std::string line =
+            std::string("[shared block, offset ") + std::to_string(c.offset) + " (" + c.what + ")]";
+        {
+            SharedBlock block(allocator);
+            VmaAllocationInfo colour_info{};
+            VmaAllocationInfo depth_info{};
+            ASSERT_TRUE(block.init(depth_ci));
+            const VkImage colour = block.image(colour_ci, colour_info);
+            ASSERT_NE(colour, VK_NULL_HANDLE);
+            ASSERT_TRUE(block.filler(c.offset - (colour_info.offset + colour_info.size)));
+            const VkImage depth = block.image(depth_ci, depth_info);
+            ASSERT_NE(depth, VK_NULL_HANDLE);
+            const std::vector<std::uint8_t> out = raw_depth_clear_readback(g, depth, colour, true);
+            bool ok = !out.empty();
+            for (std::size_t i = 0; ok && i + 4 <= out.size(); i += 4) {
+                float d = 0.0F;
+                std::memcpy(&d, out.data() + i, 4);
+                ok = d == 1.0F;
+            }
+            line += " depth(at " + std::to_string(depth_info.offset) + "): " + (ok ? "ok" : "BAD");
+        }
+        for (const bool volume : {false, true}) {
+            SharedBlock block(allocator);
+            const VkImageCreateInfo &ci = volume ? storage3d_ci : storage2d_ci;
+            VmaAllocationInfo info{};
+            ASSERT_TRUE(block.init(ci));
+            ASSERT_TRUE(block.filler(c.offset));
+            const VkImage image = block.image(ci, info);
+            ASSERT_NE(image, VK_NULL_HANDLE);
+            const bool ok = clear_storage_and_check(g, image, ci.extent);
+            line += std::string(volume ? " storage3d" : " storage2d") + "(at " +
+                    std::to_string(info.offset) + "): " + (ok ? "ok" : "BAD");
+        }
+        std::fprintf(stderr, "%s\n", line.c_str());
+    }
 }
