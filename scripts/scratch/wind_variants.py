@@ -27,6 +27,15 @@ def patch_glb(src, dst, foliage):
                                   + struct.pack("<I4s", len(js), b"JSON") + js + rest)
 
 
+def link_tree(src, dst):
+    """Hard-link copy (the engine refuses symlinks leaving the project root)."""
+    def link(a, b):
+        try: os.link(a, b)
+        except OSError: shutil.copy2(a, b)
+    if src.is_dir(): shutil.copytree(src, dst, copy_function=link)
+    else: link(src, dst)
+
+
 def compile_shaders(root):
     sh = root / "assets" / "shaders"
     out = root / "cooked" / "shaders"
@@ -58,16 +67,16 @@ def main():
     shutil.rmtree(root, ignore_errors=True)
     (root / "assets" / "meshes").mkdir(parents=True)
     for e in (REPO / "assets").iterdir():
-        if e.name not in ("meshes", "shaders"): (root / "assets" / e.name).symlink_to(e)
+        if e.name not in ("meshes", "shaders"): link_tree(e, root / "assets" / e.name)
     for e in (REPO / "assets" / "meshes").iterdir():
-        if e.name != "polyhaven": (root / "assets" / "meshes" / e.name).symlink_to(e)
+        if e.name != "polyhaven": link_tree(e, root / "assets" / "meshes" / e.name)
     foliage = {"transmission": 0.65, "scatter": 0.6, "wrap": 0.4, "flutter": a.flutter,
                "flutter_hz": 1.6, "wind": {"bend": 0.03, "branch": a.branch, "sway": 0.4,
                                           "frequency_hz": 0.35}}
     for glb in (REPO / "assets/meshes/polyhaven").glob("*/*.glb"):
         d = root / "assets/meshes/polyhaven" / glb.parent.name; d.mkdir(parents=True, exist_ok=True)
         patch_glb(glb, d / glb.name, foliage)
-    shutil.copytree(REPO / "cooked", root / "cooked", symlinks=True)
+    link_tree(REPO / "cooked", root / "cooked")
     shutil.copytree(REPO / "assets/shaders", root / "assets/shaders")
     if a.phase_scale is not None:
         f = root / "assets/shaders/lib/foliage_wind.slang"
