@@ -1295,3 +1295,28 @@ the queue is empty, or land them first and only then start the others' CI.
   - Send a status message after the action's result, never in parallel with it.
   - After a class layout change, rebuild every includer; stale objects gave garbage values.
   - With no `.clang-format` in the repo, never run clang-format.
+- **Tonemap comparison through CI** (#544, #367):
+  - When adding a cross-file helper, grep every caller for the header's include before pushing. The missing `app/app_config.hpp` include passed the Linux dispatch builds and broke macOS and the shipping target.
+  - KTX-Software v4.4.2's `git archive` tarball does not reproduce the SHA-512 pinned in `ports/ktx/portfile.cmake` in a cloud container (any gzip level, LFS smudge skipped). Use a `vcpkg_from_git` overlay or take renders from CI; never edit the pinned hash.
+  - `workflow_dispatch` comparison runs need a concurrency group per input value: with one group per ref, GitHub cancelled the middle of three queued dispatches.
+  - Comparison renders come from CI with an env override and a per-run artifact (about 1 h for three parallel full-tier runs), with no local build.
+  - A push cancels the in-progress PR run (`cancel-in-progress`); hold a push when a result you need is about to land.
+- **Hydrodynamics tests** (#482, #483):
+  - Each behavioural clause needs a case that fails under its revert. Mutation runs found six reverts the tests let through (drag limiter on absolute rather than relative velocity, Reynolds number from absolute velocity, cos θ dropped from the slam, slam torque dropped). "Relative to X" switches are pinned cheaply by Galilean pairs, oblique entries and off-centre impacts.
+  - Per-tick state that resets on rebuild needs a seeding rule: a fresh slam state compared against "nothing" turned a body spawned afloat in moving water into a slam.
+  - Choose the metric that fails clearly under the mutation: correlation barely separated "rides the waves" from "ignores them"; RMS(v−u)/RMS(u) separates them by more than 2×.
+  - Clamp each term of a sum at its own floor and test an intermediate value: only the foam sum was clamped, so below its threshold the slam term went negative and silently subtracted foam, and the saturated-only tests missed it.
+  - Declare `[format("…")]` on a new compute shader's `RWTexture2D`: slangc compiles it without, and only the engine's pipeline loader rejects it, so in CI the GPU tests were the first check.
+  - A GPU-versus-CPU test must exercise the data layout's indirection (nonzero offsets, several entries); with one stamped body it cannot catch a shader that ignores per-body ranges.
+  - After setting a body's velocity abruptly, hold the state a few ticks before measuring a steady-state quantity; the jump itself triggers slamming.
+- **Capture determinism** (#534, #529):
+  - Log whether a fix actually runs on the row it targets before claiming it works: the converge phase ran 0 frames on vista.
+  - Gate a capture-wide behaviour change per row and check a full run before generalising; it moves unrelated rows (weather, seasons, fog).
+  - Compare a PR's own runs with each other (PR renders are merged with master). Shards now record the runner CPU in `meta.txt`: vista's two stable outputs followed the runner CPU model across attempts.
+- **Real-GPU CI** (#406, #554):
+  - The first real NVIDIA run of the GPU suite in the merge queue failed 183 tests that lavapipe passes. Bisect on the cheapest discriminator (one test filter, about $0.01 per L4 run) across old CI bundles before reading code. Bundles expire, so record the bundle SHA of every run worth comparing against.
+  - A GPU assert that fails must print what it read (min/max, the first failing texel and its value, the clear value). "Expected true" on a read-back gives nothing to diagnose without another paid run (#555).
+  - The Modal client reaches Modal through the agent proxy only with `pip install 'modal[api-proxy-support]'`; plain `modal` fails with "Could not connect to the Modal server".
+- **Orchestration** (2026-12-03):
+  - An approval relayed from another session is not the user's approval in the receiving session. Workers refuse it, and the classifier refuses the orchestrator's attempt to stretch an owner rule (the bless branch). Ask the owner to act in the worker's session, or to state the exception explicitly.
+  - GitHub's `mergeable_state` reads `unknown` while it recomputes after master moves. A watchdog that compares states must keep the last known value through `unknown`, or every restart re-reports old conflicts.

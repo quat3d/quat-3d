@@ -1,0 +1,206 @@
+// The app's DecalRuntime (R24.1) on the decal GPU tests' floor
+// (decal_gpu_scene.hpp): a decal whose texture is missing, linked out of the
+// project or still loading is not drawn at all (it would paint its whole box
+// with the flat tint), and a capture waits for a texture still loading
+// (capture settle, #419).
+
+#include <algorithm>
+#include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+#include <glm/glm.hpp>
+#include <entt/entity/registry.hpp>
+#include <gtest/gtest.h>
+
+#include "app/capture_settle.hpp"
+#include "app/decal_runtime.hpp"
+#include "app/world_runtime.hpp"
+#include "engine/remote/image_encode.hpp"
+#include "engine/scene/components.hpp"
+#include "engine/scene/decal.hpp"
+#include "engine/scene/scene.hpp"
+#include "render/decal_gpu_scene.hpp"
+#include "support/expect_ok.hpp"
+#include "support/gpu_context.hpp"
+#include "support/render_readback.hpp"
+#include "support/temp_dir.hpp"
+
+namespace {
+
+using namespace quat::test::decal_scene;
+namespace sc = engine::scene;
+
+// A project with one opaque red texture, tex/red.png, and a registry holding
+// one albedo + roughness decal over the middle of the floor naming `albedo`.
+struct RuntimeScene {
+    quat::test::TempDir project{"decal-runtime"};
+    entt::registry      registry;
+    glm::mat4           world = box({0.0F, 0.0F, 0.0F}, {6.0F, 1.0F, 6.0F});
+
+    explicit RuntimeScene(const std::string& albedo) {
+        std::filesystem::create_directories(project.path() / "tex");
+        engine::remote::RgbImage red{.width = 4, .height = 4, .pixels = {}};
+        for (int i = 0; i < 16; ++i) red.pixels.insert(red.pixels.end(), {255, 0, 0});
+        auto png = engine::remote::encode_png(red);
+        EXPECT_TRUE(png.has_value());
+        if (!png) return;
+        std::ofstream out(project.path() / "tex" / "red.png", std::ios::binary);
+        out.write(reinterpret_cast<const char*>(png->data()), static_cast<std::streamsize>(png->size()));
+        out.close();
+        const entt::entity e = registry.create();
+        registry.emplace<sc::Transform>(e, world, world);
+        sc::Decal& d = registry.emplace<sc::Decal>(e);
+        d.albedo = albedo;
+        d.roughness = 0.2F;
+        d.channels = sc::decal_albedo | sc::decal_roughness;
+    }
+
+    [[nodiscard]] quat::app::DecalRuntime runtime(quat::test::GpuContext& g) const {
+        return {g.device, g.allocator, g.cache, g.transfer, g.shader_dir, 1, project.path(), {}};
+    }
+};
+
+// Declares `runtime`'s decals for the top-down view.
+[[nodiscard]] auto declare_with(quat::app::DecalRuntime& runtime, const entt::registry& registry) {
+    return [&runtime, &registry](rhi::RenderGraph& graph,
+                                 r::GBufferTargets& gbuffer) -> std::expected<void, Error> {
+        runtime.add_to_graph(graph, 0, registry, gbuffer, k_extent, top_down(),
+                             glm::inverse(top_down()), {0.0F, 50.0F, 0.0F});
+        return {};
+    };
+}
+
+} // namespace
+
+TEST(GpuDecals, AMissingTextureDrawsNothing) {
+    QUAT_REQUIRE_GPU(g);
+    auto rnd = Renderer::create(*g);
+    ASSERT_OK(rnd);
+    auto base = rnd->render({});
+    ASSERT_OK(base);
+    const RuntimeScene scene("tex/no_such.png");
+    quat::app::DecalRuntime runtime = scene.runtime(*g);
+    auto first = rnd->render_with(declare_with(runtime, scene.registry)); // loading, then failing
+    ASSERT_OK(first);
+    runtime.wait_for_textures(); // the load has failed now
+    EXPECT_FALSE(runtime.loading());
+    auto failed = rnd->render_with(declare_with(runtime, scene.registry));
+    ASSERT_OK(failed);
+    EXPECT_EQ(runtime.drawn(), 0U);
+    EXPECT_EQ(runtime.skipped(), 1U);
+    for (const Frame* f : {&*first, &*failed}) {
+        EXPECT_EQ(f->albedo.bytes, base->albedo.bytes);
+        EXPECT_EQ(f->material.bytes, base->material.bytes);
+        EXPECT_EQ(f->normal.bytes, base->normal.bytes);
+    }
+}
+
+// Texture reads are confined to the project (#385): a folder linked out of
+// it is refused, so the decal is not drawn.
+TEST(GpuDecals, ATextureLinkedOutOfTheProjectDrawsNothing) {
+    QUAT_REQUIRE_GPU(g);
+    auto rnd = Renderer::create(*g);
+    ASSERT_OK(rnd);
+    auto base = rnd->render({});
+    ASSERT_OK(base);
+    const RuntimeScene scene("linked/red.png");
+    const quat::test::TempDir outside{"decal-outside"};
+    std::error_code ec;
+    std::filesystem::copy_file(scene.project.path() / "tex" / "red.png", outside.path() / "red.png", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    std::filesystem::create_directory_symlink(outside.path(), scene.project.path() / "linked", ec);
+    if (ec) GTEST_SKIP() << "no directory symlinks here: " << ec.message();
+    quat::app::DecalRuntime runtime = scene.runtime(*g);
+    (void)rnd->render_with(declare_with(runtime, scene.registry));
+    runtime.wait_for_textures();
+    auto out = rnd->render_with(declare_with(runtime, scene.registry));
+    ASSERT_OK(out);
+    EXPECT_EQ(runtime.drawn(), 0U);
+    EXPECT_EQ(out->albedo.bytes, base->albedo.bytes);
+}
+
+TEST(GpuDecals, ATextureStillLoadingDrawsNothingThenTheDecal) {
+    QUAT_REQUIRE_GPU(g);
+    auto rnd = Renderer::create(*g);
+    ASSERT_OK(rnd);
+    auto base = rnd->render({});
+    ASSERT_OK(base);
+    const RuntimeScene scene("tex/red.png");
+    // A runtime's first frame starts the load, which only poll() (at the
+    // start of a later frame) uploads: each target from a fresh runtime.
+    using Target = Renderer::Target;
+    for (const Target target : {Target::albedo, Target::material, Target::normal}) {
+        quat::app::DecalRuntime fresh = scene.runtime(*g);
+        auto img = rnd->render_target(target, declare_with(fresh, scene.registry));
+        ASSERT_OK(img);
+        EXPECT_TRUE(fresh.loading());
+        EXPECT_EQ(fresh.drawn(), 0U);
+        EXPECT_EQ(fresh.skipped(), 1U);
+        const HostImage& want = target == Target::albedo     ? base->albedo
+                                : target == Target::material ? base->material
+                                                             : base->normal;
+        EXPECT_EQ(img->bytes, want.bytes) << "target " << static_cast<int>(target);
+    }
+    // Once loaded, the same decal draws: red inside its box.
+    quat::app::DecalRuntime runtime = scene.runtime(*g);
+    (void)rnd->render_target(Target::albedo, declare_with(runtime, scene.registry));
+    runtime.wait_for_textures();
+    EXPECT_FALSE(runtime.loading());
+    auto out = rnd->render_with(declare_with(runtime, scene.registry));
+    ASSERT_OK(out);
+    EXPECT_EQ(runtime.drawn(), 1U);
+    const glm::uvec2 c = pixel_at(0.1F, 0.1F);
+    EXPECT_EQ(out->albedo.rgba8(c.x, c.y).r, 255);
+    EXPECT_EQ(out->albedo.rgba8(c.x, c.y).g, 0);
+    EXPECT_NEAR(out->material.rgba8(c.x, c.y).g, 51, 1); // roughness 0.2
+    const glm::uvec2 out_of_box = pixel_at(5.0F, 5.0F);
+    EXPECT_TRUE(same_pixel(base->albedo, out->albedo, out_of_box.x, out_of_box.y));
+}
+
+// Capture settle (#419): WorldRuntime names a decal texture that is still
+// loading as pending work, so a capture holds until the frame that draws the
+// decal instead of saving the floor without it.
+TEST(GpuDecals, ACaptureWaitsForAPendingDecalTexture) {
+    QUAT_REQUIRE_GPU(g);
+    auto rnd = Renderer::create(*g);
+    ASSERT_OK(rnd);
+    const RuntimeScene scene("tex/red.png");
+    engine::scene::Scene world_scene;
+    quat::app::WorldRuntime world;
+    world.init(g->device, g->allocator, g->cache, g->shader_dir, scene.project.path(), {},
+               world_scene);
+    quat::app::DecalRuntime* decals = world.decals();
+    ASSERT_NE(decals, nullptr);
+    const auto decal_pending = [&world] {
+        std::vector<std::string_view> pending;
+        world.pending_async_work(pending);
+        return std::ranges::find(pending, std::string_view("decal textures")) != pending.end();
+    };
+    EXPECT_FALSE(decal_pending()) << "no decal has asked for a texture yet";
+    quat::app::CaptureSettle settle(60.0);
+    std::optional<HostImage> captured;
+    double now_s = 0.0;
+    for (int frame = 0; frame < 1000 && !captured; ++frame) {
+        auto img = rnd->render_target(Renderer::Target::albedo, declare_with(*decals, scene.registry));
+        ASSERT_OK(img);
+        // A runtime's first frame starts the load; only a later poll() uploads it.
+        if (frame == 0) EXPECT_TRUE(decal_pending()) << "the first frame must hold";
+        if (!world.capture_holds(settle, now_s)) captured = std::move(*img);
+        now_s += 0.01;
+    }
+    ASSERT_TRUE(captured.has_value()) << "never settled; pending: " << settle.pending();
+    EXPECT_GE(settle.held_frames(), 1U);
+    EXPECT_FALSE(settle.timed_out());
+    EXPECT_EQ(decals->drawn(), 1U) << "the captured frame draws the decal";
+    const glm::uvec2 c = pixel_at(0.1F, 0.1F);
+    EXPECT_EQ(captured->rgba8(c.x, c.y).r, 255);
+    EXPECT_EQ(captured->rgba8(c.x, c.y).g, 0);
+}

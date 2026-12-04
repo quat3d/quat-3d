@@ -143,7 +143,11 @@ Issue #331; quat-mcp `script_break`, `script_watch`, `script_debug`
   before the next one. A frame the loop splits into simulation slices
   (a long or time-scaled frame) holds after the stop too: no script runs
   in its later slices. Continuing (`debug.resume`) or stepping
-  (`debug.step`) resumes exactly where the game was.
+  (`debug.step`) resumes exactly where the game was. A stop drops any
+  `debug.step` steps still queued (their reply says `cut_short`), or the game
+  would step on past it. Breakpoints fire only in simulated frames: a line
+  that `script.call` or `script.eval` runs outside `update()` (for instance
+  while the game is paused) is neither a hit nor counted in `hits`.
 - **Paths:** a breakpoint's file is read through the confined walk
   (`core::read_confined` below `assets/scripts/`), so `..`, absolute paths
   and symlinks leading out of the folder are refused.
@@ -270,7 +274,7 @@ Every component of the engine's codec can be read and written as a Lua
 table: `transform`, `primitive`, `dynamic_mesh`, `instanced_mesh`, `scatter`, `scatter_masks`,
 `scatter_brush`, `point_light`,
 `dir_light`, `camera`, `collider`, `rigidbody`, `character`, `nav_agent`,
-`behavior`, `patrol`, `script`, `terrain`, `net_replicated`, `ocean`, `buoyancy`,
+`behavior`, `patrol`, `script`, `terrain`, `net_replicated`, `ocean`, `buoyancy`, `decal`,
 `audio_source`, `audio_listener`, `animator` (edit only; on an animated
 model's root, it drives every skin and animated node of the model),
 `morph_weights` (a mesh's blend-shape weights, one per morph target), `mesh`
@@ -317,6 +321,27 @@ collider with `sensor = true`.
 | `e:stop_nav()` | Hold the agent where it stands. |
 | `e:nav_arrived()` | The agent reached its target. |
 | `e:play_sound()`, `e:stop_sound()` | Play / stop the entity's `audio_source` clip. |
+
+### Animation state machines
+
+An `anim_state_machine` component (A14.3, #336) on a model root switches its
+`animator`'s clips in play mode when transitions over named parameters hold.
+Scripts drive it through its parameters:
+
+| Call | Notes |
+|---|---|
+| `e:anim_param(name)` | A parameter's value (an error names the declared ones when `name` is not). |
+| `e:set_anim_param(name, value)` | Set a declared parameter: a number, or a boolean (1 / 0). Transitions read it this frame. |
+| `e:anim_state()` | The state the machine is in, or `nil` before it starts. |
+| `e:set_anim_state(name)` | Jump to a state (entered on the machine's next update). |
+
+### The audio mix
+
+`audio.mix()` returns the scene's bus mix, `{master = {volume, muted},
+music = ..., sfx = ..., ui = ..., ambience = ...}`; `audio.set_bus(name,
+{volume?, muted?})` changes one bus (volume is a linear gain, 0..4) and
+returns its new settings. The mix is scene data: saved with the scene, and
+reverted on Stop like everything else changed during play.
 
 ## `scene`
 
@@ -599,6 +624,30 @@ clipped at the waves every physics tick (R16.2).
 function on_update(self, dt)
     local p = self:position()
     self:set_position(vec3(p.x, ocean.height(p.x, p.z), p.z))
+end
+```
+
+## `decals`
+
+Deferred decals (R24.1): the same surface as the remote `decal.*` methods
+([`remote-control.md`](remote-control.md#decals-roadmap-r241)), which lists
+the placement and decal fields. Texture paths are not checked here. A decal
+whose texture is missing is not drawn, and the log names the file.
+
+| Call | Returns |
+|---|---|
+| `decals.place{...}` | A new decal entity: `position` (centre on the surface), `normal`, `size` (`{w, h}` m or one number), `depth`, `rotation_deg`, `name`, plus any decal field (`albedo`, `normal_map`, `orm`, `color`, `opacity`, `roughness`, `metallic`, `channels`, `angle_fade`, `sort_order`, ...). Bad fields raise an error and create nothing. |
+| `decals.edit(e, {...})` | Changes placement or decal fields of decal `e` (all or nothing); returns its report. |
+| `decals.get(e)` | `{name, position, normal, size, depth, rotation_deg, decal = {fields}, entity}`; `position` and `normal` are `vec3`. |
+| `decals.query{at = {x, y, z}}` / `{near = ..., radius = m}` / `{}` | Reports of the matching decals in draw order. |
+| `decals.remove(e)` | Removes the decal component (the entity stays; destroy it with `e:destroy()`). |
+
+```lua
+-- Leave a scorch mark where a projectile landed (point and normal from a raycast).
+local function scorch(point, normal)
+    decals.place{position = point, normal = normal, size = 1.2, rotation_deg = math.random(0, 359),
+                 albedo = "assets/decals/scorch.png", channels = {"albedo", "roughness"},
+                 roughness = 0.9, fade_distance = 60}
 end
 ```
 

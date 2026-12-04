@@ -5,7 +5,7 @@ flight, what is verified, what is blocked, and what to do next. Whoever ends a
 work session updates it (keep it short — history belongs in git and
 `ROADMAP.md`).
 
-_Last updated: 2026-12-03 21:55 UTC by the orchestrator session `session_01EzvFJjKtQS4jA7RFjNzhXR`. This file and the PR bodies are the whole state; cloud sessions do not carry over between accounts._
+_Last updated: 2026-12-04 00:00 UTC by the orchestrator session `session_01EzvFJjKtQS4jA7RFjNzhXR`. This file and the PR bodies are the whole state; cloud sessions do not carry over between accounts._
 
 ## How work runs
 
@@ -287,3 +287,11 @@ Cloud sessions, their IDs, containers and scheduled tasks do not carry over; onl
     - **#367: PBR Neutral becomes the default tonemapper; AgX ruled out.** A worker switches the default after #544, checks the night and dusk exposure per scene, and sends before/after images; the re-bless needs the owner's "bless".
     - #455 wind: the owner keeps the current wind; a video of it on Modal comes via #546 + #407 + #548.
   - **Still open for the owner:** the #455 season-summer bless (before/after sent 21:00), #524's optional decals-courtyard re-bless, v0.4.0 and v1.0 scope.
+- 2026-12-04 00:00: **Night (owner asleep from about 23:00; the orchestrator keeps driving).**
+  - **Merged since 21:55:** #538, #463, #542, #547, #531, #549, #483 (R16.3 complete), #406 (S11.5 Modal GPU job), #552 (docs).
+  - **In the merge queue:** #502, #516, #537, #544, #550 (lit particles take the GI ambient once per particle; reviewed, render diff clean). Auto-merge set: #551 (A14.2 breakpoint follow-ups).
+  - **Waiting:** #453 (merged master after a conflict; CI), then #524 retargets. #407 (rebuilt on master after #406) → #548. #543 after #516. #534 drops its converge machinery (it never ran on vista) and keeps the CPU metadata; the vista flake follows the runner CPU (evidence on #529). #546 waits for green.
+  - **New issue #554:** on the Modal L4, 183 of 559 GPU tests fail. Renders read back empty: the depth background is never 1.0, so only z <= 0 geometry survives. It reproduces on two bundles and back to 2 Dec 10:27, so it is not R28. A Sonnet worker is on it (Modal cap $0.50, about $0.08 spent); #555 (draft) makes read-back asserts print what they read. The modal-gpu job is not required, so merges continue.
+  - **#455 wind video:** rendered on an L4 (6 s, 1280x720, $0.008) from `scratch/455-wind-video` and sent to the owner.
+  - **Owner decisions (23:00):** "Bless #455 now" (season-summer only). The worker prepared the one-file bless. **Held:** which branch it goes on (#455's own `feat/r14-foliage`, recommended, or `feat/modal-screenshots-bless` per the bless rule); the owner decides.
+  - **Still open for the owner:** the #455 bless branch; #553 (PBR Neutral default; before/after sent 23:40): the re-bless of every row, and warm sunlit snow failing the mountain-forest near-white check (relax the check, desaturate that scene's sun, or raise exposure); v0.4.0 and v1.0 scope.

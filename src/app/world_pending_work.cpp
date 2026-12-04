@@ -20,6 +20,8 @@ void WorldRuntime::pending_async_work(std::vector<std::string_view>& out) const 
     // A tile that just arrived fades in over terrain_fade_seconds of frames.
     if (terrain_pass_.fading()) out.emplace_back("terrain tile fade");
     if (particles_ && particles_->decoding()) out.emplace_back("particle flipbooks");
+    // Until poll() has uploaded it: the frame that reports none draws the decal.
+    if (decals_ && decals_->loading()) out.emplace_back("decal textures");
 }
 
 bool WorldRuntime::capture_holds(CaptureSettle& settle, double now_s) const {

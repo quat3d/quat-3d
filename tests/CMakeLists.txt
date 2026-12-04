@@ -28,6 +28,7 @@ add_executable(engine_tests
     ${PROJECT_SOURCE_DIR}/src/app/app_config.cpp
     ${PROJECT_SOURCE_DIR}/src/app/present_mode.cpp # S11.3 present-mode selection
     ${PROJECT_SOURCE_DIR}/src/app/debug_overlays.cpp # debug overlay toggles and collection (#277)
+    ${PROJECT_SOURCE_DIR}/src/app/model_reload.cpp # asset.reload keys (#514)
     ${PROJECT_SOURCE_DIR}/src/app/module_methods.cpp # G17.1 (app layer, remote-only)
     ${PROJECT_SOURCE_DIR}/src/app/pick_requests.cpp # render.pick's queue and deadline (#333)
     ${PROJECT_SOURCE_DIR}/src/app/screenshot_capture.cpp # which frame a screenshot is taken from (#510)
@@ -216,6 +217,21 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME check_capture_guards
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_capture_test.py)
+    # Two game processes over loopback (#507): a host and a client driven
+    # through their remote endpoints. A Python driver rather than a GoogleTest:
+    # it starts the real `game` twice (startup path and frame loop included),
+    # which engine_tests cannot link, and the standard library gives it
+    # processes, sockets and JSON on every OS. Skips (77) without a Vulkan
+    # device or a display unless QUAT_REQUIRE_GPU=1; its self-test checks the
+    # driver itself without a game.
+    add_test(NAME net_two_process_e2e
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/scripts/net_two_process_e2e.py
+                --game $<TARGET_FILE:game> --source-dir ${PROJECT_SOURCE_DIR})
+    set_tests_properties(net_two_process_e2e PROPERTIES
+        SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS e2e)
+    add_test(NAME net_two_process_e2e_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/scripts/net_two_process_e2e.py
+                --self-test)
     # A partial re-run finds the artifacts of the jobs it didn't re-run
     # (ci.yml: producer-named downloads, each shard's newest attempt).
     add_test(NAME ci_rerun_artifacts

@@ -1,14 +1,63 @@
 #include "app/app_config.hpp"
 
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <format>
+#include <string>
 #include <string_view>
+#include <system_error>
+#include <utility>
 
 #include "app/capture_settle.hpp"
 #include "engine/core/env.hpp"
 #include "engine/core/utf8_path.hpp"
+#include "engine/renderer/post_settings.hpp"
 
 namespace quat::app {
+
+namespace {
+
+// QUAT_SCREENSHOT_SEQUENCE: parsed against QUAT_SCREENSHOT and QUAT_MAX_FRAMES;
+// the run is bounded by the sequence's last frame.
+void apply_screenshot_sequence(AppConfig& config) {
+    const char* range = std::getenv("QUAT_SCREENSHOT_SEQUENCE");
+    if (range == nullptr) return;
+    if (!config.screenshot_path) {
+        config.config_error =
+            "QUAT_SCREENSHOT_SEQUENCE needs QUAT_SCREENSHOT=<dir>/frame_%05d.ppm (the file-name "
+            "pattern) as well";
+        return;
+    }
+    auto sequence = CaptureSequence::parse(range, *config.screenshot_path);
+    if (!sequence) {
+        config.config_error = sequence.error().message;
+        return;
+    }
+    // Fail now, not after rendering up to 3600 frames that cannot be written.
+    std::error_code ec;
+    if (!sequence->directory().empty() && !std::filesystem::is_directory(sequence->directory(), ec)) {
+        config.config_error = std::format(
+            "QUAT_SCREENSHOT='{}': the directory '{}' does not exist; create it first (the "
+            "engine does not)",
+            engine::core::path_to_utf8(*config.screenshot_path),
+            engine::core::path_to_utf8(sequence->directory()));
+        return;
+    }
+    const std::uint64_t frames = sequence->last() + 1;
+    if (config.max_frames != 0 && config.max_frames != frames) {
+        config.config_error = std::format(
+            "QUAT_MAX_FRAMES={} conflicts with QUAT_SCREENSHOT_SEQUENCE={}: the run ends after the "
+            "last frame, so it needs {} (or leave QUAT_MAX_FRAMES unset)",
+            config.max_frames, range, frames);
+        return;
+    }
+    config.max_frames = frames;
+    config.screenshot_sequence = std::move(*sequence);
+}
+
+} // namespace
 
 AppConfig app_config_from_environment() {
     AppConfig config;
@@ -17,6 +66,15 @@ AppConfig app_config_from_environment() {
     if (const char* env = std::getenv("QUAT_MAX_FRAMES"); env != nullptr) {
         config.max_frames = std::strtoull(env, nullptr, 10);
     }
+    // QUAT_SCREENSHOT, combined with QUAT_MAX_FRAMES, writes the final presented
+    // frame to the given path as binary PPM — headless visual verification.
+    // Read as a path (UTF-16 environment on Windows), not via std::getenv.
+    config.screenshot_path = engine::core::env_path("QUAT_SCREENSHOT");
+    // QUAT_SCREENSHOT_SEQUENCE=<first>:<last> turns QUAT_SCREENSHOT into a
+    // pattern (out/frame_%05d.ppm) and writes every frame of the range; the
+    // run ends after the last (capture_sequence.hpp). Strict: a bad request
+    // stops the run (config_error) rather than capture something else.
+    apply_screenshot_sequence(config);
     // A bounded run is a capture or a smoke test: fixed 1/60 s frames make it
     // reproducible. QUAT_FIXED_DT overrides (0 = measured frame time).
     if (config.max_frames != 0) config.fixed_dt = 1.0F / 60.0F;
@@ -51,10 +109,6 @@ AppConfig app_config_from_environment() {
     config.settle_timeout_s = config.max_frames != 0
                                   ? settle_timeout_from_env(std::getenv("QUAT_SETTLE_TIMEOUT_S"))
                                   : 0.0;
-    // QUAT_SCREENSHOT, combined with QUAT_MAX_FRAMES, writes the final presented
-    // frame to the given path as binary PPM — headless visual verification.
-    // Read as a path (UTF-16 environment on Windows), not via std::getenv.
-    config.screenshot_path = engine::core::env_path("QUAT_SCREENSHOT");
     // QUAT_NO_UI=1 disables the editor shell (deterministic headless renders).
     config.editor_ui = !engine::core::env_flag("QUAT_NO_UI");
     // QUAT_HEADLESS=1: render without a window surface (present_mode.hpp).
@@ -94,7 +148,26 @@ AppConfig app_config_from_environment() {
                          env);
         }
     }
+    if (const char* env = std::getenv("QUAT_TONEMAP"); env != nullptr && *env != '\0') {
+        config.tonemap_override = parse_tonemap_override(env);
+        if (!config.tonemap_override) {
+            std::fprintf(stderr,
+                         "[warn] QUAT_TONEMAP=%s ignored: expected aces, agx or neutral\n", env);
+        }
+    }
     return config;
+}
+
+std::optional<int> parse_tonemap_override(const char* text) {
+    if (text == nullptr) return std::nullopt;
+    std::string v{text};
+    for (char& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (v == "aces") return static_cast<int>(engine::renderer::TonemapOperator::aces);
+    if (v == "agx") return static_cast<int>(engine::renderer::TonemapOperator::agx);
+    if (v == "neutral" || v == "pbr_neutral") {
+        return static_cast<int>(engine::renderer::TonemapOperator::pbr_neutral);
+    }
+    return std::nullopt;
 }
 
 std::optional<std::uint64_t> parse_gpu_timeout_ms(const char* text) {

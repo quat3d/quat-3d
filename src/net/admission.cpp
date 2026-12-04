@@ -41,6 +41,20 @@ std::size_t ConnectionAdmission::unauthenticated_count() const {
         [](const auto& entry) { return !entry.second.authenticated; }));
 }
 
+std::unordered_map<ConnectionKey, ConnectionAdmission::Connection>::const_iterator
+ConnectionAdmission::oldest_evictable() const {
+    auto victim = connections_.end();
+    for (auto it = connections_.begin(); it != connections_.end(); ++it) {
+        if (!evictable(it->second)) continue;
+        // Oldest origin first, then oldest admission, then lowest key.
+        const auto order = [](const auto& entry) {
+            return std::tuple(entry.second.origin, entry.second.since, entry.first);
+        };
+        if (victim == connections_.end() || order(*it) < order(*victim)) victim = it;
+    }
+    return victim;
+}
+
 void ConnectionAdmission::prune_backoff(double now) {
     std::erase_if(backoff_, [now](const auto& entry) { return entry.second.remember_until <= now; });
 }
@@ -77,19 +91,13 @@ ConnectionAdmission::Decision ConnectionAdmission::request(ConnectionKey key,
         }
     }
 
-    if (connections_.size() >= config_.max_clients) {
-        // Full: make room by evicting the oldest unauthenticated connection
-        // that has had its grace period; never an authenticated one.
-        auto victim = connections_.end();
-        for (auto it = connections_.begin(); it != connections_.end(); ++it) {
-            const Connection& c = it->second;
-            if (!evictable(c)) continue;
-            // Oldest origin first, then oldest admission, then lowest key.
-            const auto order = [](const auto& entry) {
-                return std::tuple(entry.second.origin, entry.second.since, entry.first);
-            };
-            if (victim == connections_.end() || order(*it) < order(*victim)) victim = it;
-        }
+    // Over the pending cap, or no slot left: make room by evicting the oldest
+    // unauthenticated connection that has had its grace period; never an
+    // authenticated one. Evicting for the cap frees a slot too, so at most
+    // one eviction serves both limits.
+    if (unauthenticated_count() >= effective_max_pending(config_) ||
+        connections_.size() >= config_.max_clients) {
+        const auto victim = oldest_evictable();
         if (victim == connections_.end()) {
             d.refusal = CloseReason::server_full;
             return d;

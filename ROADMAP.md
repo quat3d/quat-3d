@@ -122,6 +122,12 @@ chain on separate workers; it does not reorder it.
        over Modal's app list, a token bucket refilling ≈ $0.83/day, the $25
        monthly cap) falls back to lavapipe, so budget never blocks a merge.
     3. Lavapipe screenshots drop to a small sanity subset on PRs.
+  - [x] **S11.6 — Frame-sequence capture** (#455's wind video). `QUAT_SCREENSHOT_SEQUENCE=<first>:<last>`
+    with a `QUAT_SCREENSHOT=out/frame_%05d.ppm` pattern writes every frame of the range
+    from a readback ring that never stalls the GPU per frame (`src/app/capture_sequence.hpp`);
+    frame k equals the single capture of frame k. Works wherever a run renders, so it needs
+    no window once S11.3 lands. The remote `view.screenshot` stays one image per call (see
+    the PR for why, and the follow-up issue).
   - [ ] **S11.4 — Synchronisation validation in CI.** Run the GPU tests with
     the validation layer's synchronization validation on lavapipe, so
     hazards fail before they reach real hardware.
@@ -562,7 +568,8 @@ JSON-RPC over loopback TCP to the engine.
       precipitation read the cache's irradiance and normalise their
       environment specular through one shared lookup (`lib/gi_lookup.slang`);
       froxel fog and lit particles read each probe's mean radiance (L0,
-      `blend_ambient`), interpolated between the lattice probes and weighted
+      `blend_ambient`; a particle's once per frame in the simulation, #495),
+      interpolated between the lattice probes and weighted
       by DDGI's Chebyshev visibility from the point (so probes beyond a wall
       do not light the medium).
     - [ ] **R15.2.2 Toroidal voxel scrolling** (#344), terrain tiles
@@ -820,6 +827,22 @@ JSON-RPC over loopback TCP to the engine.
   SIGGRAPH 2012), instanced and culled like instances; clustered decals for
   the forward pass later (on R10.1). Remote / MCP / Lua placement. *(needs
   R12's depth inputs)*
+  - [x] **R24.1 Deferred decals in the GBuffer.** A `decal` component (the
+    transform places the box) applied between the GBuffer writers and the
+    wet surfaces: a GPU cull, then a tiled compute apply (one bit per decal
+    per 16x16 tile, so the list keeps the draw order) writing albedo /
+    normal (re-oriented onto the GBuffer normal) / roughness / metallic per
+    channel mask, with angle, edge and distance fades, sort order and
+    ray-differential texture LOD (no mip artefacts at depth edges). PNG /
+    JPEG / KTX2 textures by path, hot-reloaded. Scene JSON, Inspector, Lua
+    `decals`, remote `decal.*` and quat-mcp `decal_*` (place, edit,
+    remove, query). The `decals-courtyard` screenshot row.
+  - [ ] **R24.2 Clustered decals for the forward pass.** Transparent and
+    forward-shaded surfaces take decals binned into R10.1's clusters.
+    *(needs R24.1, R10.1)*
+  - [ ] **R24.3 Decal receivers and emissive decals.** A receiver mask
+    (GBuffer bit or stencil) so characters and dynamic objects passing
+    through a decal box are not painted; an emissive channel. *(needs R24.1)*
 - [ ] **R25 — Seasons** (design:
   [`docs/design/cozy-builder.md` §4.14](docs/design/cozy-builder.md#414-seasons-r25)).
   Generic season machinery; games supply per-asset content.

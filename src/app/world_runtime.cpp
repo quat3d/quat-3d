@@ -22,6 +22,7 @@
 #include "app/remote_bridge.hpp"
 #include "engine/core/event_ring.hpp"
 #include "engine/core/sim_clock.hpp"
+#include "engine/scene/anim_state_machine.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
 #include "engine/scene/dynamic_mesh.hpp"
@@ -162,7 +163,8 @@ bool WorldRuntime::build_scene(engine::scene::Scene& scene, engine::asset::Asset
 
 void WorldRuntime::init(const engine::rhi::Device& device, engine::rhi::GpuAllocator& allocator,
                         engine::rhi::PipelineCache& pipeline_cache, const std::string& shader_dir,
-                        const std::filesystem::path& project_root, engine::scene::Scene& scene) {
+                        const std::filesystem::path& project_root,
+                        const std::filesystem::path& engine_root, engine::scene::Scene& scene) {
     // Terrain (Phase 12): the pass owns the heightmap texture + LOD index
     // buffers; the frame loop generates async whenever a Terrain component
     // asks and uploads the result here. Uploads need a transfer pool that
@@ -188,16 +190,20 @@ void WorldRuntime::init(const engine::rhi::Device& device, engine::rhi::GpuAlloc
     }
     grass_.emplace(device, allocator, pipeline_cache, terrain_transfer_, shader_dir,
                    k_frames_in_flight);
+    decals_.emplace(device, allocator, pipeline_cache, terrain_transfer_, shader_dir,
+                    k_frames_in_flight, project_root, engine_root);
     particles_.emplace(device, allocator, pipeline_cache, terrain_transfer_, shader_dir,
                        project_root, k_frames_in_flight);
     precipitation_.emplace(device, allocator, pipeline_cache, shader_dir, k_frames_in_flight);
-
-    net_ = engine::net::NetSession::from_environment(scene.registry());
 
     // QUAT_TERRAIN=1: drop a procedural terrain tile under the showcase scene
     // (sunken so its mid heights sit near the platform) — exercises the full
     // async generate -> upload -> chunked LOD draw path without the editor.
     add_env_terrain(scene);
+}
+
+void WorldRuntime::start_network(engine::scene::Scene& scene) {
+    net_ = engine::net::NetSession::from_environment(scene.registry());
 }
 
 void WorldRuntime::init_audio(const std::filesystem::path& asset_root) {
@@ -347,6 +353,13 @@ void WorldRuntime::simulate(engine::scene::Scene& scene, std::uint64_t frame_num
     if (run_modules && !simulates) { // no physics this frame: once, on the frame's time
         modules_.run(Phase::pre_physics, scene, physics, frame_number, sim_dt);
         modules_.run(Phase::post_physics, scene, physics, frame_number, sim_dt);
+    }
+    // Animation state machines (A14.3) are gameplay: in play, after scripts
+    // and modules set this frame's parameters, before the scene tick samples
+    // the clips they switch to.
+    if (play != nullptr) {
+        QUAT_ZONE_C("anim_state_machine_system", engine::core::ProfileCategory::system);
+        engine::scene::anim_state_machine_system(scene.registry(), sim_dt);
     }
     // Advances any Animators by simulated time; modules' post_transform and
     // pre_render phases run inside it. Splines (G18): world-space curves and

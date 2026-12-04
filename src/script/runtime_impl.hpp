@@ -90,6 +90,10 @@ struct Debugger {
     std::uint32_t                 next_id = 1;
     std::uint64_t                 next_stop = 1;
     bool                          evaluating = false; // conditions / watches running
+    // Inside update(): breakpoints fire only in simulated frames. A line hit
+    // by script.call / script.eval while the game is paused would have no
+    // frame to stop (#511).
+    bool                          in_frame = false;
 
     void rebuild_lines();
 };

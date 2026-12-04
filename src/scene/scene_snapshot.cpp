@@ -78,6 +78,7 @@ SceneSnapshot capture_scene(const scene::Scene& scene, SnapshotMode mode) {
     copy_structure(r, snap.components);
     copy_components(r, snap.components, mode);
     snap.physics_settings = scene::physics_settings(r);
+    snap.audio_mix = scene::audio_mix(r);
     return snap;
 }
 
@@ -96,6 +97,7 @@ void restore_scene(scene::Scene& scene, const SceneSnapshot& snapshot) {
     copy_structure(snapshot.components, r);
     copy_components(snapshot.components, r, snapshot.mode);
     scene::physics_settings_mut(r) = snapshot.physics_settings; // gravity set during play reverts
+    scene::audio_mix_mut(r) = snapshot.audio_mix;               // and so does the mix
 }
 
 namespace {

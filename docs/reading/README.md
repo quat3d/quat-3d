@@ -141,6 +141,11 @@ If you read only a few things, read these. They underpin most of the engine.
 | 🗺 | **ReSTIR GI: Path Resampling for Real-Time Path Tracing** — Ouyang et al., HPG 2021. [NVIDIA Research](https://research.nvidia.com/publication/2021-06_restir-gi-path-resampling-real-time-path-tracing) | GI track |
 | 🗺 | **Lumen: Real-time Global Illumination in Unreal Engine 5** — Wright et al., SIGGRAPH 2022. [PDF](https://advances.realtimerendering.com/s2022/SIGGRAPH2022-Advances-Lumen-Wright%20et%20al.pdf) | GI track |
 
+| 🔧 | **Screen Space Decals in Warhammer 40,000: Space Marine** — Pope Kim (Relic), SIGGRAPH 2012 Talks. | R24.1 deferred box-projected decals: the GBuffer position moved into the decal box, angle fade against the GBuffer normal, sort order — `assets/shaders/decal_apply.slang`, `include/engine/renderer/decal.hpp` |
+| 🔧 | **Fixing screen-space deferred decals** — Wronski, 2015 (blog). Why quad derivatives of the box coordinates break at depth edges. [blog](https://bartwronski.com/2015/03/12/fixing-screen-space-deferred-decals/) | R24.1 texture footprints from ray differentials instead (`lib/decal.slang` `decal_uv_gradients`) |
+| 🔧 | **Tracing Ray Differentials** — Igehy, SIGGRAPH 1999. | R24.1: the decal's uv footprint from the neighbouring pixels' rays hitting the surface plane (`lib/decal.slang`, CPU reference `decal_uv_gradients` in `src/renderer/decal.cpp`) |
+| 🔧 | **DirectX 11 Rendering in Battlefield 3** — Andersson (DICE), GDC 2011. Tiled deferred shading in one compute shader. | R24.1: decals binned per 16x16 tile in shared memory (a bit per decal keeps the draw order), then applied per pixel — `decal_apply.slang` |
+
 ## Shadows & ambient occlusion
 
 | | Reading | In quat-3d |
@@ -339,7 +344,6 @@ items G18, R23, R9.5, G19, R24; the Cozy Builder game, G16).
 | 🔧 | **Algorithms for the Reduction of the Number of Points Required to Represent a Digitized Line or its Caricature** — Douglas & Peucker, The Canadian Cartographer 10(2), 1973 (with Ramer 1972: polyline simplification). | G18.3 stroke capture: `src/spline/stroke_fit.cpp`; G16.3 footprint simplification |
 | 🔧 | **Simulation of Wrinkled Surfaces Revisited** — Mikkelsen, 2008 (MikkTSpace tangents); the reference implementation is [mmikk/MikkTSpace](https://github.com/mmikk/MikkTSpace). | R23.1 `src/geometry/tangents.cpp` (vendored in `src/geometry/vendor/mikktspace`) |
 | 🗺 | **An Ivy Generator** — Luft, 2007 (growth by direction, randomness and adhesion). [project page](https://graphics.uni-konstanz.de/~luft/ivy_generator/) | G16.4 ivy |
-| 🗺 | **Screen Space Decals in Warhammer 40,000: Space Marine** — Kim, SIGGRAPH 2012 talks. | R24 decals |
 | 🔧 | **Clipper2** — Johnson (polygon clipping and offsetting, Boost licence) and **earcut.hpp** — Mapbox (ear-clipping triangulation, ISC). [Clipper2](https://github.com/AngusJohnson/Clipper2) · [earcut.hpp](https://github.com/mapbox/earcut.hpp) | R23.1 `src/geometry/polygon.cpp`, `triangulate.cpp` |
 | 🔧 | **A Generic Solution to Polygon Clipping** — Vatti, CACM 35(7), 1992. The sweep-line clipping Clipper2 implements. [DOI](https://doi.org/10.1145/129902.129906) | R23.1 booleans / offsets via Clipper2 |
 | 🔧 | **Triangulation by Ear Clipping** — Eberly, Geometric Tools, 2002; and **FIST: Fast Industrial-Strength Triangulation of Polygons** — Held, Algorithmica 30(4), 2001. Ear clipping with hole bridging, as earcut does it. [Eberly (PDF)](https://www.geometrictools.com/Documentation/TriangulationByEarClipping.pdf) · [Held DOI](https://doi.org/10.1007/s00453-001-0028-4) | R23.1 `src/geometry/triangulate.cpp` |

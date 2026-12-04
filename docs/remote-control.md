@@ -455,6 +455,7 @@ shading, `stream_radius` resizes the streaming window keeping loaded tiles,
 `gpu` picks the generator of the next tile), `net_replicated`,
 `fog_volume` (a local fog volume placed by the transform: `shape` box/ellipsoid,
 `density` 0..1 /m, `albedo`, `edge_fade` 0..1, `height_falloff` 0..20),
+`decal` (a deferred box-projected decal placed by the transform; see "Decals" below),
 `ocean` (the scene's FFT ocean, one per scene; see "Ocean" below),
 `buoyancy` (floats the entity's dynamic rigid body on the ocean; see "Ocean"
 below: `hull` collider/box, `half_extents` (the box hull), `resolution_m`
@@ -503,6 +504,7 @@ values. Unknown fields are errors (they name the known fields).
 | `environment.set` | same shape, every field optional; `sky: "procedural" \| "hdri"`, `hdri.path` loads a file | `environment.get` result |
 | `world.ground_height` | `{points:[[x,z],...]}` (≤ 1024) | `{heights:[y \| null], generating}` — null where no tile is loaded; `not_found` without terrain |
 | `terrain.status` | — | `{present, entity, streaming, generating, tiles_loaded, tiles_wanted, anchor, tile_size, bounds:{min,max} \| null}` (`{present:false}` without terrain) |
+| `net.status` | — | `{role: "offline" \| "host" \| "client", character: id \| null}` plus, host: `{peers, authenticated, player_owner: client id \| null}` (null: the host plays the character); client: `{in_session, end_reason, end_reason_name \| null, replicated_targets}`. The networked session started by `QUAT_HOST` / `QUAT_JOIN` (see README "Networking") |
 | `terrain.get` / `terrain.set` | — / `{fields}` | see [Terrain shape](#terrain-shape-roadmap-r261) |
 | `terrain.texture_sets` | — | `{builtin:[names], project:[{name, builtin, state, error?}]}`; see [Terrain shape](#terrain-shape-roadmap-r261) |
 | `world.place_on_ground` | `{entity, at?:[x,z], align_to_normal?=false, max_tilt_deg?=30, offset?=0}` | `{id, position, world_bounds, moved_y, tilt_deg, surface:{kind, entity, y, normal} \| null}` |
@@ -713,6 +715,38 @@ screenshot.
   (YXZ); `quaternion` is the same rotation as `[x, y, z, w]`.
 - `posed: false` (with no joints) means the animation system has not posed
   that skin yet.
+
+### Animation state machines and the audio mix (A14.3, #336)
+
+An `anim_state_machine` component (on a model root, beside its `animator`)
+is authored like any component, through `scene.update`; its format is in
+the components reference (quat-mcp `content/components.md`). In play mode
+it switches the animator's clips when its transitions' conditions over
+named parameters hold. These methods are the gameplay-time reads and
+writes, as Lua's `e:set_anim_param` does them. The audio mix is scene data
+(a versioned `"audio_mix"` block in scene files, reverted on Stop like the
+rest of the scene) that the audio system applies every frame.
+
+| Method | Params | Result |
+|---|---|---|
+| `animation.params` | `{entity}` | `{entity, current (null before play), state_time, parameters: {name: value}, states: [names], clip?}` |
+| `animation.set_params` | `{entity, parameters?: {name: number\|boolean}, state?}` (at least one) | as `animation.params` |
+| `audio.mix` | `{}` | `{buses: {master\|music\|sfx\|ui\|ambience: {volume, muted}}}` |
+| `audio.set_mix` | `{buses: {<bus>: {volume? (0..4, linear), muted?}}}` | `{buses}` |
+
+- `animation.set_params` validates everything first: an undeclared
+  parameter (the error lists the declared ones), a non-numeric value or an
+  unknown state changes nothing. Booleans are stored as 1 / 0. A `state`
+  is entered on the machine's next update.
+- `scene.update` refuses an inconsistent machine with `invalid_params`
+  naming the field: transitions to unknown states, conditions over
+  undeclared parameters, duplicate state names, and clips the animator
+  does not have. Scene files load leniently (clips may still be loading).
+- The machine fires the first transition (in order) whose conditions all
+  hold and whose `exit_time` (fraction of the clip played) has passed; an
+  any-state transition (`from: "*"`) never re-enters its own target. The
+  transition's `duration` and `blend` become the animator's clip-switch
+  blend.
 - `joints` names are deduplicated. A name that no skin in the subtree has is
   `invalid_params`; the message names each skin with a sample of its joints.
   Names are checked against the skeletons before anything is collected, so
@@ -783,7 +817,10 @@ sim_time_s}`. `engine.info` also reports `paused`.
   waiting requests are accepted (beyond that a request fails with `failed`
   and queues nothing).
   `debug.resume` drops pending steps (their `debug.step`
-  replies then complete). Every simulation system advances by the same
+  replies then complete), and so does a script breakpoint or watch stop:
+  a run that ended with fewer steps than requested replies with
+  `cut_short: true` and `steps_missed` (how many never ran) next to the
+  clock state (#511). Every simulation system advances by the same
   simulated time: real frame time beyond 0.25 s (a hitch) is dropped for
   all of them, a step's `dt` is at most 1/15 s (what one physics update —
   8 fixed 1/120 s substeps — simulates exactly; `debug.step` refuses a
@@ -1426,6 +1463,10 @@ fails with `failed` ("scripts run in play mode"); without a script runtime,
 A breakpoint or watch stops the game: the simulation clock pauses at the end
 of the frame where it fired (a callback cannot be suspended mid-frame), so
 `debug.resume` continues and `debug.step` advances frame by frame. A stop
+drops the steps a `debug.step` had queued behind it (that call replies with
+`cut_short: true`), and breakpoints fire only in simulated frames: a line
+that `script.call` or `script.eval` runs while the game is paused is not a
+hit. A stop
 notes a `script_stopped` scene event (`events.poll`); `script.debug` says
 where. Mechanics and guarantees are in
 [scripting.md](scripting.md#breakpoints-and-watches).
@@ -2104,6 +2145,53 @@ keys mark them as R16.1, so they float their `half_extents` box
 | `ocean.height` | `{x, z}` or `{points: [[x, z], ...]}` (at most 1024) | `{height}` or `{heights: [...]}`: the surface's world y from the CPU reference (every cascade) |
 | `ocean.velocity` | `{x, z}` or `{points: [[x, z], ...]}` (at most 1024) | `{velocity: [x, y, z]}` or `{velocities: [...]}`: the water's orbital velocity (m/s, world) at the surface, from the CPU reference (every cascade) |
 | `ocean.buoyancy` | `{entity}` (id or unique name) | the last physics tick of its `buoyancy` body: `entity`, `simulated` (false, with `hull` null, before one), `step`, `hull` `{triangles, vertices, volume_m3, area_m2, length_m}`, `submerged_volume_m3`, `submerged_fraction`, `wetted_area_m2`, `centre_of_buoyancy`, `hydrostatic_force`, `drag_force` (with `slamming_force`, its water-entry part), `water_velocity` (mean over the wetted hull), `added_mass_kg`, and the `force` / `torque` the water applied (N, N m, world). Fails without a `buoyancy` component |
+
+## Decals (ROADMAP R24.1)
+
+Deferred box-projected decals (the `decal` component; Kim, SIGGRAPH 2012):
+paint, dirt, cracks, signs, footprints. A decal is the unit box its entity's
+transform places (scale x = width, z = height, y = how far it projects); it
+projects along the box's -Y onto every opaque surface inside it and writes
+the GBuffer's albedo, normal, roughness and metallic there before the wet
+surfaces, GTAO, SSR and the lighting, so it is lit, shadowed, wet and
+reflected with the surface. Culled on the GPU and applied per 16x16 screen
+tile (`DecalPass`), at most 1024 per frame (the nearest) and 64 distinct
+textures in view. A decal draws only once every texture it names has loaded:
+while one is loading it is skipped. When one fails (a wrong path, a broken
+image, or a path through a link out of the project: reads are confined to
+it, #385) it stays hidden, and the log says once which file failed and why.
+A decal whose textures would pass the 64 is skipped too, with one warning.
+
+Placement (the `decal.*` methods, world space): `position` (the box centre on
+the surface, required by `decal.place`), `normal` (the surface's normal:
+the box's +Y; default [0, 1, 0]), `size` ([width, height] m or one number,
+0.01..1000; default 1), `depth` (m, default 0.5), `rotation_deg` (a turn
+about the normal, -360..360). With no turn the texture's top edge faces -Z on
+floors and ceilings and up on walls (|normal.y| < 0.7).
+
+Fields: `albedo`, `normal_map`, `orm` (project-relative .png / .jpg / .jpeg /
+.ktx2; the decal.* methods check each names an image file in the project;
+the albedo's alpha is the decal's shape even when the albedo channel is off;
+the orm is glTF-packed: G roughness, B metallic), `color` (tint: `"#rrggbb"`
+or linear [r, g, b]), `opacity` (0..1), `roughness` / `metallic` (0..1:
+factors on the orm texture, or the values without one), `normal_strength`
+(0..4), `channels` (any of `albedo`, `normal`, `roughness`, `metallic`;
+default the first three), `angle_fade` ([start, end] degrees, 0..90,
+default [60, 80]: full opacity on surfaces tilted less than start from the
+projector, none past end), `edge_fade` (0..1 of the depth fading toward the
+box's faces, default 0.1), `sort_order` (integer; higher draws on top, equal
+orders in entity order), `fade_distance` (m; not drawn beyond it, 0 = always)
+and `fade_length` (m faded over before it, default 5).
+
+A decal report is `{entity, name, position, normal, size, depth,
+rotation_deg, decal: {fields}}`.
+
+| Method | Params | Result |
+|---|---|---|
+| `decal.place` | placement + any field + `name?` (default "decal") | the new decal's report; a root entity; all or nothing |
+| `decal.edit` | `{entity, ...}`: any placement field (the others keep their value) or field | its report; all or nothing |
+| `decal.remove` | `{entity, keep_entity?}` | `{removed, destroyed}`: the entity goes too when only its transform and name are left and it has no children (unless `keep_entity`) |
+| `decal.query` | `{entity}`, `{at: [x, y, z]}` (boxes containing the point), `{near: [x, y, z], radius?}` (default 10 m) or `{}`; `limit?` (1..4096, default 256) | `{decals: [report...], total}` in draw order; `total` counts matches before the limit |
 
 ## Crash reports (ROADMAP A14.2)
 

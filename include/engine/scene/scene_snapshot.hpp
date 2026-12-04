@@ -17,6 +17,7 @@
 #include <entt/entity/registry.hpp>
 
 #include "engine/core/error.hpp"
+#include "engine/scene/audio_mix.hpp"
 #include "engine/scene/physics_settings.hpp"
 
 namespace engine::scene {
@@ -43,6 +44,7 @@ struct SceneSnapshot {
     std::vector<entt::entity> entities;
     // Scene-level settings kept in the registry context (A10.1 gravity).
     scene::PhysicsSettings physics_settings{};
+    scene::AudioMix        audio_mix{}; // A14.3 bus volumes and mutes
     // The copied components, on the same entity identifiers.
     entt::registry components;
 };

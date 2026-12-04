@@ -1,6 +1,7 @@
 // Transport helpers that need no GameNetworkingSockets: address parsing,
 // server-config validation and close-reason names (declared in transport.hpp).
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -63,6 +64,10 @@ std::string close_reason_name(std::int32_t end_reason) {
         return "only IPv4 peers are accepted";
     }
     return "transport end code " + std::to_string(end_reason);
+}
+
+std::uint32_t effective_max_pending(const ServerConfig& config) {
+    return config.max_pending != 0 ? config.max_pending : std::max(1U, config.max_clients / 2U);
 }
 
 std::expected<void, core::Error> validate(const ServerConfig& config) {
