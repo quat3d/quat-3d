@@ -10,16 +10,26 @@
 // planes come from the GPU-fitted cascade buffer (Gribb & Hartmann 2001,
 // "Fast Extraction of Viewing Frustum Planes from the World-View-Projection
 // Matrix"), its near plane pushed toward the sun by the caster reach, plus
-// the projected-size and caster-distance tests for shadow views. A survivor
-// takes a slot in its draw's range of the view's visible list with one
-// atomic on that (view, draw)'s counter. The counters are descriptor-bound
-// storage buffers: atomics through buffer-device-address pointers are
-// mistranslated by MoltenVK's SPIRV-Cross (issue #130).
+// the projected-size and caster-distance tests for shadow views. Each
+// survivor also gets a level of detail (R9.4.2, lib/instance_lod.slang;
+// contract in engine/renderer/instance_lod.hpp) and belongs to a solid or
+// fading bucket of its (view, draw) per level.
 //
-// Each survivor also gets a level of detail (R9.4.2, lib/instance_lod.slang;
-// contract in engine/renderer/instance_lod.hpp) and is counted into a solid
-// or fading bucket of its (view, draw) per level; the slot the atomic hands
-// out is kept in the decision buffer.
+// The order of a bucket's entries in the visible list is the instance index
+// order, whatever order the GPU runs the workgroups in (#599: slots handed
+// out by an atomic made the draw order, and with it overlapping fragments'
+// blending and tie-breaking, vary from run to run). Its slot is the number
+// of survivors of the same bucket before it: its rank among the chunk's
+// threads (decided in compute_main from group-shared entries), plus the
+// survivors of the draw's earlier chunks (scan_main, an exclusive scan of
+// the per-chunk counts compute_main writes). The (view, draw, bucket)
+// totals still come from atomics, but they add up the same in any order.
+// The counters are descriptor-bound storage buffers: atomics through
+// buffer-device-address pointers are mistranslated by MoltenVK's
+// SPIRV-Cross (issue #130).
+//
+// scan_main: one thread per (view, draw, bucket) turns the per-chunk counts
+// of the draw's chunks into each chunk's first slot within the bucket.
 //
 // finalize_main: one thread per (view, draw) turns the bucket counts into
 // offsets inside the draw's visible range and writes the indirect commands:
@@ -29,7 +39,8 @@
 // zeroed, and the half's draw count for vkCmdDrawIndexedIndirectCount.
 //
 // scatter_main: per instance and view, writes each decision's visible entry
-// (instance index, fade) at its bucket's offset plus its slot.
+// (instance index, fade) at its bucket's offset plus its chunk's first slot
+// plus its rank in the chunk.
 //
 // The structure follows Haar & Aaltonen 2015, "GPU-Driven Rendering
 // Pipelines" (SIGGRAPH Advances in Real-Time Rendering).
@@ -45,7 +56,7 @@ static const uint KIND_CASCADE = 1;
 static const uint KIND_ALL = 2;
 static const uint NEVER_CULL = 1;
 
-// Mirrors engine::renderer::CullDrawGpu (48 bytes).
+// Mirrors engine::renderer::CullDrawGpu (64 bytes).
 struct CullDraw {
     float4 local_sphere;  // object-space bounds: xyz centre, w radius
     uint   first_instance;
@@ -56,6 +67,10 @@ struct CullDraw {
     uint   flags;
     float  lod_bias;        // size scaled by 2^-bias
     uint   lod_count;       // the mesh's levels
+    uint   first_chunk;     // index of the draw's first chunk in g_chunks
+    uint   pad0;
+    uint   pad1;
+    uint   pad2;
 }
 
 // Mirrors engine::renderer::CullViewGpu (112 bytes).
@@ -94,13 +109,17 @@ StructuredBuffer<CascadeData>    g_cascades;
 StructuredBuffer<uint2>          g_submeshes; // per (draw, level, submesh): (index count, first index)
 RWStructuredBuffer<uint>         g_counts;    // [(view * draw_count + draw) * BUCKETS + bucket]
 RWStructuredBuffer<uint>         g_offsets;   // same layout: bucket start in the draw's range
-RWStructuredBuffer<uint4>        g_decisions; // [view * instance_count + instance]
+RWStructuredBuffer<uint>         g_chunk_counts; // [(chunk * view_count + view) * BUCKETS + bucket]: survivors, then (scan_main) the chunk's first slot
+RWStructuredBuffer<uint4>        g_decisions; // [view * instance_count + instance]: per entry (bucket + 1 | fade, rank in the chunk)
 RWStructuredBuffer<uint>         g_history;   // [view * slots + slot] (instance_lod.hpp)
 RWStructuredBuffer<VisibleInstance> g_visible; // [view * 2 * instance_count + entry]
 RWStructuredBuffer<uint>         g_commands;  // VkDrawIndexedIndirectCommand (5 uints) each
 RWStructuredBuffer<uint>         g_draw_counts; // [(view * draw_count + draw) * 2 + half]
 
-static const uint BUCKETS = 2 * MAX_LODS;
+static const uint BUCKETS = 2 * MAX_LODS; // <= CHUNK: one thread of a chunk totals each bucket
+
+// The chunk's entries of the view being decided: bucket + 1 (0 = none).
+groupshared uint g_chunk_buckets[CHUNK * 2];
 
 // Inward, normalised plane from a row of the clip matrix (cascade c).
 float4 normalised(float4 p) {
@@ -222,33 +241,41 @@ float entry_fade(uint e) {
 [numthreads(64, 1, 1)]
 void compute_main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     uint chunk = group.y * g_params.groups_x + group.x;
-    if (chunk >= g_params.chunk_count) return;
+    if (chunk >= g_params.chunk_count) return; // uniform: the whole group
     uint2 work = g_chunks[chunk];
     CullDraw draw = g_draws[work.x];
     uint local = work.y + thread.x;
-    if (local >= draw.instance_count) return;
+    // The threads past the draw's last instance still reach the barriers.
+    bool live = local < draw.instance_count;
     uint index = draw.first_instance + local;
 
     // World bounding sphere: centre through the model, radius scaled by the
     // largest axis scale (instance_cull.hpp world_sphere).
-    InstanceData inst = g_instances[index];
-    float3 centre = inst.world_position(draw.local_sphere.xyz).xyz;
-    float3x3 m = (float3x3)inst.model;
-    float sx = dot(mul(m, float3(1, 0, 0)), mul(m, float3(1, 0, 0)));
-    float sy = dot(mul(m, float3(0, 1, 0)), mul(m, float3(0, 1, 0)));
-    float sz = dot(mul(m, float3(0, 0, 1)), mul(m, float3(0, 0, 1)));
-    float radius = draw.local_sphere.w * sqrt(max(sx, max(sy, sz)));
-
-    // History key (instance_lod.hpp set_lod_key): slot + 1 and its tag.
-    uint slot1 = uint(inst.normal_c2.w);
+    float3 centre = float3(0.0);
+    float radius = 0.0;
+    uint slot1 = 0;
+    uint tag = 0;
     uint slots = g_params.lod_info.x;
-    bool keyed = slot1 > 0 && slot1 <= slots;
-    uint tag = keyed ? uint(inst.normal_c1.w) : 0u;
+    bool keyed = false;
+    if (live) {
+        InstanceData inst = g_instances[index];
+        centre = inst.world_position(draw.local_sphere.xyz).xyz;
+        float3x3 m = (float3x3)inst.model;
+        float sx = dot(mul(m, float3(1, 0, 0)), mul(m, float3(1, 0, 0)));
+        float sy = dot(mul(m, float3(0, 1, 0)), mul(m, float3(0, 1, 0)));
+        float sz = dot(mul(m, float3(0, 0, 1)), mul(m, float3(0, 0, 1)));
+        radius = draw.local_sphere.w * sqrt(max(sx, max(sy, sz)));
+
+        // History key (instance_lod.hpp set_lod_key): slot + 1 and its tag.
+        slot1 = uint(inst.normal_c2.w);
+        keyed = slot1 > 0 && slot1 <= slots;
+        tag = keyed ? uint(inst.normal_c1.w) : 0u;
+    }
 
     for (uint v = 0; v < g_params.view_count; ++v) {
         uint4 decision = uint4(0);
         CullView view = g_params.views[v];
-        if (accepts(view, draw, centre, radius)) {
+        if (live && accepts(view, draw, centre, radius)) {
             LodStep step;
             step.count = 1;
             step.buckets = uint2(solid_bucket(0), 0);
@@ -272,15 +299,63 @@ void compute_main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
                 step.buckets.x = fading_bucket(step.buckets.x % MAX_LODS);
                 step.fades.x = fade;
             }
-            uint base = (v * g_params.draw_count + work.x) * BUCKETS;
             for (uint e = 0; e < step.count; ++e) {
-                uint slot;
-                InterlockedAdd(g_counts[base + step.buckets[e]], 1u, slot);
                 decision[e * 2] = pack_entry(step.buckets[e], step.fades[e]);
-                decision[e * 2 + 1] = slot;
             }
         }
-        g_decisions[v * g_params.instance_count + index] = decision;
+
+        // Rank each entry among the chunk's: the entries of the same bucket
+        // from the threads before this one (and this thread's first entry).
+        g_chunk_buckets[thread.x * 2] = decision.x & 0xFFu;
+        g_chunk_buckets[thread.x * 2 + 1] = decision.z & 0xFFu;
+        GroupMemoryBarrierWithGroupSync();
+        for (uint e = 0; e < 2; ++e) {
+            uint bucket1 = decision[e * 2] & 0xFFu;
+            if (bucket1 == 0) continue;
+            uint rank = e == 1 && g_chunk_buckets[thread.x * 2] == bucket1 ? 1u : 0u;
+            for (uint t = 0; t < thread.x; ++t) {
+                rank += (g_chunk_buckets[t * 2] == bucket1 ? 1u : 0u) +
+                        (g_chunk_buckets[t * 2 + 1] == bucket1 ? 1u : 0u);
+            }
+            decision[e * 2 + 1] = rank;
+        }
+        // One thread per bucket totals the chunk's entries: the chunk's
+        // count (for scan_main) and a share of the (view, draw)'s.
+        if (thread.x < BUCKETS) {
+            uint n = 0;
+            for (uint t = 0; t < CHUNK * 2; ++t) {
+                n += g_chunk_buckets[t] == thread.x + 1 ? 1u : 0u;
+            }
+            g_chunk_counts[(chunk * g_params.view_count + v) * BUCKETS + thread.x] = n;
+            if (n > 0) {
+                uint base = (v * g_params.draw_count + work.x) * BUCKETS;
+                uint unused;
+                InterlockedAdd(g_counts[base + thread.x], n, unused);
+            }
+        }
+        // The next view reuses the group-shared entries.
+        GroupMemoryBarrierWithGroupSync();
+        if (live) g_decisions[v * g_params.instance_count + index] = decision;
+    }
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void scan_main(uint3 id : SV_DispatchThreadID) {
+    uint total = g_params.view_count * g_params.draw_count * BUCKETS;
+    if (id.x >= total) return;
+    uint bucket = id.x % BUCKETS;
+    uint view_draw = id.x / BUCKETS;
+    uint v = view_draw / g_params.draw_count;
+    CullDraw draw = g_draws[view_draw - v * g_params.draw_count];
+    // The chunks of a draw are consecutive; an invalid draw has none.
+    uint chunks = (draw.instance_count + CHUNK - 1) / CHUNK;
+    uint run = 0;
+    for (uint c = 0; c < chunks; ++c) {
+        uint at = ((draw.first_chunk + c) * g_params.view_count + v) * BUCKETS + bucket;
+        uint n = g_chunk_counts[at];
+        g_chunk_counts[at] = run;
+        run += n;
     }
 }
 
@@ -301,7 +376,9 @@ void scatter_main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
             uint packed = decision[e * 2];
             if (packed == 0) continue;
             uint bucket = (packed & 0xFFu) - 1;
-            uint pos = 2 * draw.first_instance + g_offsets[base + bucket] + decision[e * 2 + 1];
+            uint first = g_chunk_counts[(chunk * g_params.view_count + v) * BUCKETS + bucket];
+            uint pos = 2 * draw.first_instance + g_offsets[base + bucket] + first +
+                       decision[e * 2 + 1];
             VisibleInstance entry;
             entry.index = index;
             entry.fade = entry_fade(packed);

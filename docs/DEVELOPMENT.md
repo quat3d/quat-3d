@@ -599,7 +599,7 @@ balanced on lavapipe render times; the last shard takes every row that
 names none, and keeps the time-of-day
 rows together, though the merge job also re-runs their order check over
 all shards' rows, so it does not depend on where they land. The determinism
-step fails if `mountain-forest` or `showcase` is no longer a scene.
+step fails if `mountain-forest`, `showcase` or `scatter-curves` is no longer a scene.
 
 **Re-runs and artifacts.** "Re-run failed jobs" re-runs only the failed jobs
 and their dependents, so a job re-run in attempt 2 must find the artifacts
@@ -910,8 +910,8 @@ Gates and policies:
   the async work, and lavapipe's seconds-long frames hid it: an NVIDIA L4
   rendered the vista scene in 2 s and captured its placeholder. The
   `Determinism check`
-  step renders `mountain-forest` and `showcase` a second time, in the
-  screenshot shard that rendered them, with the same binary, and requires
+  step renders `mountain-forest`, `showcase` and `scatter-curves` a second time,
+  in the screenshot shard that rendered them, with the same binary, and requires
   the PPM to be bit-identical to the Screenshots step's
   (`scripts/compare_ppm.py`); on failure the PPMs are uploaded as
   `linux-determinism-<shard index>`. New per-frame state must read the frame

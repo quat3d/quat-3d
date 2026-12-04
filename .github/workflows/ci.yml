@@ -894,7 +894,7 @@ jobs:
         id: shots
         continue-on-error: true
         env:
-          KEEP_PPM: mountain-forest showcase editor-inspector noon
+          KEEP_PPM: mountain-forest showcase scatter-curves editor-inspector noon
           QUAT_PIPELINE_CACHE_DIR: ${{ runner.temp }}/pipeline-cache
           # Manual comparison runs only (#367); empty otherwise.
           QUAT_TONEMAP: ${{ github.event_name == 'workflow_dispatch' && inputs.tonemap || '' }}
@@ -932,7 +932,9 @@ jobs:
       # fixed 1/60 s (QUAT_MAX_FRAMES), so a second render of these scenes
       # must be bit-identical to the Screenshots step's. mountain-forest has
       # the most time-driven content (grass wind, foliage, clouds); showcase
-      # is the control. Each shard re-renders the ones it rendered, with the
+      # is the control; scatter-curves draws thousands of GPU-culled
+      # instances, whose order in the draw must not depend on how the device
+      # schedules the cull workgroups (#599). Each shard re-renders the ones it rendered, with the
       # same binary on the same runner (both sit in the last shard today).
       # Fails the job; the PPMs are uploaded for diffing. Full tier only
       # (merge queue, master, ci:full): a PR that breaks determinism is
@@ -947,7 +949,7 @@ jobs:
           # The scenes must exist in the table: a renamed or removed one
           # would otherwise leave every shard with nothing to compare.
           all=$(env -u SHARD scripts/ci-screenshots.sh --list)
-          for scene in mountain-forest showcase; do
+          for scene in mountain-forest showcase scatter-curves; do
             if ! grep -qxF "$scene" <<<"$all"; then
               echo "::error title=Determinism check::$scene is not a scene of scripts/ci-screenshots.sh"
               exit 1
@@ -955,7 +957,7 @@ jobs:
           done
           mine=$(scripts/ci-screenshots.sh --list)
           scenes=""
-          for scene in mountain-forest showcase; do
+          for scene in mountain-forest showcase scatter-curves; do
             if grep -qxF "$scene" <<<"$mine"; then scenes="$scenes $scene"; fi
           done
           scenes="${scenes# }"
