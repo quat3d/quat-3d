@@ -154,6 +154,10 @@ struct RtsMapSource {
 // what the stale check compares with a fresh gather.
 [[nodiscard]] std::uint64_t rts_map_source_hash(const RtsMapSource& source);
 
+// The portals the grid implies, in file order (what the bake stores, and what
+// the parser requires a file's portals to equal).
+[[nodiscard]] std::vector<RtsPortal> derive_rts_portals(const RtsMap& map);
+
 // Bakes the grid, the sectors, the portals and their links. Deterministic:
 // the same source gives the same bytes on every platform.
 [[nodiscard]] std::expected<RtsMap, core::Error> bake_rts_map(const RtsMapSource& source);

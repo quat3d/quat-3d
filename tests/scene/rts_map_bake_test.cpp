@@ -3,6 +3,7 @@
 // agreement, and the stale check.
 
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include <entt/entity/registry.hpp>
@@ -100,6 +101,16 @@ TEST(RtsMapScene, AHugeTileIsRefusedNotUndefined) {
     map.tile_size_m = 1.0e30F;
     const scene::NavTerrainTile tile{&map, glm::vec3(0.0F)};
     EXPECT_FALSE(scene::gather_rts_map_source(registry, std::span(&tile, 1), {}));
+}
+
+TEST(RtsMapScene, ABadTileSizeIsRefused) {
+    entt::registry registry;
+    for (const float size : {0.0F, -4.0F, std::numeric_limits<float>::quiet_NaN(), 1.0e9F}) {
+        terrain::Heightmap map = ramp_tile();
+        map.tile_size_m = size;
+        const scene::NavTerrainTile tile{&map, glm::vec3(0.0F)};
+        EXPECT_FALSE(scene::gather_rts_map_source(registry, std::span(&tile, 1), {})) << size;
+    }
 }
 
 TEST(RtsMapScene, CellsOffTheTerrainAreBlocked) {

@@ -18,6 +18,12 @@
 //     diagonal plus a margin) from the nearest walkable polygon is blocked,
 //     so the grid and the navmesh agree on what is walkable.
 // Steepness and the size classes follow in bake_rts_map.
+//
+// The stale check is exact on one platform only: the sources are integers,
+// but they come from float sampling (heightmap interpolation, matrix
+// inverses, rounding), which a different compiler, CPU or FMA contraction can
+// change by a centimetre. A map is baked from, and checked against, the same
+// build; what lockstep peers compare is the file's hash, never a re-gather.
 
 #include <cstdint>
 #include <expected>
