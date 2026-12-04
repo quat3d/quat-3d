@@ -88,6 +88,21 @@ void DecalTextures::begin_frame() {
     overflowed_ = false;
 }
 
+void DecalTextures::keep_alive(std::string_view albedo, std::string_view normal,
+                               std::string_view orm) {
+    const std::array<std::pair<std::string_view, DecalTextureKind>, 3> named{{
+        {albedo, DecalTextureKind::albedo},
+        {normal, DecalTextureKind::normal},
+        {orm, DecalTextureKind::orm},
+    }};
+    for (const auto& [path, kind] : named) {
+        if (path.empty()) continue;
+        if (const auto it = entries_.find(Key{std::string(path), kind}); it != entries_.end()) {
+            it->second.last_asked = frame_;
+        }
+    }
+}
+
 std::expected<glm::uvec3, DecalSlotMiss>
 DecalTextures::slots(std::string_view albedo, std::string_view normal, std::string_view orm) {
     const std::array<std::pair<std::string_view, DecalTextureKind>, 3> wanted{{
@@ -142,7 +157,7 @@ DecalTextures::slots(std::string_view albedo, std::string_view normal, std::stri
 std::expected<DecalTextures::Location, core::Error>
 DecalTextures::resolve(std::string_view path) const {
     auto found = core::find_file_in_roots(project_root_, engine_root_, path);
-    if (!found) return std::unexpected(found.error());
+    if (!found) return std::unexpected(found.error().error);
     return Location{std::move(found->root), std::move(found->file)};
 }
 

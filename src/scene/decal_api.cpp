@@ -139,9 +139,10 @@ void read_placement(JsonFields& f, DecalPlacement& p) {
         const std::string& path = it->get_ref<const std::string&>();
         auto where = core::find_file_in_roots(roots.project, roots.engine, path);
         if (!where) {
-            return fail(std::string(key) + ": " + (where.error().message == "no such file in the project"
-                                                       ? "no file '" + path + "' in the project"
-                                                       : where.error().message));
+            return fail(std::string(key) + ": " +
+                        (where.error().kind == core::FindFileError::Kind::not_found
+                             ? "no file '" + path + "' in the project"
+                             : where.error().error.message));
         }
         if (!texture_extension(where->file)) {
             return fail(std::string(key) + ": '" + path + "' is not a .png, .jpg or .ktx2 image");

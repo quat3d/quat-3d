@@ -86,6 +86,37 @@ TEST(GpuDecalTextures, AskedForTexturesAreNeverDropped) {
     EXPECT_EQ(t.status(k_path, r::DecalTextureKind::albedo)->state, r::DecalTextureState::loaded);
 }
 
+// A decal the view culls asks for nothing, but still owns its textures: the
+// caller keeps them alive, and they outlast any number of idle frames. A
+// path nobody has asked for is not loaded by it.
+TEST(GpuDecalTextures, KeepAliveSparesAnUnaskedTextureAndLoadsNothing) {
+    QUAT_REQUIRE_GPU(g);
+    quat::test::TempDir project("decal-textures");
+    write_png(project.path() / k_path, 4, 200);
+    write_png(project.path() / "tex/other.png", 4, 90);
+    r::DecalTextures t(g->allocator, g->transfer);
+    t.set_roots(project.path(), {});
+    t.set_evict_after_frames(2);
+    (void)asked_and_ready(t);
+    (void)t.wait();
+    for (int i = 0; i < 20; ++i) {
+        t.begin_frame();
+        t.keep_alive(k_path, "", "tex/other.png");
+        (void)t.poll();
+    }
+    const auto kept = t.status(k_path, r::DecalTextureKind::albedo);
+    ASSERT_TRUE(kept.has_value());
+    EXPECT_EQ(kept->state, r::DecalTextureState::loaded) << "never idle: a live decal owns it";
+    EXPECT_FALSE(t.status("tex/other.png", r::DecalTextureKind::orm).has_value())
+        << "keeping alive starts no load";
+    // Without it, the same texture goes.
+    for (int i = 0; i < 4; ++i) {
+        t.begin_frame();
+        (void)t.poll();
+    }
+    EXPECT_FALSE(t.status(k_path, r::DecalTextureKind::albedo).has_value());
+}
+
 TEST(GpuDecalTextures, ChangedFilesReloadOnlyWithHotReload) {
     QUAT_REQUIRE_GPU(g);
     quat::test::TempDir project("decal-textures");

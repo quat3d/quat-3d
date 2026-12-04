@@ -15,9 +15,13 @@
 // the finished ones and, when hot reload is on (set_hot_reload: editor
 // builds only), reloads files that changed on disk, about once a second.
 // Replaced textures are released a few frames later, so a frame in flight
-// never samples a destroyed view. A texture no decal has asked for in
-// `evict_after_frames` frames is dropped the same way (#469), so a long
-// session does not keep every texture it ever named.
+// never samples a destroyed view. A texture that neither slots() nor
+// keep_alive() has named in `evict_after_frames` frames is dropped the same
+// way (#469), so a long session does not keep every texture it ever named;
+// the caller keeps alive the textures of every live decal, drawn or not, so
+// one that is merely out of view (or culled) is never evicted and does not
+// pop in when it returns. The frame count is begin_frame()'s: call it every
+// frame.
 //
 // Per frame: begin_frame(), then slots() for each decal, then views() is the
 // slot table DecalPass binds. A decal draws only once every texture it names
@@ -99,8 +103,11 @@ public:
     void set_evict_after_frames(std::uint64_t frames) { evict_after_ = frames; }
     static constexpr std::uint64_t k_default_evict_frames = 1800; // 30 s at 60 fps
 
-    // Clears this frame's slot table.
+    // Clears this frame's slot table and advances the frame count.
     void begin_frame();
+    // Marks a decal's textures as in use this frame without putting them in
+    // the table or starting a load (a decal the view culls still owns them).
+    void keep_alive(std::string_view albedo, std::string_view normal, std::string_view orm);
     // The slots of one decal's albedo, normal map and ORM in this frame's
     // table (decal_no_texture for an empty path), all added together or none:
     // a miss when one of them is loading or failed, or when they do not fit

@@ -34,21 +34,28 @@ std::expected<fs::path, Error> confine_to_root(const fs::path& root, std::string
     return root / norm;
 }
 
-std::expected<FoundFile, Error> find_file_in_roots(const fs::path& project, const fs::path& fallback,
-                                                   std::string_view relative) {
-    auto own = confine_to_root(project.empty() ? fs::path(".") : project, relative);
-    if (!own) return std::unexpected(own.error());
-    std::error_code ec;
-    if (fs::is_regular_file(*own, ec)) {
-        return FoundFile{project.empty() ? fs::path(".") : project, std::move(*own)};
+std::expected<FoundFile, FindFileError> find_file_in_roots(const fs::path& project,
+                                                            const fs::path& fallback,
+                                                            std::string_view relative) {
+    const auto invalid = [](std::string what) {
+        return std::unexpected(FindFileError{FindFileError::Kind::invalid_path, Error{std::move(what)}});
+    };
+    if (project.empty()) return invalid("there is no project root to look in");
+    if (relative.find(':') != std::string_view::npos) {
+        return invalid("the path contains ':' (not a portable file name)");
     }
+    auto own = confine_to_root(project, relative);
+    if (!own) return std::unexpected(FindFileError{FindFileError::Kind::invalid_path, own.error()});
+    std::error_code ec;
+    if (fs::is_regular_file(*own, ec)) return FoundFile{project, std::move(*own)};
     if (!fallback.empty()) {
         if (auto builtin = confine_to_root(fallback, relative);
             builtin && fs::is_regular_file(*builtin, ec)) {
             return FoundFile{fallback, std::move(*builtin)};
         }
     }
-    return std::unexpected(Error{"no such file in the project"});
+    return std::unexpected(
+        FindFileError{FindFileError::Kind::not_found, Error{"no such file in the project"}});
 }
 
 std::expected<ProjectPath, Error> resolve_project_path(const fs::path& root,

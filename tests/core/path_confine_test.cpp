@@ -123,16 +123,16 @@ TEST(PathConfine, FindsAFileInTheProjectThenInTheFallbackRoot) {
     engine.write("assets/mine.png", "shadowed");
 
     auto own = engine::core::find_file_in_roots(project.path(), engine.path(), "assets/mine.png");
-    ASSERT_OK(own);
+    ASSERT_TRUE(own.has_value());
     EXPECT_EQ(own->root, project.path()) << "the project's file wins";
     EXPECT_EQ(own->file, project.path() / "assets" / "mine.png");
 
     auto builtin = engine::core::find_file_in_roots(project.path(), engine.path(), "assets/builtin.png");
-    ASSERT_OK(builtin);
+    ASSERT_TRUE(builtin.has_value());
     EXPECT_EQ(builtin->root, engine.path()) << "a built-in asset the project lacks";
 
-    EXPECT_ERR(engine::core::find_file_in_roots(project.path(), engine.path(), "assets/none.png"));
-    EXPECT_ERR(engine::core::find_file_in_roots(project.path(), {}, "assets/builtin.png"))
+    EXPECT_FALSE(engine::core::find_file_in_roots(project.path(), engine.path(), "assets/none.png").has_value());
+    EXPECT_FALSE(engine::core::find_file_in_roots(project.path(), {}, "assets/builtin.png").has_value())
         << "without a fallback root the built-in file is not found";
 }
 
@@ -141,7 +141,54 @@ TEST(PathConfine, AnInvalidPathIsRefusedWhateverTheFallbackHolds) {
     quat::test::TempProject engine("quat_find_engine");
     engine.write("assets/builtin.png", "e");
     for (const char* bad : {"", "../x.png", "/etc/passwd", "assets/../../escape.png"}) {
-        EXPECT_ERR(engine::core::find_file_in_roots(project.path(), engine.path(), bad)) << bad;
+        EXPECT_FALSE(engine::core::find_file_in_roots(project.path(), engine.path(), bad).has_value()) << bad;
+    }
+}
+
+TEST(PathConfine, FindFileErrorsSayWhetherThePathOrTheFileIsWrong) {
+    using engine::core::FindFileError;
+    quat::test::TempProject project("quat_find_project");
+    quat::test::TempProject engine("quat_find_engine");
+    project.write("assets/mine.png", "p");
+    const auto kind_of = [&](std::string_view path) {
+        auto r = engine::core::find_file_in_roots(project.path(), engine.path(), path);
+        EXPECT_FALSE(r.has_value()) << path;
+        return r ? FindFileError::Kind::not_found : r.error().kind;
+    };
+    EXPECT_EQ(kind_of("assets/none.png"), FindFileError::Kind::not_found);
+    EXPECT_EQ(kind_of("../x.png"), FindFileError::Kind::invalid_path);
+    EXPECT_EQ(kind_of(""), FindFileError::Kind::invalid_path);
+    // ':' in any component: an NTFS alternate data stream or a drive, which
+    // no OS takes as a portable file name.
+    EXPECT_EQ(kind_of("assets/mine.png:stream"), FindFileError::Kind::invalid_path);
+    EXPECT_EQ(kind_of("assets/a:b/mine.png"), FindFileError::Kind::invalid_path);
+    EXPECT_EQ(kind_of("C:mine.png"), FindFileError::Kind::invalid_path);
+}
+
+TEST(PathConfine, FindFileRefusesAnEmptyProjectRootInsteadOfReadingTheWorkingDirectory) {
+    quat::test::TempProject engine("quat_find_engine");
+    engine.write("assets/builtin.png", "e");
+    auto r = engine::core::find_file_in_roots({}, engine.path(), "assets/builtin.png");
+    ASSERT_FALSE(r.has_value());
+    EXPECT_EQ(r.error().kind, engine::core::FindFileError::Kind::invalid_path);
+}
+
+TEST(PathConfine, FindFileDoesNotFollowProjectSymlinksOutOfTheProject) {
+    quat::test::TempProject project("quat_find_project");
+    quat::test::TempProject engine("quat_find_engine");
+    quat::test::TempProject elsewhere("quat_find_elsewhere");
+    engine.write("assets/builtin.png", "e");
+    elsewhere.write("secret.png", "s");
+    std::error_code ec;
+    fs::create_directory_symlink(elsewhere.path(), project.path() / "link", ec);
+    if (ec) GTEST_SKIP() << "no directory symlinks here: " << ec.message();
+    fs::create_directory_symlink(engine.path() / "assets", project.path() / "into_engine", ec);
+    // A symlink to a directory outside the project, and one into the engine
+    // root: neither is the project's file, whatever it points at.
+    for (const char* path : {"link/secret.png", "into_engine/builtin.png"}) {
+        auto r = engine::core::find_file_in_roots(project.path(), engine.path(), path);
+        ASSERT_FALSE(r.has_value()) << path;
+        EXPECT_EQ(r.error().kind, engine::core::FindFileError::Kind::invalid_path) << path;
     }
 }
 

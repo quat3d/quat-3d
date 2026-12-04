@@ -66,6 +66,14 @@ public:
     add_cluster_cull(engine::rhi::RenderGraph& graph, std::uint32_t slot,
                      const engine::renderer::ClusteredLights& lights);
 
+    // Frames a texture may go unreferenced before it is evicted (default
+    // DecalTextures::k_default_evict_frames; tests shorten it).
+    void set_texture_evict_after_frames(std::uint64_t frames) {
+        evict_after_ = frames;
+        if (textures_) textures_->set_evict_after_frames(frames);
+    }
+    // GPU records cached for the live decals (tests, debug stats).
+    [[nodiscard]] std::size_t cached_records() const { return gpu_cache_.size(); }
     // Decals drawn by the last frame (debug stats).
     [[nodiscard]] std::uint32_t drawn() const { return drawn_; }
     // Decals the last frame skipped because a texture was loading, failed or
@@ -97,6 +105,7 @@ private:
     std::uint32_t                       drawn_ = 0;
     std::uint32_t                       skipped_ = 0;
     bool                                warned_overflow_ = false;
+    std::optional<std::uint64_t>        evict_after_;
 };
 
 } // namespace quat::app
