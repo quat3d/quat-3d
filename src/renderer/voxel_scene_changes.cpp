@@ -5,6 +5,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include "engine/asset/material_asset.hpp"
 #include "engine/asset/mesh_asset.hpp"
 #include "engine/core/xxhash64.hpp"
 
@@ -45,9 +46,11 @@ void grow(WorldBox& box, const WorldBox& by) {
 }
 
 [[nodiscard]] std::uint64_t draw_key(const InstancedDraw& d) {
+    // The assets' generations, not their addresses: a mesh or material
+    // re-created at a reused address is a different draw (#501).
     std::uint64_t key = k_fnv_basis;
-    hash_bytes(key, d.mesh);
-    hash_bytes(key, d.material);
+    hash_bytes(key, d.mesh != nullptr ? d.mesh->generation : std::uint64_t{0});
+    hash_bytes(key, d.material != nullptr ? d.material->generation : std::uint64_t{0});
     hash_bytes(key, d.skinned_vertices);
     return key;
 }
@@ -70,7 +73,10 @@ void grow(WorldBox& box, const WorldBox& by) {
     TileRecord r;
     r.key = tile_key(t);
     std::uint64_t h = r.key;
+    // The revision tells a re-baked tile whose new image view reuses the old
+    // handle value from an unchanged one (#501).
     hash_bytes(h, t.view);
+    hash_bytes(h, t.revision);
     hash_bytes(h, t.base_y);
     hash_bytes(h, t.min_height);
     hash_bytes(h, t.max_height);

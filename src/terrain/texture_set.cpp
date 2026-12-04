@@ -239,6 +239,11 @@ read_set_file(const core::ConfinedRoot& set, std::string_view name) {
         switch (read.error().kind) {
             case Kind::not_found: return c;
             case Kind::escapes:
+                // The walk refuses the folder (or one above it) being a link
+                // before it reaches the file, so tell the two apart.
+                if (read.error().base) {
+                    return fail(label, "the set's folder, or a folder above it, is a link, which is not followed");
+                }
                 return fail(label, std::string(texture_set_config_file) +
                                        " is a link outside the set's folder");
             case Kind::too_large:

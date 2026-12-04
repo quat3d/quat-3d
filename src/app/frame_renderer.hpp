@@ -71,7 +71,9 @@
 #include "engine/renderer/motion_history.hpp"
 #include "engine/renderer/non_finite_counters.hpp"
 #include "engine/renderer/ocean_sim_pass.hpp"
+#include "engine/renderer/ocean_wake_pass.hpp"
 #include "engine/renderer/ocean_surface_pass.hpp"
+#include "engine/renderer/gi_spacing_advice.hpp"
 #include "engine/renderer/probe_volume.hpp"
 #include "engine/renderer/shadow_ao_settings.hpp"
 #include "engine/renderer/render_settings.hpp"
@@ -412,6 +414,8 @@ public:
     // Bounded captures (AppConfig::settle_exposure): auto exposure seeds from
     // each frame's metering instead of adapting toward it.
     void set_settle_exposure(bool settle) { settle_exposure_ = settle; }
+    // AppConfig::tonemap_override: forces the tonemap operator (#367).
+    void set_tonemap_override(std::optional<int> op) { tonemap_override_ = op; }
     // Teardown, after the device went idle. Idempotent.
     void destroy_frame_sync();
 
@@ -629,6 +633,7 @@ private:
     float cloud_time_s_ = 0.0F;
     double material_time_s_ = 0.0; // double: no precision loss over long sessions
     bool   settle_exposure_ = false; // set_settle_exposure()
+    std::optional<int> tonemap_override_; // set_tonemap_override()
     // R13.1: while the scene has weather, the clouds' drift integrated from
     // its wind (km), and the weather / camera of the last gathered frame.
     glm::vec2                     cloud_drift_km_{0.0F};
@@ -678,10 +683,14 @@ private:
     std::optional<engine::renderer::ProbeVolume>     gi_probes_;
     std::unique_ptr<engine::renderer::VoxelTracer>   gi_tracer_;
     bool                                             gi_reset_ = false; // camera cut
+    engine::renderer::GiSpacingMonitor               gi_spacing_; // warns once about coarse probes (#442)
     // R16.1: the FFT ocean's simulation (shared by both slots: its foam
     // carries over between frames) and the wave time it last ran at.
     std::optional<engine::renderer::OceanSimPass>    ocean_sim_;
     std::optional<double>                            ocean_time_s_;
+    float                                            ocean_dt_ = 0.0F; // wave time since last frame
+    std::optional<engine::renderer::OceanWakePass>   ocean_wake_;  // hull foam (R16.3)
+    bool ocean_wake_failed_ = false; // its creation failed (warned once; not retried)
     HdriStatus                                       hdri_status_;
     bool hdri_was_active_ = false; // last frame lit by the HDRI (SSR history reset on change)
     // Debug NaN/Inf counters of the bloom / TAA guards (issue #45); empty

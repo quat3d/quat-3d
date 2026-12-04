@@ -75,6 +75,7 @@ struct Host {
 struct Peer {
     std::optional<net::NetClient> client;
     std::optional<std::string>    token; // hello to send once connected
+    bool                          hold_hello = false; // wait for send_hello()
     bool                          was_connected = false;
     std::optional<std::int32_t>   end_reason; // set once disconnected
     int                           snapshots = 0;
@@ -112,14 +113,16 @@ struct Peer {
         return s;
     }
 
+    void send_hello() {
+        const auto hello = net::encode_hello(token.value_or(""));
+        EXPECT_TRUE(hello && client->send(*hello, /*reliable=*/true));
+    }
+
     void poll() {
         for (const net::NetEvent& ev : client->poll()) {
             if (ev.type == net::NetEvent::Type::connected) {
                 was_connected = true;
-                if (token) {
-                    const auto hello = net::encode_hello(*token);
-                    EXPECT_TRUE(hello && client->send(*hello, /*reliable=*/true));
-                }
+                if (token && !hold_hello) send_hello();
             } else if (ev.type == net::NetEvent::Type::disconnected) {
                 end_reason = ev.end_reason;
             } else if (!ev.payload.empty() && ev.payload[0] == 1) { // snapshot kind
@@ -155,7 +158,10 @@ TEST(NetSessionHost, SnapshotsOnlyReachAuthenticatedPeers) {
     // Both connected and several snapshots out, then a few more frames, so
     // the silent peer has had every chance to get one.
     run(*host, {&*player, &*silent},
-        [&] { return player->snapshots >= 5 && silent->was_connected; });
+        [&] {
+            return player->snapshots >= 5 && silent->was_connected &&
+                   host->session->access().peer_count() == 2U;
+        });
     int frames = 0;
     run(*host, {&*player, &*silent}, [&] { return ++frames > 10; });
 
@@ -237,6 +243,40 @@ TEST(NetSessionHost, SilentPeersAreDroppedAtTheAuthDeadline) {
     EXPECT_EQ(silent->end_reason, reason(net::CloseReason::auth_timeout));
     EXPECT_FALSE(player->end_reason.has_value()) << "the authenticated peer stays";
     EXPECT_EQ(host->session->access().peer_count(), 1U);
+}
+
+// #507: a host frame longer than the auth timeout (a Windows lavapipe host
+// compiling pipelines) must read the hello that arrived during it before the
+// deadline is judged; aging first dropped a client that answered in time.
+TEST(NetSessionHost, AHelloQueuedDuringALongHostFrameAuthenticates) {
+    net::HostConfig config;
+    config.access.auth_timeout = 5.0F;
+    auto host = Host::start(config);
+    ASSERT_TRUE(host.has_value());
+    auto peer = Peer::connect(config.server.port, "");
+    ASSERT_TRUE(peer.has_value());
+
+    // The peer holds its hello until the host has registered the connection,
+    // so the order is deterministic: connected on both ends, hello not yet
+    // sent (host time stands still), then the hello, then the long frame.
+    peer->hold_hello = true;
+    run(*host, {&*peer},
+        [&] { return peer->was_connected && host->session->access().peer_count() == 1U; },
+        0.0F);
+    ASSERT_TRUE(peer->was_connected);
+    ASSERT_EQ(host->session->access().peer_count(), 1U);
+    ASSERT_TRUE(host->session->access().recipients().empty()) << "hello not read yet";
+    peer->send_hello();
+    // The transport cannot peek at its queue without a frame (which would read
+    // the hello and defeat the test), so a short sleep lets the loopback
+    // deliver it before the one host frame that spans the whole auth timeout.
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    host->frame(8.0F);
+
+    EXPECT_EQ(host->session->access().recipients().size(), 1U)
+        << "the queued hello authenticated the peer";
+    run(*host, {&*peer}, [&] { return peer->snapshots > 0; });
+    EXPECT_FALSE(peer->end_reason.has_value());
 }
 
 // A peer that authenticates mid-session has no delta baseline: its first

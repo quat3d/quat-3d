@@ -1,6 +1,6 @@
 //! The script debugging tools (issue #327) end to end against the mock
 //! engine: `script_inspect` forwards at once; `script_call` and `script_eval`
-//! run only once confirmed.
+//! run only once confirmed; breakpoints and watches (#331) forward at once.
 
 mod common;
 
@@ -22,6 +22,11 @@ fn handler(method: &str, _params: &Value) -> Action {
         "script.eval" => {
             Action::Reply(json!({"values": [2], "output": ["hi"], "truncated": false}))
         }
+        "script.break" => Action::Reply(json!({"breakpoint": {"id": 1, "file": "guard.lua",
+            "line": 3, "hits": 0}, "breakpoints": []})),
+        "script.watch" => Action::Reply(json!({"watch": {"id": 2}, "watches": []})),
+        "script.debug" => Action::Reply(json!({"running": true, "breakpoints": [],
+            "watches": [], "stopped": null, "paused": false})),
         _ => Action::Error(-32601, format!("unknown method '{method}'")),
     }
 }
@@ -109,5 +114,54 @@ async fn inspect_forwards_and_mutating_tools_need_confirmation() {
         engine.last_params("script.call"),
         Some(json!({"entity": "guard", "fn": "hurt", "args": [2]}))
     );
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn breakpoints_and_watches_forward_without_confirmation() {
+    let engine = MockEngine::start(None, handler).await;
+    let client = connect(&engine.addr_string()).await;
+    let tools = client.list_all_tools().await.unwrap();
+    for name in ["script_break", "script_watch", "script_debug"] {
+        let tool = tools.iter().find(|t| t.name == name).expect(name);
+        assert!(
+            tool.description.as_deref().is_some_and(|d| d.len() > 200),
+            "{name} needs its Markdown description"
+        );
+    }
+
+    let r = call(
+        &client,
+        "script_break",
+        json!({"file": "guard.lua", "line": 3, "condition": "self.hp < 10"}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(
+        engine.last_params("script.break"),
+        Some(json!({"file": "guard.lua", "line": 3, "condition": "self.hp < 10"}))
+    );
+    let r = call(&client, "script_break", json!({"remove": "all"})).await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(
+        engine.last_params("script.break"),
+        Some(json!({"remove": "all"}))
+    );
+
+    let r = call(
+        &client,
+        "script_watch",
+        json!({"expr": "self.state", "entity": 3, "break": "change"}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(
+        engine.last_params("script.watch"),
+        Some(json!({"expr": "self.state", "entity": 3, "break": "change"}))
+    );
+
+    let r = call(&client, "script_debug", json!({})).await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert!(text(&r).contains("\"running\""), "{}", text(&r));
     client.cancel().await.unwrap();
 }

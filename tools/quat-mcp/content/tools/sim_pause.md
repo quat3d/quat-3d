@@ -1,0 +1,1 @@
+Pause (`paused: true`) or resume (`false`) the simulation's ticks. While paused, the frame loop runs no ticks, the units hold their state, and `sim_step` advances it one tick at a time. Returns `paused` and the current `tick`. The debug clock (`debug_pause`) also stops the simulation, since the simulation follows simulated time.

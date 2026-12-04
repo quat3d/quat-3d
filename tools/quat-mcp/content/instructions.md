@@ -22,6 +22,8 @@ NPC behaviour is a behaviour tree per entity: `bt_leaves` lists the node kinds a
 
 Physics runs during Play (`sim_play`). `physics_get` / `physics_set` / `physics_apply` read and push bodies, `physics_set_gravity` changes the scene's gravity, and `physics_raycast_all` / `physics_overlap` / `physics_shape_cast` query the world. `events_poll` reports which bodies touched and how hard; pass its `cursor` back to read only new events. `character_move` walks character controllers. Joints (`joint` component) are authored with `scene_update`. Pair these with `debug_pause` / `debug_step` for repeatable experiments.
 
+RTS-style games run a deterministic simulation next to physics: give the scene a `sim_world` component and press Play. `units_spawn` adds units (applied at the next tick), `units_query` reads them, `sim_pause` / `sim_step` advance it tick by tick, and `sim_hash` reports the per-tick state hash. `sim_record` / `sim_replay` capture and replay a run, reporting the first tick that diverges.
+
 Gameplay is written as Lua scripts: read the `quat://docs/scripting` resource, write files with `script_create` / `script_update` (compiled first; errors name the line), attach them with the `script` component, run with `sim_play` and read `debug_log` (category `script`).
 
 Performance: `profile_frame` shows where the frame time goes (CPU and GPU per render pass and scene system), `profile_capture` records a number of frames and reports the costliest zones and the spikes over a frame budget, `profile_counters` the workload behind them (draws, triangles, GPU memory, entities). Measure before and after every change; the `find-performance-problem` workflow walks through it.

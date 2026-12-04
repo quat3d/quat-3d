@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <random>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -203,6 +204,50 @@ TEST(VoxelSceneChanges, TerrainTilesByPlacementAndContent) {
     higher.max_height = 5.0F;
     EXPECT_EQ(changes.update(nullptr, std::span(&higher, 1)).size(), 2U);
     EXPECT_EQ(changes.update(nullptr, {}).size(), 1U);
+}
+
+// #501 (from the #491 review): records were keyed by handle and pointer
+// values, which the allocator reuses. A tile re-baked into a new image whose
+// view has the old one's handle value, and a mesh or material re-created at
+// the old one's address, are changes; moving an asset (its address changes,
+// its content does not) is not.
+TEST(VoxelSceneChanges, ARecreatedTileOrAssetAtAReusedHandleOrAddressIsAChange) {
+    r::TerrainHeightTile t;
+    t.view = reinterpret_cast<VkImageView>(std::uintptr_t{0x10});
+    t.origin_xz = {0.0F, 0.0F};
+    t.size_m = 16.0F;
+    t.max_height = 3.0F;
+    t.resolution = 16;
+    t.revision = 7;
+    d::SceneChanges tiles;
+    EXPECT_EQ(tiles.update(nullptr, std::span(&t, 1)).size(), 1U);
+    EXPECT_TRUE(tiles.update(nullptr, std::span(&t, 1)).empty());
+    // Same view handle, same heights range, new content: old and new boxes.
+    r::TerrainHeightTile rebaked = t;
+    rebaked.revision = 8;
+    EXPECT_EQ(tiles.update(nullptr, std::span(&rebaked, 1)).size(), 2U);
+
+    Assets as;
+    r::InstancedDrawList list;
+    add_draw(list, as.cube, as.stone, row(3));
+    d::SceneChanges changes;
+    (void)changes.update(&list, {});
+    EXPECT_TRUE(changes.update(&list, {}).empty());
+    // The mesh re-created at the same address: every instance changes.
+    const a::MeshAsset* before = &as.cube;
+    as.cube = a::MeshAsset{};
+    as.cube.bounds = {glm::vec3(-0.5F), glm::vec3(0.5F)};
+    ASSERT_EQ(before, &as.cube);
+    EXPECT_EQ(changes.update(&list, {}).size(), 6U) << "3 instances gone, 3 new";
+    EXPECT_TRUE(changes.update(&list, {}).empty());
+    // So is the material.
+    as.stone = a::MaterialAsset{};
+    EXPECT_EQ(changes.update(&list, {}).size(), 6U);
+    // A copy of the draw list pointing at a moved asset (same generation) is not.
+    a::MeshAsset moved = std::move(as.cube);
+    r::InstancedDrawList relocated = list;
+    relocated.draws[0].mesh = &moved;
+    EXPECT_TRUE(changes.update(&relocated, {}).empty());
 }
 
 r::VoxelVolume volume(const glm::ivec3& base, const glm::ivec3& dims) {

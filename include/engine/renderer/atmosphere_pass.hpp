@@ -152,6 +152,11 @@ private:
     rhi::DescriptorSetLayout       skyview_layout_;
     rhi::ManagedPipeline           skyview_pipeline_;
     rhi::DescriptorSetLayout       sky_irradiance_layout_;
+    // Reflected binding of each kernel resource (atmosphere_pass.cpp enums).
+    std::array<std::uint32_t, 1>   transmittance_slots_{};
+    std::array<std::uint32_t, 3>   multiscatter_slots_{};
+    std::array<std::uint32_t, 4>   sky_irradiance_slots_{};
+    std::array<std::uint32_t, 5>   skyview_slots_{};
     rhi::ManagedPipeline           sky_irradiance_pipeline_;
     // Static-LUT rebake descriptors, created on the first rebake (once the
     // pass has settled in place: descriptor buffers point into db_fns_).

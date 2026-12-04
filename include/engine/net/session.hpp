@@ -23,6 +23,7 @@
 //   ... physics systems, scene.tick() ...
 //   publish()           after scene.tick() (fresh world transforms)
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -53,7 +54,7 @@ public:
 
     // Host / join with an explicit configuration, tagging the scene's
     // replicated entities. Fails for an invalid config or a transport error.
-    [[nodiscard]] static std::expected<NetSession, core::Error> host(entt::registry& registry,
+    [[nodiscard]] static std::expected<NetSession, ListenError> host(entt::registry& registry,
                                                                      const HostConfig& config);
     [[nodiscard]] static std::expected<NetSession, core::Error> join(entt::registry& registry,
                                                                      const JoinConfig& config);
@@ -130,6 +131,8 @@ private:
     // Client: the hello (sent once connected, retried while the transport
     // refuses it; inputs only follow it) and prediction state.
     std::string        join_token_;
+    // When join() opened the connection, for the "connected" log line.
+    std::chrono::steady_clock::time_point joined_at_{};
     bool               hello_sent_ = false;
     std::uint32_t      hello_refusals_ = 0;
     std::int32_t       end_reason_ = 0;
