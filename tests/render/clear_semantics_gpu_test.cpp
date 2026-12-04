@@ -433,3 +433,138 @@ TEST(GpuClearSemantics, DepthClearToOneBesideOneColourAttachmentWithTransferDst)
                                   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                                   VK_IMAGE_USAGE_TRANSFER_DST_BIT});
 }
+
+namespace {
+
+// The same question without the render graph: hand-built images, views,
+// barriers and VkRenderingInfo, one depth cleared to 1.0 with or without one
+// colour attachment beside it, then a copy out. A failure here with the
+// colour attachment is the driver's; a pass puts the fault in the graph.
+void raw_vulkan_probe(quat::test::GpuContext* g, bool with_colour, VkImageUsageFlags depth_extra) {
+    const VkDevice vk = g->device.handle();
+    auto depth_image = g->allocator.create_image(
+        VK_FORMAT_D32_SFLOAT, k_extent,
+        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | depth_extra);
+    ASSERT_OK(depth_image);
+    auto colour_image = g->allocator.create_image(
+        VK_FORMAT_R8G8B8A8_UNORM, k_extent,
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+    ASSERT_OK(colour_image);
+    const VkDeviceSize bytes = static_cast<VkDeviceSize>(k_extent.width) * k_extent.height * 4;
+    auto readback = quat::test::host_readback_buffer(g->allocator, bytes);
+    ASSERT_OK(readback);
+
+    const auto make_view = [&](VkImage image, VkFormat format, VkImageAspectFlags aspect) {
+        VkImageViewCreateInfo vi{};
+        vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        vi.image = image;
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = format;
+        vi.subresourceRange = {aspect, 0, 1, 0, 1};
+        VkImageView view = VK_NULL_HANDLE;
+        EXPECT_EQ(vkCreateImageView(vk, &vi, nullptr, &view), VK_SUCCESS);
+        return view;
+    };
+    const VkImageView depth_view =
+        make_view(depth_image->handle(), VK_FORMAT_D32_SFLOAT, VK_IMAGE_ASPECT_DEPTH_BIT);
+    const VkImageView colour_view =
+        make_view(colour_image->handle(), VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT);
+
+    const auto barrier = [](VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
+                            VkImageLayout from, VkImageLayout to, VkPipelineStageFlags2 src_stage,
+                            VkAccessFlags2 src_access, VkPipelineStageFlags2 dst_stage,
+                            VkAccessFlags2 dst_access) {
+        VkImageMemoryBarrier2 b{};
+        b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+        b.srcStageMask = src_stage;
+        b.srcAccessMask = src_access;
+        b.dstStageMask = dst_stage;
+        b.dstAccessMask = dst_access;
+        b.oldLayout = from;
+        b.newLayout = to;
+        b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = image;
+        b.subresourceRange = {aspect, 0, 1, 0, 1};
+        VkDependencyInfo dep{};
+        dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        dep.imageMemoryBarrierCount = 1;
+        dep.pImageMemoryBarriers = &b;
+        vkCmdPipelineBarrier2(cmd, &dep);
+    };
+
+    const VkBuffer dst = readback->handle();
+    auto done = quat::test::submit_and_wait(g->device, [&](VkCommandBuffer cmd) {
+        barrier(cmd, depth_image->handle(), VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0,
+                VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+                    VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
+                    VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT);
+        if (with_colour) {
+            barrier(cmd, colour_image->handle(), VK_IMAGE_ASPECT_COLOR_BIT,
+                    VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                    VK_PIPELINE_STAGE_2_NONE, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                    VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+        }
+        VkRenderingAttachmentInfo colour{};
+        colour.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        colour.imageView = colour_view;
+        colour.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        colour.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        colour.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        colour.clearValue.color = {{0.0F, 0.0F, 0.0F, 0.0F}};
+        VkRenderingAttachmentInfo depth{};
+        depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        depth.imageView = depth_view;
+        depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+        depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        depth.clearValue.depthStencil = {1.0F, 0};
+        VkRenderingInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        info.renderArea = {{0, 0}, k_extent};
+        info.layerCount = 1;
+        info.colorAttachmentCount = with_colour ? 1U : 0U;
+        info.pColorAttachments = with_colour ? &colour : nullptr;
+        info.pDepthAttachment = &depth;
+        vkCmdBeginRendering(cmd, &info);
+        vkCmdEndRendering(cmd);
+        barrier(cmd, depth_image->handle(), VK_IMAGE_ASPECT_DEPTH_BIT,
+                VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+                    VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
+                VK_ACCESS_2_TRANSFER_READ_BIT);
+        VkBufferImageCopy region{};
+        region.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+        region.imageExtent = {k_extent.width, k_extent.height, 1};
+        vkCmdCopyImageToBuffer(cmd, depth_image->handle(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                               dst, 1, &region);
+        quat::test::transfer_to_host_barrier(cmd);
+    });
+    vkDestroyImageView(vk, depth_view, nullptr);
+    vkDestroyImageView(vk, colour_view, nullptr);
+    ASSERT_OK(done);
+    ASSERT_OK(readback->invalidate_mapped());
+    std::vector<std::uint8_t> out(static_cast<std::size_t>(bytes));
+    std::memcpy(out.data(), readback->mapped(), out.size());
+    expect_all_depth(out, 1.0F);
+}
+
+} // namespace
+
+TEST(GpuClearSemantics, RawVulkanDepthOnlyClearToOne) {
+    QUAT_REQUIRE_GPU(g);
+    raw_vulkan_probe(g, false, 0);
+}
+
+TEST(GpuClearSemantics, RawVulkanDepthClearToOneBesideOneColourAttachment) {
+    QUAT_REQUIRE_GPU(g);
+    raw_vulkan_probe(g, true, 0);
+}
+
+TEST(GpuClearSemantics, RawVulkanDepthClearToOneBesideOneColourAttachmentWithTransferDst) {
+    QUAT_REQUIRE_GPU(g);
+    raw_vulkan_probe(g, true, VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+}
