@@ -105,7 +105,7 @@ Texture2D                               g_normal;
 Texture2D                               g_material;
 Texture2D                               g_depth;
 [format("rgba16f")] RWTexture2D<float4> g_hdr;
-Texture2D                               g_clearcoat; // r = coat strength, g = coat roughness
+Texture2D                               g_clearcoat; // the shading-model target (lib/shading_model.slang)
 
 // Cascaded sun shadows (bound to fallbacks when camera_pos.w < 0.5).
 Texture2DArray                g_shadow_map;
