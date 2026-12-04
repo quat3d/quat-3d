@@ -4,7 +4,6 @@
 
 #include <nlohmann/json.hpp>
 
-#include "engine/core/path_confine.hpp"
 #include "engine/scene/rts_map_api.hpp"
 #include "engine/scene/scene.hpp"
 #include "script/lua_vm.hpp"
@@ -14,15 +13,8 @@ namespace engine::script::detail {
 
 namespace {
 
-using MapFn = scene::SimApiResult (*)(entt::registry&, const nlohmann::json&, const scene::SimPathResolver&,
+using MapFn = scene::SimApiResult (*)(entt::registry&, const nlohmann::json&, const std::filesystem::path&,
                                       const scene::RtsMapTerrainProvider&);
-
-scene::SimPathResolver resolver(const ApiContext& ctx) {
-    if (ctx.services.project_root.empty()) return {};
-    return [root = ctx.services.project_root](std::string_view relative) {
-        return core::confine_to_root(root, relative);
-    };
-}
 
 // fn(spec) -> the report as a Lua table; failures raise a Lua error.
 Result<sol::object> call(ApiContext& ctx, lua_State* L, MapFn fn, const sol::object& spec, const char* name) {
@@ -34,7 +26,7 @@ Result<sol::object> call(ApiContext& ctx, lua_State* L, MapFn fn, const sol::obj
         if (!json.value) return fail(std::string(name) + ": " + json.value.error().message);
         params = std::move(*json.value);
     }
-    auto out = fn(**r.value, params, resolver(ctx), ctx.services.rts_map_terrain);
+    auto out = fn(**r.value, params, ctx.services.project_root, ctx.services.rts_map_terrain);
     if (!out) return fail(out.error().message);
     return json_to_lua(L, *out);
 }

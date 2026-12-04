@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -116,8 +117,48 @@ TEST_F(RtsMapCommands, ParametersAreValidatedAndNamed) {
     EXPECT_FALSE(std::filesystem::exists(dir.path() / "x.rtsmap"));
 }
 
+TEST_F(RtsMapCommands, OriginMustBeFiniteAndInRange) {
+    for (const double bad : {1.0e30, -1.0e30, 16385.0}) {
+        EXPECT_TRUE(contains(err("rts.map.bake", {{"path", "o.rtsmap"}, {"origin", {bad, 0}}, {"size", {8, 8}}},
+                                 code::invalid_params), "origin")) << bad;
+    }
+    // JSON has no NaN or infinity: they arrive as null (or fail to parse).
+    err("rts.map.bake", {{"path", "o.rtsmap"}, {"origin", {std::numeric_limits<double>::quiet_NaN(), 0}}, {"size", {8, 8}}},
+        code::invalid_params);
+    EXPECT_FALSE(std::filesystem::exists(dir.path() / "o.rtsmap"));
+}
+
+// A link inside the project that points outside it must not be followed
+// (core::read_confined / write_confined, #385). Skipped where links cannot
+// be made.
+TEST_F(RtsMapCommands, LinksOutOfTheProjectAreNotFollowed) {
+    quat::test::TempDir outside{"rts-map-outside"};
+    std::error_code ec;
+    std::filesystem::create_directory_symlink(outside.path(), dir.path() / "out", ec);
+    if (ec) GTEST_SKIP() << "cannot create symlinks here: " << ec.message();
+    std::filesystem::create_symlink(outside.path() / "target.rtsmap", dir.path() / "file.rtsmap", ec);
+    ASSERT_FALSE(ec);
+
+    // A linked folder leading out: both calls refuse, nothing is created outside.
+    EXPECT_TRUE(contains(err("rts.map.bake", {{"path", "out/x.rtsmap"}}, code::invalid_params), "rts.map.bake.path"));
+    err("rts.map.status", {{"path", "out/x.rtsmap"}}, code::invalid_params);
+    EXPECT_FALSE(std::filesystem::exists(outside.path() / "x.rtsmap"));
+
+    // A linked file leading out: a write replaces the link (never writes
+    // through it), a read refuses it.
+    {
+        std::ofstream(outside.path() / "target.rtsmap", std::ios::binary) << "outside";
+    }
+    err("rts.map.status", {{"path", "file.rtsmap"}}, code::invalid_params);
+    ok("rts.map.bake", {{"path", "file.rtsmap"}});
+    EXPECT_EQ(read_bytes(outside.path() / "target.rtsmap").size(), 7U) << "the outside file must be untouched";
+    EXPECT_FALSE(std::filesystem::is_symlink(dir.path() / "file.rtsmap"));
+}
+
 TEST_F(RtsMapCommands, StatusReportsMissingAndCorruptFiles) {
-    err("rts.map.status", {{"path", "nope.rtsmap"}}, code::not_found);
+    const std::string missing = err("rts.map.status", {{"path", "nope.rtsmap"}}, code::not_found);
+    EXPECT_TRUE(contains(missing, "'nope.rtsmap'")) << missing;
+    EXPECT_FALSE(contains(missing, dir.path().string())) << "errors name the request's path, not the resolved one: " << missing;
     {
         std::ofstream out(dir.path() / "junk.rtsmap", std::ios::binary);
         out << "this is not a map file at all";

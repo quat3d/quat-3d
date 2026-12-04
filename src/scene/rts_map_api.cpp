@@ -3,6 +3,7 @@
 #include "engine/scene/rts_map_api.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <fstream>
 #include <iterator>
@@ -10,7 +11,7 @@
 #include <system_error>
 #include <vector>
 
-#include "engine/core/durable_file.hpp"
+#include "engine/core/confined_file.hpp"
 #include "engine/core/json_fields.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/scene/rts_map_bake.hpp"
@@ -25,35 +26,31 @@ using namespace sim_api_detail;
 
 namespace {
 
-constexpr std::uintmax_t k_max_file_bytes = std::uintmax_t{256} << 20;
+constexpr std::uint64_t k_max_file_bytes = std::uint64_t{256} << 20;
+constexpr double k_max_origin_m = 16384.0; // the simulation's coordinate range
 constexpr std::string_view k_extension = ".rtsmap";
 
-std::expected<std::filesystem::path, SimApiError> resolve_map_path(const SimPathResolver& resolve, std::string_view field,
-                                                                   const std::string& path) {
+// The request's path: non-empty, ending in .rtsmap. Where it lands is decided
+// by core::read_confined / write_confined, which walk it from the project root
+// without following a link out of it (#385).
+std::expected<void, SimApiError> check_map_path(const std::filesystem::path& project_root, std::string_view field,
+                                                const std::string& path) {
     if (path.empty()) return invalid(std::string(field) + ": required (a project-relative path ending in .rtsmap)");
     if (path.size() < k_extension.size() || path.compare(path.size() - k_extension.size(), k_extension.size(), k_extension) != 0) {
         return invalid(std::string(field) + ": expected a path ending in .rtsmap");
     }
-    if (!resolve) return fail(SimApiFailure::unavailable, std::string(field) + ": no project root to resolve paths in");
-    auto p = resolve(path);
-    if (!p) return invalid(std::string(field) + ": " + p.error().message);
-    return *p;
+    if (project_root.empty()) return fail(SimApiFailure::unavailable, std::string(field) + ": no project root to resolve paths in");
+    return {};
 }
 
-std::expected<std::vector<std::byte>, SimApiError> read_file(const std::filesystem::path& path, std::string_view field) {
-    std::error_code ec;
-    const auto size = std::filesystem::file_size(path, ec);
-    if (ec) {
-        return fail(SimApiFailure::not_found, std::string(field) + ": cannot read " + core::path_to_generic_utf8(path) +
-                                                  " (bake it first with rts.map.bake)");
+SimApiError confined_failure(const core::ConfinedError& e, std::string_view field, const std::string& path) {
+    using Kind = core::ConfinedError::Kind;
+    const std::string what = std::string(field) + ": '" + path + "': " + e.message;
+    switch (e.kind) {
+    case Kind::not_found: return {SimApiFailure::not_found, what + " (bake it first with rts.map.bake)"};
+    case Kind::io: return {SimApiFailure::io, what};
+    default: return {SimApiFailure::invalid, what}; // escapes the project, not a file, too large, malformed
     }
-    if (size > k_max_file_bytes) return invalid(std::string(field) + ": file too large for an rtsmap");
-    std::ifstream in(path, std::ios::binary);
-    std::vector<char> chars((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (!in.good() && !in.eof()) return fail(SimApiFailure::io, std::string(field) + ": read failed");
-    std::vector<std::byte> bytes(chars.size());
-    for (std::size_t i = 0; i < chars.size(); ++i) bytes[i] = static_cast<std::byte>(chars[i]);
-    return bytes;
 }
 
 json describe(const sim::RtsMap& map, const std::string& path, std::size_t bytes) {
@@ -72,7 +69,7 @@ json describe(const sim::RtsMap& map, const std::string& path, std::size_t bytes
 
 } // namespace
 
-SimApiResult rts_map_bake(entt::registry& registry, const json& params, const SimPathResolver& resolve,
+SimApiResult rts_map_bake(entt::registry& registry, const json& params, const std::filesystem::path& project_root,
                           const RtsMapTerrainProvider& terrain) {
     core::JsonFields f(params, "rts.map.bake");
     std::string path;
@@ -89,12 +86,16 @@ SimApiResult rts_map_bake(entt::registry& registry, const json& params, const Si
         .boolean("navmesh", use_navmesh)
         .integer("max_slope_cm_per_m", slope, 1, 100000);
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
-    auto file = resolve_map_path(resolve, "rts.map.bake.path", path);
-    if (!file) return std::unexpected(file.error());
+    if (auto ok = check_map_path(project_root, "rts.map.bake.path", path); !ok) return std::unexpected(ok.error());
 
     RtsMapBakeSettings settings;
     if (!origin.empty()) {
         if (origin.size() != 2U) return invalid("rts.map.bake.origin: expected [x, z] in metres");
+        for (const double v : origin) {
+            if (!std::isfinite(v) || std::abs(v) > k_max_origin_m) {
+                return invalid("rts.map.bake.origin: expected finite metres within +-16384");
+            }
+        }
         settings.origin = glm::vec2(static_cast<float>(origin[0]), static_cast<float>(origin[1]));
     }
     if (!size.empty()) {
@@ -130,23 +131,22 @@ SimApiResult rts_map_bake(entt::registry& registry, const json& params, const Si
     auto map = bake_scene_rts_map(registry, world.tiles, settings);
     if (!map) return invalid("rts.map.bake: " + map.error().message);
     const std::vector<std::byte> bytes = sim::write_rts_map(*map);
-    if (auto ok = core::write_file_durably(*file, bytes); !ok) {
-        return fail(SimApiFailure::io, "rts.map.bake.path: " + ok.error().message);
+    if (auto ok = core::write_confined(project_root, path, bytes); !ok) {
+        return std::unexpected(confined_failure(ok.error(), "rts.map.bake.path", path));
     }
     return describe(*map, path, bytes.size());
 }
 
-SimApiResult rts_map_status(entt::registry& registry, const json& params, const SimPathResolver& resolve,
+SimApiResult rts_map_status(entt::registry& registry, const json& params, const std::filesystem::path& project_root,
                             const RtsMapTerrainProvider& terrain) {
     core::JsonFields f(params, "rts.map.status");
     std::string path;
     f.string("path", path, 1024);
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
     if (!terrain) return fail(SimApiFailure::unavailable, "rts.map.status: no terrain source in this build");
-    auto file = resolve_map_path(resolve, "rts.map.status.path", path);
-    if (!file) return std::unexpected(file.error());
-    auto bytes = read_file(*file, "rts.map.status.path");
-    if (!bytes) return std::unexpected(bytes.error());
+    if (auto ok = check_map_path(project_root, "rts.map.status.path", path); !ok) return std::unexpected(ok.error());
+    auto bytes = core::read_confined(project_root, path, k_max_file_bytes);
+    if (!bytes) return std::unexpected(confined_failure(bytes.error(), "rts.map.status.path", path));
     auto map = sim::parse_rts_map(*bytes);
     if (!map) return invalid("rts.map.status.path: " + map.error().message);
     json out = describe(*map, path, bytes->size());

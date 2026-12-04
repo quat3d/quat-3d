@@ -6,6 +6,7 @@
 // the field. The terrain and the navmesh live in the application layer, so
 // the application supplies them through a provider.
 
+#include <filesystem>
 #include <functional>
 #include <vector>
 
@@ -29,13 +30,14 @@ using RtsMapTerrainProvider = std::function<RtsMapTerrain()>;
 // {path, origin?: [x, z], size?: [w, h], navmesh?: bool, radii_cm?: [4],
 // max_slope_cm_per_m?} -> {path, width, height, origin, sectors, portals,
 // links, bytes, hash, source_hash}: bakes the scene into the project-relative
-// `path` (*.rtsmap), replacing the file.
+// `path` (*.rtsmap), replacing the file. Paths are confined to `project_root`
+// without following links out of it (core::write_confined / read_confined).
 [[nodiscard]] SimApiResult rts_map_bake(entt::registry& registry, const nlohmann::json& params,
-                                        const SimPathResolver& resolve, const RtsMapTerrainProvider& terrain);
+                                        const std::filesystem::path& project_root, const RtsMapTerrainProvider& terrain);
 // {path} -> {path, width, height, origin, sectors, portals, links, bytes,
 // hash, source_hash, stale, stale_reason?}: reads the file and re-gathers the
 // scene with the settings it was baked with.
 [[nodiscard]] SimApiResult rts_map_status(entt::registry& registry, const nlohmann::json& params,
-                                          const SimPathResolver& resolve, const RtsMapTerrainProvider& terrain);
+                                          const std::filesystem::path& project_root, const RtsMapTerrainProvider& terrain);
 
 } // namespace engine::scene

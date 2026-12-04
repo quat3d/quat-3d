@@ -33,7 +33,7 @@ TEST_F(ScriptTest, RtsMapBakeAndStatusFromLua) {
     EXPECT_TRUE(has_line(log, "bake\t64\t40\t2\t2")) << ::testing::PrintToString(log);
     EXPECT_TRUE(has_line(log, "status\tfalse\ttrue"));
     EXPECT_TRUE(has_line(log, "bad\tfalse\trts.map.bake.path: expected a path ending in .rtsmap"));
-    EXPECT_TRUE(has_line(log, "missing\tfalse\trts.map.status.path: cannot read"));
+    EXPECT_TRUE(has_line(log, "missing\tfalse\trts.map.status.path: 'maps/missing.rtsmap': "));
     EXPECT_TRUE(std::filesystem::exists(dir.path() / "maps" / "lua.rtsmap"));
 }
 

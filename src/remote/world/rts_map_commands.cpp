@@ -4,7 +4,6 @@
 
 #include <nlohmann/json.hpp>
 
-#include "engine/core/path_confine.hpp"
 #include "engine/scene/rts_map_api.hpp"
 #include "engine/scene/scene.hpp"
 #include "internal.hpp"
@@ -24,11 +23,8 @@ RpcResult to_rpc(scene::SimApiResult r) {
     return rpc_fail(rpc_code::internal_error, r.error().message);
 }
 
-scene::SimPathResolver resolver(const Context& ctx) {
-    if (!ctx.services.project_root) return {};
-    return [root = ctx.services.project_root()](std::string_view relative) {
-        return core::confine_to_root(root, relative);
-    };
+std::filesystem::path project_root(const Context& ctx) {
+    return ctx.services.project_root ? ctx.services.project_root() : std::filesystem::path{};
 }
 
 } // namespace
@@ -40,14 +36,14 @@ void register_rts_map_commands(RpcServer& server, const ContextPtr& ctx) {
                       "radii_cm?: [4], max_slope_cm_per_m?}: {path, width, height, origin, sectors, portals, "
                       "links, bytes, hash, source_hash, navmesh}.",
                       [ctx](const Json& p) {
-                          return to_rpc(scene::rts_map_bake(ctx->scene->registry(), p, resolver(*ctx),
+                          return to_rpc(scene::rts_map_bake(ctx->scene->registry(), p, project_root(*ctx),
                                                             ctx->services.rts_map_terrain));
                       });
     server.add_method("rts.map.status",
                       "Read an *.rtsmap {path} and check it against the scene: the same fields as rts.map.bake "
                       "plus {stale, stale_reason?}.",
                       [ctx](const Json& p) {
-                          return to_rpc(scene::rts_map_status(ctx->scene->registry(), p, resolver(*ctx),
+                          return to_rpc(scene::rts_map_status(ctx->scene->registry(), p, project_root(*ctx),
                                                               ctx->services.rts_map_terrain));
                       });
 }
