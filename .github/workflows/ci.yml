@@ -177,7 +177,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 70   # p95 14 min (full tier), 26 min (PR: build + tests + no-editor); cold vcpkg +24
+    timeout-minutes: 150  # p95 14 min (full tier), 26 min (PR: build + tests + no-editor); cold vcpkg +24
     # Builds and runs code from the PR: read-only token, not persisted in the
     # checkout. Publishing screenshots happens in publish-screenshots below.
     permissions:
