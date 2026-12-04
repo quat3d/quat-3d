@@ -427,12 +427,13 @@ TEST(GpuGiRoom, DISABLED_ProbesAgainstReference) {
     }
 }
 
-// Diagnostic (#572): the surface lookup along the centre column of the blended
-// pane of gi-room-media (x -1, z 0.9, y 0.3 to 1.7, normal +z), against the
-// path tracer's light at the same points, and the eight probes each read
-// weighs. The pane is not in the voxel scene (blended draws are not
-// voxelised), so the lookup sees open air there.
-TEST(GpuGiRoom, DISABLED_PaneColumn) {
+// #572: the surface lookup along the centre column of the blended pane of
+// gi-room-media (x -1, z 0.9, y 0.3 to 1.7, normal +z) is smooth and follows
+// the path tracer. Before the fix its luminance stepped near y 1.5 (a probe
+// row at this spacing). The pane is not in the voxel scene (blended draws are
+// not voxelised), so the lookup sees open air there. The dump (cache,
+// reference, and the eight probes' terms near the step) goes to stdout.
+TEST(GpuGiRoom, TheLookupAcrossTheBlendedPaneIsSmooth) {
     QUAT_REQUIRE_GPU(g);
     const occ::Camera cam = gi_room_camera();
     auto scene = make_scene(*g, gi_room_boxes(), {colors().begin(), colors().end()}, cam);
@@ -447,27 +448,40 @@ TEST(GpuGiRoom, DISABLED_PaneColumn) {
     const TracedScene traced = gi_room_traced({colors().begin(), colors().end()});
     std::vector<glm::vec3> points;
     std::vector<glm::vec3> normals;
-    for (int i = 0; i <= 28; ++i) {
-        points.emplace_back(-1.0F, 0.3F + 0.05F * static_cast<float>(i), 0.9F);
+    for (int i = 0; i <= 56; ++i) {
+        points.emplace_back(-1.0F, 0.3F + 0.025F * static_cast<float>(i), 0.9F);
         normals.emplace_back(0.0F, 0.0F, 1.0F);
     }
     const glm::vec3 view = glm::normalize(glm::vec3(-1.0F, 1.0F, 0.9F) - cam.position);
     auto got = quat::test::gi::gpu_surface(*g, passes->probes, c, points, normals, view);
     ASSERT_OK(got);
+    std::vector<float> lum;
     for (std::size_t i = 0; i < points.size(); ++i) {
         const quat::test::gi::SurfaceLookup& l = (*got)[i];
-        const float want = luminance(quat::test::gi::reference_indirect(traced, points[i], normals[i], 20000));
-        std::printf("[ PANE ] y %.2f cache %.4f reference %.4f ratio %.2f cov %.2f\n", points[i].y,
-                    luminance(l.irradiance), want, luminance(l.irradiance) / want, l.coverage);
-        if (std::getenv("QUAT_GI_PROBES") != nullptr) {
+        const float have = luminance(l.irradiance);
+        const float want =
+            luminance(quat::test::gi::reference_indirect(traced, points[i], normals[i], 20000));
+        lum.push_back(have);
+        std::printf("[ PANE ] y %.3f cache %.4f reference %.4f ratio %.2f cov %.2f\n", points[i].y,
+                    have, want, have / want, l.coverage);
+        if (points[i].y > 1.3F && points[i].y < 1.7F) {
             for (std::size_t k = 0; k < 8; ++k) {
                 const auto& p = l.probes[k];
-                std::printf("          k%zu %s w %.4f tri %.3f wrap %.3f vis %.3f light %.4f dist %.3f mean %.3f\n",
+                std::printf("[ PANE ]   k%zu %s w %.5f tri %.4f wrap %.3f vis %.3f light %.4f dist %.3f mean %.3f\n",
                             k, p.active ? "on " : "OFF", p.weight, p.trilinear, p.wrap, p.visibility,
                             p.light, p.distance, p.mean_hit);
             }
         }
     }
+    float worst = 1.0F;
+    for (std::size_t i = 1; i < lum.size(); ++i) {
+        worst = std::max(worst, std::max(lum[i], lum[i - 1]) / std::max(std::min(lum[i], lum[i - 1]), 1e-6F));
+    }
+    RecordProperty("worst_step", std::to_string(worst));
+    std::printf("[ PANE ] largest step between samples 0.025 m apart: %.3f\n", worst);
+    // The field changes by a few percent over 0.025 m; a step across a probe
+    // row is several times that.
+    EXPECT_LT(worst, 1.04F);
 }
 
 } // namespace
