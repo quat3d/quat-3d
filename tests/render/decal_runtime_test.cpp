@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <expected>
 #include <filesystem>
 #include <fstream>
@@ -257,6 +258,16 @@ TEST(GpuDecals, TheRecordCacheFollowsAPlayStopRestore) {
     const sc::SceneSnapshot before_play = sc::capture_scene(scene);
     scene.registry().get<sc::Decal>(e).roughness = 0.8F; // edited while playing
     EXPECT_NEAR(roughness_now(), 204, 1);
+    {   // TEMPORARY (#620 diagnostic): clear the pools one by one, naming each first.
+        std::vector<entt::sparse_set*> pools;
+        for (auto&& [id, st] : scene.registry().storage()) pools.push_back(&st);
+        for (std::size_t i = pools.size(); i != 0; --i) {
+            std::fprintf(stderr, "[diag620] clear %zu/%zu %s size=%zu\n", i, pools.size(),
+                         std::string(pools[i - 1]->info().name()).c_str(), pools[i - 1]->size());
+            std::fflush(stderr);
+            pools[i - 1]->clear();
+        }
+    }
     sc::restore_scene(scene, before_play); // Stop: same entities, the old look
     EXPECT_TRUE(scene.registry().all_of<sc::Decal>(e));
     EXPECT_NEAR(roughness_now(), 51, 1) << "the cache rebuilt the record for the restored look";
