@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 
+#include "app/capture_sequence.hpp"
 #include "engine/project/game_project.hpp"
 
 namespace engine::game {
@@ -51,6 +52,14 @@ struct AppConfig {
     double settle_timeout_s = 0.0;
     // QUAT_SCREENSHOT (with QUAT_MAX_FRAMES): the final frame as binary PPM.
     std::optional<std::filesystem::path> screenshot_path;
+    // QUAT_SCREENSHOT_SEQUENCE=<first>:<last> (with QUAT_SCREENSHOT as the
+    // file-name pattern, e.g. out/frame_%05d.ppm): every frame of the range as
+    // its own image, then the run ends (max_frames = last + 1).
+    std::optional<CaptureSequence> screenshot_sequence;
+    // A malformed option that must stop the run instead of being ignored (a
+    // sequence request that silently wrote one frame would waste a long
+    // render); Application::run reports it and exits non-zero. Empty: fine.
+    std::string config_error;
     // False with QUAT_NO_UI=1: no editor shell (deterministic headless renders).
     bool editor_ui = true;
     // QUAT_HEADLESS=1: headless present mode (S11.3, present_mode.hpp) — no
@@ -113,7 +122,7 @@ struct AppConfig {
 };
 
 // QUAT_MAX_FRAMES, QUAT_FIXED_DT, QUAT_SETTLE_EXPOSURE, QUAT_SCREENSHOT,
-// QUAT_NO_UI, QUAT_HEADLESS, QUAT_WINDOW_SIZE, QUAT_FREE_CAMERA and
+// QUAT_SCREENSHOT_SEQUENCE, QUAT_NO_UI, QUAT_HEADLESS, QUAT_WINDOW_SIZE, QUAT_FREE_CAMERA and
 // QUAT_GPU_TIMEOUT_MS.
 [[nodiscard]] AppConfig app_config_from_environment();
 
