@@ -22,6 +22,7 @@ constexpr std::array<PanelInfo, k_panel_count> k_panels = {{
     {Panel::renderer, "Renderer", icon::sun_medium, false},
     {Panel::stats, "Stats", icon::activity, true},
     {Panel::profiler, "Profiler", icon::gauge, true},
+    {Panel::scene_settings, "Scene", icon::settings, true},
 }};
 
 } // namespace
