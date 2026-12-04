@@ -116,9 +116,10 @@ BiomeTileStats biome_place_tile(const Biome& biome, std::uint32_t index, const B
                                 std::vector<BiomePlacement>& out, const BiomeRect& clip = {},
                                 std::span<const BiomeGround> world = {});
 
-// About how many candidates biome_place_tile visits for recipe `index` on
-// the part of `tile` inside `clip` (area / cell², 0 for a disabled recipe):
-// for bounding the work before running it.
+// An upper bound on the lattice cells biome_place_tile visits for recipe
+// `index` on the part of `tile` inside `clip` ((w / cell + 2) x (h / cell +
+// 2), 0 for a disabled recipe or an empty area): for bounding the work
+// before running it.
 [[nodiscard]] double biome_candidate_estimate(const Biome& biome, std::uint32_t index,
                                               const BiomeGround& tile, const BiomeRect& clip = {});
 

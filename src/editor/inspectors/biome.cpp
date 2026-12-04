@@ -33,7 +33,7 @@ void draw_range_rule(const char* label, scene::BiomeRange& rule, const ui::DragS
 void draw_recipe(scene::BiomeRecipe& r, const ui::AssetSpec& models) {
     const scene::BiomeRecipe defaults{};
     (void)ui::prop_text("Name", r.name,
-                        {.tooltip = "Keys the recipe's random stream: renaming moves its placements"}, true);
+                        {.tooltip = "Keys the recipe's random stream (unique): renaming moves its placements; unnamed, it is keyed by its position"}, true);
     (void)ui::prop_bool("Enabled", r.enabled, {.reset = true});
     (void)ui::prop_asset("Model", r.gltf_path, models, {.tooltip = "glTF relative to the project root"});
     (void)ui::prop_text("Node", r.gltf_node, {.tooltip = "Only this node's subtree (empty = all)"}, true);

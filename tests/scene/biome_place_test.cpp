@@ -175,7 +175,13 @@ TEST(BiomePlace, ClipRectsPartitionATile) {
     EXPECT_EQ(candidates, ws.candidates);
     EXPECT_EQ(parts, all);
     const double estimate = s::biome_candidate_estimate(b, 0, g);
-    EXPECT_NEAR(estimate, static_cast<double>(ws.candidates), 0.05 * estimate);
+    EXPECT_GE(estimate, static_cast<double>(ws.candidates)); // an upper bound
+    EXPECT_LT(estimate, 1.2 * static_cast<double>(ws.candidates));
+    // A sliver narrower than a cell still visits up to two cells across.
+    std::vector<s::BiomePlacement> sliver;
+    const s::BiomeRect thin{.min = {10.0F, -1.0e30F}, .max = {10.25F, 1.0e30F}};
+    const s::BiomeTileStats ss = s::biome_place_tile(b, 0, g, sliver, thin);
+    EXPECT_GE(s::biome_candidate_estimate(b, 0, g, thin), static_cast<double>(ss.candidates));
     EXPECT_EQ(s::biome_candidate_estimate(b, 0, g, s::BiomeRect{.min = {1.0e6F, 1.0e6F}}), 0.0);
 }
 
@@ -479,6 +485,106 @@ TEST(BiomePlace, PlacementsDoNotDependOnTileLoadOrder) {
     }
 }
 
+// Half-open ownership, exactly on an edge: two tiles meeting at a
+// candidate's own x put it on the tile whose minimum edge it is (the +x
+// tile), never on both; so do two clip rectangles meeting there.
+TEST(BiomePlace, ACandidateOnATileEdgeBelongsToTheTileAtItsMinimum) {
+    s::Biome b;
+    b.recipes.push_back(meadow(0.3F)); // no rules: every candidate is kept
+    const t::Heightmap whole = tile(0, 0);
+    const s::BiomeGround g = ground_of(whole, 0, 0);
+    std::vector<s::BiomePlacement> all;
+    (void)s::biome_place_tile(b, 0, g, all);
+    const auto it = std::ranges::find_if(all, [](const s::BiomePlacement& p) {
+        return p.position.x > 20.0F && p.position.x < 40.0F && p.position.z > 20.0F && p.position.z < 40.0F;
+    });
+    ASSERT_NE(it, all.end());
+    const float edge = it->position.x;
+    const float z = it->position.z;
+    const auto holds_it = [&](const std::vector<s::BiomePlacement>& ps) {
+        return std::ranges::any_of(ps, [&](const s::BiomePlacement& p) { return p.position.x == edge && p.position.z == z; });
+    };
+    // Tiles [edge - 64, edge) and [edge, edge + 64) (heights do not matter here).
+    const s::BiomeGround west{&whole, glm::vec3(edge - k_tile_m, 0.0F, 0.0F)};
+    const s::BiomeGround east{&whole, glm::vec3(edge, 0.0F, 0.0F)};
+    std::vector<s::BiomePlacement> w;
+    std::vector<s::BiomePlacement> e;
+    (void)s::biome_place_tile(b, 0, west, w);
+    (void)s::biome_place_tile(b, 0, east, e);
+    EXPECT_FALSE(holds_it(w)) << "the candidate on the edge was placed by the tile it bounds from above";
+    EXPECT_TRUE(holds_it(e)) << "the candidate on the edge was placed by neither tile";
+    // The same split by clip rectangles of one tile.
+    std::vector<s::BiomePlacement> lo;
+    std::vector<s::BiomePlacement> hi;
+    (void)s::biome_place_tile(b, 0, g, lo, s::BiomeRect{.max = {edge, 1.0e30F}});
+    (void)s::biome_place_tile(b, 0, g, hi, s::BiomeRect{.min = {edge, -1.0e30F}});
+    EXPECT_FALSE(holds_it(lo));
+    EXPECT_TRUE(holds_it(hi));
+    EXPECT_EQ(lo.size() + hi.size(), all.size());
+}
+
+// Competition is strict: a competitor at exactly the clearance radius
+// (d^2 == r^2 in float) does not suppress; one float further out it does.
+TEST(BiomePlace, ACompetitorExactlyAtTheClearanceDoesNotSuppress) {
+    s::Biome b;
+    b.seed = 9;
+    s::BiomeRecipe trees = meadow(0.01F); // 10 m cells: clearances up to 30 m
+    trees.name = "trees";
+    trees.priority = 1;
+    s::BiomeRecipe shrubs = meadow(0.5F);
+    shrubs.name = "shrubs";
+    b.recipes = {trees, shrubs};
+    const t::Heightmap whole = tile(0, 0, 2 * (k_res - 1) + 1); // 128 m, nothing pending inside
+    const s::BiomeGround g = ground_of(whole, 0, 0);
+    std::vector<s::BiomePlacement> tree_list;
+    std::vector<s::BiomePlacement> shrub_list;
+    (void)s::biome_place_tile(b, 0, g, tree_list);
+    (void)s::biome_place_tile(b, 1, g, shrub_list); // trees clear nothing yet
+    ASSERT_GT(tree_list.size(), 20U);
+    // A shrub whose nearest tree is at a distance d with an exact float r
+    // (r * r == d^2) and whose next tree is beyond the next float above r.
+    const auto d2 = [](const s::BiomePlacement& tree, const s::BiomePlacement& shrub) {
+        const float dx = tree.position.x - shrub.position.x;
+        const float dz = tree.position.z - shrub.position.z;
+        return dx * dx + dz * dz; // as the competition test forms it
+    };
+    float radius = 0.0F;
+    const s::BiomePlacement* target = nullptr;
+    for (const s::BiomePlacement& shrub : shrub_list) {
+        if (shrub.position.x < 40.0F || shrub.position.x > 88.0F || shrub.position.z < 40.0F ||
+            shrub.position.z > 88.0F) {
+            continue;
+        }
+        std::vector<float> ds;
+        for (const s::BiomePlacement& tree : tree_list) ds.push_back(d2(tree, shrub));
+        std::ranges::sort(ds);
+        const float r = std::sqrt(ds[0]);
+        for (const float cand : {std::nextafter(r, 0.0F), r, std::nextafter(r, 100.0F)}) {
+            const float up = std::nextafter(cand, 100.0F);
+            if (cand * cand == ds[0] && up * up < ds[1] && cand > 0.5F && cand < 25.0F) {
+                radius = cand;
+                break;
+            }
+        }
+        if (radius > 0.0F) {
+            target = &shrub;
+            break;
+        }
+    }
+    ASSERT_NE(target, nullptr) << "no shrub with an exactly representable clearance";
+    const auto placed_with = [&](float clearance) {
+        s::Biome c = b;
+        c.recipes[0].clearance_m = clearance;
+        std::vector<s::BiomePlacement> out;
+        (void)s::biome_place_tile(c, 1, g, out);
+        return std::ranges::any_of(out, [&](const s::BiomePlacement& p) {
+            return p.position.x == target->position.x && p.position.z == target->position.z;
+        });
+    };
+    EXPECT_TRUE(placed_with(radius)) << "a competitor exactly at the clearance suppressed";
+    EXPECT_FALSE(placed_with(std::nextafter(radius, 100.0F))) << "a competitor inside the clearance did not";
+}
+
 TEST(BiomeCodec, RoundTripsAndRejectsMalformedRecipes) {
     entt::registry r;
     const entt::entity e = r.create();
@@ -515,10 +621,22 @@ TEST(BiomeCodec, RoundTripsAndRejectsMalformedRecipes) {
                             R"({"recipes": [{"nope": 1}]})", R"({"recipes": 3})",
                             // 3 cells of 1/sqrt(0.25) = 2 m reach 6 m, not 7.
                             R"({"recipes": [{"density": 0.25, "clearance": 7}]})",
-                            R"({"recipes": [{"priority": 1.5}]})"}) {
+                            R"({"recipes": [{"priority": 1.5}]})", R"({"recipes": [{"density": -1}]})",
+                            R"({"recipes": [{"clearance": -1}]})", R"({"recipes": [{"height": [0, 1, -0.5]}]})",
+                            R"({"recipes": [{"height": [0, 1, 2, 3]}]})"}) {
         const entt::entity x = r.create();
         EXPECT_FALSE(s::apply_component(r, x, "biome", json::parse(bad), true)) << bad;
     }
+    // Duplicate names would share one random stream: refused, naming both.
+    const entt::entity dup = r.create();
+    const auto refused = s::apply_component(r, dup, "biome",
+                                            json::parse(R"({"recipes": [{"name": "fir"}, {"name": ""}, {"name": ""},
+                                                                        {"name": "fir"}]})"),
+                                            true);
+    ASSERT_FALSE(refused);
+    EXPECT_NE(refused.error().message.find(R"(recipe names must be unique: "fir" is recipes[0] and recipes[3])"),
+              std::string::npos)
+        << refused.error().message;
 }
 
 } // namespace

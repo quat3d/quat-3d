@@ -16,7 +16,7 @@ functions and is tested against it.
 | `density` | Placements per m² where every rule is met (≤ 10) |
 | `min_spacing` | Metres between two placements of the recipe (up to its cell size) |
 | `priority`, `clearance` | Competition between recipes (below) |
-| `height`, `slope` | `[min, max]` or `[min, max, soft]`: full weight inside, falling smoothly to 0 over `soft` beyond either end |
+| `height`, `slope` | `[min, max]` or `[min, max, soft]`: full weight inside, falling smoothly to 0 over `soft` beyond either end. Slope bounds and `soft` are in degrees, but the fade is smooth in the slope's **cosine**: between cos(min) and cos(min − soft) at the shallow end, and between cos(max) and cos(max + soft) at the steep end. The rule never takes an arccosine, which keeps it deterministic. The fade is therefore slightly asymmetric in degrees: faster near flat ground, close to linear on steep slopes |
 | `aspect` | Preferred downhill compass direction (`facing`, 0 = +Z, 90 = +X), `min_alignment` (cosine), `soft`, and `flat` (slopes gentler than this ignore aspect) |
 | `tree_line` | Density fades to 0 over `falloff` below `altitude`, which rises by `aspect_shift` on steep slopes facing `warm` (and drops by as much facing away) |
 | `flow`, `deposition`, `wear`, `curvature` | Range rules over the vista tiles' erosion fields (R27.1), each 0..1; ignored on classic tiles |
@@ -25,7 +25,9 @@ functions and is tested against it.
 | `wind_scale`, `lod_bias`, `shadow_distance`, `cast_shadows` | As on `instanced_mesh` |
 
 A rule given as `null` is off. In JSON, recipes patch by index: fields a
-recipe does not mention keep their values.
+recipe does not mention keep their values. Recipe names must be unique: a
+name keys the recipe's random stream. An unnamed recipe is keyed by its
+index instead, so moving it moves its placements.
 
 ## How a candidate is placed
 
@@ -75,10 +77,13 @@ with a large clearance would cost thousands of cells per candidate. Give
 the clearance to the sparse recipe (the trees), not the dense one.
 
 **The rim strip.** A competitor near a tile edge may stand on the
-neighbouring tile. Its ground (height, slope and erosion fields) is read from
-the tile that holds it. Vista heights and fields come from erosion blocks
-shared between neighbours, so every tile computes the same bits there: the
-result is the same whichever tile asks. A candidate whose competitor's tile
+neighbouring tile. Its ground (height, slope and erosion fields) is always
+read from the tile that owns it (half-open squares), never from the tile
+that asks, so the verdict cannot depend on which tile asks. The design does
+not rely on neighbouring tiles agreeing about their shared edge texels.
+They do for vista tiles, whose erosion blocks are shared, and the
+2×2-tiles-vs-one-tile tests check it on their ground, but a normal near an
+edge is still taken one-sided from its owner's texels. A candidate whose competitor's tile
 is not resident is **pending**. It is neither placed nor rejected until that
 tile streams in, so nothing is ever placed and then removed, and the final
 set does not depend on the order tiles load in
