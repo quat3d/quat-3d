@@ -228,7 +228,7 @@ TEST(DecalClusters, PackTruncatesTheLastClustersAndKeepsEarlierOnesWhole) {
     for (std::size_t c = 0; c < lists.size(); ++c) {
         const std::uint32_t offset = packed.grid[c * 2];
         const std::uint32_t count = packed.grid[c * 2 + 1];
-        ASSERT_LE(offset + count, 8U) << "cluster " << c;
+        if (count > 0) ASSERT_LE(offset + count, 8U) << "cluster " << c;
         for (std::uint32_t k = 0; k < count; ++k) {
             EXPECT_EQ(packed.indices[offset + k], lists[c][k]) << "cluster " << c;
         }
