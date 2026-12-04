@@ -56,6 +56,8 @@ void draw_grass(scene::Grass& grass) {
     ImGui::SetItemTooltip("Blade bases take the colour of the ground they grow from");
     ImGui::SliderFloat("translucency", &g.translucency, 0.0F, 1.0F);
     ImGui::SetItemTooltip("Light let through the blades: grass lit from behind glows");
+    ImGui::Checkbox("receive decals", &g.receive_decals);
+    ImGui::SetItemTooltip("Decals paint the blades in their box too; off: only the ground");
     color_srgb("ground cover colour", g.ground_cover_color);
     ImGui::SliderFloat("ground cover", &g.ground_cover, 0.0F, 1.0F);
     ImGui::SetItemTooltip("Tints the ground between tufts toward the cover colour");

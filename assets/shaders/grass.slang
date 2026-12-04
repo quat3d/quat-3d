@@ -39,7 +39,8 @@ Texture2D                    g_wind_prev;    // last frame's field, same rect (v
 struct PushConstants {
     uint  segments; // levels of this LOD's strip
     uint  base;     // first blade of this LOD's region (firstInstance is always 0)
-    uint2 pad;
+    uint  receive_decals; // 0: the blades take no decals (R24.3)
+    uint  pad;
 }
 [[vk::push_constant]] PushConstants pc;
 
@@ -51,6 +52,7 @@ struct VsOut {
     float2 coord  : TEXCOORD0; // x across width [-1, 1], y along the blade [0, 1]
     nointerpolation float4 look : TEXCOORD1; // x value variation, y hue, z dryness
     nointerpolation float4 tint : TEXCOORD2; // ground albedo under the root, a = weight
+    nointerpolation uint receive_decals : TEXCOORD3;
     float4 cur_clip  : CUR_CLIP;
     float4 prev_clip : PREV_CLIP; // the blade at the previous wind time, last frame's camera
 }
@@ -196,6 +198,7 @@ VsOut vertex_main() {
     const uint tint = blade.tint;
     const float3 tint_sqrt = float3(tint & 0xFFu, (tint >> 8u) & 0xFFu, (tint >> 16u) & 0xFFu) / 255.0;
     o.tint = float4(tint_sqrt * tint_sqrt, float(tint >> 24u) / 255.0);
+    o.receive_decals = pc.receive_decals;
     return o;
 }
 
@@ -272,9 +275,8 @@ GBufferOut fragment_main(VsOut input) {
     o.normal = oct_encode(n);
     o.material = float4(0.0, GRASS_ROUGHNESS, occlusion, 1.0);
     // Foliage shading; blades are thin leaves: no canopy extinction. They take
-    // no decals (R24.3): a ground decal paints the ground under the blades,
-    // not the blades standing in its box.
-    o.clearcoat = shading_foliage(GRASS_SCATTER_G, GRASS_WRAP, 0.0, true);
+    // decals unless the field's receive_decals is off (R24.3).
+    o.clearcoat = shading_foliage(GRASS_SCATTER_G, GRASS_WRAP, 0.0, input.receive_decals == 0u);
     // Diffuse transmission (lighting.slang, lib/diffuse_transmission.slang):
     // blades thin toward the tip, which lets more light through.
     o.emissive = float4(0.0, 0.0, 0.0, g_params.cover_color.w * lerp(0.75, 1.0, t));
