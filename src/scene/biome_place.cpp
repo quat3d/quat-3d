@@ -41,31 +41,29 @@ float smoothstep01(float t) {
     return t * t * (3.0F - 2.0F * t);
 }
 
-// Weight of value `v` under a range rule.
-float range_weight(const BiomeRange& r, float v) {
-    if (!r.enabled) return 1.0F;
-    if (v < r.min) return r.soft > 0.0F ? smoothstep01((v - (r.min - r.soft)) / r.soft) : 0.0F;
-    if (v > r.max) return r.soft > 0.0F ? 1.0F - smoothstep01((v - r.max) / r.soft) : 0.0F;
+// Weight of value `v` under a range rule (min, max, soft) that is on.
+float range_weight(glm::vec4 r, float v) {
+    const float min = r.x;
+    const float max = r.y;
+    const float soft = r.z;
+    if (v < min) return soft > 0.0F ? smoothstep01((v - (min - soft)) / soft) : 0.0F;
+    if (v > max) return soft > 0.0F ? 1.0F - smoothstep01((v - max) / soft) : 0.0F;
     return 1.0F;
 }
 
 // The slope rule in cosine space (no acos): an angle in [min, max] is a
 // cosine in [cos max, cos min]; the soft bands map through the cosine too.
-float slope_weight(const BiomeRange& r, float cos_slope) {
-    if (!r.enabled) return 1.0F;
-    const float lo = std::max(r.min - r.soft, 0.0F);
-    const float hi = std::min(r.max + r.soft, 90.0F);
-    const float c_min = cos_deg(r.min); // the shallow end (larger cosine)
-    const float c_max = cos_deg(r.max);
+// `c` = (cos min, cos max, cos(min - soft), cos(max + soft)).
+float slope_weight(glm::vec4 c, float soft, float cos_slope) {
+    const float c_min = c.x; // the shallow end (larger cosine)
+    const float c_max = c.y;
     if (cos_slope > c_min) { // shallower than min (unreachable when min is 0)
-        if (!(r.soft > 0.0F)) return 0.0F;
-        const float c_lo = cos_deg(lo);
-        return 1.0F - smoothstep01((cos_slope - c_min) / std::max(c_lo - c_min, 1e-6F));
+        if (!(soft > 0.0F)) return 0.0F;
+        return 1.0F - smoothstep01((cos_slope - c_min) / std::max(c.z - c_min, 1e-6F));
     }
     if (cos_slope < c_max) {
-        if (!(r.soft > 0.0F)) return 0.0F;
-        const float c_hi = cos_deg(hi);
-        return 1.0F - smoothstep01((c_max - cos_slope) / std::max(c_max - c_hi, 1e-6F));
+        if (!(soft > 0.0F)) return 0.0F;
+        return 1.0F - smoothstep01((c_max - cos_slope) / std::max(c_max - c.w, 1e-6F));
     }
     return 1.0F;
 }
@@ -151,44 +149,78 @@ BiomeGroundSample biome_sample_ground(const BiomeGround& tile, glm::vec2 xz) {
     return g;
 }
 
-float biome_weight(const BiomeRecipe& r, std::uint32_t seed, std::uint32_t key, glm::vec2 xz,
-                   const BiomeGroundSample& g) {
-    float w = range_weight(r.height, g.height);
+BiomeRecipeConstants biome_recipe_constants(const BiomeRecipe& r, std::uint32_t index) {
+    using C = BiomeRecipeConstants;
+    C c;
+    c.key = biome_recipe_key(r, index);
+    c.cell = biome_cell_size(r);
+    c.margin = std::min(std::max(r.min_spacing, 0.0F), c.cell) * 0.5F;
+    c.span = c.cell - 2.0F * c.margin;
+    c.priority = r.priority;
+    c.clearance = biome_clearance(r);
+    const auto flag = [&](bool on, std::uint32_t bit) { c.flags |= on ? bit : 0U; };
+    flag(r.enabled && r.density > 0.0F, C::placeable);
+    flag(r.height.enabled, C::height);
+    flag(r.slope.enabled, C::slope);
+    flag(r.aspect.enabled, C::aspect);
+    flag(r.tree_line.enabled, C::tree_line);
+    flag(r.flow.enabled, C::flow);
+    flag(r.deposition.enabled, C::deposition);
+    flag(r.wear.enabled, C::wear);
+    flag(r.curvature.enabled, C::curvature);
+    flag(r.cluster.strength > 0.0F && r.cluster.scale_m > 0.0F, C::cluster);
+    flag(r.random_yaw, C::random_yaw);
+    c.cluster_scale = r.cluster.scale_m;
+    c.height_range = {r.height.min, r.height.max, r.height.soft, std::clamp(r.cluster.strength, 0.0F, 1.0F)};
+    c.slope_cos = {cos_deg(r.slope.min), cos_deg(r.slope.max), cos_deg(std::max(r.slope.min - r.slope.soft, 0.0F)),
+                   cos_deg(std::min(r.slope.max + r.slope.soft, 90.0F))};
+    const glm::vec2 facing = bearing(r.aspect.facing_deg);
+    c.aspect_rule = {facing.x, facing.y, r.aspect.min_alignment, r.aspect.soft};
+    c.tree_line_rule = {cos_deg(r.aspect.flat_deg), r.tree_line.altitude_m, r.tree_line.falloff_m,
+                        r.tree_line.aspect_shift_m};
+    const glm::vec2 warm = bearing(r.tree_line.warm_deg);
+    c.warm_scale = {warm.x, warm.y, r.scale_range.x, r.scale_range.y};
+    c.look = {std::clamp(r.align_to_normal, 0.0F, 1.0F), r.base_offset, r.slope.soft, 0.0F};
+    const auto range = [](const BiomeRange& f) { return glm::vec4(f.min, f.max, f.soft, 0.0F); };
+    c.fields = {range(r.flow), range(r.deposition), range(r.wear), range(r.curvature)};
+    return c;
+}
+
+float biome_weight(const BiomeRecipeConstants& r, std::uint32_t seed, glm::vec2 xz, const BiomeGroundSample& g) {
+    using C = BiomeRecipeConstants;
+    float w = (r.flags & C::height) != 0U ? range_weight(r.height_range, g.height) : 1.0F;
     if (!(w > 0.0F)) return 0.0F;
     const float cos_slope = std::clamp(g.normal.y, -1.0F, 1.0F);
-    w *= slope_weight(r.slope, cos_slope);
+    if ((r.flags & C::slope) != 0U) w *= slope_weight(r.slope_cos, r.look.z, cos_slope);
     // The downhill direction on XZ (the normal leans downhill).
     const glm::vec2 lean(g.normal.x, g.normal.z);
-    const float lean_len = std::sqrt(glm::dot(lean, lean));
+    const float lean_len = std::sqrt(lean.x * lean.x + lean.y * lean.y);
     const glm::vec2 downhill = lean_len > 1e-6F ? lean / lean_len : glm::vec2(0.0F);
-    if (r.aspect.enabled && cos_slope < cos_deg(r.aspect.flat_deg)) {
-        const glm::vec2 f = bearing(r.aspect.facing_deg);
-        const float align = glm::dot(downhill, f);
-        if (align < r.aspect.min_alignment) {
-            w *= r.aspect.soft > 0.0F
-                     ? smoothstep01((align - (r.aspect.min_alignment - r.aspect.soft)) / r.aspect.soft)
-                     : 0.0F;
+    if ((r.flags & C::aspect) != 0U && cos_slope < r.tree_line_rule.x) {
+        const float align = downhill.x * r.aspect_rule.x + downhill.y * r.aspect_rule.y;
+        const float min_alignment = r.aspect_rule.z;
+        const float soft = r.aspect_rule.w;
+        if (align < min_alignment) {
+            w *= soft > 0.0F ? smoothstep01((align - (min_alignment - soft)) / soft) : 0.0F;
         }
     }
-    if (r.tree_line.enabled) {
-        const glm::vec2 warm = bearing(r.tree_line.warm_deg);
+    if ((r.flags & C::tree_line) != 0U) {
         const float sin_slope = std::sqrt(std::max(1.0F - cos_slope * cos_slope, 0.0F));
-        const float line =
-            r.tree_line.altitude_m + r.tree_line.aspect_shift_m * glm::dot(downhill, warm) * sin_slope;
+        const float facing_warm = downhill.x * r.warm_scale.x + downhill.y * r.warm_scale.y;
+        const float line = r.tree_line_rule.y + r.tree_line_rule.w * facing_warm * sin_slope;
         if (g.height >= line) return 0.0F;
-        if (r.tree_line.falloff_m > 0.0F) {
-            w *= 1.0F - smoothstep01((g.height - (line - r.tree_line.falloff_m)) / r.tree_line.falloff_m);
-        }
+        const float falloff = r.tree_line_rule.z;
+        if (falloff > 0.0F) w *= 1.0F - smoothstep01((g.height - (line - falloff)) / falloff);
     }
     if (g.has_fields) {
-        w *= range_weight(r.flow, g.fields.x);
-        w *= range_weight(r.deposition, g.fields.y);
-        w *= range_weight(r.wear, g.fields.z);
-        w *= range_weight(r.curvature, g.fields.w);
+        if ((r.flags & C::flow) != 0U) w *= range_weight(r.fields[0], g.fields.x);
+        if ((r.flags & C::deposition) != 0U) w *= range_weight(r.fields[1], g.fields.y);
+        if ((r.flags & C::wear) != 0U) w *= range_weight(r.fields[2], g.fields.z);
+        if ((r.flags & C::curvature) != 0U) w *= range_weight(r.fields[3], g.fields.w);
     }
-    if (r.cluster.strength > 0.0F && r.cluster.scale_m > 0.0F) {
-        const float s = std::clamp(r.cluster.strength, 0.0F, 1.0F);
-        w *= 1.0F - s + s * cluster_noise(seed, key, r.cluster.scale_m, xz);
+    if ((r.flags & C::cluster) != 0U) {
+        const float s = r.height_range.w;
+        w *= 1.0F - s + s * cluster_noise(seed, r.key, r.cluster_scale, xz);
     }
     return std::clamp(w, 0.0F, 1.0F);
 }
@@ -208,23 +240,6 @@ bool placeable(const Biome& biome, std::uint32_t index, const BiomeGround& tile)
            placeable(biome.recipes[index]);
 }
 
-// A recipe's candidate lattice.
-struct Lattice {
-    std::uint32_t key = 0;
-    float         cell = 1.0F;
-    float         margin = 0.0F;
-    float         span = 1.0F;
-};
-
-Lattice lattice_of(const BiomeRecipe& r, std::uint32_t index) {
-    Lattice l;
-    l.key = biome_recipe_key(r, index);
-    l.cell = biome_cell_size(r);
-    l.margin = std::min(std::max(r.min_spacing, 0.0F), l.cell) * 0.5F;
-    l.span = l.cell - 2.0F * l.margin;
-    return l;
-}
-
 std::int32_t cell_index(float v, float cell) { return static_cast<std::int32_t>(std::floor(v / cell)); }
 
 struct Candidate {
@@ -232,7 +247,7 @@ struct Candidate {
     glm::uvec4 hash{0U};
 };
 
-Candidate candidate(std::uint32_t seed, const Lattice& l, std::int32_t ix, std::int32_t iz) {
+Candidate candidate(std::uint32_t seed, const BiomeRecipeConstants& l, std::int32_t ix, std::int32_t iz) {
     Candidate c;
     c.hash = biome_pcg4d({seed, l.key ^ k_salt_candidate, bits_of(ix), bits_of(iz)});
     c.xz = glm::vec2(static_cast<float>(ix) * l.cell + l.margin + l.span * unit(c.hash.x),
@@ -262,23 +277,22 @@ enum class Contest : std::uint8_t { clear, beaten, pending };
 // of a higher-priority candidate that its own rules keep. A beaten verdict
 // found on resident ground is final whatever else is missing; otherwise a
 // competitor on a missing tile leaves the candidate pending.
-Contest contest(const Biome& biome, std::uint32_t index, glm::vec2 xz, const BiomeGround& tile,
-                std::span<const BiomeGround> world) {
-    const BiomeRecipe& self = biome.recipes[index];
+Contest contest(std::uint32_t seed, std::span<const BiomeRecipeConstants> recipes, std::uint32_t index,
+                glm::vec2 xz, const BiomeGround& tile, std::span<const BiomeGround> world) {
+    const BiomeRecipeConstants& self = recipes[index];
     bool pending = false;
-    for (std::uint32_t j = 0; j < biome.recipes.size(); ++j) {
-        const BiomeRecipe& other = biome.recipes[j];
+    for (std::uint32_t j = 0; j < recipes.size(); ++j) {
+        const BiomeRecipeConstants& other = recipes[j];
         if (j == index || other.priority <= self.priority) continue;
-        const float radius = biome_clearance(other);
+        const float radius = other.clearance;
         if (!(radius > 0.0F)) continue;
-        const Lattice l = lattice_of(other, j);
-        const std::int32_t x0 = cell_index(xz.x - radius, l.cell);
-        const std::int32_t x1 = cell_index(xz.x + radius, l.cell);
-        const std::int32_t z0 = cell_index(xz.y - radius, l.cell);
-        const std::int32_t z1 = cell_index(xz.y + radius, l.cell);
+        const std::int32_t x0 = cell_index(xz.x - radius, other.cell);
+        const std::int32_t x1 = cell_index(xz.x + radius, other.cell);
+        const std::int32_t z0 = cell_index(xz.y - radius, other.cell);
+        const std::int32_t z1 = cell_index(xz.y + radius, other.cell);
         for (std::int32_t iz = z0; iz <= z1; ++iz) {
             for (std::int32_t ix = x0; ix <= x1; ++ix) {
-                const Candidate c = candidate(biome.seed, l, ix, iz);
+                const Candidate c = candidate(seed, other, ix, iz);
                 const glm::vec2 d = c.xz - xz;
                 if (!(d.x * d.x + d.y * d.y < radius * radius)) continue;
                 const BiomeGround* g = owner(c.xz, tile, world);
@@ -286,7 +300,7 @@ Contest contest(const Biome& biome, std::uint32_t index, glm::vec2 xz, const Bio
                     pending = true;
                     continue;
                 }
-                const float w = biome_weight(other, biome.seed, l.key, c.xz, biome_sample_ground(*g, c.xz));
+                const float w = biome_weight(other, seed, c.xz, biome_sample_ground(*g, c.xz));
                 if (unit(c.hash.z) < w) return Contest::beaten;
             }
         }
@@ -329,49 +343,58 @@ BiomeTileStats biome_place_tile(const Biome& biome, std::uint32_t index, const B
                                 std::span<const BiomeGround> world) {
     BiomeTileStats stats;
     if (!placeable(biome, index, tile)) return stats;
-    const BiomeRecipe& r = biome.recipes[index];
-    const Lattice l = lattice_of(r, index);
+    std::vector<BiomeRecipeConstants> recipes;
+    recipes.reserve(biome.recipes.size());
+    for (std::uint32_t i = 0; i < biome.recipes.size(); ++i) {
+        recipes.push_back(biome_recipe_constants(biome.recipes[i], i));
+    }
+    const BiomeRecipeConstants& r = recipes[index];
     const BiomeRect area = tile_clip(tile, clip);
     const glm::vec2 lo = area.min;
     const glm::vec2 hi = area.max;
     if (!(lo.x < hi.x) || !(lo.y < hi.y)) return stats;
-    const std::int32_t x0 = cell_index(lo.x, l.cell);
-    const std::int32_t x1 = cell_index(hi.x, l.cell);
-    const std::int32_t z0 = cell_index(lo.y, l.cell);
-    const std::int32_t z1 = cell_index(hi.y, l.cell);
+    const std::int32_t x0 = cell_index(lo.x, r.cell);
+    const std::int32_t x1 = cell_index(hi.x, r.cell);
+    const std::int32_t z0 = cell_index(lo.y, r.cell);
+    const std::int32_t z1 = cell_index(hi.y, r.cell);
     for (std::int32_t iz = z0; iz <= z1; ++iz) {
         for (std::int32_t ix = x0; ix <= x1; ++ix) {
-            const Candidate c = candidate(biome.seed, l, ix, iz);
+            const Candidate c = candidate(biome.seed, r, ix, iz);
             const glm::vec2 xz = c.xz;
             // Half-open: each candidate belongs to exactly one tile (and
             // one clip rectangle of a partition).
             if (xz.x < lo.x || xz.x >= hi.x || xz.y < lo.y || xz.y >= hi.y) continue;
             ++stats.candidates;
             const BiomeGroundSample g = biome_sample_ground(tile, xz);
-            const float w = biome_weight(r, biome.seed, l.key, xz, g);
+            const float w = biome_weight(r, biome.seed, xz, g);
             if (!(unit(c.hash.z) < w)) continue;
-            switch (contest(biome, index, xz, tile, world)) {
+            switch (contest(biome.seed, recipes, index, xz, tile, world)) {
             case Contest::beaten: ++stats.suppressed; continue;
             case Contest::pending: ++stats.pending; continue;
             case Contest::clear: break;
             }
-            // The look: three more draws from a second round of the hash.
-            const glm::uvec4 d = biome_pcg4d(c.hash);
-            BiomePlacement p;
-            p.recipe = index;
-            p.scale = r.scale_range.x + (r.scale_range.y - r.scale_range.x) * unit(d.x);
-            const float a = std::clamp(r.align_to_normal, 0.0F, 1.0F);
-            const glm::vec3 up = scatter_detail::unit_or(
-                glm::vec3(0.0F, 1.0F, 0.0F) + (g.normal - glm::vec3(0.0F, 1.0F, 0.0F)) * a,
-                glm::vec3(0.0F, 1.0F, 0.0F));
-            const glm::quat yaw = r.random_yaw ? yaw_quat(unit(d.y)) : glm::quat(1.0F, 0.0F, 0.0F, 0.0F);
-            p.rotation = tilt_from_y(up) * yaw;
-            p.position = glm::vec3(xz.x, g.height, xz.y) + up * (r.base_offset * p.scale);
-            out.push_back(p);
+            out.push_back(biome_placement(r, index, c.hash, glm::vec3(xz.x, g.height, xz.y), g.normal));
             ++stats.kept;
         }
     }
     return stats;
+}
+
+BiomePlacement biome_placement(const BiomeRecipeConstants& r, std::uint32_t index, glm::uvec4 hash,
+                               glm::vec3 ground, glm::vec3 normal) {
+    // The look: three more draws from a second round of the hash.
+    const glm::uvec4 d = biome_pcg4d(hash);
+    BiomePlacement p;
+    p.recipe = index;
+    p.scale = r.warm_scale.z + (r.warm_scale.w - r.warm_scale.z) * unit(d.x);
+    const float a = r.look.x;
+    const glm::vec3 up = scatter_detail::unit_or(
+        glm::vec3(0.0F, 1.0F, 0.0F) + (normal - glm::vec3(0.0F, 1.0F, 0.0F)) * a, glm::vec3(0.0F, 1.0F, 0.0F));
+    const glm::quat yaw = (r.flags & BiomeRecipeConstants::random_yaw) != 0U ? yaw_quat(unit(d.y))
+                                                                            : glm::quat(1.0F, 0.0F, 0.0F, 0.0F);
+    p.rotation = tilt_from_y(up) * yaw;
+    p.position = ground + up * (r.look.y * p.scale);
+    return p;
 }
 
 } // namespace engine::scene

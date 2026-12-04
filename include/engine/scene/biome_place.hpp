@@ -29,6 +29,7 @@
 // hashing, the deterministic sincos of scatter), compiled without
 // floating-point contraction: placements are bit-identical on every platform.
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -67,6 +68,47 @@ struct BiomeGroundSample {
     bool      has_fields = false;
 };
 
+// A recipe as placement reads it: every derived value (cell, margins,
+// cosines of the slope bounds, compass bearings) computed once, so the CPU
+// reference and the GPU pass (assets/shaders/lib/biome_place.slang, R14.4
+// PR 2) evaluate the same expressions on the same inputs. std430 layout:
+// twelve 16-byte rows, mirrored by `BiomeRecipeGpu` in the shader.
+struct BiomeRecipeConstants {
+    // Bits of `flags`.
+    static constexpr std::uint32_t height = 1U << 0U;
+    static constexpr std::uint32_t slope = 1U << 1U;
+    static constexpr std::uint32_t aspect = 1U << 2U;
+    static constexpr std::uint32_t tree_line = 1U << 3U;
+    static constexpr std::uint32_t flow = 1U << 4U;
+    static constexpr std::uint32_t deposition = 1U << 5U;
+    static constexpr std::uint32_t wear = 1U << 6U;
+    static constexpr std::uint32_t curvature = 1U << 7U;
+    static constexpr std::uint32_t cluster = 1U << 8U;
+    static constexpr std::uint32_t random_yaw = 1U << 9U;
+    static constexpr std::uint32_t placeable = 1U << 10U; // enabled with a density
+
+    std::uint32_t key = 0;
+    std::uint32_t flags = 0;
+    float         cell = 1.0F;
+    float         margin = 0.0F;
+    // --
+    float        span = 1.0F;
+    std::int32_t priority = 0;
+    float        clearance = 0.0F;   // biome_clearance()
+    float        cluster_scale = 1.0F;
+    // --
+    glm::vec4 height_range{0.0F}; // min, max, soft, cluster strength (clamped)
+    glm::vec4 slope_cos{0.0F};    // cos min, cos max, cos(min - soft), cos(max + soft)
+    glm::vec4 aspect_rule{0.0F};  // facing bearing (sin, cos), min_alignment, soft
+    glm::vec4 tree_line_rule{0.0F}; // cos flat (aspect), altitude, falloff, aspect shift
+    glm::vec4 warm_scale{0.0F};   // warm bearing (sin, cos), scale lo, scale hi
+    glm::vec4 look{0.0F};         // align_to_normal (clamped), base_offset, slope soft, 0
+    std::array<glm::vec4, 4> fields{}; // flow, deposition, wear, curvature: min, max, soft, 0
+};
+static_assert(sizeof(BiomeRecipeConstants) == 192);
+
+[[nodiscard]] BiomeRecipeConstants biome_recipe_constants(const BiomeRecipe& recipe, std::uint32_t index);
+
 // pcg4d (Jarzynski & Olano 2020).
 [[nodiscard]] glm::uvec4 biome_pcg4d(glm::uvec4 v);
 
@@ -79,8 +121,8 @@ struct BiomeGroundSample {
 
 // The weight of a candidate at world XZ `xz` on `ground`: the product of the
 // recipe's rules and its clustering noise, in [0, 1].
-[[nodiscard]] float biome_weight(const BiomeRecipe& recipe, std::uint32_t seed,
-                                 std::uint32_t key, glm::vec2 xz, const BiomeGroundSample& ground);
+[[nodiscard]] float biome_weight(const BiomeRecipeConstants& recipe, std::uint32_t seed, glm::vec2 xz,
+                                 const BiomeGroundSample& ground);
 
 // The ground of `tile` at world XZ `xz` (bilinear heights and fields,
 // central-difference normal).
@@ -100,6 +142,11 @@ struct BiomeTileStats {
 // At most how many competitor cells one candidate of recipe `index` reads
 // (the higher-priority recipes' clearance discs, 49 cells each at most).
 [[nodiscard]] std::uint32_t biome_contest_cells(const Biome& biome, std::uint32_t index);
+
+// The placement of a kept candidate with cell hash `hash` standing on
+// `ground` (world position) with ground normal `normal`.
+[[nodiscard]] BiomePlacement biome_placement(const BiomeRecipeConstants& recipe, std::uint32_t index,
+                                             glm::uvec4 hash, glm::vec3 ground, glm::vec3 normal);
 
 // A half-open world XZ rectangle [min, max).
 struct BiomeRect {
