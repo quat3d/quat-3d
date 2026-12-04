@@ -242,6 +242,8 @@ std::expected<bool, core::Error> RtsMapGatherer::step(entt::registry& registry, 
                                                       std::uint32_t max_rows) {
     // The gather spans frames: if anything it reads changed since it began
     // (or last restarted), what it has is a mix of two scenes. Start over.
+    // (begin() resets row_, which progress_permille() reads: a restart shows
+    // as progress going back to 0.)
     if (rts_map_scene_stamp(registry, view) != stamp_) {
         if (++restarts_ > k_max_restarts) {
             return std::unexpected(core::Error{"rtsmap: the scene kept changing while it was read (try again when it is still)"});
@@ -249,6 +251,10 @@ std::expected<bool, core::Error> RtsMapGatherer::step(entt::registry& registry, 
         if (auto ok = begin(registry, view); !ok) return std::unexpected(ok.error());
         return false;
     }
+    return step_rows(view, max_rows);
+}
+
+std::expected<bool, core::Error> RtsMapGatherer::step_rows(const RtsMapGatherView& view, std::uint32_t max_rows) {
     const bool navmesh_wanted = source_.params.navmesh;
     if (navmesh_wanted && (view.navmesh == nullptr || !view.navmesh->valid())) {
         return std::unexpected(core::Error{"rtsmap: the navmesh went away while the map was read"});

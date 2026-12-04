@@ -156,16 +156,11 @@ void RtsMapJob::step_gathering(entt::registry& registry, std::uint32_t fixed_row
         }
         return fail("rts.map.bake.navmesh: no navmesh is baked (run nav.bake first)");
     }
-    if (!gatherer_) {
-        RtsMapBakeSettings s = settings_;
-        s.navmesh = use_navmesh_ ? world.navmesh : nullptr;
-        gatherer_ = std::make_unique<RtsMapGatherer>(s);
-        if (auto ok = gatherer_->begin(registry, view); !ok) return fail("rts.map: " + ok.error().message);
-    }
-    // A check under a stamp it already gathered with needs no gather at all.
-    if (kind_ == RtsMapJobKind::check && gatherer_->progress_permille() == 0U) {
+    // A check under a stamp it already gathered with needs no gather at all:
+    // look before allocating the grids (up to 80 MB at 4096 x 4096).
+    if (!gatherer_ && kind_ == RtsMapJobKind::check) {
         const std::uint64_t key = rts_api::settings_key(settings_, use_navmesh_);
-        if (const auto cached = rts_map_jobs(registry).lookup(key, gatherer_->stamp())) {
+        if (const auto cached = rts_map_jobs(registry).lookup(key, rts_map_scene_stamp(registry, view))) {
             result_ = rts_api::describe(*loaded_map_, path_, loaded_bytes_);
             const bool stale = loaded_map_->source_hash != *cached;
             result_["stale"] = stale;
@@ -174,12 +169,23 @@ void RtsMapJob::step_gathering(entt::registry& registry, std::uint32_t fixed_row
             return;
         }
     }
+    if (!gatherer_) {
+        RtsMapBakeSettings s = settings_;
+        s.navmesh = use_navmesh_ ? world.navmesh : nullptr;
+        gatherer_ = std::make_unique<RtsMapGatherer>(s);
+        if (auto ok = gatherer_->begin(registry, view); !ok) return fail("rts.map: " + ok.error().message);
+    }
 
+    // The first slice compares the scene's stamp; the rest of this frame's
+    // budget gathers rows without recomputing it (one thread, one frame: the
+    // scene cannot change between the slices).
     bool done = false;
+    bool first = true;
     const auto started = std::chrono::steady_clock::now();
     do {
         const std::uint32_t rows = fixed_rows > 0U ? fixed_rows : k_rows_per_slice;
-        auto step = gatherer_->step(registry, view, rows);
+        auto step = first ? gatherer_->step(registry, view, rows) : gatherer_->step_rows(view, rows);
+        first = false;
         if (!step) return fail("rts.map: " + step.error().message);
         done = *step;
     } while (!done && fixed_rows == 0U && std::chrono::steady_clock::now() - started < k_gather_budget);
@@ -279,9 +285,8 @@ const RtsMapJob* RtsMapJobs::find(std::uint32_t id) const {
 void RtsMapJobs::step(entt::registry& registry) {
     const std::uint32_t rows = rows_per_step();
     for (const auto& job : jobs_) {
-        const bool was_finished = rts_map_job_finished(job->state());
         job->step(registry, rows);
-        if (was_finished || !rts_map_job_finished(job->state())) continue;
+        if (!job->take_finished()) continue;
         // Just finished: remember what a later check can reuse, and tell the editor.
         if (job->state() == RtsMapJobState::done) {
             const json& r = job->result();
@@ -326,6 +331,16 @@ start_rts_map_job(entt::registry& registry, RtsMapJobKind kind, std::string path
                   const std::filesystem::path& project_root, const RtsMapBakeSettings& settings, bool use_navmesh,
                   const RtsMapTerrainProvider& provider) {
     if (!provider) return fail(SimApiFailure::unavailable, "no terrain source in this build");
+    if (kind == RtsMapJobKind::bake) {
+        // Two bakes writing one file would race for the last rename; a check may run beside a bake
+        // (writes replace the file whole, so a read sees the old map or the new one).
+        for (const auto& other : rts_map_jobs(registry).jobs()) {
+            if (other->kind() == RtsMapJobKind::bake && other->path() == path && !rts_map_job_finished(other->state())) {
+                return invalid("rts.map.bake.path: job " + std::to_string(other->id()) + " is already baking '" + path +
+                               "' (wait for it or cancel it with rts.map.job)");
+            }
+        }
+    }
     RtsMapJob* job = rts_map_jobs(registry).add(kind, std::move(path), project_root, settings, use_navmesh, provider);
     if (job == nullptr) return invalid("rts.map: too many jobs are running (cancel one with rts.map.job)");
     return job->id();

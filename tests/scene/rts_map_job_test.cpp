@@ -3,8 +3,10 @@
 // gather the scene moved under, cancels, and checks staleness without
 // blocking.
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -251,6 +253,83 @@ TEST_F(RtsMapJobTest, ThePanelFollowsTheEditorsJob) {
     scene::step_rts_map_jobs(registry);
     scene::rts_map_panel_cancel(registry);
     EXPECT_FALSE(scene::rts_map_panel_view(registry, path).running);
+}
+
+TEST_F(RtsMapJobTest, DestroyingTheRegistryMidBakeStopsTheWorkerPromptly) {
+    // A scene unload or shutdown while a worker bakes: ~RtsMapJob cancels it
+    // and waits for its next check; nothing is written.
+    auto owned = std::make_unique<entt::registry>();
+    scene::rts_map_jobs(*owned).set_fixed_rows(1024);
+    heightmap.resolution = 2;
+    heightmap.tile_size_m = 1.0F;
+    heightmap.heights.assign(4U, 0.0F);
+    scene::RtsMapBakeSettings big;
+    big.origin = glm::vec2(0.0F);
+    big.width = big.height = 1024;
+    auto id = scene::start_rts_map_job(*owned, scene::RtsMapJobKind::bake, "gone.rtsmap", dir.path(), big, false, provider);
+    ASSERT_TRUE(id.has_value());
+    scene::RtsMapJob* job = scene::rts_map_jobs(*owned).find(*id);
+    for (int guard = 0; job->state() == scene::RtsMapJobState::gathering && guard < 100; ++guard) {
+        scene::step_rts_map_jobs(*owned);
+    }
+    ASSERT_EQ(job->state(), scene::RtsMapJobState::baking);
+    const auto before = std::chrono::steady_clock::now();
+    owned.reset();
+    EXPECT_LT(std::chrono::steady_clock::now() - before, std::chrono::seconds(15));
+    EXPECT_FALSE(std::filesystem::exists(dir.path() / "gone.rtsmap"));
+
+    // And a check still loading its file.
+    ASSERT_TRUE(scene::rts_map_bake(registry, {{"path", "loading.rtsmap"}, {"origin", {0, 0}}, {"size", {32, 32}}},
+                                    dir.path(), provider).has_value());
+    auto second = std::make_unique<entt::registry>();
+    ASSERT_TRUE(scene::start_rts_map_job(*second, scene::RtsMapJobKind::check, "loading.rtsmap", dir.path(),
+                                         scene::RtsMapBakeSettings{}, false, provider).has_value());
+    second.reset();
+}
+
+TEST_F(RtsMapJobTest, OnlyOneBakeMayWriteAPathAtATime) {
+    const std::uint32_t first = start(scene::RtsMapJobKind::bake, "same.rtsmap");
+    auto second = scene::start_rts_map_job(registry, scene::RtsMapJobKind::bake, "same.rtsmap", dir.path(),
+                                           scene::RtsMapBakeSettings{}, false, provider);
+    ASSERT_FALSE(second.has_value());
+    EXPECT_NE(second.error().message.find("already baking"), std::string::npos) << second.error().message;
+    EXPECT_NE(second.error().message.find(std::to_string(first)), std::string::npos);
+    // A check may read beside it, and another path is free.
+    sync_bake("other.rtsmap");
+    EXPECT_TRUE(scene::start_rts_map_job(registry, scene::RtsMapJobKind::check, "other.rtsmap", dir.path(),
+                                         scene::RtsMapBakeSettings{}, false, provider).has_value());
+    EXPECT_TRUE(scene::start_rts_map_job(registry, scene::RtsMapJobKind::bake, "elsewhere.rtsmap", dir.path(),
+                                         scene::RtsMapBakeSettings{}, false, provider).has_value());
+    // Once the first has finished the path is free again.
+    run(first);
+    EXPECT_TRUE(scene::start_rts_map_job(registry, scene::RtsMapJobKind::bake, "same.rtsmap", dir.path(),
+                                         scene::RtsMapBakeSettings{}, false, provider).has_value());
+}
+
+TEST_F(RtsMapJobTest, ACheckOnAKnownStampSkipsTheGather) {
+    sync_bake("known.rtsmap"); // remembers (settings, stamp, hash)
+    const std::uint32_t id = start(scene::RtsMapJobKind::check, "known.rtsmap");
+    // Loading takes two polls in lockstep; the very next step finds the stamp in the cache. A real
+    // gather of this 128-row map at 16 rows per step would need eight more steps.
+    int steps = 0;
+    const scene::RtsMapJob* job = scene::rts_map_jobs(registry).find(id);
+    while (!scene::rts_map_job_finished(job->state()) && steps < 3) {
+        scene::step_rts_map_jobs(registry);
+        ++steps;
+    }
+    ASSERT_EQ(job->state(), scene::RtsMapJobState::done) << job->report().dump();
+    EXPECT_EQ(job->result()["stale"], false);
+}
+
+TEST_F(RtsMapJobTest, CancellingWhileGatheringUpdatesTheEditorsLastResult) {
+    auto& jobs = scene::rts_map_jobs(registry);
+    jobs.editor_job = start(scene::RtsMapJobKind::bake, "last.rtsmap");
+    scene::step_rts_map_jobs(registry);
+    scene::rts_map_panel_cancel(registry); // gathering: cancelled at once
+    scene::step_rts_map_jobs(registry);    // the table notes the finish
+    EXPECT_EQ(jobs.last.state, scene::RtsMapJobState::cancelled);
+    EXPECT_EQ(jobs.last.path, "last.rtsmap");
+    EXPECT_EQ(scene::rts_map_panel_view(registry, "last.rtsmap").badge, scene::RtsMapBadge::unknown);
 }
 
 TEST_F(RtsMapJobTest, TheJobMethodsReportAndCancel) {

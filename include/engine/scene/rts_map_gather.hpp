@@ -56,8 +56,15 @@ public:
     // takes the stamp. Called again by step() when the scene moved.
     [[nodiscard]] std::expected<void, core::Error> begin(entt::registry& registry, const RtsMapGatherView& view);
     // Gathers up to `max_rows` more rows; true when the source is complete.
+    // Compares the scene's stamp first (see above) and, if it moved, starts
+    // over and gathers nothing this call.
     [[nodiscard]] std::expected<bool, core::Error> step(entt::registry& registry, const RtsMapGatherView& view,
                                                         std::uint32_t max_rows);
+    // The same without the stamp comparison, for a caller that just called
+    // step() on this thread in the same frame (a time-budgeted loop: nothing
+    // can change the scene between its slices, and the stamp costs more than
+    // a few rows).
+    [[nodiscard]] std::expected<bool, core::Error> step_rows(const RtsMapGatherView& view, std::uint32_t max_rows);
 
     [[nodiscard]] std::uint32_t progress_permille() const;
     [[nodiscard]] std::uint32_t restarts() const { return restarts_; }

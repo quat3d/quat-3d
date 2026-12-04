@@ -2062,7 +2062,7 @@ in play, with or without a simulation.
   reports the job's `state` (`loading` while a check reads its file,
   `gathering`, `baking`, then `done` / `failed` / `cancelled`) and
   `progress` (0..1), and `cancel: true` stops it (at once while gathering, at
-  the worker's next check while baking: no file is written). The last 16
+  the worker's next check while baking: no file is written, unless the worker had already finished writing it, in which case the job reports `done` with `cancel_requested: true`). The last 16
   finished jobs are kept. Jobs advance as frames render: a paused or
   unrendered game does not advance them.
 - **A gather the scene moves under starts over.** Every step compares a

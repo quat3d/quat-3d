@@ -87,6 +87,13 @@ public:
     // What a stale check may reuse once this job is done: the scene's stamp
     // when its source was gathered, and that source's hash.
     [[nodiscard]] std::optional<RtsMapCheckEntry> cache_entry() const;
+    // True once, when the job has finished and the table has not yet noted it
+    // (a cancel while gathering finishes outside step()).
+    [[nodiscard]] bool take_finished() {
+        if (reported_ || !rts_map_job_finished(state_)) return false;
+        reported_ = true;
+        return true;
+    }
 
 private:
     struct Loaded {
@@ -114,6 +121,7 @@ private:
     RtsMapTerrainProvider provider_;
     RtsMapJobState state_;
     bool cancel_requested_ = false;
+    bool reported_ = false; // take_finished()
     std::uint32_t polls_ = 0;
     std::uint32_t last_restarts_ = 0;
     std::uint32_t gather_permille_ = 0;
