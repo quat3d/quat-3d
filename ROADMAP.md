@@ -572,7 +572,20 @@ JSON-RPC over loopback TCP to the engine.
   - [ ] **R14.3 Octahedral impostors** (Brucks 2018) for the far field,
     crossfading from the last mesh LOD and bending with the same wind.
   - [ ] **R14.4 GPU density placement** from R10.2 terrain maps with
-    **biome recipes authored over MCP**.
+    **biome recipes authored over MCP**. A `biome` component on the terrain
+    lists recipes (model, density, min spacing; rules over height, slope,
+    aspect, an aspect-shifted tree line and the vista erosion fields; a
+    clustering noise). Candidates sit on a world-space jittered lattice
+    hashed by pcg4d (Cook 1986, Jarzynski & Olano 2020) and are kept by a
+    density compare (van Muijden 2017), so tiles meet without seams and
+    streaming never moves a placement. Three PRs: (1) the recipe model,
+    codec, inspector, `biome.preview` / `biome_preview` and the
+    deterministic CPU reference; (2) the GPU `biome_place` pass with
+    per-(tile, recipe) pools under a stated memory budget, budgeted per
+    frame like terrain synthesis, tested against the CPU reference; (3)
+    instance culling from GPU counts, with LOD, shadows, wind and picking,
+    and a screenshot row. Recipes do not compete with each other here:
+    soil depth and canopy-radius competition are R27.6.
   - [ ] **R14.5 Thick-canopy refinements** (the shadow-map thickness itself
     shipped in R14.2): count only canopy casters in the thickness (a
     first-canopy-caster depth beside the opaque one, so a thin wall in front
@@ -1054,7 +1067,12 @@ JSON-RPC over loopback TCP to the engine.
     soil depth with clustered density and competition (GDC 2017, van
     Muijden, *GPU-based procedural placement in Horizon Zero Dawn*;
     Cordonnier et al. 2017), feeding R9.2 scatter on the GPU; octahedral
-    impostors (R14) so whole forests render to the horizon.
+    impostors (R14) so whole forests render to the horizon. R14.4 already
+    places by flow, altitude tree line (aspect-shifted), slope, aspect and
+    clustering; what remains here is soil depth and competition between
+    recipes (canopy radius, priority), which needs neighbours across tile
+    edges and so a placement order R14.4's per-cell evaluation does not
+    have.
 - [x] **R28 — Parallax occlusion mapping** *(owner request 2026-12-02:
   "parallax makes normal mapping look better on surfaces like brick
   walls")*. Height-field relief on materials (#400).

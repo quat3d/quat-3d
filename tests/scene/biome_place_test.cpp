@@ -87,7 +87,7 @@ t::Heightmap tile(std::int32_t tx, std::int32_t tz, std::uint32_t res = k_res, b
 }
 
 s::BiomeGround ground_of(const t::Heightmap& m, std::int32_t tx, std::int32_t tz) {
-    return {&m, glm::vec2(static_cast<float>(tx), static_cast<float>(tz)) * m.tile_size_m};
+    return {&m, glm::vec3(static_cast<float>(tx), 0.0F, static_cast<float>(tz)) * m.tile_size_m};
 }
 
 s::BiomeRecipe meadow(float density = 0.2F) {
@@ -151,6 +151,32 @@ TEST(BiomePlace, TilesMeetWithoutSeams) {
     for (const auto& p : big) joined.insert(key_of(p));
     EXPECT_GT(joined.size(), 100U);
     EXPECT_EQ(split, joined);
+}
+
+// Clip rectangles that partition a tile place exactly what the whole tile
+// does, and the candidate estimate tracks the count.
+TEST(BiomePlace, ClipRectsPartitionATile) {
+    s::Biome b;
+    b.recipes.push_back(meadow(0.3F));
+    const t::Heightmap m = tile(0, 0);
+    const s::BiomeGround g = ground_of(m, 0, 0);
+    std::vector<s::BiomePlacement> whole;
+    const s::BiomeTileStats ws = s::biome_place_tile(b, 0, g, whole);
+    const float cut = m.tile_size_m * 0.37F;
+    std::set<Key> parts;
+    std::uint32_t candidates = 0;
+    for (const s::BiomeRect& r : {s::BiomeRect{.max = {cut, 1.0e30F}}, s::BiomeRect{.min = {cut, -1.0e30F}}}) {
+        std::vector<s::BiomePlacement> out;
+        candidates += s::biome_place_tile(b, 0, g, out, r).candidates;
+        for (const auto& p : out) EXPECT_TRUE(parts.insert(key_of(p)).second);
+    }
+    std::set<Key> all;
+    for (const auto& p : whole) all.insert(key_of(p));
+    EXPECT_EQ(candidates, ws.candidates);
+    EXPECT_EQ(parts, all);
+    const double estimate = s::biome_candidate_estimate(b, 0, g);
+    EXPECT_NEAR(estimate, static_cast<double>(ws.candidates), 0.05 * estimate);
+    EXPECT_EQ(s::biome_candidate_estimate(b, 0, g, s::BiomeRect{.min = {1.0e6F, 1.0e6F}}), 0.0);
 }
 
 TEST(BiomePlace, MinSpacingAndDensityHold) {

@@ -37,10 +37,11 @@ struct Heightmap;
 namespace engine::scene {
 
 // One resident terrain tile: its heights (and fields, on vista tiles), with
-// texel (0, 0) at world XZ `origin`.
+// texel (0, 0) at world `origin` (y: the terrain anchor's height, added to
+// the map's heights, so the height rules read world heights).
 struct BiomeGround {
     const terrain::Heightmap* map = nullptr;
-    glm::vec2                 origin{0.0F};
+    glm::vec3                 origin{0.0F};
 };
 
 struct BiomePlacement {
@@ -82,9 +83,22 @@ struct BiomeTileStats {
     std::uint32_t kept = 0;
 };
 
+// A half-open world XZ rectangle [min, max).
+struct BiomeRect {
+    glm::vec2 min{-1.0e30F};
+    glm::vec2 max{1.0e30F};
+};
+
 // Appends recipe `index`'s placements on `tile` to `out`, in cell order
-// (z-major, then x). Nothing for a disabled recipe or a tile without heights.
+// (z-major, then x), keeping only candidates inside `clip`. Nothing for a
+// disabled recipe or a tile without heights.
 BiomeTileStats biome_place_tile(const Biome& biome, std::uint32_t index, const BiomeGround& tile,
-                                std::vector<BiomePlacement>& out);
+                                std::vector<BiomePlacement>& out, const BiomeRect& clip = {});
+
+// About how many candidates biome_place_tile visits for recipe `index` on
+// the part of `tile` inside `clip` (area / cell², 0 for a disabled recipe):
+// for bounding the work before running it.
+[[nodiscard]] double biome_candidate_estimate(const Biome& biome, std::uint32_t index,
+                                              const BiomeGround& tile, const BiomeRect& clip = {});
 
 } // namespace engine::scene

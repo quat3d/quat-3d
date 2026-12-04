@@ -286,6 +286,11 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   with a face-normal filter), inclusion / exclusion masks, and painted brush
   layers whose seeded strokes replay exactly (undo = pop a stroke); placements
   are bit-identical on every platform — see [`docs/scatter.md`](docs/scatter.md)
+- Biome recipes on the terrain (`biome` component, in progress): vegetation
+  placed by height, slope, aspect, an aspect-shifted tree line, the erosion
+  fields and a clustering noise, on a world-space hashed lattice so streamed
+  tiles meet without seams; preview the counts with `biome.preview` /
+  the `biome_preview` MCP tool (the GPU placement pass lands next)
 - NPC navigation (Recast/Detour navmesh), path following, patrol routes
 - Data-driven behaviour trees (JSON)
 - Multiplayer foundations: client/server transport, state replication,

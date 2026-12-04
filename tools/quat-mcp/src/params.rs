@@ -23,6 +23,7 @@ param_groups! {
     atmosphere,
     authoring,
     behavior,
+    biome,
     camera,
     crash,
     debug,

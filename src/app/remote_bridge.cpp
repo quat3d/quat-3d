@@ -408,6 +408,11 @@ struct RemoteBridge::Impl {
         }
         s.terrain_height = t.terrain_height;
         s.terrain_status = t.terrain_status;
+        s.terrain_tiles = [this] {
+            std::vector<engine::scene::BiomeGround> out;
+            for (const engine::scene::GroundTile& g : ground_tiles()) out.push_back({g.map, g.origin});
+            return out;
+        };
         s.net_status = t.net_status;
         s.spawn_model = [this](const std::filesystem::path& p) { return spawn_model(p); };
         s.reload_model = [this](const std::filesystem::path& p) {
@@ -685,11 +690,9 @@ struct RemoteBridge::Impl {
         }
     }
 
-    // The ground scatters stand on: the streamed tiles or the single editing
-    // tile of the (first) Terrain entity; none (flat ground) without terrain.
-    // While a tile is still generating the ground is known to exist but not
-    // where, so placements wait for it.
-    [[nodiscard]] engine::scene::ScatterGround scatter_ground() const {
+    // The resident terrain tiles, world origins: the streamed tiles or the
+    // single editing tile of the (first) Terrain entity; none without terrain.
+    [[nodiscard]] std::vector<engine::scene::GroundTile> ground_tiles() const {
         const entt::registry& r = t.scene->registry();
         const auto terrains = r.view<const engine::scene::Terrain>();
         if (terrains.begin() == terrains.end()) return {};
@@ -708,7 +711,16 @@ struct RemoteBridge::Impl {
             const float half = t.terrain_heightmap->tile_size_m * 0.5F;
             tiles.push_back({t.terrain_heightmap, anchor - glm::vec3(half, 0.0F, half)});
         }
-        return engine::scene::make_tile_ground(std::move(tiles));
+        return tiles;
+    }
+
+    // The ground scatters stand on (flat ground without terrain). While a
+    // tile is still generating the ground is known to exist but not where,
+    // so placements wait for it.
+    [[nodiscard]] engine::scene::ScatterGround scatter_ground() const {
+        const auto terrains = t.scene->registry().view<const engine::scene::Terrain>();
+        if (terrains.begin() == terrains.end()) return {};
+        return engine::scene::make_tile_ground(ground_tiles());
     }
 
     // R9.2 / R9.5: regenerate changed scatters and brush layers, then (re)build the models of

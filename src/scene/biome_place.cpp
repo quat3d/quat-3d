@@ -138,8 +138,8 @@ float biome_cell_size(const BiomeRecipe& recipe) {
 BiomeGroundSample biome_sample_ground(const BiomeGround& tile, glm::vec2 xz) {
     BiomeGroundSample g;
     const terrain::Heightmap& map = *tile.map;
-    const glm::vec2 local = xz - tile.origin;
-    g.height = map.sample(local.x, local.y);
+    const glm::vec2 local = xz - glm::vec2(tile.origin.x, tile.origin.z);
+    g.height = tile.origin.y + map.sample(local.x, local.y);
     g.normal = map.normal(local.x, local.y);
     if (map.fields.valid() && map.fields.resolution == map.resolution) {
         const float inv = 1.0F / map.metres_per_texel();
@@ -193,18 +193,43 @@ float biome_weight(const BiomeRecipe& r, std::uint32_t seed, std::uint32_t key, 
     return std::clamp(w, 0.0F, 1.0F);
 }
 
+namespace {
+
+// The part of `tile` inside `clip` (empty when max <= min on an axis).
+BiomeRect tile_clip(const BiomeGround& tile, const BiomeRect& clip) {
+    const glm::vec2 lo(tile.origin.x, tile.origin.z);
+    return {glm::max(lo, clip.min), glm::min(lo + glm::vec2(tile.map->tile_size_m), clip.max)};
+}
+
+bool placeable(const Biome& biome, std::uint32_t index, const BiomeGround& tile) {
+    return index < biome.recipes.size() && tile.map != nullptr && tile.map->valid() &&
+           biome.recipes[index].enabled && biome.recipes[index].density > 0.0F;
+}
+
+} // namespace
+
+double biome_candidate_estimate(const Biome& biome, std::uint32_t index, const BiomeGround& tile,
+                                const BiomeRect& clip) {
+    if (!placeable(biome, index, tile)) return 0.0;
+    const BiomeRect area = tile_clip(tile, clip);
+    const glm::vec2 size = glm::max(area.max - area.min, glm::vec2(0.0F));
+    const double cell = biome_cell_size(biome.recipes[index]);
+    return static_cast<double>(size.x) * static_cast<double>(size.y) / (cell * cell);
+}
+
 BiomeTileStats biome_place_tile(const Biome& biome, std::uint32_t index, const BiomeGround& tile,
-                                std::vector<BiomePlacement>& out) {
+                                std::vector<BiomePlacement>& out, const BiomeRect& clip) {
     BiomeTileStats stats;
-    if (index >= biome.recipes.size() || tile.map == nullptr || !tile.map->valid()) return stats;
+    if (!placeable(biome, index, tile)) return stats;
     const BiomeRecipe& r = biome.recipes[index];
-    if (!r.enabled || !(r.density > 0.0F)) return stats;
     const std::uint32_t key = biome_recipe_key(r, index);
     const float cell = biome_cell_size(r);
     const float margin = std::min(std::max(r.min_spacing, 0.0F), cell) * 0.5F;
     const float span = cell - 2.0F * margin;
-    const glm::vec2 lo = tile.origin;
-    const glm::vec2 hi = tile.origin + glm::vec2(tile.map->tile_size_m);
+    const BiomeRect area = tile_clip(tile, clip);
+    const glm::vec2 lo = area.min;
+    const glm::vec2 hi = area.max;
+    if (!(lo.x < hi.x) || !(lo.y < hi.y)) return stats;
     const auto first = [&](float v) { return static_cast<std::int32_t>(std::floor(v / cell)); };
     const std::int32_t x0 = first(lo.x);
     const std::int32_t x1 = first(hi.x);
@@ -215,7 +240,8 @@ BiomeTileStats biome_place_tile(const Biome& biome, std::uint32_t index, const B
             const glm::uvec4 h = biome_pcg4d({biome.seed, key ^ k_salt_candidate, bits_of(ix), bits_of(iz)});
             const glm::vec2 xz(static_cast<float>(ix) * cell + margin + span * unit(h.x),
                                static_cast<float>(iz) * cell + margin + span * unit(h.y));
-            // Half-open: each candidate belongs to exactly one tile.
+            // Half-open: each candidate belongs to exactly one tile (and
+            // one clip rectangle of a partition).
             if (xz.x < lo.x || xz.x >= hi.x || xz.y < lo.y || xz.y >= hi.y) continue;
             ++stats.candidates;
             const BiomeGroundSample g = biome_sample_ground(tile, xz);

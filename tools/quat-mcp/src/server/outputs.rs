@@ -347,6 +347,58 @@ pub struct ScatterInfo {
     pub warning: Option<String>,
 }
 
+/// One recipe's counts in [`BiomePreview`].
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BiomeRecipeCount {
+    /// Index into the biome's `recipes`.
+    pub index: u32,
+    /// The recipe's name.
+    pub name: String,
+    /// Whether the recipe is enabled (a disabled one places nothing).
+    pub enabled: bool,
+    /// Lattice cells whose candidate fell in the tiles / region.
+    pub candidates: u64,
+    /// Candidates its rules kept.
+    pub kept: u64,
+    /// Kept per hectare of the area covered.
+    pub per_hectare: f64,
+}
+
+/// One placement in [`BiomePreview`].
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BiomeSample {
+    /// Index of the recipe that placed it.
+    pub recipe: u32,
+    /// World position [x, y, z] (metres).
+    pub position: [f64; 3],
+    /// Rotation quaternion [x, y, z, w].
+    pub rotation: [f64; 4],
+    /// Uniform scale.
+    pub scale: f64,
+}
+
+/// `biome_preview`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BiomePreview {
+    /// The biome entity's id.
+    pub entity: u64,
+    /// The biome's seed.
+    pub seed: u32,
+    /// Resident terrain tiles evaluated.
+    pub tiles: u64,
+    /// Ground area covered (square metres).
+    pub area_m2: f64,
+    /// Placements kept, all recipes.
+    pub kept: u64,
+    /// Per-recipe counts.
+    pub recipes: Vec<BiomeRecipeCount>,
+    /// An even spread of the placements.
+    pub samples: Vec<BiomeSample>,
+    /// Why nothing could be placed.
+    #[serde(default)]
+    pub warning: Option<String>,
+}
+
 /// A stable tool's output contract: its `outputSchema` and the check that
 /// a reply honours it. Built with [`contract`] in the tool's policy row.
 #[derive(Clone, Copy)]
