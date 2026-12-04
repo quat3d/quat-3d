@@ -1346,6 +1346,13 @@ the engine.
   - [ ] **G21.0b Map bake** (M, after G21.0). An `*.rtsmap` holding the
     movement grid, sectors and portals, baked from terrain, colliders and the
     navmesh, with a stale check and `rts.map.bake`.
+    - [x] **G21.0b.1** The `*.rtsmap` format, the integer bake (costs, size
+      classes by distance transform, sectors, portals and their links), the
+      untrusted-input parser, the stale check, the scene gatherer (terrain,
+      static box colliders, optional navmesh agreement) and the cross-OS
+      golden hash.
+    - [ ] **G21.0b.2** `rts.map.bake` / `rts.map.status` over remote,
+      quat-mcp and Lua, writing and reading the sidecar file.
   - [ ] **G21.1 Selection and orders.** Box selection from a screen rect to
     entities (GPU-assisted for large counts), control groups, a command queue
     (move, attack, build, patrol), and formations.
