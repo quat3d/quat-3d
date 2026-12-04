@@ -5,7 +5,7 @@ flight, what is verified, what is blocked, and what to do next. Whoever ends a
 work session updates it (keep it short — history belongs in git and
 `ROADMAP.md`).
 
-_Last updated: 2026-12-04 00:00 UTC by the orchestrator session `session_01EzvFJjKtQS4jA7RFjNzhXR`. This file and the PR bodies are the whole state; cloud sessions do not carry over between accounts._
+_Last updated: 2026-12-04 04:30 UTC by the orchestrator session `session_01EzvFJjKtQS4jA7RFjNzhXR`. This file and the PR bodies are the whole state; cloud sessions do not carry over between accounts._
 
 ## How work runs
 
@@ -295,3 +295,4 @@ Cloud sessions, their IDs, containers and scheduled tasks do not carry over; onl
   - **#455 wind video:** rendered on an L4 (6 s, 1280x720, $0.008) from `scratch/455-wind-video` and sent to the owner.
   - **Owner decisions (23:00):** "Bless #455 now" (season-summer only). The worker prepared the one-file bless. **Held:** which branch it goes on (#455's own `feat/r14-foliage`, recommended, or `feat/modal-screenshots-bless` per the bless rule); the owner decides.
   - **Still open for the owner:** the #455 bless branch; #553 (PBR Neutral default; before/after sent 23:40): the re-bless of every row, and warm sunlit snow failing the mountain-forest near-white check (relax the check, desaturate that scene's sun, or raise exposure); v0.4.0 and v1.0 scope.
+- 2026-12-04 04:30: **Night, continued.** Merged #543 (auth timeout + pending cap), #534 (capture determinism, meta.txt), #546 (frame-sequence capture), #559 (GI follow-ups), #453 (R24.1 deferred decals), #558 (#522 injected profiler clock), #407 (S11.5 Modal screenshots; dormant until `vars.MODAL_SCREENSHOTS` is set). #557 (A14 anim state machine; the `enter()` clip-restart regression fixed with tests) is queued. #524 (R24.2 clustered decals) was retargeted to master, reviewed (no blockers; follow-ups in #561), and its fixes are in CI. #548 is being retargeted to master. #554 (183 NVIDIA failures): the L4's G-buffer depth reads 0 before any draw (the draw path, cull and read-back are fine). The worker is bisecting from the first L4 run (c9b62a13) through scratch draft PRs #562/#563 (never merged), with a Modal cap of $0.40 for #554. Owner decisions still pending: #455 bless branch, #553 PBR Neutral bless and warm snow, v0.4.0/v1.0 scope. New issue: #560 (editor UI for the audio mix, backlog).
