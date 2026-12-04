@@ -45,7 +45,7 @@ enum Slot : std::size_t {
     s_scene_color, s_scene_sampler, s_irradiance, s_prefiltered, s_brdf_lut, s_ibl_sampler,
     s_thickness, s_cluster_params, s_lights, s_cluster_grid, s_cluster_indices, s_media,
     s_media_ap, s_media_fog, s_media_transmittance, s_media_irradiance, s_gi_volume,
-    s_gi_irradiance, s_gi_ambient, s_gi_visibility, s_gi_probe_data, s_count
+    s_gi_irradiance, s_gi_visibility, s_gi_probe_data, s_count
 };
 constexpr std::array<rhi::BindingRequest, s_count> kResources{{
     {"g_params", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
@@ -73,7 +73,6 @@ constexpr std::array<rhi::BindingRequest, s_count> kResources{{
     {"g_media_irradiance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_gi_volume", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
     {"g_gi_irradiance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
-    {"g_gi_ambient", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_gi_visibility", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_gi_probe_data", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
 }};
@@ -88,7 +87,7 @@ media_slots_of(const std::array<std::uint32_t, s_count>& sl) {
 // Where transparent.slang takes the radiance cache (GiBinding writes it).
 [[nodiscard]] detail::GiSlots gi_slots_of(const std::array<std::uint32_t, s_count>& sl) {
     return {sl[s_gi_volume], sl[s_gi_irradiance], sl[s_gi_visibility], sl[s_gi_probe_data],
-            sl[s_gi_ambient]};
+            detail::k_gi_unbound};
 }
 
 // A single-mip, single-layer sync2 image barrier (colour aspect).

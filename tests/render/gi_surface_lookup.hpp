@@ -49,25 +49,22 @@ struct SurfacePush {
     std::uint32_t count = 0;
     std::uint32_t pad[3] = {};
     glm::vec4     view{0.0F, 0.0F, -1.0F, 0.0F};
-    glm::vec4     open{0.0F}; // x 1: switched-off probes light by their ambient
 };
 
-// gi_surface (`open` false) or gi_surface_open (true: the lookup the
-// transparent pass makes) at `points` with `normals`, seen along `view`.
+// gi_surface at `points` with `normals`, seen along `view`.
 inline std::expected<std::vector<SurfaceLookup>, engine::core::Error>
 gpu_surface(quat::test::GpuContext& g, const engine::renderer::ProbeVolume& probes,
             const engine::renderer::GpuProbeVolume& c, std::span<const glm::vec3> points,
-            std::span<const glm::vec3> normals, const glm::vec3& view, bool open = false) {
+            std::span<const glm::vec3> normals, const glm::vec3& view) {
     namespace rhi = engine::rhi;
     namespace rd = engine::renderer::detail;
     namespace r = engine::renderer;
     using engine::core::Error;
     const VkDevice vk = g.device.handle();
     const rhi::DescriptorBufferFunctions fns = rhi::DescriptorBufferFunctions::load(vk);
-    const std::array<rhi::BindingRequest, 9> bindings{{
+    const std::array<rhi::BindingRequest, 8> bindings{{
         {"g_volume", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
         {"g_irradiance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
-        {"g_ambient", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
         {"g_visibility", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
         {"g_probe_data", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
         {"g_linear", VK_DESCRIPTOR_TYPE_SAMPLER},
@@ -110,8 +107,6 @@ gpu_surface(quat::test::GpuContext& g, const engine::renderer::ProbeVolume& prob
     };
     auto irradiance = view_of(probes.irradiance_atlas(), r::gi_irradiance_format);
     if (!irradiance) return std::unexpected(irradiance.error());
-    auto ambient = view_of(probes.ambient_atlas(), r::gi_ambient_format);
-    if (!ambient) return std::unexpected(ambient.error());
     auto visibility = view_of(probes.visibility_atlas(), r::gi_visibility_format);
     if (!visibility) return std::unexpected(visibility.error());
     auto data = view_of(probes.probe_data_atlas(), r::gi_probe_data_format);
@@ -123,17 +118,15 @@ gpu_surface(quat::test::GpuContext& g, const engine::renderer::ProbeVolume& prob
     const auto& k = kernel->slots;
     set->write_uniform_buffer(k[0], rhi::buffer_device_address(vk, *constants), sizeof(c));
     set->write_sampled_image(k[1], irradiance->handle(), ro);
-    set->write_sampled_image(k[2], ambient->handle(), ro);
-    set->write_sampled_image(k[3], visibility->handle(), ro);
-    set->write_sampled_image(k[4], data->handle(), ro);
-    set->write_sampler(k[5], sampler->handle());
-    set->write_storage_buffer(k[6], rhi::buffer_device_address(vk, *in_buf), 2 * out_bytes);
-    set->write_storage_buffer(k[7], rhi::buffer_device_address(vk, *out_buf), out_bytes);
-    set->write_storage_buffer(k[8], rhi::buffer_device_address(vk, *debug_buf), 16 * out_bytes);
+    set->write_sampled_image(k[2], visibility->handle(), ro);
+    set->write_sampled_image(k[3], data->handle(), ro);
+    set->write_sampler(k[4], sampler->handle());
+    set->write_storage_buffer(k[5], rhi::buffer_device_address(vk, *in_buf), 2 * out_bytes);
+    set->write_storage_buffer(k[6], rhi::buffer_device_address(vk, *out_buf), out_bytes);
+    set->write_storage_buffer(k[7], rhi::buffer_device_address(vk, *debug_buf), 16 * out_bytes);
     SurfacePush push;
     push.count = static_cast<std::uint32_t>(n);
     push.view = glm::vec4(view, 0.0F);
-    push.open = glm::vec4(open ? 1.0F : 0.0F, 0.0F, 0.0F, 0.0F);
     auto done = quat::test::submit_and_wait(g.device, [&](VkCommandBuffer cmd) {
         kernel->dispatch(cmd, *set, &push, rd::groups_of(push.count, 64), 1, 1);
         VkMemoryBarrier2 to_host{};

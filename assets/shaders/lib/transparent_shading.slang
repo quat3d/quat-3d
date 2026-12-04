@@ -80,7 +80,6 @@ TextureCube                   g_media_irradiance; // the fog's ambient
 // The radiance cache (R15.2; zeroed constants without one: covers nothing).
 ConstantBuffer<ProbeVolumeConstants> g_gi_volume;
 Texture2D                     g_gi_irradiance;
-Texture2D                     g_gi_ambient;
 Texture2D                     g_gi_visibility;
 Texture2D                     g_gi_probe_data;
 
@@ -93,9 +92,7 @@ GiSample gi_at(float3 p, float3 n, float3 view_dir, float3 fallback) {
     cache.probe_data = g_gi_probe_data;
     cache.linear_clamp = g_ibl_sampler;
     cache.history_only = false; // drawn after this frame's blend
-    // A pane or glass in the room is not in the voxel scene: the probes around
-    // it may all be switched off (#572), so they light it with their ambient.
-    return gi_surface_open(cache, g_gi_ambient, p, n, view_dir, fallback);
+    return gi_surface(cache, p, n, view_dir, fallback);
 }
 
 // The media between the camera and this fragment (rgb in-scattering, a

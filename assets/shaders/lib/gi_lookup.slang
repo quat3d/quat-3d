@@ -44,30 +44,11 @@ public struct GiSample {
 
 public GiSample gi_surface(ProbeVolumeCache cache, float3 position, float3 normal,
                            float3 view_dir, float3 fallback) {
-    if (cache.c.blend.y < 0.5) return gi_off(fallback);
-    return gi_shade(cache, cache.irradiance(position, normal, view_dir), fallback);
-}
-
-// gi_surface for a surface the voxel scene does not hold (the forward
-// passes' blended and transparent surfaces, #572): probes classification
-// switched off for lacking a surface nearby light it with their mean
-// radiance from `ambient` (the cache's ambient atlas) instead of being
-// skipped, so a pane in open air does not read black.
-public GiSample gi_surface_open(ProbeVolumeCache cache, Texture2D ambient, float3 position,
-                                float3 normal, float3 view_dir, float3 fallback) {
-    if (cache.c.blend.y < 0.5) return gi_off(fallback);
-    return gi_shade(cache, cache.irradiance_open(ambient, position, normal, view_dir), fallback);
-}
-
-GiSample gi_off(float3 fallback) {
     GiSample s;
     s.irradiance = fallback;
     s.specular = 1.0;
-    return s;
-}
-
-GiSample gi_shade(ProbeVolumeCache cache, float4 gi, float3 fallback) {
-    GiSample s;
+    if (cache.c.blend.y < 0.5) return s;
+    float4 gi = cache.irradiance(position, normal, view_dir);
     s.irradiance = lerp(fallback, gi.rgb * cache.c.params.y, gi.a);
     // The ratio ignores the cache's intensity, an artistic gain on the
     // diffuse term alone; bounce light brighter than the sky does not

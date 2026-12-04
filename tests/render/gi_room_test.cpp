@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <span>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -441,7 +442,10 @@ TEST(GpuGiRoom, TheLookupAcrossTheBlendedPaneIsSmooth) {
     auto passes = make_passes(*g);
     ASSERT_OK(passes);
     const r::GiSettings gi = gi_room_gi(true);
-    ASSERT_OK(render(*g, *passes, *scene, gi_room_sun(), gi, k_frames));
+    // The blended pane's world box, as the frame hands it to the cache.
+    const r::GiLitBox pane{{-1.6F, 0.3F, 0.88F}, {-0.4F, 1.7F, 0.92F}};
+    ASSERT_OK(render(*g, *passes, *scene, gi_room_sun(), gi, k_frames, {}, nullptr,
+                     std::span<const r::GiLitBox>(&pane, 1)));
     const r::ProbeCascade& cascade = passes->probes.cascade();
     const r::GpuProbeVolume c = r::make_gpu_probe_volume(cascade, cascade, false, gi, k_frames - 1,
                                                          passes->tracer->hit_distance_error());
@@ -453,12 +457,8 @@ TEST(GpuGiRoom, TheLookupAcrossTheBlendedPaneIsSmooth) {
         normals.emplace_back(0.0F, 0.0F, 1.0F);
     }
     const glm::vec3 view = glm::normalize(glm::vec3(-1.0F, 1.0F, 0.9F) - cam.position);
-    // The lookup the transparent pass makes, and the one it made before #572
-    // (switched-off probes skipped), whose column the log keeps for the record.
-    auto got = quat::test::gi::gpu_surface(*g, passes->probes, c, points, normals, view, true);
+    auto got = quat::test::gi::gpu_surface(*g, passes->probes, c, points, normals, view);
     ASSERT_OK(got);
-    auto before = quat::test::gi::gpu_surface(*g, passes->probes, c, points, normals, view, false);
-    ASSERT_OK(before);
     std::vector<float> lum;
     for (std::size_t i = 0; i < points.size(); ++i) {
         const quat::test::gi::SurfaceLookup& l = (*got)[i];
@@ -466,16 +466,10 @@ TEST(GpuGiRoom, TheLookupAcrossTheBlendedPaneIsSmooth) {
         const float want =
             luminance(quat::test::gi::reference_indirect(traced, points[i], normals[i], 20000));
         lum.push_back(have);
-        std::printf("[ PANE ] y %.3f cache %.4f reference %.4f ratio %.2f cov %.2f (skipping inactive: %.4f)\n",
-                    points[i].y, have, want, have / want, l.coverage,
-                    luminance((*before)[i].irradiance));
+        std::printf("[ PANE ] y %.3f cache %.4f reference %.4f ratio %.2f cov %.2f\n", points[i].y,
+                    have, want, have / want, l.coverage);
         EXPECT_GT(have, 0.7F * want) << "y " << points[i].y;
-        // Where every probe around is switched off the light is the probes'
-        // mean radiance over the whole sphere, which counts the skylight
-        // overhead in full where a surface facing +z sees it at a grazing
-        // angle: 1.75x the path tracer at the pane's top (1.4x at y 1.5), against
-        // 0 before #572. The active probes below read 1.1 to 1.35x.
-        EXPECT_LT(have, 1.8F * want) << "y " << points[i].y;
+        EXPECT_LT(have, 1.4F * want) << "y " << points[i].y;
         if (points[i].y > 1.3F && points[i].y < 1.7F) {
             for (std::size_t k = 0; k < 8; ++k) {
                 const auto& p = l.probes[k];
