@@ -400,7 +400,11 @@ protected:
         ++frame;
     }
 
-    // Renders frames until the reply to `id` arrives (at most `limit` frames).
+    // Renders frames until the reply to `id` arrives (at most `limit` frames),
+    // then keeps the per-frame service going without new frames: the last
+    // files are written on worker threads and the reply goes out from the first
+    // service() after they finished (#573), which a test running frames back
+    // to back reaches before the encoders do.
     Json record_until_reply(quat::test::GpuContext& g, int id, int limit) {
         for (int i = 0; i < limit; ++i) {
             render_frame(g);
@@ -409,6 +413,14 @@ protected:
                 EXPECT_EQ((*reply)["id"], id) << reply->dump();
                 return *reply;
             }
+        }
+        for (int i = 0; i < 3000; ++i) { // up to ~3 s for the writes
+            recorder->service();
+            if (const auto reply = try_read()) {
+                EXPECT_EQ((*reply)["id"], id) << reply->dump();
+                return *reply;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         ADD_FAILURE() << "no reply after " << limit << " frames";
         return nullptr;
