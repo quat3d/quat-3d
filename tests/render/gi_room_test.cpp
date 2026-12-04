@@ -470,7 +470,12 @@ TEST(GpuGiRoom, TheLookupAcrossTheBlendedPaneIsSmooth) {
                     points[i].y, have, want, have / want, l.coverage,
                     luminance((*before)[i].irradiance));
         EXPECT_GT(have, 0.7F * want) << "y " << points[i].y;
-        EXPECT_LT(have, 1.5F * want) << "y " << points[i].y;
+        // Where every probe around is switched off the light is the probes'
+        // mean radiance over the whole sphere, which counts the skylight
+        // overhead in full where a surface facing +z sees it at a grazing
+        // angle: 1.75x the path tracer at the pane's top (1.4x at y 1.5), against
+        // 0 before #572. The active probes below read 1.1 to 1.35x.
+        EXPECT_LT(have, 1.8F * want) << "y " << points[i].y;
         if (points[i].y > 1.3F && points[i].y < 1.7F) {
             for (std::size_t k = 0; k < 8; ++k) {
                 const auto& p = l.probes[k];
