@@ -34,13 +34,13 @@ namespace {
 namespace rhi = engine::rhi;
 
 constexpr VkExtent2D k_extent{32, 32};
-constexpr float      k_clear = 0.75F;
+constexpr float k_clear = 0.75F;
 
 // Records `build(graph, image)` over a transient image of `format` / `usage`,
 // reads the image's `aspect` back (4 bytes per texel) and returns the bytes.
 std::expected<std::vector<std::uint8_t>, engine::core::Error>
-run(quat::test::GpuContext& g, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect,
-    const std::function<void(rhi::RenderGraph&, rhi::ResourceHandle)>& build) {
+run(quat::test::GpuContext &g, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect,
+    const std::function<void(rhi::RenderGraph &, rhi::ResourceHandle)> &build) {
     rhi::TransientImagePool pool(g.device, g.allocator);
     rhi::RenderGraph graph(pool);
     const rhi::ResourceHandle image = graph.create_transient_image(
@@ -48,30 +48,34 @@ run(quat::test::GpuContext& g, VkFormat format, VkImageUsageFlags usage, VkImage
     build(graph, image);
     const VkDeviceSize bytes = static_cast<VkDeviceSize>(k_extent.width) * k_extent.height * 4;
     auto readback = quat::test::host_readback_buffer(g.allocator, bytes);
-    if (!readback) return std::unexpected(readback.error());
+    if (!readback)
+        return std::unexpected(readback.error());
     const VkBuffer dst = readback->handle();
     (void)graph.add_pass("clear_probe_readback", rhi::PassType::transfer)
         .reads(image, rhi::ResourceUsage::transfer_src)
-        .execute([=](rhi::PassContext& ctx) {
+        .execute([=](rhi::PassContext &ctx) {
             VkBufferImageCopy region{};
             region.imageSubresource = {aspect, 0, 0, 1};
             region.imageExtent = {k_extent.width, k_extent.height, 1};
             vkCmdCopyImageToBuffer(ctx.cmd(), ctx.resolve(image).image,
                                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, 1, &region);
         });
-    if (auto c = graph.compile(); !c) return std::unexpected(c.error());
+    if (auto c = graph.compile(); !c)
+        return std::unexpected(c.error());
     auto done = quat::test::submit_and_wait(g.device, [&](VkCommandBuffer cmd) {
         graph.execute(cmd);
         quat::test::transfer_to_host_barrier(cmd);
     });
-    if (!done) return std::unexpected(done.error());
-    if (auto inv = readback->invalidate_mapped(); !inv) return std::unexpected(inv.error());
+    if (!done)
+        return std::unexpected(done.error());
+    if (auto inv = readback->invalidate_mapped(); !inv)
+        return std::unexpected(inv.error());
     std::vector<std::uint8_t> out(static_cast<std::size_t>(bytes));
     std::memcpy(out.data(), readback->mapped(), out.size());
     return out;
 }
 
-[[nodiscard]] std::vector<float> as_floats(const std::vector<std::uint8_t>& bytes) {
+[[nodiscard]] std::vector<float> as_floats(const std::vector<std::uint8_t> &bytes) {
     std::vector<float> out(bytes.size() / sizeof(float));
     std::memcpy(out.data(), bytes.data(), out.size() * sizeof(float));
     return out;
@@ -97,28 +101,25 @@ void begin_depth_rendering(VkCommandBuffer cmd, VkImageView view, VkAttachmentLo
     vkCmdBeginRendering(cmd, &info);
 }
 
-void expect_all_depth(const std::vector<std::uint8_t>& bytes, float want) {
+void expect_all_depth(const std::vector<std::uint8_t> &bytes, float want) {
     const std::vector<float> depth = as_floats(bytes);
     std::size_t wrong = 0;
-    for (const float d : depth) wrong += d == want ? 0 : 1;
+    for (const float d : depth)
+        wrong += d == want ? 0 : 1;
     EXPECT_EQ(wrong, 0U) << quat::test::describe_depth(depth, k_extent, want);
 }
 
 } // namespace
 
-
-
-
-
 namespace {
 
 // A LOAD_OP_CLEAR depth pass, no draw, of an image with `usage`, cleared to `value`.
-void expect_depth_load_op_clear(quat::test::GpuContext& g, VkImageUsageFlags usage, float value) {
+void expect_depth_load_op_clear(quat::test::GpuContext &g, VkImageUsageFlags usage, float value) {
     auto bytes = run(g, VK_FORMAT_D32_SFLOAT, usage, VK_IMAGE_ASPECT_DEPTH_BIT,
-                     [value](rhi::RenderGraph& graph, rhi::ResourceHandle image) {
+                     [value](rhi::RenderGraph &graph, rhi::ResourceHandle image) {
                          graph.add_pass("clear_load_op", rhi::PassType::graphics)
                              .writes(image, rhi::ResourceUsage::depth_attachment)
-                             .execute([image, value](rhi::PassContext& ctx) {
+                             .execute([image, value](rhi::PassContext &ctx) {
                                  begin_depth_rendering(ctx.cmd(), ctx.resolve(image).view,
                                                        VK_ATTACHMENT_LOAD_OP_CLEAR, value);
                                  vkCmdEndRendering(ctx.cmd());
@@ -136,8 +137,6 @@ TEST(GpuClearSemantics, DepthLoadOpClearToOne) {
     expect_depth_load_op_clear(*g, k_depth_usage, 1.0F);
 }
 
-
-
 namespace {
 
 // The GBuffer pass's attachments exactly (six colour formats, D32 sampled and
@@ -145,48 +144,50 @@ namespace {
 // attachment set or the MeshPass's own work (cull compute, indirect draws)
 // makes the depth read zero.
 struct ProbeShape {
-    bool         storage = false;
-    std::size_t  colours = 6;
-    bool         rgba8_only = false; // every colour attachment R8G8B8A8_UNORM
-    bool         colour_sampled = true; // colour usage has SAMPLED (MeshPass does)
-    bool         depth_first = false; // create the depth image before the colour ones
-    float        depth_clear = 1.0F;
+    bool storage = false;
+    std::size_t colours = 6;
+    bool rgba8_only = false;    // every colour attachment R8G8B8A8_UNORM
+    bool colour_sampled = true; // colour usage has SAMPLED (MeshPass does)
+    bool depth_first = false;   // create the depth image before the colour ones
+    float depth_clear = 1.0F;
     // The depth image's usage (MeshPass: attachment | sampled | transfer-src).
     VkImageUsageFlags depth_usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
                                     VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 };
 
-void six_attachment_probe(const rhi::Device& device, rhi::GpuAllocator& allocator,
-                          const ProbeShape& shape) {
+void six_attachment_probe(const rhi::Device &device, rhi::GpuAllocator &allocator,
+                          const ProbeShape &shape) {
     const bool storage = shape.storage;
     namespace r = engine::renderer;
     rhi::TransientImagePool pool(device, allocator);
     rhi::RenderGraph graph(pool);
-    const VkImageUsageFlags colour_usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-                                           (shape.colour_sampled ? VK_IMAGE_USAGE_SAMPLED_BIT : 0U) |
-                                           VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    const VkImageUsageFlags colour_usage =
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+        (shape.colour_sampled ? VK_IMAGE_USAGE_SAMPLED_BIT : 0U) | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     rhi::ResourceHandle depth{};
     const auto make_depth = [&] {
         depth = graph.create_transient_image("probe_depth", r::gbuffer_depth_format, k_extent,
                                              shape.depth_usage);
     };
-    if (shape.depth_first) make_depth();
+    if (shape.depth_first)
+        make_depth();
     std::array<rhi::ResourceHandle, 6> colours{};
     for (std::size_t i = 0; i < shape.colours; ++i) {
         // MeshPass gives albedo (0) and material (2) STORAGE where supported.
         const bool with_storage = storage && (i == 0 || i == 2);
         colours[i] = graph.create_transient_image(
-            "probe_colour", shape.rgba8_only ? VK_FORMAT_R8G8B8A8_UNORM : r::gbuffer_color_formats[i],
-            k_extent,
+            "probe_colour",
+            shape.rgba8_only ? VK_FORMAT_R8G8B8A8_UNORM : r::gbuffer_color_formats[i], k_extent,
             colour_usage | (with_storage ? VK_IMAGE_USAGE_STORAGE_BIT : 0U));
     }
-    if (!shape.depth_first) make_depth();
+    if (!shape.depth_first)
+        make_depth();
     auto pass = graph.add_pass("probe_gbuffer", rhi::PassType::graphics);
     for (std::size_t i = 0; i < shape.colours; ++i) {
         pass.writes(colours[i], rhi::ResourceUsage::color_attachment);
     }
     pass.writes(depth, rhi::ResourceUsage::depth_attachment)
-        .execute([colours, depth, shape](rhi::PassContext& ctx) {
+        .execute([colours, depth, shape](rhi::PassContext &ctx) {
             std::array<VkRenderingAttachmentInfo, 6> attachments{};
             for (std::size_t i = 0; i < shape.colours; ++i) {
                 attachments[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -219,7 +220,7 @@ void six_attachment_probe(const rhi::Device& device, rhi::GpuAllocator& allocato
     const VkBuffer dst = readback->handle();
     (void)graph.add_pass("probe_readback", rhi::PassType::transfer)
         .reads(depth, rhi::ResourceUsage::transfer_src)
-        .execute([=](rhi::PassContext& ctx) {
+        .execute([=](rhi::PassContext &ctx) {
             VkBufferImageCopy region{};
             region.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
             region.imageExtent = {k_extent.width, k_extent.height, 1};
@@ -247,11 +248,6 @@ TEST(GpuClearSemantics, DepthClearToOneBesideSixGBufferColourAttachments) {
     six_attachment_probe(g->device, g->allocator, ProbeShape{});
 }
 
-
-
-
-
-
 // How many colour attachments beside the D32 depth it takes, which formats, and
 // whether the clear value matters (0.75 is not a fast-clear value).
 TEST(GpuClearSemantics, DepthClearToOneBesideOneColourAttachment) {
@@ -259,29 +255,21 @@ TEST(GpuClearSemantics, DepthClearToOneBesideOneColourAttachment) {
     six_attachment_probe(g->device, g->allocator, ProbeShape{.colours = 1});
 }
 
-
-
-
-
-
-
-
-
 namespace {
 
 // The same question without the render graph: hand-built images, views,
 // barriers and VkRenderingInfo, one depth cleared to 1.0 with or without one
 // colour attachment beside it, then a copy out. A failure here with the
 // colour attachment is the driver's; a pass puts the fault in the graph.
-void raw_vulkan_probe(quat::test::GpuContext* g, bool with_colour, VkImageUsageFlags depth_extra) {
+void raw_vulkan_probe(quat::test::GpuContext *g, bool with_colour, VkImageUsageFlags depth_extra) {
     const VkDevice vk = g->device.handle();
-    auto depth_image = g->allocator.create_image(
-        VK_FORMAT_D32_SFLOAT, k_extent,
-        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | depth_extra);
+    auto depth_image = g->allocator.create_image(VK_FORMAT_D32_SFLOAT, k_extent,
+                                                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                                                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT | depth_extra);
     ASSERT_OK(depth_image);
-    auto colour_image = g->allocator.create_image(
-        VK_FORMAT_R8G8B8A8_UNORM, k_extent,
-        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+    auto colour_image = g->allocator.create_image(VK_FORMAT_R8G8B8A8_UNORM, k_extent,
+                                                  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     ASSERT_OK(colour_image);
     const VkDeviceSize bytes = static_cast<VkDeviceSize>(k_extent.width) * k_extent.height * 4;
     auto readback = quat::test::host_readback_buffer(g->allocator, bytes);
@@ -397,7 +385,6 @@ TEST(GpuClearSemantics, RawVulkanDepthClearToOneBesideOneColourAttachment) {
     raw_vulkan_probe(g, true, 0);
 }
 
-
 // Creation order: the depth image created before the colour one (the raw probe
 // does that); MeshPass and the failing probes create it after.
 TEST(GpuClearSemantics, DepthCreatedBeforeOneColourAttachmentThroughTheGraph) {
@@ -410,10 +397,9 @@ TEST(GpuClearSemantics, DepthCreatedBeforeSixColourAttachmentsThroughTheGraph) {
     six_attachment_probe(g->device, g->allocator, ProbeShape{.depth_first = true});
 }
 
-
 namespace {
 
-[[nodiscard]] std::string describe_barrier(const VkImageMemoryBarrier2& b) {
+[[nodiscard]] std::string describe_barrier(const VkImageMemoryBarrier2 &b) {
     return "image " + std::to_string(reinterpret_cast<std::uintptr_t>(b.image)) + " aspect 0x" +
            std::to_string(b.subresourceRange.aspectMask) + " layout " +
            std::to_string(b.oldLayout) + " -> " + std::to_string(b.newLayout) + " src stage 0x" +
@@ -449,23 +435,23 @@ TEST(GpuClearSemantics, TheGraphNeverReadsBackDepthThroughAnUndefinedTransition)
         for (std::size_t i = 0; i < colours; ++i) {
             pass.writes(colour[i], rhi::ResourceUsage::color_attachment);
         }
-        pass.writes(depth, rhi::ResourceUsage::depth_attachment).execute([](rhi::PassContext&) {});
+        pass.writes(depth, rhi::ResourceUsage::depth_attachment).execute([](rhi::PassContext &) {});
         (void)graph.add_pass("probe_readback", rhi::PassType::transfer)
             .reads(depth, rhi::ResourceUsage::transfer_src)
-            .execute([](rhi::PassContext&) {});
+            .execute([](rhi::PassContext &) {});
         ASSERT_TRUE(graph.compile().has_value());
 
         std::string dump;
-        for (const char* name : {"probe_gbuffer", "probe_readback"}) {
-            for (const VkImageMemoryBarrier2& b : graph.planned_barriers(name)) {
+        for (const char *name : {"probe_gbuffer", "probe_readback"}) {
+            for (const VkImageMemoryBarrier2 &b : graph.planned_barriers(name)) {
                 dump += std::string(name) + ": " + describe_barrier(b) + "\n";
             }
         }
-        std::fprintf(stderr, "[barriers, %zu colour attachment(s)]\n%s", colours, dump.c_str());
         std::size_t depth_barriers = 0;
-        for (const char* name : {"probe_gbuffer", "probe_readback"}) {
-            for (const VkImageMemoryBarrier2& b : graph.planned_barriers(name)) {
-                if ((b.subresourceRange.aspectMask & VK_IMAGE_ASPECT_DEPTH_BIT) == 0) continue;
+        for (const char *name : {"probe_gbuffer", "probe_readback"}) {
+            for (const VkImageMemoryBarrier2 &b : graph.planned_barriers(name)) {
+                if ((b.subresourceRange.aspectMask & VK_IMAGE_ASPECT_DEPTH_BIT) == 0)
+                    continue;
                 ++depth_barriers;
                 if (std::string_view(name) == "probe_gbuffer") {
                     EXPECT_EQ(b.oldLayout, VK_IMAGE_LAYOUT_UNDEFINED) << dump;
@@ -480,25 +466,22 @@ TEST(GpuClearSemantics, TheGraphNeverReadsBackDepthThroughAnUndefinedTransition)
     }
 }
 
-
-
-
 namespace {
 
 struct Placed {
-    const char*       what;
+    const char *what;
     VmaAllocationInfo info;
-    VkMemoryRequirements2          requirements{};
+    VkMemoryRequirements2 requirements{};
     VkMemoryDedicatedRequirements dedicated{};
 };
 
-[[nodiscard]] std::string describe_placed(const std::vector<Placed>& placed) {
+[[nodiscard]] std::string describe_placed(const std::vector<Placed> &placed) {
     std::string dump;
-    for (const Placed& p : placed) {
+    for (const Placed &p : placed) {
         dump += std::string(p.what) + ": memory " +
-                std::to_string(reinterpret_cast<std::uintptr_t>(p.info.deviceMemory)) +
-                " offset " + std::to_string(p.info.offset) + " size " + std::to_string(p.info.size) +
-                " type " + std::to_string(p.info.memoryType) + " | driver requirements: size " +
+                std::to_string(reinterpret_cast<std::uintptr_t>(p.info.deviceMemory)) + " offset " +
+                std::to_string(p.info.offset) + " size " + std::to_string(p.info.size) + " type " +
+                std::to_string(p.info.memoryType) + " | driver requirements: size " +
                 std::to_string(p.requirements.memoryRequirements.size) + " alignment " +
                 std::to_string(p.requirements.memoryRequirements.alignment) + " typeBits " +
                 std::to_string(p.requirements.memoryRequirements.memoryTypeBits) +
@@ -532,13 +515,15 @@ TEST(GpuClearSemantics, AttachmentImagesGetTheirOwnDeviceMemory) {
             ASSERT_OK(d);
             images.push_back(std::move(*d));
         };
-        if (depth_first) add_depth();
+        if (depth_first)
+            add_depth();
         for (std::size_t i = 0; i < 6; ++i) {
             auto c = g->allocator.create_image(r::gbuffer_color_formats[i], k_extent, colour_usage);
             ASSERT_OK(c);
             images.push_back(std::move(*c));
         }
-        if (!depth_first) add_depth();
+        if (!depth_first)
+            add_depth();
 
         std::vector<Placed> placed;
         for (std::size_t i = 0; i < images.size(); ++i) {
@@ -557,13 +542,16 @@ TEST(GpuClearSemantics, AttachmentImagesGetTheirOwnDeviceMemory) {
             placed.push_back(p);
         }
         const std::string dump = describe_placed(placed);
-        std::fprintf(stderr, "[image placement, depth %s]\n%s", depth_first ? "first" : "last",
-                     dump.c_str());
+        // The evidence for issue #554, once per run: what the driver reports.
+        if (!depth_first) {
+            std::fprintf(stderr, "[image placement, depth last]\n%s", dump.c_str());
+        }
         for (std::size_t i = 0; i < placed.size(); ++i) {
             EXPECT_EQ(placed[i].info.offset, 0U) << placed[i].what << " shares a block\n" << dump;
             for (std::size_t j = i + 1; j < placed.size(); ++j) {
                 EXPECT_NE(placed[i].info.deviceMemory, placed[j].info.deviceMemory)
-                    << placed[i].what << " and " << placed[j].what << " share memory\n" << dump;
+                    << placed[i].what << " and " << placed[j].what << " share memory\n"
+                    << dump;
             }
         }
     }
