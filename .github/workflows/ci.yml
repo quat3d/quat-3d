@@ -2006,6 +2006,16 @@ jobs:
           exit $code
 
       # TEMPORARY (#620 diagnostic)
+      - name: Repeat the decal tests
+        if: always() && matrix.shard == 2
+        continue-on-error: true
+        env:
+          QUAT_DIAG_CRASH_DIR: ${{ github.workspace }}\diag-crash
+          QUAT_VALIDATION: 1
+        run: |
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows\bin;$env:PATH"
+          .\build\windows-release\tests\engine_tests.exe --gtest_filter='GpuDecals.*' --gtest_repeat=40 --gtest_catch_exceptions=0 --gtest_brief=1
+
       - name: Show crash reports
         if: always()
         run: |
