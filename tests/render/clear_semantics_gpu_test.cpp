@@ -255,6 +255,8 @@ struct ProbeShape {
     bool         storage = false;
     std::size_t  colours = 6;
     bool         rgba8_only = false; // every colour attachment R8G8B8A8_UNORM
+    bool         colour_sampled = true; // colour usage has SAMPLED (MeshPass does)
+    bool         depth_first = false; // create the depth image before the colour ones
     float        depth_clear = 1.0F;
     // The depth image's usage (MeshPass: attachment | sampled | transfer-src).
     VkImageUsageFlags depth_usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
@@ -268,8 +270,14 @@ void six_attachment_probe(const rhi::Device& device, rhi::GpuAllocator& allocato
     rhi::TransientImagePool pool(device, allocator);
     rhi::RenderGraph graph(pool);
     const VkImageUsageFlags colour_usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-                                           VK_IMAGE_USAGE_SAMPLED_BIT |
+                                           (shape.colour_sampled ? VK_IMAGE_USAGE_SAMPLED_BIT : 0U) |
                                            VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    rhi::ResourceHandle depth{};
+    const auto make_depth = [&] {
+        depth = graph.create_transient_image("probe_depth", r::gbuffer_depth_format, k_extent,
+                                             shape.depth_usage);
+    };
+    if (shape.depth_first) make_depth();
     std::array<rhi::ResourceHandle, 6> colours{};
     for (std::size_t i = 0; i < shape.colours; ++i) {
         // MeshPass gives albedo (0) and material (2) STORAGE where supported.
@@ -279,8 +287,7 @@ void six_attachment_probe(const rhi::Device& device, rhi::GpuAllocator& allocato
             k_extent,
             colour_usage | (with_storage ? VK_IMAGE_USAGE_STORAGE_BIT : 0U));
     }
-    const rhi::ResourceHandle depth = graph.create_transient_image(
-        "probe_depth", r::gbuffer_depth_format, k_extent, shape.depth_usage);
+    if (!shape.depth_first) make_depth();
     auto pass = graph.add_pass("probe_gbuffer", rhi::PassType::graphics);
     for (std::size_t i = 0; i < shape.colours; ++i) {
         pass.writes(colours[i], rhi::ResourceUsage::color_attachment);
@@ -567,4 +574,25 @@ TEST(GpuClearSemantics, RawVulkanDepthClearToOneBesideOneColourAttachment) {
 TEST(GpuClearSemantics, RawVulkanDepthClearToOneBesideOneColourAttachmentWithTransferDst) {
     QUAT_REQUIRE_GPU(g);
     raw_vulkan_probe(g, true, VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+}
+
+// Creation order: the depth image created before the colour one (the raw probe
+// does that); MeshPass and the failing probes create it after.
+TEST(GpuClearSemantics, DepthCreatedBeforeOneColourAttachmentThroughTheGraph) {
+    QUAT_REQUIRE_GPU(g);
+    six_attachment_probe(g->device, g->allocator, ProbeShape{.colours = 1, .depth_first = true});
+}
+
+TEST(GpuClearSemantics, DepthCreatedBeforeSixColourAttachmentsThroughTheGraph) {
+    QUAT_REQUIRE_GPU(g);
+    six_attachment_probe(g->device, g->allocator, ProbeShape{.depth_first = true});
+}
+
+// The raw probe's colour image has no SAMPLED usage; the graph probes' have.
+TEST(GpuClearSemantics, DepthClearToOneBesideOneUnsampledColourAttachmentThroughTheGraph) {
+    QUAT_REQUIRE_GPU(g);
+    six_attachment_probe(g->device, g->allocator,
+                         ProbeShape{.colours = 1, .colour_sampled = false,
+                                    .depth_usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                                                   VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
 }
