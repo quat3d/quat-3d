@@ -6,8 +6,8 @@
 // One workgroup per probe tile (interior texels plus the one-texel border).
 // Each interior texel averages the rays around its direction — the
 // irradiance with cosine weights (the stored value is E / pi), the distance
-// moments (mean, mean^2) with cosine^50 weights, distances clamped to one
-// probe cell diagonal — then blends with its previous value by the hysteresis.
+// moments (mean, mean^2) with cosine^50 weights, distances clamped to 1.5
+// probe diagonals — then blends with its previous value by the hysteresis.
 // A probe that just scrolled in (or a restart) takes the new value outright;
 // a large change lowers the hysteresis so lights switching on show quickly
 // (Majercik et al. 2021, sec. 4). Border texels then copy the interior texel
@@ -57,16 +57,7 @@ float4 integrate<let DISTANCE : int>(ProbeVolumeConstants c, ProbeRef p, float3 
                                      uint first_ray, out float weight) {
     float4 sum = float4(0.0, 0.0, 0.0, 0.0);
     weight = 0.0;
-    // The farthest a lookup asks of this probe: its points lie in the cell
-    // of eight probes around them, so one is at most the cell's diagonal away
-    // (a relocated probe, up to 0.45 spacing off per axis, can be farther only
-    // from the corner opposite it, where its trilinear weight is at most
-    // 0.45^3, about 9 %). A hit beyond that answers no query; it only drags
-    // the mean past a nearer occluder. Clamped at 1.5 diagonals before #504:
-    // a probe 1.1 m above a 0.4 m roof read a mean hit of 2.16 m toward a
-    // point 2.33 m away where the roof is 1.28 m along that direction: the
-    // lobe's grazing hits ran out to the old 5.2 m clamp.
-    float max_distance = c.levels[p.level].spacing.x * 1.7320508;
+    float max_distance = c.levels[p.level].spacing.x * 1.7320508 * 1.5;
     uint columns = probe_ray_columns(c);
     uint index = probe_linear(c, p);
     for (uint ray = first_ray; ray < columns; ++ray) {
