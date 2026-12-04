@@ -286,7 +286,7 @@ class ScreenshotFlow(unittest.TestCase):
                                "linux-screenshots"})
         self.assertEqual(code, 0)
 
-    LAVAPIPE_ONLY_SCENES = {"vista"}
+    LAVAPIPE_ONLY_SCENES = {"vista", "scatter-curves"}
 
     def test_the_gpu_checks_determinism_on_the_shards_scenes(self):
         # Review C3: the full tier's determinism check (#128) runs on the GPU

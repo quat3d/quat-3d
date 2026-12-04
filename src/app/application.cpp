@@ -478,6 +478,12 @@ void Application::init_scripts() {
     services.spawn_model = [this](const std::filesystem::path& absolute) {
         return remote_->spawn_model(absolute);
     };
+#if !defined(QUAT_SHIPPING)
+    // The bridge (and so the terrain source) is compiled out of shipping
+    // builds: without it rts.map.* from Lua reports itself unavailable instead
+    // of baking a map with no terrain.
+    services.rts_map_terrain = [this] { return remote_->rts_map_terrain(); };
+#endif
     // Script breakpoints and watches (#331) stop the game by pausing it.
     services.sim_clock = &remote_->sim_clock();
     services.engine_root = data_root();

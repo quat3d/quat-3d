@@ -82,6 +82,7 @@ add_library(engine_scene STATIC
     world_clock_api.cpp
     sim_session.cpp # G21.0: the deterministic simulation in a playing scene
     rts_map_bake.cpp # G21.0b: the RTS map's integer sources from terrain, colliders and the navmesh
+    rts_map_api.cpp # G21.0b.2: rts.map.bake / rts.map.status
     sim_api.cpp
     sim_units_api.cpp
     world_clock_view.cpp
