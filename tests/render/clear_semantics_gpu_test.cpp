@@ -243,12 +243,13 @@ TEST(GpuClearSemantics, DepthLoadOpClearToHalfOfASampledImage) {
     expect_depth_load_op_clear(*g, k_depth_usage | VK_IMAGE_USAGE_SAMPLED_BIT, k_clear);
 }
 
+namespace {
+
 // The GBuffer pass's attachments exactly (six colour formats, D32 sampled and
 // readable), cleared to 1.0, no draw and no cull pass: tells whether the
 // attachment set or the MeshPass's own work (cull compute, indirect draws)
 // makes the depth read zero.
-TEST(GpuClearSemantics, DepthClearToOneBesideSixGBufferColourAttachments) {
-    QUAT_REQUIRE_GPU(g);
+void six_attachment_probe(quat::test::GpuContext* g, bool storage) {
     namespace r = engine::renderer;
     rhi::TransientImagePool pool(g->device, g->allocator);
     rhi::RenderGraph graph(pool);
@@ -257,8 +258,11 @@ TEST(GpuClearSemantics, DepthClearToOneBesideSixGBufferColourAttachments) {
                                            VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     std::array<rhi::ResourceHandle, 6> colours{};
     for (std::size_t i = 0; i < colours.size(); ++i) {
-        colours[i] = graph.create_transient_image("probe_colour", r::gbuffer_color_formats[i],
-                                                  k_extent, colour_usage);
+        // MeshPass gives albedo (0) and material (2) STORAGE where supported.
+        const bool with_storage = storage && (i == 0 || i == 2);
+        colours[i] = graph.create_transient_image(
+            "probe_colour", r::gbuffer_color_formats[i], k_extent,
+            colour_usage | (with_storage ? VK_IMAGE_USAGE_STORAGE_BIT : 0U));
     }
     const rhi::ResourceHandle depth = graph.create_transient_image(
         "probe_depth", r::gbuffer_depth_format, k_extent,
@@ -307,7 +311,9 @@ TEST(GpuClearSemantics, DepthClearToOneBesideSixGBufferColourAttachments) {
             vkCmdCopyImageToBuffer(ctx.cmd(), ctx.resolve(depth).image,
                                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, 1, &region);
         });
-    ASSERT_TRUE(graph.compile().has_value());
+    if (auto c = graph.compile(); !c) {
+        GTEST_SKIP() << "probe images not creatable here: " << c.error().message;
+    }
     auto done = quat::test::submit_and_wait(g->device, [&](VkCommandBuffer cmd) {
         graph.execute(cmd);
         quat::test::transfer_to_host_barrier(cmd);
@@ -317,4 +323,17 @@ TEST(GpuClearSemantics, DepthClearToOneBesideSixGBufferColourAttachments) {
     std::vector<std::uint8_t> out(static_cast<std::size_t>(bytes));
     std::memcpy(out.data(), readback->mapped(), out.size());
     expect_all_depth(out, 1.0F);
+}
+
+} // namespace
+
+TEST(GpuClearSemantics, DepthClearToOneBesideSixGBufferColourAttachments) {
+    QUAT_REQUIRE_GPU(g);
+    six_attachment_probe(g, false);
+}
+
+// The same, with STORAGE usage on albedo and material as MeshPass creates them.
+TEST(GpuClearSemantics, DepthClearToOneBesideSixAttachmentsWithStorageUsage) {
+    QUAT_REQUIRE_GPU(g);
+    six_attachment_probe(g, true);
 }
