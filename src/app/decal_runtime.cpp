@@ -83,6 +83,9 @@ void DecalRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t s
     if (!textures_) {
         textures_.emplace(allocator_, transfer_);
         textures_->set_roots(project_root_, engine_root_);
+#ifdef ENGINE_EDITOR
+        textures_->set_hot_reload(true); // edited textures reload while the editor is open
+#endif
     }
     std::optional<r::DecalPass>& pass = passes_[slot];
     if (!pass) {

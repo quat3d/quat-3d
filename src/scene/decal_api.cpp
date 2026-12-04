@@ -126,23 +126,24 @@ void read_placement(JsonFields& f, DecalPlacement& p) {
     return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".ktx2";
 }
 
-// With a root: every texture the decal fields name is an image file in it.
+// With a project root: every texture the decal fields name is an image file
+// the renderer finds (the project's, else the engine's built-in one).
 [[nodiscard]] std::expected<void, core::Error> check_textures(const json& decal,
-                                                              const std::filesystem::path& root) {
-    if (root.empty()) return {};
+                                                              const DecalTextureRoots& roots) {
+    if (roots.project.empty()) return {};
     for (const char* key : {"albedo", "normal_map", "orm"}) {
         const auto it = decal.find(key);
         if (it == decal.end() || !it->is_string() || it->get_ref<const std::string&>().empty()) {
             continue;
         }
         const std::string& path = it->get_ref<const std::string&>();
-        auto where = core::confine_to_root(root, path);
-        if (!where) return fail(std::string(key) + ": " + where.error().message);
-        std::error_code ec;
-        if (!std::filesystem::is_regular_file(*where, ec)) {
-            return fail(std::string(key) + ": no file '" + path + "' in the project");
+        auto where = core::find_file_in_roots(roots.project, roots.engine, path);
+        if (!where) {
+            return fail(std::string(key) + ": " + (where.error().message == "no such file in the project"
+                                                       ? "no file '" + path + "' in the project"
+                                                       : where.error().message));
         }
-        if (!texture_extension(*where)) {
+        if (!texture_extension(where->file)) {
             return fail(std::string(key) + ": '" + path + "' is not a .png, .jpg or .ktx2 image");
         }
     }
@@ -221,7 +222,7 @@ DecalPlacement decal_placement_of(const glm::mat4& world) {
 }
 
 std::expected<entt::entity, core::Error> place_decal(Scene& scene, const json& params,
-                                                     const std::filesystem::path& texture_root) {
+                                                     const DecalTextureRoots& texture_roots) {
     if (!params.is_object()) return fail("expected an object");
     const Split parts = split(params);
     JsonFields f(parts.placement, "", true);
@@ -231,7 +232,7 @@ std::expected<entt::entity, core::Error> place_decal(Scene& scene, const json& p
     std::string name = "decal";
     f.string("name", name, k_max_name);
     if (auto ok = f.finish(); !ok) return std::unexpected(ok.error());
-    if (auto ok = check_textures(parts.decal, texture_root); !ok) return std::unexpected(ok.error());
+    if (auto ok = check_textures(parts.decal, texture_roots); !ok) return std::unexpected(ok.error());
     if (auto ok = check_decal(parts.decal, Decal{}); !ok) return std::unexpected(ok.error());
 
     entt::registry& r = scene.registry();
@@ -248,7 +249,7 @@ std::expected<entt::entity, core::Error> place_decal(Scene& scene, const json& p
 }
 
 std::expected<void, core::Error> edit_decal(Scene& scene, entt::entity e, const json& params,
-                                            const std::filesystem::path& texture_root) {
+                                            const DecalTextureRoots& texture_roots) {
     entt::registry& r = scene.registry();
     if (!r.valid(e) || !r.all_of<Decal, Transform>(e)) return fail("the entity has no decal");
     if (!params.is_object()) return fail("expected an object");
@@ -258,7 +259,7 @@ std::expected<void, core::Error> edit_decal(Scene& scene, entt::entity e, const 
     read_placement(f, placement);
     if (f.has("name")) f.fail("name", "rename with scene.set (the name component)");
     if (auto ok = f.finish(); !ok) return std::unexpected(ok.error());
-    if (auto ok = check_textures(parts.decal, texture_root); !ok) return std::unexpected(ok.error());
+    if (auto ok = check_textures(parts.decal, texture_roots); !ok) return std::unexpected(ok.error());
     if (auto ok = check_decal(parts.decal, r.get<Decal>(e)); !ok) return std::unexpected(ok.error());
     if (!parts.placement.empty()) {
         if (auto ok = set_world(r, e, decal_placement_matrix(placement)); !ok) return ok;

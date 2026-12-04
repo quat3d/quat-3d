@@ -20,8 +20,9 @@ namespace engine::remote::world {
 
 namespace {
 
-[[nodiscard]] std::filesystem::path texture_root(const Context& ctx) {
-    return ctx.services.project_root ? ctx.services.project_root() : std::filesystem::path{};
+[[nodiscard]] scene::DecalTextureRoots texture_roots(const Context& ctx) {
+    return {ctx.services.project_root ? ctx.services.project_root() : std::filesystem::path{},
+            ctx.services.engine_root ? ctx.services.engine_root() : std::filesystem::path{}};
 }
 
 [[nodiscard]] Json report(const entt::registry& r, entt::entity e) {
@@ -47,7 +48,7 @@ struct Target {
 }
 
 RpcResult decal_place(Context& ctx, const Json& params) {
-    auto e = scene::place_decal(*ctx.scene, params, texture_root(ctx));
+    auto e = scene::place_decal(*ctx.scene, params, texture_roots(ctx));
     if (!e) return bad_params(e.error().message);
     return report(ctx.scene->registry(), *e);
 }
@@ -55,7 +56,7 @@ RpcResult decal_place(Context& ctx, const Json& params) {
 RpcResult decal_edit(Context& ctx, const Json& params) {
     auto t = target(ctx, params);
     if (!t) return std::unexpected(t.error());
-    if (auto ok = scene::edit_decal(*ctx.scene, t->entity, t->rest, texture_root(ctx)); !ok) {
+    if (auto ok = scene::edit_decal(*ctx.scene, t->entity, t->rest, texture_roots(ctx)); !ok) {
         return bad_params(ok.error().message);
     }
     return report(ctx.scene->registry(), t->entity);

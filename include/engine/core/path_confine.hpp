@@ -19,6 +19,23 @@ namespace engine::core {
 [[nodiscard]] std::expected<std::filesystem::path, Error>
 confine_to_root(const std::filesystem::path& root, std::string_view relative);
 
+// A project-relative file found in the project or, failing that, in a second
+// root (the engine's data root, for built-in assets such as decal textures).
+struct FoundFile {
+    std::filesystem::path root; // the root holding it
+    std::filesystem::path file; // root / the normalised path
+};
+
+// Looks `relative` up as a regular file under `project` first, then under
+// `fallback` (skipped when empty). A path that is not valid for the project
+// (absolute, escaping it) is an error whatever the fallback holds, and a
+// file the project does not have is looked for in the fallback exactly as
+// confine_to_root would confine it. Shared by everything that names such a
+// file, so a path one checks is a path the other loads.
+[[nodiscard]] std::expected<FoundFile, Error>
+find_file_in_roots(const std::filesystem::path& project, const std::filesystem::path& fallback,
+                   std::string_view relative);
+
 // A path written in project data — an asset a scene file references, a file a
 // remote request names: relative to `root`, or absolute and inside it.
 struct ProjectPath {

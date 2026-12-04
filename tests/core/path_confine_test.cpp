@@ -115,4 +115,34 @@ TEST(PathConfine, RelativeInside) {
     EXPECT_TRUE(relative_inside(root, fs::absolute("projectile") / "x").empty());
 }
 
+TEST(PathConfine, FindsAFileInTheProjectThenInTheFallbackRoot) {
+    quat::test::TempProject project("quat_find_project");
+    quat::test::TempProject engine("quat_find_engine");
+    project.write("assets/mine.png", "p");
+    engine.write("assets/builtin.png", "e");
+    engine.write("assets/mine.png", "shadowed");
+
+    auto own = engine::core::find_file_in_roots(project.path(), engine.path(), "assets/mine.png");
+    ASSERT_OK(own);
+    EXPECT_EQ(own->root, project.path()) << "the project's file wins";
+    EXPECT_EQ(own->file, project.path() / "assets" / "mine.png");
+
+    auto builtin = engine::core::find_file_in_roots(project.path(), engine.path(), "assets/builtin.png");
+    ASSERT_OK(builtin);
+    EXPECT_EQ(builtin->root, engine.path()) << "a built-in asset the project lacks";
+
+    EXPECT_ERR(engine::core::find_file_in_roots(project.path(), engine.path(), "assets/none.png"));
+    EXPECT_ERR(engine::core::find_file_in_roots(project.path(), {}, "assets/builtin.png"))
+        << "without a fallback root the built-in file is not found";
+}
+
+TEST(PathConfine, AnInvalidPathIsRefusedWhateverTheFallbackHolds) {
+    quat::test::TempProject project("quat_find_project");
+    quat::test::TempProject engine("quat_find_engine");
+    engine.write("assets/builtin.png", "e");
+    for (const char* bad : {"", "../x.png", "/etc/passwd", "assets/../../escape.png"}) {
+        EXPECT_ERR(engine::core::find_file_in_roots(project.path(), engine.path(), bad)) << bad;
+    }
+}
+
 } // namespace
