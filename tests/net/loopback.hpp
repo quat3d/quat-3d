@@ -14,7 +14,7 @@
 #include <expected>
 #include <optional>
 #include <random>
-#include <string_view>
+#include <string>
 #include <thread>
 #include <utility>
 
@@ -35,15 +35,17 @@ inline constexpr int           k_port_attempts = 64;
     return static_cast<std::uint16_t>(pick(engine));
 }
 
-// Whether a listen failed because its port is taken (NetServer::listen's
-// message; GameNetworkingSockets reports no errno).
-[[nodiscard]] inline bool port_taken(const engine::core::Error& error) {
-    return std::string_view(error.message).find("listen socket creation failed") !=
-           std::string_view::npos;
+// Whether a listen failed because its port is taken or excluded: the socket
+// could not be created (GameNetworkingSockets reports no errno, so the kind
+// is the whole answer; #488). Windows excluded port ranges (WSAEACCES) land
+// here too, and retrying elsewhere is right for them as well.
+[[nodiscard]] inline bool port_taken(const engine::net::ListenError& error) {
+    return error.kind == engine::net::ListenFailure::socket_failed;
 }
 
 // Calls `listen(port)` on random free ports until it succeeds, fails for
-// another reason, or k_port_attempts ports were taken.
+// another reason, or k_port_attempts ports were taken (the error then says
+// so, so the failure does not read as one unlucky port).
 template <typename Listen>
 [[nodiscard]] auto on_free_port(Listen&& listen) {
     auto result = listen(random_test_port());
@@ -51,11 +53,17 @@ template <typename Listen>
          ++attempt) {
         result = listen(random_test_port());
     }
+    if (!result && port_taken(result.error())) {
+        result.error().message = "net: " + std::to_string(k_port_attempts) + " random ports in [" +
+                                 std::to_string(k_first_test_port) + ", " +
+                                 std::to_string(k_last_test_port + 1) + ") were all taken; last: " +
+                                 result.error().message;
+    }
     return result;
 }
 
 // A server for `config` on a free port; config.port is set to it.
-[[nodiscard]] inline std::expected<engine::net::NetServer, engine::core::Error>
+[[nodiscard]] inline std::expected<engine::net::NetServer, engine::net::ListenError>
 listen_on_free_port(engine::net::ServerConfig& config) {
     return on_free_port([&config](std::uint16_t port) {
         config.port = port;

@@ -127,6 +127,19 @@ std::optional<OceanFrame> frame_ocean(const entt::registry& r) {
     // whole ticks only).
     f.time_s = rt != nullptr ? wrap_time(rt->time_s + static_cast<double>(rt->render_lead_s)) : 0.0;
     f.look = o;
+    // Hull foam (R16.3): stamps made at the last physics tick (the surface
+    // applies wake_foam as a gain after the map, so above 1 full churn
+    // still brightens); older ones (physics stopped, the body left the
+    // water) are dropped. wake_foam 0 makes none.
+    if (rt != nullptr && o.wake_foam > 0.0F) {
+        for (const auto [be, brt] : r.view<const BuoyancyRuntime>().each()) {
+            if (brt.wake.empty()) continue;
+            double age = rt->time_s - brt.wake_time_s;
+            if (age < 0.0) age += water::k_ocean_repeat_s; // the clock wrapped
+            if (age > 0.1) continue;
+            water::add_wake_body(f.wake, brt.wake);
+        }
+    }
     return f;
 }
 

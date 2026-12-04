@@ -13,6 +13,7 @@
 #include <string>
 #include <utility>
 
+#include "app/app_config.hpp"
 #include "app/asset_root.hpp"
 #include "engine/renderer/photometry.hpp"
 #include "engine/asset/cube_lut.hpp"
@@ -147,7 +148,7 @@ engine::renderer::TonemapLook FrameRenderer::tonemap_look(const FrameInputs& in,
     frame.lut_in_use = lut_;
     const Lens lens = active_lens(in);
     r::TonemapLook look;
-    look.op = static_cast<r::TonemapOperator>(settings_.tonemap.op);
+    look.op = static_cast<r::TonemapOperator>(effective_tonemap_op(settings_.tonemap.op, tonemap_override_));
     look.grading = settings_.grading;
     look.film = settings_.film;
     look.lut = lut_.get();

@@ -127,33 +127,83 @@ TEST(NetAdmission, ClosingBeforeAuthenticatingBacksTheAddressOff) {
     EXPECT_TRUE(a.request(5, k_player, 3.6).admit) << "an authenticated player may leave freely";
 }
 
-// The churn scenario of #445: two attacker addresses fill a small pool and
-// try to recycle their connections. Each close backs its address off, so
-// the squatters age past the grace period and the honest newcomer evicts
-// one instead of being evicted.
-TEST(NetAdmission, ReconnectChurnCannotOutlastANewcomer) {
+// The recycling half of #445: a peer that hangs up and reopens is refused
+// until its backoff ends, so its new connection cannot be admitted younger
+// than the honest newcomer. (What stops a rotation over *other* addresses
+// is the origin below, #477.)
+TEST(NetAdmission, BackoffRefusesARecycledConnection) {
     const std::uint32_t a1 = addr(203, 0, 113, 1);
-    const std::uint32_t a2 = addr(203, 0, 113, 2);
     ConnectionAdmission a(config(4));
     polls(a, {0.0});
     ASSERT_TRUE(a.request(1, a1, 0.0).admit);
     ASSERT_TRUE(a.request(2, a1, 0.0).admit);
-    ASSERT_TRUE(a.request(3, a2, 0.0).admit);
-    ASSERT_TRUE(a.request(4, a2, 0.0).admit);
     polls(a, {0.5, 1.0, 1.5});
-
-    // Recycling a connection to look young: the reopen is refused.
     a.closed_by_peer(1, 1.5);
-    EXPECT_EQ(a.request(5, a1, 1.5).refusal, CloseReason::retry_later);
-    ASSERT_TRUE(a.request(6, k_player, 1.6).admit) << "the freed slot goes to the player";
-    polls(a, {2.0, 2.5});
+    EXPECT_EQ(a.request(3, a1, 1.5).refusal, CloseReason::retry_later);
+    ASSERT_TRUE(a.request(4, k_player, 1.6).admit) << "the freed slot goes to the player";
+}
 
-    // Full again; the remaining squatters are older than their grace and
-    // the attacker cannot replace them, so the next newcomer gets a slot.
-    const auto next = a.request(7, addr(198, 51, 100, 21), 2.5);
-    ASSERT_TRUE(next.admit);
-    ASSERT_TRUE(next.evict.has_value());
-    EXPECT_NE(*next.evict, 6U) << "the honest player is younger than every squatter";
+// #477: an address that hung up before authenticating and returns after its
+// backoff keeps the age of its first connection, so recycling does not make
+// it look young. Pool of 3: the honest peer H (still unauthenticated), a
+// squatter X, and the returning address A.
+TEST(NetAdmission, ReturningAddressInheritsItsAge) {
+    const std::uint32_t squatter = addr(203, 0, 113, 9);
+    const auto run = [&](double returns_at, double newcomer_at) {
+        ConnectionAdmission a(config(3));
+        polls(a, {0.0});
+        EXPECT_TRUE(a.request(1, k_attacker, 0.0).admit);
+        polls(a, {0.5});
+        EXPECT_TRUE(a.request(2, k_player, 0.5).admit); // H: slow to authenticate
+        polls(a, {0.6});
+        a.closed_by_peer(1, 0.6); // the backoff ends at 2.6
+        EXPECT_TRUE(a.request(3, squatter, 0.7).admit);
+        polls(a, {returns_at});
+        EXPECT_TRUE(a.request(4, k_attacker, returns_at).admit) << "the backoff is over";
+        polls(a, {newcomer_at - 0.01, newcomer_at});
+        const auto next = a.request(5, addr(198, 51, 100, 21), newcomer_at);
+        EXPECT_TRUE(next.admit);
+        return next.evict;
+    };
+    // Back at 2.7, evicted at 2.8: A's origin is 0.0, older than H (0.5).
+    EXPECT_EQ(run(2.7, 2.8), std::optional<std::uint32_t>(4U)) << "the returning address is the victim";
+    // Forgotten after address_memory_factor backoffs (16 s): a fresh address.
+    EXPECT_EQ(run(20.0, 20.1), std::optional<std::uint32_t>(2U)) << "H is the oldest again";
+}
+
+// The origin only counts once a poll ran after admission: a connection from a
+// remembered address whose hello is still in flight is not evicted before the
+// host has polled since it arrived. The origin alone would allow it here (the
+// previous poll began 2.8 s after it), so only the since-admission clause
+// refuses.
+TEST(NetAdmission, InheritedAgeStillWaitsForAPollAfterAdmission) {
+    ConnectionAdmission a(config(2));
+    polls(a, {0.0});
+    ASSERT_TRUE(a.request(1, k_attacker, 0.0).admit);
+    polls(a, {0.1});
+    a.closed_by_peer(1, 0.1); // backoff until 2.1; the origin is 0.0
+    polls(a, {2.8, 2.9});     // the previous poll (2.8) began before the reconnect
+    ASSERT_TRUE(a.request(2, k_attacker, 3.0).admit);
+    ASSERT_TRUE(a.request(3, k_player, 3.0).admit);
+    EXPECT_EQ(a.request(4, addr(198, 51, 100, 21), 3.0).refusal, CloseReason::server_full)
+        << "no whole poll has run since they were admitted";
+    // Once one has, the returning address is the oldest and goes first.
+    polls(a, {3.1, 3.2});
+    const auto later = a.request(5, addr(198, 51, 100, 21), 3.2);
+    ASSERT_TRUE(later.admit);
+    EXPECT_EQ(later.evict, std::optional<std::uint32_t>(2U));
+}
+
+// A peer that authenticates is proven: its address inherits nothing.
+TEST(NetAdmission, AuthenticatingForgetsTheAddressHistory) {
+    ConnectionAdmission a(config(4));
+    polls(a, {0.0});
+    ASSERT_TRUE(a.request(1, k_player, 0.0).admit);
+    a.closed_by_peer(1, 0.5); // a flaky first attempt
+    EXPECT_EQ(a.backoff_count(), 1U);
+    ASSERT_TRUE(a.request(2, k_player, 3.0).admit);
+    a.authenticated(2);
+    EXPECT_EQ(a.backoff_count(), 0U);
 }
 
 // #445: grace is host-observed. A peer becomes evictable only once a whole
@@ -257,13 +307,16 @@ TEST(NetAdmission, LoopbackIsExemptUnlessAsked) {
 
 TEST(NetAdmission, ConfigIsValidated) {
     ServerConfig c;
+    c.port = 24000;
     EXPECT_TRUE(engine::net::validate(c).has_value());
     c.max_per_address = 0;
     EXPECT_FALSE(engine::net::validate(c).has_value());
     c = ServerConfig{};
+    c.port = 24000;
     c.eviction_grace = -1.0F;
     EXPECT_FALSE(engine::net::validate(c).has_value());
     c = ServerConfig{};
+    c.port = 24000;
     c.failure_backoff = std::numeric_limits<float>::infinity();
     EXPECT_FALSE(engine::net::validate(c).has_value());
 }

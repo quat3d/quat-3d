@@ -1,0 +1,3 @@
+Read simulation units, in `sim_id` order. Filter by `team`, `player` (owner), `def`, `ids` (sim ids), and `region`: `{"rect": [x0, z0, x1, z1]}` or `{"circle": {"center": [x, z], "radius": r}}` on the ground plane (world X / Z metres).
+
+Each unit reports `sim_id`, `id` (its mirror entity, for `scene_get` and the other scene tools), `def`, `team`, `player`, `pos` and `vel` as `[x, z]`, `facing_deg` (from +X toward +Z) and `radius`. `total` counts every match; results are capped by `limit` (default 1000, at most 10000), and when more match, `next_after` is the cursor to pass as `after` for the next page.

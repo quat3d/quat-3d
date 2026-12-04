@@ -8,6 +8,8 @@
 # bundle holds the tracked source tree, cooked/ and the binary at their
 # paths relative to the checkout, plus gpu-tests-bundle.json naming the
 # checkout's absolute path. The runner unpacks it at that same path.
+# When build/release/game exists it is packed too (manifest "game"), for the
+# runner's headless scene capture (--capture-frames, ROADMAP S11.3).
 #
 # Usage: scripts/pack-gpu-tests.sh <out.tar>
 set -euo pipefail
@@ -26,16 +28,22 @@ if [ ! -d cooked/shaders ]; then
   exit 1
 fi
 
+game=""
+[ -x build/release/game ] && game="build/release/game"
+
 manifest="gpu-tests-bundle.json"
-python3 -I - "$ROOT" "$tests" "$(git rev-parse HEAD)" > "$manifest" <<'EOF'
+python3 -I - "$ROOT" "$tests" "$(git rev-parse HEAD)" "$game" > "$manifest" <<'EOF'
 import json, sys
-root, tests, sha = sys.argv[1:4]
-print(json.dumps({"version": 1, "root": root, "tests": tests, "sha": sha}))
+root, tests, sha, game = sys.argv[1:5]
+bundle = {"version": 1, "root": root, "tests": tests, "sha": sha}
+if game:
+    bundle["game"] = game
+print(json.dumps(bundle))
 EOF
 
 list="$(mktemp)"
 trap 'rm -f "$list" "$ROOT/$manifest"' EXIT
 git ls-files -z > "$list"
 tar --null -T "$list" -cf "$out"
-tar -rf "$out" "$tests" cooked "$manifest"
+tar -rf "$out" "$tests" ${game:+"$game"} cooked "$manifest"
 ls -l "$out"

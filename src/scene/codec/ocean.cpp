@@ -43,6 +43,7 @@ void decode_ocean(JsonFields& f, Ocean& o) {
     f.number("subsurface", o.subsurface, 0.0F, 4.0F);
     f.number("foam", o.foam, 0.0F, 4.0F);
     f.number("foam_decay_s", o.foam_decay_s, 0.05F, 30.0F);
+    f.number("wake_foam", o.wake_foam, 0.0F, 4.0F);
     f.number("roughness", o.roughness, 0.0F, 0.5F);
     f.number("density_kg_m3", o.density_kg_m3, 1.0F, 5000.0F);
     f.integer("physics_cascades", o.physics_cascades, 1, water::k_ocean_cascades);
@@ -89,6 +90,7 @@ std::expected<void, core::Error> register_ocean(ComponentRegistry& registry) {
                      {"subsurface", o.subsurface},
                      {"foam", o.foam},
                      {"foam_decay_s", o.foam_decay_s},
+                     {"wake_foam", o.wake_foam},
                      {"roughness", o.roughness},
                      {"density_kg_m3", o.density_kg_m3},
                      {"physics_cascades", o.physics_cascades}});

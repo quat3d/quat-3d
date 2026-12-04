@@ -1,27 +1,33 @@
 // terrain_cdlod_draw.slang — the CDLOD terrain's draw-time resources (R27.2):
-// descriptor set 1 of the GBuffer (terrain.slang) and shadow
-// (terrain_shadow.slang) pipelines, and the ICdlodData both read heights
-// through. Set 0 stays the per-tile material set (one per bucket).
-// TerrainCdlod (src/renderer/terrain_cdlod.cpp) checks these slots against
-// reflection.
+// the ParameterBlock the GBuffer (terrain.slang), shadow
+// (terrain_shadow.slang) and probe (terrain_cdlod_probe.slang) pipelines read
+// the selection and height pages from, and the ICdlodData they read heights
+// through. A ParameterBlock is a descriptor set of its own: Slang places it
+// after the importing shader's own globals (set 1 under terrain.slang's
+// per-tile material set, set 0 in the shadow shader, which has none), and
+// TerrainCdlod (src/renderer/terrain_cdlod.cpp) takes the set and every slot
+// from reflection (#435).
 
 import terrain_cdlod;
 import instancing;
 
-[[vk::binding(0, 1)]] public StructuredBuffer<CdlodFrame>      g_cdlod_frame;
-[[vk::binding(1, 1)]] public Texture2D                         g_cdlod_pages[CDLOD_MAX_PAGES];
-[[vk::binding(2, 1)]] public StructuredBuffer<CdlodPatch>      g_cdlod_patches;
-[[vk::binding(3, 1)]] public StructuredBuffer<CdlodViewOffsets> g_cdlod_offsets;
+public struct CdlodDrawResources {
+    public StructuredBuffer<CdlodFrame>       frame;
+    public Texture2D                          pages[CDLOD_MAX_PAGES];
+    public StructuredBuffer<CdlodPatch>       patches;
+    public StructuredBuffer<CdlodViewOffsets> offsets;
+}
+public ParameterBlock<CdlodDrawResources> g_cdlod;
 
 public struct DrawData : ICdlodData {
-    public CdlodHeader header() { return g_cdlod_frame[0].header; }
-    public float2 lod(uint level) { return g_cdlod_frame[0].lod[level]; }
-    public uint far_page(uint i) { return g_cdlod_frame[0].far_pages[i]; }
-    public int tile_page(uint cell) { return g_cdlod_frame[0].tile_page[cell]; }
-    public float tile_presence(uint cell) { return g_cdlod_frame[0].tile_presence[cell]; }
-    public CdlodPage page(uint slot) { return g_cdlod_frame[0].pages[slot]; }
+    public CdlodHeader header() { return g_cdlod.frame[0].header; }
+    public float2 lod(uint level) { return g_cdlod.frame[0].lod[level]; }
+    public uint far_page(uint i) { return g_cdlod.frame[0].far_pages[i]; }
+    public int tile_page(uint cell) { return g_cdlod.frame[0].tile_page[cell]; }
+    public float tile_presence(uint cell) { return g_cdlod.frame[0].tile_presence[cell]; }
+    public CdlodPage page(uint slot) { return g_cdlod.frame[0].pages[slot]; }
     public float texel(uint slot, int2 t) {
-        return g_cdlod_pages[NonUniformResourceIndex(slot)].Load(int3(t, 0)).r;
+        return g_cdlod.pages[NonUniformResourceIndex(slot)].Load(int3(t, 0)).r;
     }
 }
 
@@ -29,6 +35,6 @@ public struct DrawData : ICdlodData {
 // (indirect commands draw with firstInstance 0: InstanceIndex is the index).
 public CdlodPatch cdlod_draw_patch(uint view, uint bucket) {
     const uint instance = instance_index();
-    const uint first = g_cdlod_offsets[view].offsets[bucket];
-    return g_cdlod_patches[view * CDLOD_PATCH_CAPACITY + first + instance];
+    const uint first = g_cdlod.offsets[view].offsets[bucket];
+    return g_cdlod.patches[view * CDLOD_PATCH_CAPACITY + first + instance];
 }

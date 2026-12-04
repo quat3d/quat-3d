@@ -4,6 +4,8 @@
 
 #include <string>
 
+#include "engine/scene/anim_state_machine.hpp"
+
 namespace engine::scene::detail {
 
 namespace {
@@ -14,13 +16,6 @@ constexpr core::EnumName<animation::BlendMode> k_blend_modes[] = {
     {"inertialize", animation::BlendMode::inertialize},
     {"crossfade", animation::BlendMode::crossfade}};
 constexpr std::size_t k_max_name = 256;
-
-// A clip's codec name: its glTF name, or "#<index>" when unnamed.
-[[nodiscard]] std::string clip_name(const Animator& a, std::size_t index) {
-    const auto& h = a.clips[index];
-    if (h.valid() && h.is_loaded() && !h->name.empty()) return h->name;
-    return "#" + std::to_string(index);
-}
 
 [[nodiscard]] std::string blend_name(animation::BlendMode mode) {
     for (const auto& n : k_blend_modes) {
@@ -39,8 +34,8 @@ json encode_animator(const Animator& a) {
                 {"blend_time", a.blend_time}};
     json names = json::array();
     for (std::size_t i = 0; i < a.clips.size(); ++i) {
-        names.push_back(clip_name(a, i));
-        if (a.clips[i].id() == a.clip.id()) out["clip"] = clip_name(a, i);
+        names.push_back(animator_clip_name(a, i));
+        if (a.clips[i].id() == a.clip.id()) out["clip"] = animator_clip_name(a, i);
     }
     out["clips"] = std::move(names); // read-only: what `clip` can switch to
     return out;
@@ -53,7 +48,7 @@ void decode_animator(core::JsonFields& f, Animator& a) {
         bool found = false;
         std::string available;
         for (std::size_t i = 0; i < a.clips.size() && !found; ++i) {
-            const std::string name = clip_name(a, i);
+            const std::string name = animator_clip_name(a, i);
             available += (available.empty() ? "" : ", ") + name;
             if (name != clip) continue;
             found = true;

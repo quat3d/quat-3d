@@ -22,6 +22,7 @@
 #include <entt/entity/entity.hpp>
 #include <imgui.h>
 
+#include "capture_mode.hpp"
 #include "../asset_browser.hpp"
 #include "../panels/inspector_parts.hpp"
 #include "../scene_hierarchy.hpp"
@@ -107,12 +108,15 @@ public:
     // Loads the saved layout (QUAT_EDITOR_LAYOUT=default ignores and does not
     // write it).
     void set_use_saved_layout(bool use) { use_saved_layout_ = use; }
+    // Deterministic captures (capture_mode.hpp).
+    void set_capture_mode(CaptureMode mode) { capture = std::move(mode); }
 
     // ---- State shared with the shell's own files ----------------------------
     // (public so menu.cpp / toolbar.cpp / ... stay free functions over it)
     CommandRegistry          commands;
     const EditorContext*     ctx = nullptr; // valid during draw()
     std::filesystem::path    project_root;
+    CaptureMode              capture;       // pinned timing text and Assets listing
     std::array<bool, k_panel_count> panel_open{};
     GizmoOp                  gizmo_op = GizmoOp::translate;
     GizmoSpace               gizmo_space = GizmoSpace::world;
@@ -186,6 +190,9 @@ void draw_command_palette(EditorShell& shell);
 // open / save as / shortcuts / about / preferences / build & export
 void draw_dialogs(EditorShell& shell);
 void draw_viewport(EditorShell& shell);
+// The viewport's bottom-centre note while the window holds the mouse (inside
+// the viewport window; `min`/`max` are the image's screen corners).
+void draw_mouse_capture_hint(const ImVec2& min, const ImVec2& max);
 void draw_stats_panel(EditorShell& shell);
 // Docks every panel into the default arrangement under `dockspace_id`.
 void build_default_layout(unsigned int dockspace_id);

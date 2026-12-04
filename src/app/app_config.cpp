@@ -1,12 +1,15 @@
 #include "app/app_config.hpp"
 
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <string_view>
 
 #include "app/capture_settle.hpp"
 #include "engine/core/env.hpp"
 #include "engine/core/utf8_path.hpp"
+#include "engine/renderer/post_settings.hpp"
 
 namespace quat::app {
 
@@ -57,6 +60,8 @@ AppConfig app_config_from_environment() {
     config.screenshot_path = engine::core::env_path("QUAT_SCREENSHOT");
     // QUAT_NO_UI=1 disables the editor shell (deterministic headless renders).
     config.editor_ui = !engine::core::env_flag("QUAT_NO_UI");
+    // QUAT_HEADLESS=1: render without a window surface (present_mode.hpp).
+    config.headless = engine::core::env_flag("QUAT_HEADLESS");
     // QUAT_FREE_CAMERA=1: debug free-fly view over a game's own camera.
     config.debug_free_camera = engine::core::env_flag("QUAT_FREE_CAMERA");
     // QUAT_WINDOW_SIZE=<w>x<h> sets the initial window size (e.g. 1600x900 for
@@ -92,7 +97,26 @@ AppConfig app_config_from_environment() {
                          env);
         }
     }
+    if (const char* env = std::getenv("QUAT_TONEMAP"); env != nullptr && *env != '\0') {
+        config.tonemap_override = parse_tonemap_override(env);
+        if (!config.tonemap_override) {
+            std::fprintf(stderr,
+                         "[warn] QUAT_TONEMAP=%s ignored: expected aces, agx or neutral\n", env);
+        }
+    }
     return config;
+}
+
+std::optional<int> parse_tonemap_override(const char* text) {
+    if (text == nullptr) return std::nullopt;
+    std::string v{text};
+    for (char& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (v == "aces") return static_cast<int>(engine::renderer::TonemapOperator::aces);
+    if (v == "agx") return static_cast<int>(engine::renderer::TonemapOperator::agx);
+    if (v == "neutral" || v == "pbr_neutral") {
+        return static_cast<int>(engine::renderer::TonemapOperator::pbr_neutral);
+    }
+    return std::nullopt;
 }
 
 std::optional<std::uint64_t> parse_gpu_timeout_ms(const char* text) {

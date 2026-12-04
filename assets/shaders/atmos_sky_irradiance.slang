@@ -19,10 +19,10 @@ struct PushConstants {
 }
 [[vk::push_constant]] PushConstants pc;
 
-[[vk::binding(0)]] Texture2D           g_transmittance;
-[[vk::binding(1)]] Texture2D           g_multiscatter;
-[[vk::binding(2)]] SamplerState        g_samp;
-[[vk::binding(3)]] [format("rgba32f")] RWTexture2D<float4> g_out;
+Texture2D           g_transmittance;
+Texture2D           g_multiscatter;
+SamplerState        g_samp;
+[format("rgba32f")] RWTexture2D<float4> g_out;
 
 static const int ZENITH_STEPS = 16;
 static const int AZIMUTH_STEPS = 32;

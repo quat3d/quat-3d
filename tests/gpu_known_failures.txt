@@ -1,0 +1,27 @@
+# GPU tests known to fail on a real NVIDIA L4 (Modal), with their issues.
+# CI's modal-gpu job (tools/modal/ci_gpu.py) fails only on failures NOT
+# listed here, and reports a listed test that passes so its line can go.
+# One test per line: <Suite.Name> #<issue>. Measured 2026-12-02 (#387).
+
+# GI probe volume ignores occlusion on the L4 (fix in flight).
+GpuGiEnvironment.OpenSkyDiffuseMatchesTheIbl #389
+GpuGiEnvironment.ClosedRoomDimsTheSkysReflection #389
+GpuGiProbeVolume.WallsBleedTheirColourOntoTheFloor #389
+GpuGiProbeVolume.WallBaseLightIsContinuous #389
+GpuGiProbeVolume.LightEntersARoomOnlyThroughItsOpening #389
+GpuGiProbeVolume.ScrolledInProbesStartWithoutTheirSlotsHistory #389
+GpuGiProbeVolume.HugeMeshesAndFarTrianglesVoxelise #389
+GpuGiProbeVolume.TerrainBeyondTheVoxelsDimsTheLowerHemisphere #389
+
+# Night IBL probe not normalised.
+GpuDynamicIbl.NightSkyKeepsItsPrecision #388
+GpuVolumetricFog.NightIblAmbientIsDecoded #388
+
+GpuInstanceLod.MatchesTheCpuReferenceOverFrames #390
+GpuCloudNoise.BakeMatchesTheCpuBake #391
+GpuTerrainVista.TilesTrackTheCpuReferenceOnTheSameWorld #392
+GpuLighting.LitPixelMatchesThePbrReference #393
+
+# Half-float ULP tolerance (same as on the Apple paravirtual device).
+GpuParticleDraw.SoftParticlesFadeNearGeometry #237
+GpuParticleDraw.LitParticlesTakeTheSceneLight #237

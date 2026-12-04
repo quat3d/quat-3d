@@ -71,15 +71,18 @@ struct ClusteredLights {
     [[nodiscard]] bool valid() const { return grid.valid(); }
 };
 
-// Descriptor-layout entries for the four clustered-light bindings at
-// first_binding .. first_binding + 3: params (uniform buffer), lights, grid,
-// indices (storage buffers) — the order consumers declare in Slang.
-[[nodiscard]] std::array<rhi::DescriptorBinding, 4>
-clustered_light_bindings(std::uint32_t first_binding, VkShaderStageFlags stages);
+// Where a consumer shader takes the clustered lights: the reflected binding
+// of its params (uniform buffer), lights, grid and indices (storage buffers).
+struct ClusteredLightSlots {
+    std::uint32_t params = 0;
+    std::uint32_t lights = 0;
+    std::uint32_t grid = 0;
+    std::uint32_t indices = 0;
+};
 
-// Writes those four descriptors.
+// Writes the four clustered-light descriptors at `slots`.
 void write_clustered_light_descriptors(rhi::DescriptorBuffer& descriptor,
-                                       std::uint32_t first_binding,
+                                       const ClusteredLightSlots& slots,
                                        const ClusteredLightBuffers& buffers);
 
 // Declares a consumer pass's reads of `lights` (no-op when invalid). `usage`

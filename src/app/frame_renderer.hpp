@@ -70,7 +70,9 @@
 #include "engine/renderer/motion_history.hpp"
 #include "engine/renderer/non_finite_counters.hpp"
 #include "engine/renderer/ocean_sim_pass.hpp"
+#include "engine/renderer/ocean_wake_pass.hpp"
 #include "engine/renderer/ocean_surface_pass.hpp"
+#include "engine/renderer/gi_spacing_advice.hpp"
 #include "engine/renderer/probe_volume.hpp"
 #include "engine/renderer/shadow_ao_settings.hpp"
 #include "engine/renderer/render_settings.hpp"
@@ -111,7 +113,7 @@ class TerrainPass;
 namespace engine::rhi {
 class Device;
 class PipelineCache;
-class Swapchain;
+class PresentTarget;
 } // namespace engine::rhi
 namespace engine::scene {
 class Scene;
@@ -315,6 +317,8 @@ public:
     // Makes a new window surface after VK_ERROR_SURFACE_LOST_KHR
     // (Device::recreate_surface; the device is the application's).
     using SurfaceRecreateFn = std::function<std::expected<VkSurfaceKHR, engine::core::Error>()>;
+    // Points the window's swapchain at the new surface (Swapchain::set_surface).
+    using SurfaceAttachFn = std::function<void(VkSurfaceKHR)>;
 
     FrameRenderer() = default;
     ~FrameRenderer();
@@ -326,13 +330,15 @@ public:
     // ---- Setup -------------------------------------------------------------
     // The frame slots' passes and the shared temporal state. `with_ui` adds
     // each slot's ImGui pass (editor builds with an active editor). Logs a
-    // [fatal] line and returns false on failure.
+    // [fatal] line and returns false on failure. `target` is the window's
+    // swapchain or, in headless present mode, the offscreen ring
+    // (engine/rhi/present_target.hpp); it outlives the renderer.
     [[nodiscard]] bool create_passes(const engine::rhi::Device& device,
                                      engine::rhi::GpuAllocator& allocator,
                                      engine::rhi::PipelineCache& pipeline_cache,
                                      const engine::rhi::TransferContext& setup_transfer,
                                      const std::string& shader_dir,
-                                     engine::rhi::Swapchain& swapchain, bool with_ui);
+                                     engine::rhi::PresentTarget& target, bool with_ui);
     // Every tunable renderer parameter (A8, including the R11 upscaler
     // group). Read by the passes each frame; the editor's Renderer panel, the
     // remote API and scene files edit it.
@@ -401,12 +407,19 @@ public:
     // Bounded captures (AppConfig::settle_exposure): auto exposure seeds from
     // each frame's metering instead of adapting toward it.
     void set_settle_exposure(bool settle) { settle_exposure_ = settle; }
+    // AppConfig::tonemap_override: forces the tonemap operator (#367).
+    void set_tonemap_override(std::optional<int> op) { tonemap_override_ = op; }
     // Teardown, after the device went idle. Idempotent.
     void destroy_frame_sync();
 
     // ---- Per frame ---------------------------------------------------------
     void request_swapchain_recreate() { surface_health_.request_swapchain(); }
-    void set_surface_recreate(SurfaceRecreateFn fn) { recreate_surface_ = std::move(fn); }
+    // How a lost window surface is replaced (#234); never set in headless
+    // present mode, whose offscreen target has no surface to lose.
+    void set_window_surface(SurfaceRecreateFn recreate, SurfaceAttachFn attach) {
+        recreate_surface_ = std::move(recreate);
+        attach_surface_ = std::move(attach);
+    }
     // Rebuilds the surface and / or swapchain when due (requested, stale
     // against `pixel_extent`, lost, or paused on a 0x0 surface), after a
     // bounded wait for the frames in flight. `paused` while the surface has
@@ -589,7 +602,7 @@ private:
 
     const engine::rhi::Device* device_ = nullptr;
     engine::rhi::GpuAllocator* allocator_ = nullptr;
-    engine::rhi::Swapchain*    swapchain_ = nullptr;
+    engine::rhi::PresentTarget* present_target_ = nullptr;
     VkFormat                   ldr_format_ = VK_FORMAT_UNDEFINED;
     bool                       editor_active_ = false;
     engine::renderer::RenderSettings settings_;
@@ -604,6 +617,7 @@ private:
     float cloud_time_s_ = 0.0F;
     double material_time_s_ = 0.0; // double: no precision loss over long sessions
     bool   settle_exposure_ = false; // set_settle_exposure()
+    std::optional<int> tonemap_override_; // set_tonemap_override()
     // R13.1: while the scene has weather, the clouds' drift integrated from
     // its wind (km), and the weather / camera of the last gathered frame.
     glm::vec2                     cloud_drift_km_{0.0F};
@@ -653,10 +667,14 @@ private:
     std::optional<engine::renderer::ProbeVolume>     gi_probes_;
     std::unique_ptr<engine::renderer::VoxelTracer>   gi_tracer_;
     bool                                             gi_reset_ = false; // camera cut
+    engine::renderer::GiSpacingMonitor               gi_spacing_; // warns once about coarse probes (#442)
     // R16.1: the FFT ocean's simulation (shared by both slots: its foam
     // carries over between frames) and the wave time it last ran at.
     std::optional<engine::renderer::OceanSimPass>    ocean_sim_;
     std::optional<double>                            ocean_time_s_;
+    float                                            ocean_dt_ = 0.0F; // wave time since last frame
+    std::optional<engine::renderer::OceanWakePass>   ocean_wake_;  // hull foam (R16.3)
+    bool ocean_wake_failed_ = false; // its creation failed (warned once; not retried)
     HdriStatus                                       hdri_status_;
     bool hdri_was_active_ = false; // last frame lit by the HDRI (SSR history reset on change)
     // Debug NaN/Inf counters of the bloom / TAA guards (issue #45); empty
@@ -673,6 +691,7 @@ private:
     std::vector<VkSemaphore>                        render_finished_;
     SurfaceHealth                                   surface_health_;
     SurfaceRecreateFn                               recreate_surface_;
+    SurfaceAttachFn                                 attach_surface_;
     // What the format-dependent passes (tonemap, UI) are recreated with when
     // a swapchain rebuild changes format (frame_swapchain.cpp).
     engine::rhi::PipelineCache* pipeline_cache_ = nullptr;

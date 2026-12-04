@@ -176,6 +176,10 @@ private:
         rhi::DescriptorSetLayout       generate_layout;
         rhi::DescriptorSetLayout       ground_layout;
         rhi::DescriptorSetLayout       draw_layout;
+        // Reflected binding of each resource (grass_pass.cpp's slot enums).
+        std::array<std::uint32_t, 19>  generate_slots{};
+        std::array<std::uint32_t, 17>  ground_slots{};
+        std::array<std::uint32_t, 5>   draw_slots{};
         rhi::ManagedPipeline           generate;
         rhi::ManagedPipeline           finalize;
         rhi::ManagedPipeline           ground; // absent without RGBA8 storage support

@@ -182,6 +182,13 @@ TEST(NetHostAccess, AuthDeadlineDefaultsTo30Seconds) {
     EXPECT_FLOAT_EQ(AccessConfig{}.auth_timeout, 30.0F);
 }
 
+// One host frame: time advances, the frame's events are handled, then the
+// auth deadline is judged (NetSession::host_update's order).
+[[nodiscard]] std::vector<ClientId> host_frame(HostAccess& access, float dt) {
+    access.advance(dt);
+    return access.expire();
+}
+
 TEST(NetHostAccess, SilentPeersAreDroppedAtTheAuthDeadline) {
     AccessConfig config;
     config.auth_timeout = 3.0F;
@@ -190,21 +197,35 @@ TEST(NetHostAccess, SilentPeersAreDroppedAtTheAuthDeadline) {
     access.on_connected(2);
     EXPECT_EQ(access.on_message(2, hello("")).verdict, Verdict::authenticated);
 
-    EXPECT_TRUE(access.tick(1.0F).empty());
-    EXPECT_TRUE(access.tick(1.5F).empty());
-    const std::vector<ClientId> late = access.tick(0.6F);
+    EXPECT_TRUE(host_frame(access, 1.0F).empty());
+    EXPECT_TRUE(host_frame(access, 1.5F).empty());
+    const std::vector<ClientId> late = host_frame(access, 0.6F);
     ASSERT_EQ(late.size(), 1U);
     EXPECT_EQ(late[0], 1U);
     EXPECT_FALSE(access.known(1));
     EXPECT_TRUE(access.known(2)) << "authenticated peers have no deadline";
-    EXPECT_TRUE(access.tick(100.0F).empty());
+    EXPECT_TRUE(host_frame(access, 100.0F).empty());
+}
+
+TEST(NetHostAccess, AHelloQueuedDuringALongHostFrameIsReadBeforeTheDeadline) {
+    // #507: a Windows lavapipe host spent longer than the auth timeout in one
+    // frame (pipeline compilation) while the client's hello sat in the queue;
+    // aging before reading it dropped a client that had answered in time.
+    AccessConfig config;
+    config.auth_timeout = 5.0F;
+    HostAccess access(config);
+    access.on_connected(1);
+    access.advance(8.0F);
+    EXPECT_EQ(access.on_message(1, hello("")).verdict, Verdict::authenticated);
+    EXPECT_TRUE(access.expire().empty());
+    EXPECT_TRUE(access.authenticated(1));
 }
 
 TEST(NetHostAccess, BadTimeStepsDoNotAdvanceTheDeadline) {
     HostAccess access;
     access.on_connected(1);
-    EXPECT_TRUE(access.tick(-50.0F).empty());
-    EXPECT_TRUE(access.tick(std::numeric_limits<float>::quiet_NaN()).empty());
+    EXPECT_TRUE(host_frame(access, -50.0F).empty());
+    EXPECT_TRUE(host_frame(access, std::numeric_limits<float>::quiet_NaN()).empty());
     EXPECT_TRUE(access.known(1));
 }
 
@@ -240,7 +261,7 @@ TEST(NetHostAccess, SteadyTrafficWithinTheRateIsKept) {
     // 60 s at 120 msg/s: budget refills each frame, never exhausted.
     std::uint32_t seq = 0;
     for (int frame = 0; frame < 3600; ++frame) {
-        ASSERT_TRUE(access.tick(1.0F / 60.0F).empty());
+        ASSERT_TRUE(host_frame(access, 1.0F / 60.0F).empty());
         for (int i = 0; i < 2; ++i) {
             ASSERT_EQ(access.on_message(1, input(++seq)).verdict, Verdict::deliver)
                 << "frame " << frame;

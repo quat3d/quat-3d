@@ -1,0 +1,3 @@
+Read the simulation's state hashes: one 64-bit xxHash of the whole canonical state per tick, written as a `"0x…"` hex string. Give `tick` for one tick, `range: [first, last]` for up to 1000 consecutive ticks, or nothing for the current tick. The engine keeps the last 1000 ticks (`oldest_tick` in the result).
+
+Two runs of the same commands from the same state must produce the same hash at every tick, on every machine and operating system. Compare hashes to find where two runs diverge (a determinism bug): the first differing tick is where to look. `sim_replay` does this comparison against a recording automatically.

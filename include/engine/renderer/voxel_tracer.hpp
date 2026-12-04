@@ -109,6 +109,10 @@ public:
     // The resolved surface-position volume (gi_voxel_position_format), like
     // albedo_volume().
     [[nodiscard]] const rhi::GpuImage* position_volume() const;
+    // The resolved normal (gi_voxel_normal_format) and emission
+    // (gi_voxel_emission_format) volumes, like albedo_volume().
+    [[nodiscard]] const rhi::GpuImage* normal_volume() const;
+    [[nodiscard]] const rhi::GpuImage* emission_volume() const;
 
     struct Impl;
 

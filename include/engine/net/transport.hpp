@@ -115,7 +115,8 @@ struct ServerConfig {
 // (at least 1) when it is 0.
 [[nodiscard]] std::uint32_t effective_max_pending(const ServerConfig& config);
 
-// Bind address parses, max_clients and max_per_address >= 1, finite
+// Bind address parses, port is 1-65535 (GameNetworkingSockets cannot listen
+// on an OS-chosen port 0), max_clients and max_per_address >= 1, finite
 // non-negative eviction_grace and failure_backoff.
 [[nodiscard]] std::expected<void, core::Error> validate(const ServerConfig& config);
 
@@ -126,11 +127,30 @@ struct ServerConfig {
 // the bind is loopback or loopback is limited.
 [[nodiscard]] std::optional<std::string> loopback_exemption_warning(const ServerConfig& config);
 
+// Why a listen failed, so callers branch on it instead of on message text
+// (#488).
+enum class ListenFailure : std::uint8_t {
+    invalid_config, // validate() refused the config, or the transport could not start
+    // GameNetworkingSockets could not create the listen socket. It reports no
+    // errno, so "port in use", "port in an excluded range" (Windows,
+    // WSAEACCES) and "no such interface" look the same; a retry on another
+    // port is the right answer to the first two.
+    socket_failed,
+};
+
+struct ListenError {
+    ListenFailure kind = ListenFailure::invalid_config;
+    std::string   message;
+
+    // Where only the text matters (logs, core::Error results).
+    operator core::Error() const { return core::Error{message}; } // NOLINT(google-explicit-constructor)
+};
+
 class NetServer {
 public:
     // 127.0.0.1:`port` with the default connection cap.
-    [[nodiscard]] static std::expected<NetServer, core::Error> listen(std::uint16_t port);
-    [[nodiscard]] static std::expected<NetServer, core::Error> listen(const ServerConfig& config);
+    [[nodiscard]] static std::expected<NetServer, ListenError> listen(std::uint16_t port);
+    [[nodiscard]] static std::expected<NetServer, ListenError> listen(const ServerConfig& config);
 
     NetServer();
     NetServer(NetServer&&) noexcept;

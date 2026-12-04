@@ -37,8 +37,6 @@ struct SyntaxError {
 [[nodiscard]] std::expected<std::filesystem::path, core::Error>
 script_file(const std::filesystem::path& scripts_root, std::string_view relative);
 
-// Reads a script (at most k_max_script_bytes).
-[[nodiscard]] std::expected<std::string, core::Error> read_script(const std::filesystem::path& file);
 // The scripts folder of the project at `project_root`: assets/scripts/ as a
 // confinement base, reached without following links (#385, #434).
 [[nodiscard]] core::ConfinedRoot project_scripts(const std::filesystem::path& project_root);

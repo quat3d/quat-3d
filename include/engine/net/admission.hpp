@@ -37,6 +37,22 @@
 //      oldest half-open entry rather than refuse new ones): an honest peer
 //      authenticates within a round trip, a squatter waits to be dropped.
 //
+// An address's age survives its own reconnects (#477). Backing an address off
+// remembers when its earliest connection of the run was admitted (its
+// "origin"), for address_memory_factor times the backoff. A connection that
+// address opens after the backoff inherits the origin: eviction orders by
+// it, and once a poll has read what the connection sent it may be evicted
+// when the origin's grace has run out, though its own has not. So recycling
+// connections does not make an address look young. A squatter that hangs up
+// all its connections at once and reopens from other addresses wins one
+// round (an honest peer slower than the grace is the victim, the SYN-cache
+// tradeoff) but cannot reuse those addresses until the memory ends: sustaining
+// the attack takes about address_memory_factor times as many addresses as a
+// backoff alone (8 rounds of fresh ones: 2 s backoff, 16 s memory). An address
+// whose peer authenticated is forgotten (a squatter holding a valid token can
+// reset its age, at the price of an authenticated slot that cannot be evicted
+// anyway). Backoff 0 turns all of this off.
+//
 // Loopback addresses (127.0.0.0/8) skip the per-address cap and the backoff
 // unless limit_loopback is set: every local player shares 127.0.0.1, and a
 // loopback-bound host is out of a remote attacker's reach anyway.
@@ -63,6 +79,9 @@ using ConnectionKey = std::uint32_t;
 // Distinct source addresses whose backoff is remembered at once; past it the
 // entry closest to expiring is forgotten first (the map stays bounded).
 inline constexpr std::size_t max_backoff_entries = 4096;
+// An address's origin (see above) is remembered this many backoffs after its
+// last pre-authentication hang-up.
+inline constexpr double address_memory_factor = 8.0;
 
 // The IPv4 address (host order) of a peer whose 16-byte address is IPv4 or
 // IPv4-mapped IPv6 (::ffff:a.b.c.d, how GameNetworkingSockets stores IPv4);
@@ -108,13 +127,22 @@ public:
 
     [[nodiscard]] std::size_t count() const { return connections_.size(); }
     [[nodiscard]] std::size_t unauthenticated_count() const;
-    [[nodiscard]] std::size_t backoff_count() const { return backoff_until_.size(); }
+    // Addresses remembered (backing off now, or only their origin).
+    [[nodiscard]] std::size_t backoff_count() const { return backoff_.size(); }
 
 private:
     struct Connection {
         std::uint32_t address = 0;
         double        since = 0.0;
+        // When this address's connections began: `since`, or earlier when
+        // the address was remembered (#477).
+        double        origin = 0.0;
         bool          authenticated = false;
+    };
+    struct Backoff {
+        double until = 0.0;        // refused until
+        double origin = 0.0;       // earliest admission remembered
+        double remember_until = 0.0;
     };
 
     [[nodiscard]] bool limited(std::uint32_t address) const;
@@ -123,11 +151,13 @@ private:
     [[nodiscard]] std::unordered_map<ConnectionKey, Connection>::const_iterator
     oldest_evictable() const;
     void prune_backoff(double now);
-    void back_off(std::uint32_t address, double now);
+    void back_off(std::uint32_t address, double origin, double now);
+    // Whether `c` may be evicted now (see eviction in the header comment).
+    [[nodiscard]] bool evictable(const Connection& c) const;
 
     ServerConfig                                  config_;
     std::unordered_map<ConnectionKey, Connection> connections_;
-    std::unordered_map<std::uint32_t, double>     backoff_until_;
+    std::unordered_map<std::uint32_t, Backoff>    backoff_;
     // Start times of the last two polls; before any, nothing is eligible.
     double                                        last_poll_ = -std::numeric_limits<double>::infinity();
     double                                        previous_poll_ = -std::numeric_limits<double>::infinity();
