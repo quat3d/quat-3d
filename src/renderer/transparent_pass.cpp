@@ -12,6 +12,7 @@
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
+#include "forward_decal_binding.hpp"
 #include "gi_binding.hpp"
 #include "media_binding.hpp"
 
@@ -154,13 +155,10 @@ TransparentPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!layout) return std::unexpected(layout.error());
     out.material_layout_ = std::move(*layout);
     if (decals) {
-        auto decal = forward_decal_layout((*shader)->reflection, kMaterialStages, kDecalSet);
-        if (!decal) return fail("transparent pass: " + decal.error().message);
-        out.decal_slots_ = decal->slots;
-        auto decal_layout =
-            rhi::DescriptorSetLayout::create(device, out.db_fns_, decal->bindings);
-        if (!decal_layout) return std::unexpected(decal_layout.error());
-        out.decal_layout_ = std::move(*decal_layout);
+        auto binding = detail::ForwardDecalBinding::create(device, allocator, (*shader)->reflection,
+                                                           kMaterialStages, kDecalSet);
+        if (!binding) return fail("transparent pass: " + binding.error().message);
+        out.decals_ = std::move(*binding);
     }
 
     const VkVertexInputBindingDescription vbind{0, sizeof(asset::Vertex),
@@ -174,8 +172,8 @@ TransparentPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     const std::array<VkFormat, 1> color_formats{hdr_color_format};
     const VkPushConstantRange pc{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                                  sizeof(TransparentPushConstants)};
-    const std::array<VkDescriptorSetLayout, 2> set_layouts{out.material_layout_.handle(),
-                                                           out.decal_layout_.handle()};
+    const std::array<VkDescriptorSetLayout, 2> set_layouts{
+        out.material_layout_.handle(), decals ? out.decals_->layout() : VK_NULL_HANDLE};
 
     rhi::GraphicsPipeline::CreateInfo info{};
     info.vertex = *shader;
@@ -422,14 +420,9 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
     // They share the lights' froxels, so they need the lights' clusters.
     const bool with_decals = applies_decals() && decals.valid() && lights.valid();
     if (applies_decals() && !frame_draws_.empty()) {
-        auto db = rhi::DescriptorBuffer::create(*device_, *allocator_, db_fns_, decal_layout_);
-        if (!db) return std::unexpected(db.error());
-        decal_descriptor_ = std::move(*db);
         const ClusteredLightBuffers& stand_in = empty_lights_.buffers();
-        write_forward_decal_descriptors(decal_descriptor_, decal_slots_,
-                                        with_decals ? decals : ClusteredDecals{}, stand_in.grid,
-                                        stand_in.grid_size, fallback_texture_.view.handle(),
-                                        sampler_.handle());
+        decals_->write(with_decals ? decals : ClusteredDecals{}, stand_in.grid,
+                       stand_in.grid_size, fallback_texture_.view.handle(), sampler_.handle());
     }
 
     TransparentPushConstants push{};
@@ -575,7 +568,8 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
 
         const auto record = [&](const rhi::ManagedPipeline& pipeline, const FrameDraw& fd) {
             const std::array<const rhi::DescriptorBuffer*, 2> sets{
-                &frame_descriptors_[fd.descriptor_index], &decal_descriptor_};
+                &frame_descriptors_[fd.descriptor_index],
+                applies_decals() ? &decals_->descriptor() : nullptr};
             rhi::DescriptorBuffer::bind_sets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
                                              pipeline.layout(), 0,
                                              std::span(sets.data(), applies_decals() ? 2U : 1U));

@@ -59,6 +59,7 @@ class PipelineCache;
 namespace engine::renderer::detail {
 class MediaBinding;
 class GiBinding;
+class ForwardDecalBinding;
 }
 
 namespace engine::renderer {
@@ -127,7 +128,7 @@ public:
                  const RadianceCacheView& gi = {}, const ClusteredDecals& decals = {});
 
     // Whether this device's pipelines apply clustered decals (R24.2).
-    [[nodiscard]] bool applies_decals() const { return decal_layout_.handle() != VK_NULL_HANDLE; }
+    [[nodiscard]] bool applies_decals() const { return decals_ != nullptr; }
 
     // Texture LOD bias of the material sampler, as MeshPass::set_texture_lod_bias
     // (R11: negative below display resolution). Call between frames of this
@@ -177,11 +178,11 @@ private:
     asset::MaterialAsset           default_material_;
     IblMaps                        fallback_ibl_;
     EmptyLightClusters             empty_lights_; // bound when no culled lights are given
-    // R24.2: set 1 of the decal variant (null layout: the device lacks
-    // non-uniform texture indexing and the pass draws without decals).
-    rhi::DescriptorSetLayout       decal_layout_;
-    std::array<std::uint32_t, fdecal_slot_count> decal_slots_{}; // g_fdecal's reflected slots
-    rhi::DescriptorBuffer          decal_descriptor_; // rewritten every add_to_graph
+    // R24.2: set 1 of the decal variant, one descriptor buffer rewritten in
+    // place each frame (this pass belongs to one frame-in-flight slot). Null:
+    // the device lacks non-uniform texture indexing and the pass draws
+    // without decals.
+    std::shared_ptr<detail::ForwardDecalBinding> decals_;
     // R27.4: the aerial perspective and fog in front of what this pass draws
     // (shared_ptr: the type is renderer-internal).
     std::shared_ptr<detail::MediaBinding> media_;

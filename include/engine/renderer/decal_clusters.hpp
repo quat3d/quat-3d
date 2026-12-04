@@ -36,8 +36,11 @@ namespace engine::renderer {
 
 // Capacity of the compact cluster -> decal index list: an average of 32
 // decals per cluster (432 KiB). Like the light list, clusters reserve
-// exactly their count; past the capacity the clusters that come last keep a
-// truncated list.
+// exactly their count; past the capacity the clusters whose reservation
+// lands beyond it keep a truncated (or empty) list. Which clusters those are
+// depends on the order of the GPU's atomics, so it can change from frame to
+// frame: only a pathological scene reaches it. decal_cluster_cull.slang
+// reads the capacity from the bound buffer's length.
 inline constexpr std::uint32_t max_cluster_decal_indices = cluster_count * 32;
 
 // A decal box in view space: its centre and its three full edge vectors

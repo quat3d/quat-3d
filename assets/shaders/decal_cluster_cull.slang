@@ -18,8 +18,6 @@ import clustered_lights;
 import decal;
 
 static const uint GROUP = 64;
-// engine::renderer::max_cluster_decal_indices (cluster_count x 32).
-static const uint INDEX_CAPACITY = 3456u * 32u;
 
 ConstantBuffer<ClusterParams>    g_params;
 ConstantBuffer<DecalFrame>       g_frame;
@@ -166,7 +164,13 @@ void compute_main(uint3 tid : SV_DispatchThreadID, uint local : SV_GroupIndex) {
     if (active && hits > 0) {
         InterlockedAdd(g_counter[0], hits, offset);
     }
-    const uint stored = offset >= INDEX_CAPACITY ? 0 : min(hits, INDEX_CAPACITY - offset);
+    // The list holds as many indices as the bound buffer
+    // (engine::renderer::max_cluster_decal_indices): its length is read from
+    // the buffer, so no constant here can drift from the C++ allocation.
+    uint capacity = 0;
+    uint stride = 0;
+    g_indices.GetDimensions(capacity, stride);
+    const uint stored = offset >= capacity ? 0 : min(hits, capacity - offset);
 
     // Pass 2: write the indices in ascending (draw) order.
     uint written = 0;

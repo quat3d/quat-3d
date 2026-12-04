@@ -84,6 +84,7 @@ add_library(engine_renderer STATIC
     weather_gbuffer_pass.cpp
     decal.cpp
     decal_cluster_pass.cpp
+    forward_decal_binding.cpp
     decal_clusters.cpp
     decal_pass.cpp
     decal_textures.cpp

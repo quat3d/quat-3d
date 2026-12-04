@@ -225,3 +225,35 @@ TEST(GpuTransparentDecals, CoverGlassSoItStopsTransmitting) {
     EXPECT_GT(after.r, 4.0F * after.g);
     EXPECT_TRUE(same_pixel(*clear, *stickered, out.x, out.y));
 }
+
+// One pass over several frames: its decal set is one descriptor buffer
+// rewritten in place every frame (the pass belongs to one frame-in-flight
+// slot). Each frame shows its own decals, none included: nothing is left
+// over from the frame before.
+TEST(GpuTransparentDecals, OnePassRewritesItsDecalSetEveryFrame) {
+    QUAT_REQUIRE_GPU(g);
+    auto rig = make_rig(*g);
+    ASSERT_OK(rig);
+    auto mat = material(*g, false);
+    ASSERT_OK(mat);
+    const glm::uvec2 left = pixel_of({-1.5F, k_top, 0.0F});
+    const glm::uvec2 right = pixel_of({1.5F, k_top, 0.0F});
+
+    const r::DecalGpu red = decal_at(-1.5F, 0.0F, {1.0F, 0.0F, 0.0F}, 1.0F);
+    auto first = draw(*g, *rig, *mat, std::span(&red, 1));
+    ASSERT_OK(first);
+    auto plain = draw(*g, *rig, *mat, {});
+    ASSERT_OK(plain);
+    const r::DecalGpu blue = decal_at(1.5F, 0.0F, {0.0F, 0.0F, 1.0F}, 1.0F);
+    auto third = draw(*g, *rig, *mat, std::span(&blue, 1));
+    ASSERT_OK(third);
+
+    const glm::vec3 red_px = rgb(*first, left);
+    EXPECT_GT(red_px.r, 4.0F * red_px.g) << "frame 1: the red decal";
+    EXPECT_TRUE(same_pixel(*first, *plain, right.x, right.y));
+    EXPECT_TRUE(same_pixel(*third, *plain, left.x, left.y)) << "frame 3: no red left over";
+    const glm::vec3 blue_px = rgb(*third, right);
+    const glm::vec3 plain_px = rgb(*plain, right);
+    EXPECT_GT(blue_px.b, plain_px.b) << "frame 3: the blue decal";
+    EXPECT_LT(blue_px.g, 0.25F * plain_px.g);
+}
