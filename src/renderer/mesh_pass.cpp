@@ -89,6 +89,22 @@ constexpr std::uint32_t kMaterialMaxLod = material_sampler_max_lod;
     return dithered ? "pick_dithered" : "pick_main";
 }
 
+// The vertex entry point whose outputs are exactly what that variant's
+// fragment entry point reads (gbuffer.slang VsOut<X, P>): a vertex output
+// nothing consumes is a validation warning (#512), so each alpha mode that
+// reads the object-space position or the instance hash has its own, and the
+// pick twins add the instance id. The relief twins read what their alpha
+// mode reads (seasonal materials draw flat). An authored material program
+// has only vertex_main and vertex_pick, its alpha cut-out reading no varying.
+[[nodiscard]] const char* vertex_entry(GBufferAlphaMode alpha, bool pick) {
+    switch (alpha) {
+    case GBufferAlphaMode::masked: return pick ? "vertex_pick_masked" : "vertex_masked";
+    case GBufferAlphaMode::seasonal: return pick ? "vertex_pick_seasonal" : "vertex_seasonal";
+    case GBufferAlphaMode::opaque: break;
+    }
+    return pick ? "vertex_pick" : "vertex_main";
+}
+
 constexpr std::array<GBufferAlphaMode, 3> kAlphaModes{
     GBufferAlphaMode::opaque, GBufferAlphaMode::masked, GBufferAlphaMode::seasonal};
 
@@ -114,6 +130,7 @@ create_gbuffer_pipeline(rhi::PipelineCache& cache, const rhi::LoadedShader& prog
     rhi::GraphicsPipeline::CreateInfo info{};
     info.vertex = &program;
     info.fragment = &program;
+    info.vertex_entry = vertex_entry(alpha, pick);
     static constexpr std::array<VkFormat, 2> k_pick_formats{pick_id_format, pick_normal_format};
     info.fragment_entry = pick ? pick_entry(alpha, dithered) : fragment_entry(alpha, dithered, parallax);
     // Every GBuffer variant writes every GBuffer target; the pick twins the
