@@ -586,7 +586,12 @@ JSON-RPC over loopback TCP to the engine.
     per-(tile, recipe) pools under a stated memory budget, budgeted per
     frame like terrain synthesis, tested against the CPU reference; (3)
     instance culling from GPU counts, with LOD, shadows, wind and picking,
-    and a screenshot row. Recipes compete by priority: a candidate inside
+    and a screenshot row, split in two: (3a) a device-local draw arena of
+    InstanceData expanded once per placed block, drawn as GPU-sourced
+    instanced draws (culling, LOD, shadows, static velocity) under an arena
+    budget the planner charges per model part (render setting
+    `biome.arena_instances`), with `biome.status` arena fields; (3b) wind
+    and picking over the arena's ranges, and the screenshot row. Recipes compete by priority: a candidate inside
     the clearance (canopy radius, ≤ 3 cells) of a higher-priority candidate
     that passes its own rules is rejected. The test is non-transitive, so it
     reaches one clearance and reads the neighbour tile that holds the

@@ -1,0 +1,314 @@
+// BiomeArena — see include/engine/renderer/biome_arena.hpp.
+
+#include "engine/renderer/biome_arena.hpp"
+
+#include <algorithm>
+#include <cstring>
+#include <utility>
+
+#include "compute_kernel.hpp"
+#include "engine/asset/material_asset.hpp"
+#include "engine/asset/mesh_asset.hpp"
+#include "engine/rhi/device.hpp"
+#include "engine/rhi/pipeline_cache.hpp"
+#include "engine/rhi/render_graph.hpp"
+
+namespace engine::renderer {
+
+namespace {
+
+[[nodiscard]] std::unexpected<core::Error> fail(std::string what) {
+    return std::unexpected(core::Error{"biome arena: " + std::move(what)});
+}
+
+constexpr std::uint32_t k_chunk = scene::k_biome_chunk_instances;
+constexpr std::uint32_t k_group = 64; // biome_expand.slang numthreads
+
+struct ExpandPush {
+    std::uint32_t entry_count = 0;
+    std::uint32_t pad[3]{};
+};
+
+constexpr std::array<rhi::BindingRequest, 4> k_bindings{{
+    {"g_pool", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_parts", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_entries", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_arena", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+}};
+
+constexpr VkDeviceSize align256(VkDeviceSize v) { return (v + 255U) & ~VkDeviceSize{255U}; }
+
+std::uint64_t mix(std::uint64_t h, std::uint64_t v) {
+    h ^= v + 0x9E3779B97F4A7C15ULL + (h << 6U) + (h >> 2U);
+    return h * 0xFF51AFD7ED558CCDULL;
+}
+
+// The history-slot owner of a job's part: apart from the InstancedMesh
+// owners (entity ids, which are small) by the high tag.
+std::uint64_t lod_owner(std::uint64_t salt, const scene::BiomeJobKey& job, std::uint32_t part) {
+    std::uint64_t h = mix(0xB10E'0000'0000'0000ULL, salt);
+    h = mix(h, job.recipe);
+    h = mix(h, static_cast<std::uint32_t>(job.block.x));
+    h = mix(h, static_cast<std::uint32_t>(job.block.y));
+    h = mix(h, part);
+    return h | (1ULL << 63U);
+}
+
+} // namespace
+
+bool biome_arena_drawable(const asset::MaterialAsset* material) {
+    return material == nullptr ||
+           (material->params.flags & (asset::material_blend | asset::material_transmission)) == 0;
+}
+
+BiomeArena::BiomeArena() = default;
+BiomeArena::~BiomeArena() = default;
+BiomeArena::BiomeArena(BiomeArena&&) noexcept = default;
+BiomeArena& BiomeArena::operator=(BiomeArena&&) noexcept = default;
+
+std::expected<BiomeArena, core::Error> BiomeArena::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
+                                                          rhi::PipelineCache& cache,
+                                                          const std::string& cooked_shader_dir, Config config) {
+    BiomeArena out;
+    out.device_ = &device;
+    out.allocator_ = &allocator;
+    out.db_fns_ = std::make_unique<rhi::DescriptorBufferFunctions>(
+        rhi::DescriptorBufferFunctions::load(device.handle()));
+    if (!out.db_fns_->valid()) return fail("descriptor buffer functions unavailable");
+    auto kernel = detail::build_compute_kernel(device, *out.db_fns_, cache, cooked_shader_dir, "biome_expand",
+                                               k_bindings, sizeof(ExpandPush), "biome expand", "expand_main");
+    if (!kernel) return std::unexpected(kernel.error());
+    out.kernel_ = std::make_unique<detail::ComputeKernel>(std::move(*kernel));
+    for (Slot& slot : out.slots_) {
+        auto set = detail::make_descriptor(device, allocator, *out.db_fns_, *out.kernel_);
+        if (!set) return std::unexpected(set.error());
+        slot.set = std::move(*set);
+    }
+    if (auto ok = out.allocate(config.capacity_chunks); !ok) return std::unexpected(ok.error());
+    return out;
+}
+
+std::expected<void, core::Error> BiomeArena::allocate(std::uint32_t chunks) {
+    config_.capacity_chunks = chunks;
+    free_chunks_.clear();
+    quarantine_.clear();
+    arena_ = rhi::GpuBuffer{};
+    if (chunks == 0) return {};
+    const VkDeviceSize bytes = VkDeviceSize{chunks} * k_chunk * sizeof(InstanceData);
+    auto buffer = allocator_->create_buffer(bytes,
+                                            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                                VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+                                                VK_BUFFER_USAGE_TRANSFER_SRC_BIT, // tests read it back
+                                            VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE, 0);
+    if (!buffer) return fail("arena of " + std::to_string(chunks) + " chunks: " + buffer.error().message);
+    arena_ = std::move(*buffer);
+    free_chunks_.reserve(chunks);
+    for (std::uint32_t c = chunks; c > 0; --c) free_chunks_.push_back(c - 1);
+    return {};
+}
+
+std::expected<void, core::Error> BiomeArena::set_capacity(std::uint32_t chunks) {
+    if (!valid()) return fail("not created");
+    if (chunks == config_.capacity_chunks) return {};
+    // The frames in flight may still draw from the old buffer.
+    if (arena_.handle() != VK_NULL_HANDLE) retired_.push_back({std::move(arena_), biome_place_ring});
+    entries_.clear();
+    for (Slot& slot : slots_) slot.staged.clear();
+    return allocate(chunks);
+}
+
+void BiomeArena::release(const EntryKey& key, bool quarantine) {
+    const auto it = entries_.find(key);
+    if (it == entries_.end()) return;
+    for (const std::uint32_t c : it->second.chunks) {
+        if (quarantine) {
+            quarantine_.emplace_back(biome_place_ring, c);
+        } else {
+            free_chunks_.push_back(c);
+        }
+    }
+    entries_.erase(it);
+}
+
+void BiomeArena::rollback(Slot& slot) {
+    // Never written: the chunks can be reused at once.
+    for (const EntryKey& key : slot.staged) release(key, false);
+    slot.staged.clear();
+    slot.entry_count = 0;
+}
+
+std::expected<void, core::Error> BiomeArena::prepare(const BiomePlacePass& place,
+                                                     std::span<const BiomeArenaRecipe> recipes,
+                                                     std::uint64_t salt, LodSlots& lod) {
+    if (!valid()) return fail("not created");
+    if (!slots_[ring_].recorded) rollback(slots_[ring_]);
+    ring_ = (ring_ + 1) % biome_place_ring;
+    Slot& slot = slots_[ring_];
+    slot.staged.clear();
+    slot.entry_count = 0;
+    slot.recorded = false;
+    for (auto& [frames, chunk] : quarantine_) --frames;
+    std::erase_if(quarantine_, [&](const auto& q) {
+        if (q.first > 0) return false;
+        free_chunks_.push_back(q.second);
+        return true;
+    });
+    for (Retired& r : retired_) --r.frames;
+    std::erase_if(retired_, [](const Retired& r) { return r.frames == 0; });
+
+    // Drop what no longer matches its job or model.
+    const auto& placed = place.placed();
+    std::vector<EntryKey> gone;
+    for (const auto& [key, e] : entries_) {
+        const auto p = placed.find(key.job);
+        const bool keep = p != placed.end() && p->second.signature == e.signature &&
+                          key.job.recipe < recipes.size() && recipes[key.job.recipe].revision == e.revision &&
+                          key.part < recipes[key.job.recipe].parts.size();
+        if (!keep) gone.push_back(key);
+    }
+    for (const EntryKey& key : gone) release(key, true);
+
+    // Key every placed job and part, and stage the new ones.
+    std::vector<std::uint32_t> part_base(recipes.size() + 1, 0);
+    for (std::size_t r = 0; r < recipes.size(); ++r) {
+        part_base[r + 1] = part_base[r] + static_cast<std::uint32_t>(recipes[r].parts.size());
+    }
+    std::vector<Stage> stages;
+    stats_.waiting = 0;
+    for (const auto& [job, p] : placed) {
+        if (p.count == 0 || job.recipe >= recipes.size()) continue;
+        const BiomeArenaRecipe& recipe = recipes[job.recipe];
+        for (std::uint32_t part = 0; part < recipe.parts.size(); ++part) {
+            const EntryKey key{job, part};
+            const LodSlots::Range range = lod.range(lod_owner(salt, job, part), p.count);
+            const auto it = entries_.find(key);
+            if (it != entries_.end()) {
+                if (it->second.lod.base == range.base && it->second.lod.tag == range.tag) continue;
+                release(key, true); // its baked history keys are stale
+            }
+            const std::uint32_t need = (p.count + k_chunk - 1) / k_chunk;
+            if (free_chunks_.size() < need || p.chunks.size() < need) {
+                ++stats_.waiting;
+                continue;
+            }
+            Entry e;
+            e.signature = p.signature;
+            e.revision = recipe.revision;
+            e.lod = range;
+            e.count = p.count;
+            for (std::uint32_t k = 0; k < need; ++k) {
+                e.chunks.push_back(free_chunks_.back());
+                free_chunks_.pop_back();
+                Stage s;
+                s.src = p.chunks[k] * k_chunk;
+                s.dst = e.chunks.back() * k_chunk;
+                s.count = std::min(k_chunk, p.count - k * k_chunk);
+                s.part = part_base[job.recipe] + part;
+                s.lod_tag = range.tag;
+                s.lod_base = range.tag != 0 ? range.base + k * k_chunk : 0U;
+                stages.push_back(s);
+            }
+            entries_.emplace(key, std::move(e));
+            slot.staged.push_back(key);
+        }
+    }
+
+    stats_.capacity = std::uint64_t{config_.capacity_chunks} * k_chunk;
+    stats_.chunks = config_.capacity_chunks - static_cast<std::uint32_t>(free_chunks_.size() + quarantine_.size());
+    stats_.entries = static_cast<std::uint32_t>(entries_.size());
+    stats_.used = 0;
+    for (const auto& [key, e] : entries_) stats_.used += e.count;
+    stats_.expanding = static_cast<std::uint32_t>(slot.staged.size());
+    if (stages.empty()) return {};
+
+    // Inputs: every part's local matrix | the stages, 256-aligned.
+    std::vector<glm::mat4> locals;
+    locals.reserve(part_base.back());
+    for (const BiomeArenaRecipe& r : recipes) {
+        for (const BiomeArenaPart& part : r.parts) locals.push_back(part.local);
+    }
+    const VkDeviceSize parts_bytes = locals.size() * sizeof(glm::mat4);
+    const VkDeviceSize o_stages = align256(parts_bytes);
+    const VkDeviceSize stages_bytes = stages.size() * sizeof(Stage);
+    std::vector<std::byte> bytes(o_stages + stages_bytes);
+    std::memcpy(bytes.data(), locals.data(), parts_bytes);
+    std::memcpy(bytes.data() + o_stages, stages.data(), stages_bytes);
+    auto base = slot.inputs.upload_bytes(*device_, *allocator_, bytes.data(), bytes.size());
+    if (!base) return std::unexpected(base.error());
+    slot.parts = *base;
+    slot.parts_bytes = parts_bytes;
+    slot.stages = *base + o_stages;
+    slot.stages_bytes = stages_bytes;
+    slot.entry_count = static_cast<std::uint32_t>(stages.size());
+    return {};
+}
+
+rhi::ResourceHandle BiomeArena::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle pool,
+                                             VkDeviceAddress pool_address, VkDeviceSize pool_bytes) {
+    Slot& slot = slots_[ring_];
+    if (slot.entry_count == 0) slot.recorded = true; // nothing staged to commit
+    if (!valid() || arena_.handle() == VK_NULL_HANDLE || entries_.empty()) return {};
+    // Earlier frames' expansions (other chunks) are ordered before this
+    // frame's reads by the barrier the import asks for.
+    const rhi::ResourceHandle arena = graph.import_buffer("biome arena", arena_.handle(), arena_.size(),
+                                                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                                          VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    if (slot.entry_count == 0) return arena;
+    if (!pool.valid() || pool_address == 0) {
+        // Nothing to expand from: drop what was staged.
+        rollback(slot);
+        slot.recorded = true;
+        return entries_.empty() ? rhi::ResourceHandle{} : arena;
+    }
+    slot.set.write_storage_buffer(kernel_->slots[0], pool_address, pool_bytes);
+    slot.set.write_storage_buffer(kernel_->slots[1], slot.parts, std::max<VkDeviceSize>(slot.parts_bytes, 64));
+    slot.set.write_storage_buffer(kernel_->slots[2], slot.stages, slot.stages_bytes);
+    slot.set.write_storage_buffer(kernel_->slots[3], rhi::buffer_device_address(device_->handle(), arena_),
+                                  arena_.size());
+    Slot* s = &slot;
+    const detail::ComputeKernel* kernel = kernel_.get();
+    graph.add_pass("biome_expand", rhi::PassType::compute)
+        .reads(pool, rhi::ResourceUsage::buffer_read_compute)
+        .writes(arena, rhi::ResourceUsage::buffer_write_compute)
+        .execute([s, kernel](rhi::PassContext& ctx) {
+            s->recorded = true; // commits what prepare() staged
+            ExpandPush push;
+            push.entry_count = s->entry_count;
+            kernel->dispatch(ctx.cmd(), s->set, &push, k_chunk / k_group, s->entry_count, 1);
+        });
+    return arena;
+}
+
+void BiomeArena::append_draws(rhi::ResourceHandle arena, std::span<const BiomeArenaRecipe> recipes,
+                              InstancedDrawList& opaque, InstancedDrawList* shadow) const {
+    if (!arena.valid() || entries_.empty()) return;
+    const GpuInstanceSource source{rhi::buffer_device_address(device_->handle(), arena_), arena_.size(), arena};
+    // Runs per (recipe, part), in key order (recipe, block, part): stable.
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<InstanceRun>> runs;
+    for (const auto& [key, e] : entries_) {
+        std::vector<InstanceRun>& list = runs[{key.job.recipe, key.part}];
+        for (std::size_t k = 0; k < e.chunks.size(); ++k) {
+            const auto first = static_cast<std::uint32_t>(k) * k_chunk;
+            list.push_back({e.chunks[k] * k_chunk, std::min(k_chunk, e.count - first)});
+        }
+    }
+    for (const auto& [rp, list] : runs) {
+        if (rp.first >= recipes.size() || rp.second >= recipes[rp.first].parts.size()) continue;
+        const BiomeArenaRecipe& recipe = recipes[rp.first];
+        const BiomeArenaPart& part = recipe.parts[rp.second];
+        if (part.mesh == nullptr || !biome_arena_drawable(part.material)) continue;
+        InstancedDraw d;
+        d.mesh = part.mesh;
+        d.material = part.material;
+        d.shadow_distance = recipe.shadow_distance;
+        d.lod_bias = recipe.lod_bias;
+        opaque.gpu = source;
+        (void)append_gpu_draw(opaque, d, list);
+        if (shadow != nullptr && recipe.cast_shadows) {
+            shadow->gpu = source;
+            (void)append_gpu_draw(*shadow, d, list);
+        }
+    }
+}
+
+} // namespace engine::renderer

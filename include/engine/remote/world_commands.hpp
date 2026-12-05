@@ -218,6 +218,13 @@ struct BiomeRuntimeStatus {
     std::uint32_t chunk_instances = 0;
     std::uint32_t counting = 0;        // jobs dispatched this frame
     std::uint32_t writing = 0;
+    // The draw arena (R14.4 PR 3): records (part-instances) it holds and has
+    // room for, placed (job, part) pairs waiting for free chunks, and enabled
+    // recipes whose model has not resolved into drawable parts.
+    std::uint64_t arena_capacity = 0;
+    std::uint64_t arena_used = 0;
+    std::uint32_t arena_waiting = 0;
+    std::uint32_t unresolved = 0;
 };
 
 struct TerrainStatus {

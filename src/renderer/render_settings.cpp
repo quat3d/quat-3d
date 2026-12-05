@@ -9,6 +9,7 @@
 
 #include "render_settings_atmosphere.hpp"
 #include "render_settings_fields.hpp"
+#include "render_settings_biome.hpp"
 #include "render_settings_foliage.hpp"
 #include "render_settings_gi.hpp"
 #include "render_settings_ocean.hpp"
@@ -53,6 +54,7 @@ constexpr std::array k_groups = {
                        "Falling rain and snow, splashes, distant sheets and lightning"},
     RenderSettingGroup{"ocean", "Ocean", "How the scene's FFT ocean is drawn"},
     RenderSettingGroup{"foliage", "Foliage", "Trees and plants bending in the weather's wind"},
+    RenderSettingGroup{"biome", "Biome", "Vegetation and rocks the biome recipes place on the GPU"},
     RenderSettingGroup{"dof", "Depth of field", "Bokeh blur from the camera's lens and focus"},
     RenderSettingGroup{"motion_blur", "Motion blur", "Blur along motion over the camera's shutter"},
     RenderSettingGroup{"tonemap", "Tonemapping", "HDR to display mapping"},
@@ -454,7 +456,7 @@ constexpr auto k_fields = concat_fields(
                                               k_lod_fields),
                                 k_precipitation_fields),
                   k_gi_fields),
-    concat_fields(concat_fields(k_ocean_fields, k_foliage_fields), k_post_fields));
+    concat_fields(concat_fields(concat_fields(k_ocean_fields, k_foliage_fields), k_biome_fields), k_post_fields));
 
 // Retired keys still accepted from older scene files and clients: the
 // pre-R12 single shadow map (one orthographic box) and the pre-R22.2.1

@@ -29,6 +29,11 @@
 // that order whose jobs are all counted and whose chunks fit the budget: when
 // the next job does not fit, it and every later one are dropped — the
 // farthest blocks and lowest priorities go first — with a warning once.
+// Two budgets apply: the placement pool's chunks (one per
+// k_biome_chunk_instances placements), and the draw arena's (R14.4 PR 3,
+// renderer/biome_arena.hpp: one per k_biome_chunk_instances placements of
+// each part of the recipe's model, so a job charges its chunks times its
+// recipe's part count).
 
 #include <compare>
 #include <cstdint>
@@ -87,6 +92,8 @@ class BiomeBlockPlanner {
 public:
     struct Config {
         std::uint32_t budget_chunks = 2048; // 64 MiB of 32-byte instances
+        // Draw arena chunks (renderer/biome_arena.hpp); UINT32_MAX: no limit.
+        std::uint32_t arena_budget_chunks = UINT32_MAX;
     };
 
     BiomeBlockPlanner() = default;
@@ -96,8 +103,10 @@ public:
     // signatures (a job whose tiles changed loses its count), the order and
     // admission. `generation` identifies the biome's content: when it changes
     // every job is recounted. Returns true when the admitted set changed.
+    // `recipe_parts[i]` is the part count of recipe i's model (what each of
+    // its pool chunks costs in arena chunks); missing entries count 0.
     bool update(const Biome& biome, std::uint64_t generation, glm::vec2 camera_xz,
-                std::span<const BiomeTileRef> tiles);
+                std::span<const BiomeTileRef> tiles, std::span<const std::uint32_t> recipe_parts = {});
 
     // The jobs in order (admitted ones form a prefix).
     [[nodiscard]] std::span<const BiomeJob> jobs() const { return jobs_; }
@@ -108,9 +117,12 @@ public:
 
     // Jobs dropped by the budget at the last update (counted, not admitted).
     [[nodiscard]] std::uint32_t dropped() const { return dropped_; }
-    // Chunks the admitted jobs take.
+    // Chunks the admitted jobs take (pool, arena).
     [[nodiscard]] std::uint32_t admitted_chunks() const { return admitted_chunks_; }
+    [[nodiscard]] std::uint32_t admitted_arena_chunks() const { return admitted_arena_chunks_; }
     [[nodiscard]] const Config& config() const { return config_; }
+    // Changes the arena budget (from the next update).
+    void set_arena_budget(std::uint32_t chunks) { config_.arena_budget_chunks = chunks; }
 
 private:
     Config                config_{};
@@ -119,7 +131,9 @@ private:
     std::vector<BiomeJob> jobs_;
     std::uint32_t         dropped_ = 0;
     std::uint32_t         admitted_chunks_ = 0;
+    std::uint32_t         admitted_arena_chunks_ = 0;
     bool                  warned_budget_ = false;
+    bool                  warned_arena_ = false;
 };
 
 // The tiles' signature over the square [lo, hi): a hash of the (origin,

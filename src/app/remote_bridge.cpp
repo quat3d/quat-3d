@@ -50,6 +50,7 @@
 #include "engine/scene/dynamic_mesh_gpu.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/gltf_loader.hpp"
+#include "engine/scene/biome_models.hpp"
 #include "engine/scene/instanced_mesh.hpp"
 #include "engine/scene/material_override.hpp"
 #include "engine/scene/primitives.hpp"
@@ -746,11 +747,20 @@ struct RemoteBridge::Impl {
         if (scatters.begin() != scatters.end() || brushes.begin() != brushes.end()) {
             (void)engine::scene::scatter_system(r, scatter_ground());
         }
-        if (!engine::scene::instanced_meshes_need_resolve(r)) return;
+        // R14.4: the models biome recipes place, resolved the same way.
+        const bool meshes = engine::scene::instanced_meshes_need_resolve(r);
+        const bool biomes = engine::scene::biome_models_need_resolve(r);
+        if (!meshes && !biomes) return;
         std::expected<std::size_t, Error> result = fail("not run");
         auto ctx = with_upload([&](const engine::rhi::TransferContext& transfer) {
-            result = engine::scene::resolve_instanced_meshes(r, *t.allocator, transfer, *t.assets,
-                                                             t.project_root);
+            result = meshes ? engine::scene::resolve_instanced_meshes(r, *t.allocator, transfer, *t.assets,
+                                                                      t.project_root)
+                            : std::expected<std::size_t, Error>(0);
+            if (biomes) {
+                auto models = engine::scene::resolve_biome_models(r, *t.allocator, transfer, *t.assets,
+                                                                  t.project_root);
+                if (!models && result) result = std::unexpected(models.error());
+            }
         });
         if (!ctx || !result) {
             // Once per failure message: a failed source is not retried until

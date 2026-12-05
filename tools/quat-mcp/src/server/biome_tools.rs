@@ -64,7 +64,8 @@ mod tests {
         let status = outputs::contract::<outputs::BiomeStatus>();
         assert!(status.check(&json!({"active": true, "jobs": 12, "placed": 10, "dropped": 0,
             "instances": 4321, "chunks": 7, "budget_chunks": 2048, "chunk_instances": 1024,
-            "counting": 1, "writing": 0})).is_ok());
+            "counting": 1, "writing": 0, "arena_capacity": 524_288, "arena_used": 9000,
+            "arena_waiting": 0, "unresolved": 1})).is_ok());
         assert!(status.check(&json!({"active": true})).is_err());
     }
 

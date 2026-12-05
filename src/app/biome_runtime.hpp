@@ -2,18 +2,22 @@
 
 // Biome placement wiring for the `game` executable (app layer, not engine):
 // finds the scene's biome (the first entity with a `biome` component),
-// creates the BiomePlacePass on first use (a scene without one pays
-// nothing) and adds the frame's placement work to the graph after the
-// terrain (ROADMAP R14.4).
+// creates the BiomePlacePass and BiomeArena on first use (a scene without one
+// pays nothing), adds the frame's placement and expansion work to the graph
+// before the instanced draws, and appends the placements' draws to the
+// frame's opaque and shadow lists (ROADMAP R14.4).
 
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <entt/entity/fwd.hpp>
 #include <glm/glm.hpp>
 
+#include "engine/renderer/biome_arena.hpp"
 #include "engine/renderer/biome_place_pass.hpp"
+#include "engine/renderer/biome_settings.hpp"
 #include "engine/rhi/render_graph.hpp"
 
 namespace engine::rhi {
@@ -43,14 +47,25 @@ public:
                  engine::rhi::PipelineCache& cache, const engine::rhi::TransferContext& transfer,
                  std::string shader_dir);
 
-    // Once per frame, after the frame slot's fence wait and the terrain
-    // pass: places the blocks around `camera` on `terrain`'s tiles (null: no
-    // terrain, nothing placed).
+    // Once per frame, after the frame slot's fence wait and `lod`'s
+    // begin_frame, before the instanced draw passes: places the blocks
+    // around `camera` on `terrain`'s tiles (null: no terrain, nothing placed)
+    // and expands the placed ones into the draw arena (sized by `settings`),
+    // keying their LOD history slots in `lod`.
     void add_to_graph(engine::rhi::RenderGraph& graph, const entt::registry& registry, const glm::vec3& camera,
-                      const engine::renderer::TerrainPass* terrain, const glm::vec3& terrain_anchor);
+                      const engine::renderer::TerrainPass* terrain, const glm::vec3& terrain_anchor,
+                      const engine::renderer::BiomeSettings& settings, engine::renderer::LodSlots& lod);
 
-    // The pass (null until a biome was first seen, or when it failed).
+    // After add_to_graph: this frame's placement draws, appended to the
+    // frame's lists (after their CPU instances).
+    void append_draws(engine::renderer::InstancedDrawList& opaque, engine::renderer::InstancedDrawList& shadow) const;
+
+    // The passes (null until a biome was first seen, or when one failed).
     [[nodiscard]] const engine::renderer::BiomePlacePass* pass() const { return pass_ ? &*pass_ : nullptr; }
+    [[nodiscard]] const engine::renderer::BiomeArena* arena() const { return arena_ ? &*arena_ : nullptr; }
+    // Enabled recipes of the current biome with a model set that has not
+    // resolved into drawable parts (failed, loading, or only transparent parts).
+    [[nodiscard]] std::uint32_t unresolved() const { return unresolved_; }
 
 private:
     const engine::rhi::Device&                     device_;
@@ -59,8 +74,14 @@ private:
     const engine::rhi::TransferContext&            transfer_;
     std::string                                    shader_dir_;
     std::optional<engine::renderer::BiomePlacePass> pass_;
+    std::optional<engine::renderer::BiomeArena>     arena_;
     bool                                           create_failed_ = false;
     std::string                                    last_error_;
+    // This frame's recipes as the arena draws them, and its graph handle.
+    std::vector<engine::renderer::BiomeArenaRecipe> recipes_;
+    engine::rhi::ResourceHandle                     arena_handle_{};
+    std::uint32_t                                   unresolved_ = 0;
+    std::vector<std::string>                        warned_transparent_;
 };
 
 } // namespace quat::app

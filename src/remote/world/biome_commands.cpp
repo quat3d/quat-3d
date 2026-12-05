@@ -190,10 +190,20 @@ RpcResult biome_status(Context& ctx, const Json& params) {
     core::JsonFields f(params, "");
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
     const BiomeRuntimeStatus s = ctx.services.biome_status();
-    return Json{{"active", s.active},       {"jobs", s.jobs},     {"placed", s.placed},
-                {"dropped", s.dropped},     {"instances", s.instances}, {"chunks", s.chunks},
-                {"budget_chunks", s.budget_chunks}, {"chunk_instances", s.chunk_instances},
-                {"counting", s.counting},   {"writing", s.writing}};
+    return Json{{"active", s.active},
+                {"jobs", s.jobs},
+                {"placed", s.placed},
+                {"dropped", s.dropped},
+                {"instances", s.instances},
+                {"chunks", s.chunks},
+                {"budget_chunks", s.budget_chunks},
+                {"chunk_instances", s.chunk_instances},
+                {"counting", s.counting},
+                {"writing", s.writing},
+                {"arena_capacity", s.arena_capacity},
+                {"arena_used", s.arena_used},
+                {"arena_waiting", s.arena_waiting},
+                {"unresolved", s.unresolved}};
 }
 
 } // namespace
@@ -201,8 +211,11 @@ RpcResult biome_status(Context& ctx, const Json& params) {
 void register_biome_commands(RpcServer& server, const ContextPtr& ctx) {
     server.add_method("biome.status",
                       "The GPU biome placement around the camera: {} -> {active, jobs (resident block x recipe "
-                      "jobs), placed (written), dropped (over the instance budget), instances, chunks, "
-                      "budget_chunks, chunk_instances, counting, writing (jobs dispatched this frame)}.",
+                      "jobs), placed (written), dropped (over the instance or arena budget), instances, chunks, "
+                      "budget_chunks, chunk_instances, counting, writing (jobs dispatched this frame), "
+                      "arena_capacity, arena_used (draw records: placements x model parts; render setting "
+                      "biome.arena_instances), arena_waiting (placed, not yet drawable), unresolved (enabled "
+                      "recipes whose model has no drawable parts)}.",
                       [ctx](const Json& p) { return biome_status(*ctx, p); });
     server.add_method("biome.preview",
                       "What a biome's recipes place on the resident terrain tiles (CPU reference): {entity? (default: "

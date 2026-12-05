@@ -306,8 +306,10 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   ones (canopy clearance), on a world-space hashed lattice so streamed
   tiles meet without seams; preview the counts with `biome.preview` /
   the `biome_preview` MCP tool; placed on the GPU in 128 m blocks within each
-  recipe's `range` of the camera under a 64 MiB instance budget
-  (`biome_status`; drawing them is next) — see [`docs/biome.md`](docs/biome.md)
+  recipe's `range` of the camera under a 64 MiB instance budget, and drawn
+  through the GPU-culled instanced pipeline (levels of detail, shadows) from a
+  draw arena sized by the render setting `biome.arena_instances` (`biome_status`;
+  wind and picking are next) — see [`docs/biome.md`](docs/biome.md)
 - NPC navigation (Recast/Detour navmesh), path following, patrol routes
 - Data-driven behaviour trees (JSON)
 - Multiplayer foundations: client/server transport, state replication,

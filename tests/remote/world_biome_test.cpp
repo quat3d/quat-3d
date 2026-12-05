@@ -121,6 +121,10 @@ TEST_F(WorldBiomeStatus, ReportsTheGpuPlacement) {
         s.chunks = 7;
         s.budget_chunks = 2048;
         s.chunk_instances = 1024;
+        s.arena_capacity = 524288;
+        s.arena_used = 9000;
+        s.arena_waiting = 1;
+        s.unresolved = 2;
         return s;
     };
     register_commands();
@@ -130,6 +134,10 @@ TEST_F(WorldBiomeStatus, ReportsTheGpuPlacement) {
     EXPECT_EQ(out["placed"], 10);
     EXPECT_EQ(out["instances"], 4321);
     EXPECT_EQ(out["budget_chunks"], 2048);
+    EXPECT_EQ(out["arena_capacity"], 524288);
+    EXPECT_EQ(out["arena_used"], 9000);
+    EXPECT_EQ(out["arena_waiting"], 1);
+    EXPECT_EQ(out["unresolved"], 2);
     EXPECT_NE(err("biome.status", {{"verbose", true}}, rc::invalid_params).find("verbose"), std::string::npos);
 }
 

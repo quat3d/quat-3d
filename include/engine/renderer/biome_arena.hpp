@@ -1,0 +1,219 @@
+#pragma once
+
+// BiomeArena — the GPU biome placement's draw records (ROADMAP R14.4 PR 3).
+//
+// BiomePlacePass leaves each placement in its pool as 32 bytes. The instanced
+// draw passes (the culler, GBuffer and shadow cascades) read InstanceData —
+// model, normal matrix and LOD history key — so the arena holds one
+// InstanceData per placement and part of its recipe's model, in a
+// device-local buffer only the expansion pass (biome_expand.slang) writes.
+// A placed (block, recipe) job is expanded once, in the frame it is placed
+// (or its model or history slots change), not every frame; the draws then
+// read the arena directly (renderer::InstanceSource::gpu), one draw per
+// (recipe, part) over the arena chunks of every job of the recipe. As in
+// Horizon Zero Dawn's placement (van Muijden, "GPU-Based Procedural
+// Placement in Horizon Zero Dawn", GDC 2017), the placements never come back
+// to the CPU: they are written on the GPU straight into what the GPU-driven
+// draws read (Haar & Aaltonen 2015, the culler's structure).
+//
+// Memory: `capacity_chunks` chunks of scene::k_biome_chunk_instances
+// records, 112 bytes each (render setting biome.arena_instances, 56 MiB by
+// default); a job and part takes ceil(count / chunk) chunks. The placement
+// planner admits jobs under this budget too (scene/biome_blocks.hpp), so the
+// arena only runs short while freed chunks are in quarantine: freed chunks
+// wait biome_place_ring frames (more than the frames in flight) before reuse,
+// so no frame still drawing them sees them rewritten. A job that finds no
+// free chunks is expanded on a later frame.
+//
+// Levels of detail (R9.4.2): each job and part keeps a range of LodSlots
+// (one slot per placement, keyed by the biome, the job and the part) while
+// it is placed; the expansion bakes the slots into the records, so a
+// placement keeps its level history as blocks come and go. If the range
+// changes (the slots ran out, or the count changed), the job is expanded
+// anew into fresh chunks.
+//
+// Like BiomePlacePass, what prepare() stages commits only once the
+// expansion is recorded; a frame prepared but not recorded is rolled back at
+// the next prepare().
+
+#include <array>
+#include <cstdint>
+#include <expected>
+#include <map>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+#include <glm/glm.hpp>
+#include <vulkan/vulkan.h>
+
+#include "engine/core/error.hpp"
+#include "engine/renderer/biome_place_pass.hpp"
+#include "engine/renderer/draw_batching.hpp"
+#include "engine/renderer/instance_buffer.hpp"
+#include "engine/renderer/instance_lod.hpp"
+#include "engine/rhi/descriptor_buffer.hpp"
+#include "engine/rhi/gpu_allocator.hpp"
+#include "engine/rhi/resource_handle.hpp"
+#include "engine/scene/biome_blocks.hpp"
+
+namespace engine::asset {
+struct MeshAsset;
+struct MaterialAsset;
+} // namespace engine::asset
+namespace engine::rhi {
+class Device;
+class PipelineCache;
+class RenderGraph;
+} // namespace engine::rhi
+
+namespace engine::renderer {
+
+namespace detail {
+struct ComputeKernel;
+}
+
+// One part of a recipe's model.
+struct BiomeArenaPart {
+    const asset::MeshAsset*     mesh = nullptr;
+    const asset::MaterialAsset* material = nullptr; // null: the passes' default
+    glm::mat4                   local{1.0F};        // in the placement's frame
+};
+
+// What the arena needs of a recipe (parallel to Biome::recipes).
+struct BiomeArenaRecipe {
+    std::vector<BiomeArenaPart> parts;  // empty: not drawn
+    std::uint64_t revision = 0;         // a change re-expands the recipe's jobs
+    bool          cast_shadows = true;
+    float         shadow_distance = 0.0F; // InstancedDraw::shadow_distance
+    float         lod_bias = 0.0F;        // InstancedDraw::lod_bias
+};
+
+// Whether the arena draws a part with `material`: opaque and alpha-tested
+// ones (alpha-blended and transmissive parts must be sorted back to front,
+// so they are not drawn: an R14.4 follow-up). Leave the others out of
+// BiomeArenaRecipe::parts.
+[[nodiscard]] bool biome_arena_drawable(const asset::MaterialAsset* material);
+
+class BiomeArena {
+public:
+    struct Config {
+        std::uint32_t capacity_chunks = 512; // of scene::k_biome_chunk_instances records
+    };
+    struct Stats {
+        std::uint64_t capacity = 0;  // records (part-instances)
+        std::uint64_t used = 0;      // records expanded (drawn)
+        std::uint32_t chunks = 0;    // taken
+        std::uint32_t entries = 0;   // expanded (job, part) pairs
+        std::uint32_t expanding = 0; // staged this frame
+        std::uint32_t waiting = 0;   // placed (job, part) pairs not expanded for want of free chunks
+    };
+
+    [[nodiscard]] static std::expected<BiomeArena, core::Error>
+    create(const rhi::Device& device, rhi::GpuAllocator& allocator, rhi::PipelineCache& cache,
+           const std::string& cooked_shader_dir, Config config);
+
+    BiomeArena();
+    ~BiomeArena();
+    BiomeArena(BiomeArena&&) noexcept;
+    BiomeArena& operator=(BiomeArena&&) noexcept;
+    BiomeArena(const BiomeArena&) = delete;
+    BiomeArena& operator=(const BiomeArena&) = delete;
+
+    [[nodiscard]] bool valid() const { return kernel_ != nullptr; }
+
+    // Changes the capacity: every job is expanded anew into a new buffer (the
+    // old one is kept until the frames in flight are done with it).
+    [[nodiscard]] std::expected<void, core::Error> set_capacity(std::uint32_t chunks);
+    [[nodiscard]] std::uint32_t capacity_chunks() const { return config_.capacity_chunks; }
+
+    // Once per frame, after `place.prepare()`: drops the records of jobs no
+    // longer placed (or whose model or history slots changed), keys every
+    // placed job and part's history slots in `lod` (after its begin_frame),
+    // and stages the expansion of those not yet expanded. `salt` keys this
+    // biome's slots apart from other owners'.
+    [[nodiscard]] std::expected<void, core::Error> prepare(const BiomePlacePass& place,
+                                                           std::span<const BiomeArenaRecipe> recipes,
+                                                           std::uint64_t salt, LodSlots& lod);
+
+    // After BiomePlacePass::add_to_graph (`pool`: its handle): records this
+    // frame's expansions. Returns the arena's graph handle (invalid when
+    // there is nothing to draw).
+    rhi::ResourceHandle add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle pool,
+                                     VkDeviceAddress pool_address, VkDeviceSize pool_bytes);
+
+    // Appends one GPU-sourced draw per (recipe, part) with records, to
+    // `opaque` and (recipes that cast shadows) to `shadow`, and sets their
+    // GPU source. Call after add_to_graph, with `arena` its handle, and
+    // after the lists' CPU instances are complete.
+    void append_draws(rhi::ResourceHandle arena, std::span<const BiomeArenaRecipe> recipes,
+                      InstancedDrawList& opaque, InstancedDrawList* shadow) const;
+
+    [[nodiscard]] const Stats& stats() const { return stats_; }
+    // The arena buffer (tests read it back).
+    [[nodiscard]] const rhi::GpuBuffer& buffer() const { return arena_; }
+
+    // One expanded job and part: its records' chunks (the first
+    // scene::k_biome_chunk_instances records in chunks[0], and so on).
+    struct Entry {
+        std::uint64_t              signature = 0; // the job's, when expanded
+        std::uint64_t              revision = 0;  // the recipe's
+        LodSlots::Range            lod{};
+        std::uint32_t              count = 0;
+        std::vector<std::uint32_t> chunks;
+    };
+    struct EntryKey {
+        scene::BiomeJobKey job;
+        std::uint32_t      part = 0;
+        friend auto operator<=>(const EntryKey&, const EntryKey&) = default;
+    };
+    [[nodiscard]] const std::map<EntryKey, Entry>& entries() const { return entries_; }
+
+private:
+    struct Stage {
+        std::uint32_t src = 0;
+        std::uint32_t dst = 0;
+        std::uint32_t count = 0;
+        std::uint32_t part = 0;
+        std::uint32_t lod_base = 0;
+        std::uint32_t lod_tag = 0;
+        std::uint32_t pad0 = 0;
+        std::uint32_t pad1 = 0;
+    };
+    struct Slot {
+        InstanceBuffer        inputs; // parts | entries
+        rhi::DescriptorBuffer set;
+        std::vector<EntryKey> staged;
+        std::uint32_t         entry_count = 0;
+        VkDeviceAddress       parts = 0;
+        VkDeviceSize          parts_bytes = 0;
+        VkDeviceAddress       stages = 0;
+        VkDeviceSize          stages_bytes = 0;
+        bool                  recorded = false;
+    };
+    struct Retired {
+        rhi::GpuBuffer buffer;
+        std::uint32_t  frames = 0;
+    };
+
+    void release(const EntryKey& key, bool quarantine);
+    void rollback(Slot& slot);
+    [[nodiscard]] std::expected<void, core::Error> allocate(std::uint32_t chunks);
+
+    const rhi::Device*                              device_ = nullptr;
+    rhi::GpuAllocator*                              allocator_ = nullptr;
+    std::unique_ptr<rhi::DescriptorBufferFunctions> db_fns_; // the descriptors point at it
+    std::unique_ptr<detail::ComputeKernel>          kernel_;
+    Config                                          config_{};
+    rhi::GpuBuffer                                  arena_;
+    std::vector<Retired>                            retired_;
+    std::array<Slot, biome_place_ring>              slots_;
+    std::uint32_t                                   ring_ = 0;
+    std::map<EntryKey, Entry>                       entries_;
+    std::vector<std::uint32_t>                      free_chunks_;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> quarantine_; // (frames left, chunk)
+    Stats                                           stats_{};
+};
+
+} // namespace engine::renderer

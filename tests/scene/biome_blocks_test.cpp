@@ -130,6 +130,56 @@ TEST(BiomeBlocks, OrderAndBudgetDropTheFarthestAndLowestPriorityFirst) {
     EXPECT_EQ(admitted_in_range(again), admitted_in_range(tight));
 }
 
+// The draw arena's budget (R14.4 PR 3): a job charges its chunks times its
+// recipe's part count, and admission stops at the first job that overruns
+// either budget, the pool's or the arena's.
+TEST(BiomeBlocks, AdmissionChargesTheArenaPerModelPart) {
+    const s::Biome b = two_recipes();
+    const auto t = tiles();
+    const std::vector<std::uint32_t> parts{3, 1}; // a three-part tree, a one-part grass
+    const auto settle_parts = [&](s::BiomeBlockPlanner& p) {
+        for (int frame = 0; frame < 4; ++frame) {
+            (void)p.update(b, 1, glm::vec2(0.0F), t, parts);
+            for (const s::BiomeJob& j : p.jobs()) p.set_count(j.key, j.signature, fake_count(j.key));
+        }
+    };
+    s::BiomeBlockPlanner roomy;
+    settle_parts(roomy);
+    EXPECT_EQ(roomy.dropped(), 0U);
+    std::uint32_t want = 0;
+    for (const s::BiomeJob& j : roomy.jobs()) want += j.chunks() * parts[j.key.recipe];
+    EXPECT_EQ(roomy.admitted_arena_chunks(), want);
+    EXPECT_GT(want, roomy.admitted_chunks()); // more parts than placements
+
+    // Half the arena: a prefix fits, the pool budget is not what stops it.
+    s::BiomeBlockPlanner tight({.arena_budget_chunks = want / 2});
+    settle_parts(tight);
+    EXPECT_GT(tight.dropped(), 0U);
+    EXPECT_LE(tight.admitted_arena_chunks(), want / 2);
+    EXPECT_LT(tight.admitted_chunks(), tight.config().budget_chunks);
+    bool seen_drop = false;
+    for (const s::BiomeJob& j : tight.jobs()) {
+        if (j.admitted) EXPECT_FALSE(seen_drop) << "admitted after a dropped job";
+        seen_drop = seen_drop || !j.admitted;
+    }
+    // A recipe with no drawn model (0 parts) charges the arena nothing.
+    s::BiomeBlockPlanner no_trees({.arena_budget_chunks = want / 2});
+    const std::vector<std::uint32_t> grass_only{0, 1};
+    for (int frame = 0; frame < 4; ++frame) {
+        (void)no_trees.update(b, 1, glm::vec2(0.0F), t, grass_only);
+        for (const s::BiomeJob& j : no_trees.jobs()) no_trees.set_count(j.key, j.signature, fake_count(j.key));
+    }
+    std::uint32_t charged = 0;
+    std::uint32_t trees_admitted = 0;
+    for (const s::BiomeJob& j : no_trees.jobs()) {
+        if (!j.admitted) continue;
+        charged += j.key.recipe == 1 ? j.chunks() : 0U;
+        trees_admitted += j.key.recipe == 0 ? 1U : 0U;
+    }
+    EXPECT_EQ(no_trees.admitted_arena_chunks(), charged);
+    EXPECT_GT(trees_admitted, 0U);
+}
+
 // Hysteresis makes the resident set path-dependent, but not the in-range
 // admitted set: two cameras reaching the same pose by different paths, under
 // a budget that the band jobs would otherwise compete for, settle to it.
