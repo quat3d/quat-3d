@@ -232,9 +232,11 @@ std::expected<void, core::Error> ShadowPass::ensure_relief_casters() {
 }
 
 std::expected<void, core::Error> ShadowPass::add_caster(const InstancedDraw& d,
-                                                        std::uint32_t index) {
+                                                        std::uint32_t index,
+                                                        VkDeviceAddress records) {
     FrameDraw fd;
     fd.draw = index;
+    fd.instances = records;
     fd.vertex_buffer = d.skinned_vertices != VK_NULL_HANDLE ? d.skinned_vertices
                                                             : d.mesh->vertex_buffer.handle();
     fd.index_buffer = d.mesh->index_buffer.handle();
@@ -362,6 +364,12 @@ void ShadowPass::draw_material_casters(VkCommandBuffer cmd, const rhi::ManagedPi
             vkCmdPushConstants(cmd, pipeline.layout(), kPushStages,
                                offsetof(ShadowMaterialPushConstants, wind_draw),
                                sizeof(push.wind_draw), &push.wind_draw);
+        }
+        if (fd.instances != push.instances) {
+            push.instances = fd.instances;
+            vkCmdPushConstants(cmd, pipeline.layout(), kPushStages,
+                               offsetof(ShadowMaterialPushConstants, instances),
+                               sizeof(push.instances), &push.instances);
         }
         if (fd.descriptor != bound) {
             frame_descriptors_[fd.descriptor].bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,

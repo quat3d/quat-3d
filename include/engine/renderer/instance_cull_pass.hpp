@@ -95,13 +95,16 @@ public:
 
     // Declares this frame's cull of `list` (draw i of the list is cull draw
     // i; draws without a valid mesh get no commands). The list must be the
-    // one whose instances were uploaded to `in.instances`.
+    // one whose instances were uploaded to `in.instances`; its GPU-sourced
+    // draws (R14.4) read `list.gpu`, which the cull and declare_reads()
+    // declare as read.
     [[nodiscard]] std::expected<void, core::Error>
     add_to_graph(rhi::RenderGraph& graph, const InstancedDrawList& list,
                  const InstanceCullInput& in);
 
-    // The consuming pass's reads: visible lists (vertex) and the commands /
-    // draw counts (indirect).
+    // The consuming pass's reads: visible lists (vertex), the list's GPU
+    // instance array when it has one (vertex) and the commands / draw counts
+    // (indirect).
     void declare_reads(rhi::RenderGraph::PassBuilder& pass) const;
 
     // Address of view `view`'s visible list (push it to the vertex shaders).
@@ -192,6 +195,7 @@ private:
     rhi::GpuBuffer submeshes_;
     rhi::GpuBuffer no_cascades_; // bound when no view is a cascade
     rhi::GpuBuffer no_history_;  // bound without a LOD history
+    rhi::GpuBuffer no_instances_; // bound for an absent instance array
     // GPU-written outputs.
     rhi::GpuBuffer counts_;
     rhi::GpuBuffer offsets_;
@@ -206,7 +210,9 @@ private:
     std::uint32_t             view_count_ = 0;
     std::uint32_t             draw_count_total_ = 0;
     std::uint32_t             command_count_ = 0;
-    std::uint32_t             instance_count_ = 0;
+    std::uint32_t             instance_count_ = 0; // the list's instance slots
+    std::uint32_t             list_instances_ = 0; // its CPU records
+    GpuInstanceSource         gpu_{};              // its GPU records (R14.4)
     std::uint32_t             chunk_count_ = 0;
     std::uint32_t             groups_x_ = 0;
     std::uint32_t             history_frame_ = 0; // this frame's history counter (0: none)

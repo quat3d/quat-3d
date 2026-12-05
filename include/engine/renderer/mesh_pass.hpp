@@ -175,13 +175,18 @@ struct GBufferPushConstants {
     VkDeviceAddress wind = 0;
     VkDeviceAddress wind_draws = 0;
     std::uint32_t   wind_draw = 0xFFFFFFFFU;
-    std::uint32_t   pad_wind[3]{};
+    // Per draw (render.pick): added to the record index to make the pick id;
+    // 0 for the list's instances, the list's instance count for GPU-sourced
+    // draws (R14.4), so their ids follow the owners'.
+    std::uint32_t   pick_base = 0;
+    std::uint32_t   pad_wind[2]{};
 };
 static_assert(sizeof(GBufferPushConstants) <= rhi::required_push_constant_bytes,
               "over the push-constant budget (engine/rhi/push_constants.hpp)");
 static_assert(sizeof(GBufferPushConstants) == 256, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, wind) == 224, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, wind_draw) == 240, "must match gbuffer_common.slang");
+static_assert(offsetof(GBufferPushConstants, pick_base) == 244, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, instances) == 128, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, visible) == 144, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, has_prev_positions) == 164,
@@ -312,6 +317,12 @@ private:
         std::span<const asset::SubMesh> submeshes{};
         VkDeviceAddress          prev_positions = 0; // per-draw push constant
         std::uint32_t            wind_draw = foliage_wind_none; // per-draw push constant
+        // Per-draw push constants: the records' array (the list's, or a
+        // GPU-written one, R14.4), its motion records and the pick id base.
+        VkDeviceAddress          instances = 0;
+        VkDeviceAddress          motion = 0;
+        std::uint32_t            has_motion = 0;
+        std::uint32_t            pick_base = 0;
         std::uint32_t            first_instance = 0;
         std::uint32_t            instance_count = 0;
         std::uint32_t            descriptor_index = 0;

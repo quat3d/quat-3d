@@ -22,18 +22,46 @@ struct LoadedShader;
 namespace engine::renderer::mesh_pass_detail {
 
 // Push-constant layout shared by every GBuffer program. The per-draw range
-// [k_draw_push_begin, k_draw_push_end) (last frame's skinned positions) is
-// re-pushed on its own when only it changes between draws. Namespace scope
+// [k_draw_push_begin, k_draw_push_end) (the draw's records and motion
+// records, last frame's skinned positions; the per-pass values between them
+// are re-pushed unchanged) is re-pushed on its own when only it changes
+// between draws. Namespace scope
 // rather than locals of the record lambda's enclosing function: MSVC reports
 // constexpr locals read only inside a [&] lambda as unreferenced (C4189).
 inline constexpr VkShaderStageFlags k_push_stages =
     VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-inline constexpr std::uint32_t k_draw_push_begin =
-    offsetof(GBufferPushConstants, has_prev_positions);
+inline constexpr std::uint32_t k_draw_push_begin = offsetof(GBufferPushConstants, instances);
 inline constexpr std::uint32_t k_draw_push_end = offsetof(GBufferPushConstants, camera);
 static_assert(k_draw_push_begin < k_draw_push_end);
-// The other per-draw push constant: the draw's foliage wind record (R14.2).
+// The other per-draw push constants: the draw's foliage wind record (R14.2)
+// and its pick id base (R14.4), adjacent.
 inline constexpr std::uint32_t k_wind_push_offset = offsetof(GBufferPushConstants, wind_draw);
+inline constexpr std::uint32_t k_wind_push_bytes =
+    offsetof(GBufferPushConstants, pick_base) + sizeof(std::uint32_t) - k_wind_push_offset;
+static_assert(offsetof(GBufferPushConstants, pick_base) == k_wind_push_offset + sizeof(std::uint32_t));
+
+// Writes draw `fd`'s values of the per-draw range into `push`; true when
+// they changed.
+template <typename Draw>
+[[nodiscard]] bool set_draw_push(GBufferPushConstants& push, const Draw& fd) {
+    const std::uint32_t has_prev = fd.prev_positions != 0 ? 1U : 0U;
+    const bool changed = fd.prev_positions != push.prev_positions || fd.instances != push.instances ||
+                         fd.motion != push.motion || fd.has_motion != push.has_motion;
+    push.prev_positions = fd.prev_positions;
+    push.has_prev_positions = has_prev;
+    push.instances = fd.instances;
+    push.motion = fd.motion;
+    push.has_motion = fd.has_motion;
+    return changed;
+}
+// The same for the wind record and pick base.
+template <typename Draw>
+[[nodiscard]] bool set_wind_push(GBufferPushConstants& push, const Draw& fd) {
+    const bool changed = fd.wind_draw != push.wind_draw || fd.pick_base != push.pick_base;
+    push.wind_draw = fd.wind_draw;
+    push.pick_base = fd.pick_base;
+    return changed;
+}
 
 inline constexpr std::array<GBufferAlphaMode, 3> kAlphaModes{
     GBufferAlphaMode::opaque, GBufferAlphaMode::masked, GBufferAlphaMode::seasonal};
