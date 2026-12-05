@@ -587,17 +587,20 @@ TEST(GpuGiRoom, TheLookupBesideAWallAndInACornerMatchesAPathTracedReference) {
 // (#442): the defaults (three cascades, an update period of 4, 128 rays), the
 // probe spacing chosen from the room's free height by the chooser run as it
 // runs in a reproducible capture (the frames until it freezes). The one
-// override is the hysteresis (0.5 instead of 0.97): it is only the cache's
+// override is the hysteresis (0.84 instead of 0.97): it is only the cache's
 // settling time, which would need ~170 frames on lavapipe instead of
-// k_auto_frames; it does not change what the cache converges to.
+// k_auto_frames. 0.84^4 = 0.5 is the per-update value the other gi-room tests
+// settle with (an update every 4th frame): a smaller one (0.5^4) averages
+// almost nothing, and the 128 rays of one update read the green wall 0.2 m
+// at 0.61 of the reference on CI.
 struct AutoRoom {
     r::GiSettings        gi;
     r::GiSpacingStatus   status;
 };
 
 // Frames for the hysteresis above to settle with the default update period of 4
-// (each probe updates every 4th frame: 6 updates, 0.5^4 per update).
-constexpr int k_auto_frames = 24;
+// (each probe updates every 4th frame: 12 updates at 0.5 each).
+constexpr int k_auto_frames = 48;
 
 AutoRoom auto_room_settings(const Scene& scene, const occ::Camera& cam) {
     r::GiSettings requested; // every default, spacing auto
@@ -611,7 +614,7 @@ AutoRoom auto_room_settings(const Scene& scene, const occ::Camera& cam) {
         out.gi = chooser.resolve(requested, items, cam.position, /*reproducible=*/true);
     }
     out.status = chooser.status();
-    out.gi.hysteresis = 0.5F;
+    out.gi.hysteresis = 0.84F;
     return out;
 }
 
