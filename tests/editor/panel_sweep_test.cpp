@@ -16,6 +16,7 @@
 #include <imgui_internal.h>
 #include <nlohmann/json.hpp>
 
+#include "editor/animation_preview.hpp"
 #include "editor/asset_browser.hpp"
 #include "editor/inspector.hpp"
 #include "editor/panels/console.hpp"
@@ -27,6 +28,7 @@
 #include "engine/core/log.hpp"
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
+#include "engine/scene/debug_lines.hpp"
 #include "engine/scene/scene.hpp"
 #include "support/expect_ok.hpp"
 
@@ -52,6 +54,8 @@ struct Panels {
     ed::AssetBrowserState      assets;
     std::string                instantiate;
     std::string                root = QUAT_PROJECT_ROOT;
+    ed::AnimationPreviewState  animation;
+    s::DebugOverlays           overlays;
 };
 
 void place(int column) {
@@ -69,6 +73,8 @@ void draw(Panels& p) {
     ed::panels::draw_console(p.console, "Console", nullptr);
     place(3);
     ed::draw_asset_browser(p.root, p.instantiate, p.assets, "Assets", nullptr);
+    place(4);
+    ed::draw_animation_preview(p.scene, p.selected, p.animation, &p.overlays);
 }
 
 class EditorPanelSweep : public ::testing::Test {
@@ -77,7 +83,7 @@ protected:
         ctx_ = ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.IniFilename = nullptr;
-        io.DisplaySize = ImVec2(k_panel_w * 4.0F, k_panel_h);
+        io.DisplaySize = ImVec2(k_panel_w * 5.0F, k_panel_h);
         io.DeltaTime = 1.0F / 60.0F;
         io.ConfigDebugHighlightIdConflicts = true;
         io.ConfigErrorRecoveryEnableAssert = false;
@@ -134,6 +140,8 @@ TEST_F(EditorPanelSweep, RealPanelsHaveNoDuplicateIds) {
         ASSERT_OK(s::apply_component(r, e, c, json::object(), false)) << c;
     }
     ASSERT_OK(s::apply_component(r, e, "material", json{{"roughness", 0.3}}, false));
+    // The Animation panel scrubs an Animator (no clip: length 0 s).
+    r.emplace<s::Animator>(e);
     p.selected = e;
     // Open every folder level the browser shows first.
     p.assets.dir = "assets";
@@ -142,7 +150,7 @@ TEST_F(EditorPanelSweep, RealPanelsHaveNoDuplicateIds) {
         ui::apply_theme(*theme, 1.0F);
         for (int i = 0; i < 3; ++i) (void)frame(p, ImVec2(-1.0F, -1.0F));
         for (float y = 2.0F; y < k_panel_h; y += 9.0F) {
-            for (float x = 6.0F; x < k_panel_w * 4.0F; x += 46.0F) {
+            for (float x = 6.0F; x < k_panel_w * 5.0F; x += 46.0F) {
                 for (int k = 0; k < 2; ++k) {
                     const ImGuiID conflict = frame(p, ImVec2(x, y));
                     ASSERT_EQ(conflict, 0U)
@@ -153,6 +161,7 @@ TEST_F(EditorPanelSweep, RealPanelsHaveNoDuplicateIds) {
         EXPECT_EQ(g_errors, 0) << theme->name << ": " << g_last_error;
     }
     EXPECT_EQ(p.selected, e) << "hovering never changes the selection";
+    EXPECT_FALSE(p.overlays.joints) << "hovering never flips the joints overlay";
 }
 
 } // namespace
