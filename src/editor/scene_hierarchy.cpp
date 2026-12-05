@@ -94,7 +94,13 @@ void rename_field(RowContext& ctx, entt::entity e) {
                                             ImGuiInputTextFlags_AutoSelectAll);
     if (!enter && !ImGui::IsItemDeactivated()) return;
     if (enter || !ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        const entt::registry& r = ctx.scene.registry();
+        const std::string old_name = r.valid(e) && r.all_of<scene::Name>(e) ? r.get<scene::Name>(e).value
+                                                                              : std::string();
         commit_rename(ctx.scene.registry(), e, ctx.state.rename_text);
+        if (ctx.state.undo != nullptr) {
+            ctx.state.undo->record_rename(ctx.scene, e, old_name, ctx.state.rename_text);
+        }
     }
     ctx.state.renaming = entt::null;
 }

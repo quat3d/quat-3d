@@ -120,6 +120,7 @@ void EditorUndo::end_scene_edit(PendingSceneEdit& pending, std::string label, bo
 void EditorUndo::record_rename(scene::Scene& scene, entt::entity entity, std::string_view before,
                                std::string_view after) {
     if (!recording_ || before == after) return;
+    structural_this_frame_ = true; // the frame's property scope must not record it again
     scene::EntityValues now = scene::capture_entity_values(scene, entity);
     if (!now.exists) return;
     scene::EntityValues was = now;
