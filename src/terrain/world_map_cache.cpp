@@ -91,6 +91,10 @@ std::shared_ptr<const WorldMap> world_map_for(const VistaParams& params,
     }
 }
 
+// Tests only (#604): no production code asks it, so its `nullptr` while the
+// build is unfinished cannot make a capture timing-dependent. A production
+// caller that falls back on `nullptr` would; it should wait through
+// core::async_result_ready instead (the vista synth does, for its own world).
 std::shared_ptr<const WorldMap> cached_world_map(const VistaParams& params) {
     std::shared_future<std::shared_ptr<const WorldMap>> pending;
     {

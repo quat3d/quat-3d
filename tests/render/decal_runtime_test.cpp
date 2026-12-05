@@ -239,7 +239,10 @@ TEST(GpuDecals, TheRecordCacheFollowsAPlayStopRestore) {
     sc::Scene scene;
     const glm::mat4 world = box({0.0F, 0.0F, 0.0F}, {6.0F, 1.0F, 6.0F});
     const entt::entity e = scene.create_entity("mark");
-    scene.registry().emplace<sc::Transform>(e, world, world);
+    // create_entity gave it a Transform already: emplacing a second one is
+    // undefined behaviour (a duplicate entry in the pool, which crashed the
+    // restore's clear on Windows, #620), so the pose is assigned.
+    scene.registry().get<sc::Transform>(e) = sc::Transform{world, world};
     sc::Decal& d = scene.registry().emplace<sc::Decal>(e);
     d.roughness = 0.2F;
     d.channels = sc::decal_albedo | sc::decal_roughness;
