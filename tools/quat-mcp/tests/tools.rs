@@ -301,8 +301,7 @@ async fn engine_not_running_is_a_tool_error() {
     assert!(text(&r).contains("cannot connect to the quat-3d engine"));
 
     // Bring the engine up: the next call connects.
-    drop(held);
-    let _engine = MockEngine::start_on(&addr, None, scene_handler()).await;
+    let _engine = held.start_engine(None, scene_handler()).await;
     let r = call(&client, "engine_info", json!({})).await;
     assert_eq!(r.is_error, Some(false), "{}", text(&r));
     assert!(text(&r).contains("\"frame\":812"));
