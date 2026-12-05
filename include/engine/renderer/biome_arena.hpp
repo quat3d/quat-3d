@@ -104,7 +104,8 @@ public:
     struct Stats {
         std::uint64_t capacity = 0;  // records (part-instances)
         std::uint64_t used = 0;      // records expanded (drawn)
-        std::uint32_t chunks = 0;    // taken
+        std::uint32_t chunks = 0;    // held by entries
+        std::uint32_t quarantined = 0; // freed, not reusable yet
         std::uint32_t entries = 0;   // expanded (job, part) pairs
         std::uint32_t expanding = 0; // staged this frame
         std::uint32_t waiting = 0;   // placed (job, part) pairs not expanded for want of free chunks
@@ -124,9 +125,20 @@ public:
     [[nodiscard]] bool valid() const { return kernel_ != nullptr; }
 
     // Changes the capacity: every job is expanded anew into a new buffer (the
-    // old one is kept until the frames in flight are done with it).
+    // old one is kept until the frames in flight are done with it). Clamped
+    // to max_chunks() (the whole arena is bound as one storage-buffer range),
+    // with a warning once. When the allocation fails the capacity is 0 (so
+    // the planner admits nothing to draw) and a later call with the same
+    // size retries, every k_retry_frames calls.
     [[nodiscard]] std::expected<void, core::Error> set_capacity(std::uint32_t chunks);
+    // The capacity of the buffer that exists (0 when none does).
     [[nodiscard]] std::uint32_t capacity_chunks() const { return config_.capacity_chunks; }
+    // The most the device's maxStorageBufferRange allows.
+    [[nodiscard]] std::uint32_t max_chunks() const { return max_chunks_; }
+    static constexpr std::uint32_t k_retry_frames = 30;
+    // Tests: make the next allocations fail (as the device running out of
+    // memory would).
+    void simulate_allocation_failure(bool fail) { simulate_failure_ = fail; }
 
     // Once per frame, after `place.prepare()`: drops the records of jobs no
     // longer placed (or whose model or history slots changed), keys every
@@ -199,6 +211,7 @@ private:
 
     void release(const EntryKey& key, bool quarantine);
     void rollback(Slot& slot);
+    void refresh_stats();
     [[nodiscard]] std::expected<void, core::Error> allocate(std::uint32_t chunks);
 
     const rhi::Device*                              device_ = nullptr;
@@ -206,6 +219,11 @@ private:
     std::unique_ptr<rhi::DescriptorBufferFunctions> db_fns_; // the descriptors point at it
     std::unique_ptr<detail::ComputeKernel>          kernel_;
     Config                                          config_{};
+    std::uint32_t                                   max_chunks_ = 0;
+    std::uint32_t                                   requested_ = 0; // the last set_capacity, clamped
+    std::uint32_t                                   retry_in_ = 0;
+    bool                                            warned_limit_ = false;
+    bool                                            simulate_failure_ = false;
     rhi::GpuBuffer                                  arena_;
     std::vector<Retired>                            retired_;
     std::array<Slot, biome_place_ring>              slots_;

@@ -74,7 +74,9 @@ void BiomeRuntime::add_to_graph(engine::rhi::RenderGraph& graph, const entt::reg
             std::fprintf(stderr, "[warn] biome placement disabled: %s\n", created.error().message.c_str());
             return;
         }
-        auto arena = r::BiomeArena::create(device_, allocator_, cache_, shader_dir_, {.capacity_chunks = capacity});
+        // Created empty: set_capacity below sizes it, and retries a failed
+        // allocation on later frames instead of disabling the biome.
+        auto arena = r::BiomeArena::create(device_, allocator_, cache_, shader_dir_, {.capacity_chunks = 0});
         if (!arena) {
             create_failed_ = true;
             std::fprintf(stderr, "[warn] biome placement disabled: %s\n", arena.error().message.c_str());
@@ -84,7 +86,12 @@ void BiomeRuntime::add_to_graph(engine::rhi::RenderGraph& graph, const entt::reg
         arena_ = std::move(*arena);
     }
     if (auto resized = arena_->set_capacity(capacity); !resized) {
-        std::fprintf(stderr, "[warn] biome: %s\n", resized.error().message.c_str());
+        if (resized.error().message != last_arena_error_) {
+            last_arena_error_ = resized.error().message;
+            std::fprintf(stderr, "[warn] biome: %s (retrying)\n", last_arena_error_.c_str());
+        }
+    } else if (arena_->capacity_chunks() == capacity || capacity == 0) {
+        last_arena_error_.clear();
     }
     pass_->set_arena_budget(arena_->capacity_chunks());
 

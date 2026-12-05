@@ -346,7 +346,10 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // R14.4: biome placement on the terrain's tiles around the camera, and
     // the placed jobs' expansion into the draw arena, before the passes that
     // cull and draw them (their draws read the arena, GPU-sourced); keyed
-    // for LOD history like the placements above.
+    // for LOD history like the placements above. It runs before
+    // terrain->add_to_graph, so it reads the tiles resident before this
+    // frame's streaming update: one frame staler, and safe, since a retired
+    // tile's images live on for three frames (terrain_pass.cpp).
     if (in.biome != nullptr) {
         in.biome->add_to_graph(graph, *in.registry, cam.position, in.terrain, in.terrain_anchor,
                                settings_.biome, lod_slots_);

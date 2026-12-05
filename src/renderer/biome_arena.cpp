@@ -3,6 +3,7 @@
 #include "engine/renderer/biome_arena.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <utility>
 
@@ -84,16 +85,23 @@ std::expected<BiomeArena, core::Error> BiomeArena::create(const rhi::Device& dev
         if (!set) return std::unexpected(set.error());
         slot.set = std::move(*set);
     }
-    if (auto ok = out.allocate(config.capacity_chunks); !ok) return std::unexpected(ok.error());
+    // The whole arena is bound as one storage-buffer range (here and in the
+    // cull pass), which may not exceed the device's limit.
+    out.max_chunks_ = static_cast<std::uint32_t>(VkDeviceSize{device.properties().limits.maxStorageBufferRange} /
+                                                 (VkDeviceSize{k_chunk} * sizeof(InstanceData)));
+    if (auto ok = out.set_capacity(config.capacity_chunks); !ok) return std::unexpected(ok.error());
     return out;
 }
 
 std::expected<void, core::Error> BiomeArena::allocate(std::uint32_t chunks) {
-    config_.capacity_chunks = chunks;
+    // The published capacity (and with it the planner's budget) is set only
+    // once the buffer exists: 0 while there is none.
+    config_.capacity_chunks = 0;
     free_chunks_.clear();
     quarantine_.clear();
     arena_ = rhi::GpuBuffer{};
     if (chunks == 0) return {};
+    if (simulate_failure_) return fail("arena of " + std::to_string(chunks) + " chunks: simulated failure");
     const VkDeviceSize bytes = VkDeviceSize{chunks} * k_chunk * sizeof(InstanceData);
     auto buffer = allocator_->create_buffer(bytes,
                                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
@@ -102,6 +110,7 @@ std::expected<void, core::Error> BiomeArena::allocate(std::uint32_t chunks) {
                                             VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE, 0);
     if (!buffer) return fail("arena of " + std::to_string(chunks) + " chunks: " + buffer.error().message);
     arena_ = std::move(*buffer);
+    config_.capacity_chunks = chunks;
     free_chunks_.reserve(chunks);
     for (std::uint32_t c = chunks; c > 0; --c) free_chunks_.push_back(c - 1);
     return {};
@@ -109,12 +118,43 @@ std::expected<void, core::Error> BiomeArena::allocate(std::uint32_t chunks) {
 
 std::expected<void, core::Error> BiomeArena::set_capacity(std::uint32_t chunks) {
     if (!valid()) return fail("not created");
-    if (chunks == config_.capacity_chunks) return {};
+    if (chunks > max_chunks_) {
+        if (!warned_limit_) {
+            std::fprintf(stderr,
+                         "[warn] biome: the draw arena is limited to %u chunks (%llu part-instances) by the "
+                         "device's maxStorageBufferRange\n",
+                         max_chunks_, static_cast<unsigned long long>(max_chunks_) * k_chunk);
+            warned_limit_ = true;
+        }
+        chunks = max_chunks_;
+    }
+    if (chunks == requested_) {
+        const bool failed = chunks > 0 && arena_.handle() == VK_NULL_HANDLE;
+        if (!failed) return {};
+        // A failed allocation is retried, every k_retry_frames calls.
+        if (retry_in_ > 0) {
+            --retry_in_;
+            return {};
+        }
+    }
+    requested_ = chunks;
     // The frames in flight may still draw from the old buffer.
     if (arena_.handle() != VK_NULL_HANDLE) retired_.push_back({std::move(arena_), biome_place_ring});
     entries_.clear();
     for (Slot& slot : slots_) slot.staged.clear();
-    return allocate(chunks);
+    auto ok = allocate(chunks);
+    retry_in_ = ok ? 0U : k_retry_frames;
+    refresh_stats();
+    return ok;
+}
+
+void BiomeArena::refresh_stats() {
+    stats_.capacity = std::uint64_t{config_.capacity_chunks} * k_chunk;
+    stats_.chunks = config_.capacity_chunks - static_cast<std::uint32_t>(free_chunks_.size() + quarantine_.size());
+    stats_.quarantined = static_cast<std::uint32_t>(quarantine_.size());
+    stats_.entries = static_cast<std::uint32_t>(entries_.size());
+    stats_.used = 0;
+    for (const auto& [key, e] : entries_) stats_.used += e.count;
 }
 
 void BiomeArena::release(const EntryKey& key, bool quarantine) {
@@ -156,7 +196,13 @@ std::expected<void, core::Error> BiomeArena::prepare(const BiomePlacePass& place
     for (Retired& r : retired_) --r.frames;
     std::erase_if(retired_, [](const Retired& r) { return r.frames == 0; });
 
-    // Drop what no longer matches its job or model.
+    // Drop what no longer matches its job or model. A job that is still
+    // placed but changed (its model, ground or history slots) is expanded
+    // anew into fresh chunks while its old ones wait out the quarantine: when
+    // the arena is nearly full, its placements disappear for up to
+    // biome_place_ring frames until chunks come free (stats().waiting). Such
+    // changes are edits, not streaming, so the cost is accepted over keeping
+    // two copies drawn.
     const auto& placed = place.placed();
     std::vector<EntryKey> gone;
     for (const auto& [key, e] : entries_) {
@@ -213,11 +259,7 @@ std::expected<void, core::Error> BiomeArena::prepare(const BiomePlacePass& place
         }
     }
 
-    stats_.capacity = std::uint64_t{config_.capacity_chunks} * k_chunk;
-    stats_.chunks = config_.capacity_chunks - static_cast<std::uint32_t>(free_chunks_.size() + quarantine_.size());
-    stats_.entries = static_cast<std::uint32_t>(entries_.size());
-    stats_.used = 0;
-    for (const auto& [key, e] : entries_) stats_.used += e.count;
+    refresh_stats();
     stats_.expanding = static_cast<std::uint32_t>(slot.staged.size());
     if (stages.empty()) return {};
 
@@ -258,6 +300,8 @@ rhi::ResourceHandle BiomeArena::add_to_graph(rhi::RenderGraph& graph, rhi::Resou
         // Nothing to expand from: drop what was staged.
         rollback(slot);
         slot.recorded = true;
+        refresh_stats();
+        stats_.expanding = 0;
         return entries_.empty() ? rhi::ResourceHandle{} : arena;
     }
     slot.set.write_storage_buffer(kernel_->slots[0], pool_address, pool_bytes);

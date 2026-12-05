@@ -77,6 +77,7 @@ private:
     std::optional<engine::renderer::BiomeArena>     arena_;
     bool                                           create_failed_ = false;
     std::string                                    last_error_;
+    std::string                                    last_arena_error_;
     // This frame's recipes as the arena draws them, and its graph handle.
     std::vector<engine::renderer::BiomeArenaRecipe> recipes_;
     engine::rhi::ResourceHandle                     arena_handle_{};

@@ -297,6 +297,178 @@ TEST(GpuBiomeArena, TheArenaBudgetDropsJobs) {
     EXPECT_EQ(rig->pass.stats().dropped, 0U);
 }
 
+std::uint32_t chunks_in_entries(const r::BiomeArena& arena, std::uint32_t recipe = UINT32_MAX) {
+    std::uint32_t n = 0;
+    for (const auto& [key, e] : arena.entries()) {
+        if (recipe == UINT32_MAX || key.job.recipe == recipe) n += static_cast<std::uint32_t>(e.chunks.size());
+    }
+    return n;
+}
+
+std::multiset<std::uint32_t> chunks_of(const r::BiomeArena& arena, std::uint32_t recipe) {
+    std::multiset<std::uint32_t> out;
+    for (const auto& [key, e] : arena.entries()) {
+        if (key.job.recipe == recipe) out.insert(e.chunks.begin(), e.chunks.end());
+    }
+    return out;
+}
+
+// A frame prepared but never recorded (its graph not executed): the next
+// prepare frees what it staged at once (never written), keeps what earlier
+// frames committed, and the chunk accounting stays whole.
+TEST(GpuBiomeArena, AnUnrecordedFrameIsRolledBack) {
+    QUAT_REQUIRE_GPU(g);
+    const Tiles tiles = make_tiles(*g);
+    const s::Biome b = quat::test::biome::biome();
+    auto box = quat::test::cull::unit_box(*g, false);
+    ASSERT_OK(box);
+    const std::vector<r::BiomeArenaRecipe> rs = recipes(&*box);
+    auto rig = make_rig(*g, 4096);
+    ASSERT_OK(rig);
+    const glm::vec3 eye(10.0F, 0.0F, -20.0F);
+    ASSERT_TRUE(settle(*g, *rig, b, eye, tiles, rs));
+    // Settling re-expands now and then (recounted jobs): let that drain.
+    for (std::uint32_t i = 0; i < r::biome_place_ring; ++i) ASSERT_TRUE(frame(*g, *rig, &b, eye, tiles, rs));
+    ASSERT_EQ(rig->arena.stats().quarantined, 0U);
+    const std::size_t entries = rig->arena.entries().size();
+    const std::multiset<std::uint32_t> trees = chunks_of(rig->arena, 0);
+    const std::uint32_t shrubs = chunks_in_entries(rig->arena, 1);
+    ASSERT_GT(shrubs, 0U);
+
+    // The shrubs' model changes: the next prepare quarantines their chunks
+    // and stages them anew, but the frame is never recorded.
+    std::vector<r::BiomeArenaRecipe> changed = rs;
+    changed[1].revision = 42;
+    rig->lod.begin_frame();
+    ASSERT_OK(rig->pass.prepare(&b, 1, eye, tiles.gpu, part_counts(changed)));
+    ASSERT_OK(rig->arena.prepare(rig->pass, changed, k_salt, rig->lod));
+    EXPECT_GT(rig->arena.stats().expanding, 0U);
+    // The next (recorded) frame: the staged chunks came back at once, the
+    // old ones are still in quarantine, the trees never moved.
+    ASSERT_TRUE(frame(*g, *rig, &b, eye, tiles, changed));
+    EXPECT_EQ(rig->arena.entries().size(), entries);
+    EXPECT_EQ(chunks_of(rig->arena, 0), trees);
+    EXPECT_EQ(rig->arena.stats().quarantined, shrubs);
+    EXPECT_EQ(chunks_in_entries(rig->arena), rig->arena.stats().chunks);
+    // Nothing leaked: entries, quarantine and the free list add up.
+    EXPECT_LE(rig->arena.stats().chunks + rig->arena.stats().quarantined, rig->arena.capacity_chunks());
+    // And once the quarantine is over, only the entries hold chunks.
+    for (std::uint32_t i = 0; i < r::biome_place_ring; ++i) ASSERT_TRUE(frame(*g, *rig, &b, eye, tiles, changed));
+    EXPECT_EQ(rig->arena.stats().quarantined, 0U);
+    EXPECT_EQ(chunks_in_entries(rig->arena), rig->arena.stats().chunks);
+}
+
+// A freed chunk is not handed out again for biome_place_ring prepares (the
+// frames in flight may still draw it), then is. With an arena that fits the
+// placements exactly, a re-expanded recipe waits out the quarantine and
+// comes back in the same chunks.
+TEST(GpuBiomeArena, FreedChunksWaitOutTheQuarantine) {
+    QUAT_REQUIRE_GPU(g);
+    const Tiles tiles = make_tiles(*g);
+    const s::Biome b = quat::test::biome::biome();
+    auto box = quat::test::cull::unit_box(*g, false);
+    ASSERT_OK(box);
+    const std::vector<r::BiomeArenaRecipe> rs = recipes(&*box);
+    const glm::vec3 eye(10.0F, 0.0F, -20.0F);
+    std::uint32_t exact = 0;
+    {
+        auto roomy = make_rig(*g, 4096);
+        ASSERT_OK(roomy);
+        ASSERT_TRUE(settle(*g, *roomy, b, eye, tiles, rs));
+        exact = roomy->arena.stats().chunks;
+    }
+    auto rig = make_rig(*g, exact);
+    ASSERT_OK(rig);
+    ASSERT_TRUE(settle(*g, *rig, b, eye, tiles, rs));
+    ASSERT_EQ(rig->pass.stats().dropped, 0U);
+    ASSERT_EQ(rig->arena.stats().chunks, exact);
+    const std::multiset<std::uint32_t> shrubs = chunks_of(rig->arena, 1);
+    ASSERT_FALSE(shrubs.empty());
+
+    std::vector<r::BiomeArenaRecipe> changed = rs;
+    changed[1].revision = 7;
+    for (std::uint32_t i = 0; i < r::biome_place_ring; ++i) {
+        ASSERT_TRUE(frame(*g, *rig, &b, eye, tiles, changed));
+        EXPECT_TRUE(chunks_of(rig->arena, 1).empty()) << "prepare " << i << ": reused a quarantined chunk";
+        EXPECT_GT(rig->arena.stats().waiting, 0U);
+    }
+    ASSERT_TRUE(frame(*g, *rig, &b, eye, tiles, changed));
+    EXPECT_EQ(chunks_of(rig->arena, 1), shrubs);
+    EXPECT_EQ(rig->arena.stats().waiting, 0U);
+}
+
+// The arena shrinking while entries are in use: every job is expanded anew
+// into the smaller buffer, within it.
+TEST(GpuBiomeArena, ShrinkingReexpandsWithinTheNewCapacity) {
+    QUAT_REQUIRE_GPU(g);
+    const Tiles tiles = make_tiles(*g);
+    const s::Biome b = quat::test::biome::biome();
+    auto box = quat::test::cull::unit_box(*g, false);
+    ASSERT_OK(box);
+    const std::vector<r::BiomeArenaRecipe> rs = recipes(&*box);
+    auto rig = make_rig(*g, 4096);
+    ASSERT_OK(rig);
+    const glm::vec3 eye(10.0F, 0.0F, -20.0F);
+    ASSERT_TRUE(settle(*g, *rig, b, eye, tiles, rs));
+    ASSERT_GT(rig->arena.stats().chunks, 12U);
+    ASSERT_OK(rig->arena.set_capacity(12));
+    EXPECT_TRUE(rig->arena.entries().empty()); // dropped with the old buffer
+    rig->pass.set_arena_budget(rig->arena.capacity_chunks());
+    ASSERT_TRUE(settle(*g, *rig, b, eye, tiles, rs));
+    EXPECT_FALSE(rig->arena.entries().empty());
+    EXPECT_GT(rig->pass.stats().dropped, 0U);
+    for (const auto& [key, e] : rig->arena.entries()) {
+        for (const std::uint32_t c : e.chunks) EXPECT_LT(c, 12U);
+    }
+    EXPECT_LE(rig->arena.stats().chunks, 12U);
+}
+
+// A failed allocation leaves no arena and a capacity of 0, so the planner
+// admits nothing to draw (nothing waits forever); the same size is retried
+// on later calls and the biome comes back once it succeeds.
+TEST(GpuBiomeArena, AFailedAllocationIsRetried) {
+    QUAT_REQUIRE_GPU(g);
+    const Tiles tiles = make_tiles(*g);
+    const s::Biome b = quat::test::biome::biome();
+    auto box = quat::test::cull::unit_box(*g, false);
+    ASSERT_OK(box);
+    const std::vector<r::BiomeArenaRecipe> rs = recipes(&*box);
+    auto rig = make_rig(*g, 4096);
+    ASSERT_OK(rig);
+    const glm::vec3 eye(10.0F, 0.0F, -20.0F);
+    ASSERT_TRUE(settle(*g, *rig, b, eye, tiles, rs));
+    // Clamped to what one storage-buffer range can hold (lavapipe: 128 MiB).
+    EXPECT_LE(rig->arena.capacity_chunks(), rig->arena.max_chunks());
+    const std::uint32_t size = std::min(600U, rig->arena.max_chunks() - 1);
+    ASSERT_NE(size, rig->arena.capacity_chunks());
+
+    rig->arena.simulate_allocation_failure(true);
+    EXPECT_FALSE(rig->arena.set_capacity(size).has_value());
+    EXPECT_EQ(rig->arena.capacity_chunks(), 0U);
+    EXPECT_EQ(rig->arena.stats().capacity, 0U);
+    // As the runtime does each frame: the budget follows the capacity.
+    const auto runtime_frame = [&] {
+        (void)rig->arena.set_capacity(size);
+        rig->pass.set_arena_budget(rig->arena.capacity_chunks());
+        return frame(*g, *rig, &b, eye, tiles, rs);
+    };
+    for (int i = 0; i < 8; ++i) ASSERT_TRUE(runtime_frame());
+    EXPECT_TRUE(rig->arena.entries().empty());
+    EXPECT_EQ(rig->arena.stats().waiting, 0U); // not admitted, so not waiting
+    EXPECT_GT(rig->pass.stats().dropped, 0U);
+
+    rig->arena.simulate_allocation_failure(false);
+    bool back = false;
+    for (std::uint32_t i = 0; i <= r::BiomeArena::k_retry_frames + 1 && !back; ++i) {
+        ASSERT_TRUE(runtime_frame());
+        back = rig->arena.capacity_chunks() == size;
+    }
+    ASSERT_TRUE(back);
+    ASSERT_TRUE(settle(*g, *rig, b, eye, tiles, rs));
+    EXPECT_FALSE(rig->arena.entries().empty());
+    EXPECT_EQ(rig->pass.stats().dropped, 0U);
+}
+
 // The draws the arena appends cull like the CPU reference culls the same
 // records: every record of the keep-all view, and in the camera's view the
 // same set (up to records within a hair of a plane).

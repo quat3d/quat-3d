@@ -591,7 +591,10 @@ JSON-RPC over loopback TCP to the engine.
     instanced draws (culling, LOD, shadows, static velocity) under an arena
     budget the planner charges per model part (render setting
     `biome.arena_instances`), with `biome.status` arena fields; (3b) wind
-    and picking over the arena's ranges, and the screenshot row. Recipes compete by priority: a candidate inside
+    and picking over the arena's ranges, and the screenshot row. Before the
+    arena default grows much past 512K, make the cull's `scan_main` a
+    two-level scan: it walks one draw's chunks serially, and one recipe part
+    can reach 8k+ chunks. Recipes compete by priority: a candidate inside
     the clearance (canopy radius, ≤ 3 cells) of a higher-priority candidate
     that passes its own rules is rejected. The test is non-transitive, so it
     reaches one clearance and reads the neighbour tile that holds the
