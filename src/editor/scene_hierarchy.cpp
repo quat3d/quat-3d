@@ -15,7 +15,6 @@
 #include "engine/scene/scene_snapshot.hpp"
 #include "engine/scene/world_clock.hpp"
 #include "engine/scene/scene_changes.hpp"
-#include "shell/editor_undo.hpp"
 #include "shell/scene_actions.hpp"
 #include "ui/fonts.hpp"
 #include "ui/icons.hpp"
@@ -45,7 +44,7 @@ constexpr const char* k_entity_payload = "QUAT_ENTITY";
 // Context-menu "Create" entries, grouped like the main menu's Create menu.
 // Returns the created entity (entt::null if none).
 entt::entity create_menu(scene::Scene& scene, entt::entity parent, const glm::vec3& at,
-                         shell::EditorUndo* undo) {
+                         scene::EditHistory* undo) {
     entt::entity created = entt::null;
     std::string_view group = "\x01";
     for (const shell::CreateKind& k : shell::create_kinds()) {
@@ -63,7 +62,7 @@ entt::entity create_menu(scene::Scene& scene, entt::entity parent, const glm::ve
 // Re-parents keeping the world pose; tells the user when a zero-scaled
 // parent cannot hold it (the drop is refused).
 void reparent(scene::Scene& scene, entt::entity child, entt::entity parent,
-              shell::EditorUndo* undo) {
+              scene::EditHistory* undo) {
     if (shell::reparent_keep_world(scene, child, parent, undo) ==
         shell::ReparentResult::singular_parent) {
         ui::notify(ui::ToastKind::warning,

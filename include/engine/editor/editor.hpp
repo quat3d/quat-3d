@@ -47,6 +47,7 @@ struct PhysicalCamera;
 struct RenderSettings;
 }
 namespace engine::scene {
+class EditHistory;
 class Scene;
 struct DebugOverlays;
 }
@@ -121,6 +122,9 @@ struct EditorContext {
     script::ScriptRuntime* scripts = nullptr;
     // Scene access for the hierarchy/inspector panels (may be null).
     scene::Scene* scene = nullptr;
+    // The undo history shared with the remote endpoint (E1); the application
+    // owns it and begins its frame. Null: the shell keeps a history of its own.
+    scene::EditHistory* history = nullptr;
     // The frame profiler the Profiler panel shows and resets (R4; may be null).
     core::FrameProfiler* profiler = nullptr;
     // Renderer settings the Renderer panel edits (owned by the frame

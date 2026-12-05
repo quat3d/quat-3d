@@ -391,6 +391,7 @@ struct RemoteBridge::Impl {
 
     remote::WorldServices services() {
         remote::WorldServices s;
+        s.edit_history = t.history;
         s.project_root = [this] { return t.project_root; };
         s.engine_root = [this] { return t.engine_root; };
         s.camera_get = [this] { return camera_get(); };

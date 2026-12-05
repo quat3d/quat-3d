@@ -67,7 +67,7 @@ stack moved. The stack is single-threaded.
 
 ## The editor (E1.2)
 
-`EditorShell` owns an `EditorUndo` (`src/editor/shell/editor_undo.hpp`), which
+`EditorShell` owns an `EditHistory` (`include/engine/scene/edit_history.hpp`), which
 owns the stack and turns editor actions into commands from
 `engine/scene/entity_edit.hpp`:
 
@@ -88,3 +88,18 @@ owns the stack and turns editor actions into commands from
 - Nothing is recorded while the scene plays. A scene load or swap the editor
   did not make (a remote `scene.load`) clears the history, since the entities
   it names are gone; Play / Stop swaps and the editor's own restores do not.
+
+## Remote edits (E1.3)
+
+The application owns one `scene::EditHistory`; the editor and the remote
+endpoint record into it, so `edit.undo` takes back what the person did and the
+person's Ctrl+Z takes back what a model did. `RpcServer::set_call_filter`
+wraps every synchronous method; `src/remote/world/edit_history_commands.cpp`
+holds the policy table: `scene.update` / `remove_components` are property
+edits (one entity before and after), `scene.create` / `destroy` /
+`set_parent` / `duplicate` / `clear` are structural (scene snapshots) and
+`scene.batch` is one structural step whose inner calls record nothing
+(`EditHistory::SuppressScope`). A method joins the table only when everything
+it changes lives in the scene's entities and components. A scene too large to
+snapshot (20 000 entities) is edited but forgets the history rather than
+leaving it stale.

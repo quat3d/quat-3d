@@ -39,7 +39,6 @@ if(ENGINE_EDITOR)
         shell/command_palette.cpp
         shell/commands.cpp
         shell/dialogs.cpp
-        shell/editor_undo.cpp
         shell/editor_shell.cpp
         shell/export_dialog.cpp
         shell/fuzzy.cpp

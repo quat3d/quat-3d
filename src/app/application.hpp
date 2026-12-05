@@ -47,6 +47,7 @@
 #include "engine/rhi/shader_hot_reload.hpp"
 #include "engine/rhi/present_target.hpp"
 #include "engine/rhi/swapchain.hpp"
+#include "engine/scene/edit_history.hpp"
 #include "engine/scene/scene.hpp"
 #ifdef ENGINE_EDITOR
 #include "app/editor_bridge.hpp"
@@ -162,6 +163,9 @@ private:
 #endif
     float                       view_yaw_ = 0.0F; // last frame's view heading (camera_relative)
     PlayMode                    play_mode_; // Play/Stop (editor and non-editor game)
+    // The undo history the editor and the remote endpoint share (E1).
+    engine::scene::EditHistory  edit_history_;
+    bool                        history_was_playing_ = false;
     DebugOverlayRuntime         debug_overlays_; // overlay toggles + this frame's lines (#277)
     std::optional<RemoteBridge> remote_;
 
