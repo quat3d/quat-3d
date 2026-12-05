@@ -3,11 +3,14 @@
 // history; a batch is one step; nothing records while playing; the methods are
 // unavailable without a history.
 
+#include <expected>
+#include <filesystem>
 #include <string>
 
 #include <gtest/gtest.h>
 
 #include "engine/scene/edit_history.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "remote/world_fixture.hpp"
 
 namespace {
@@ -104,6 +107,110 @@ TEST_F(EditHistoryCommands, UnavailableWithoutAHistory) {
     err("edit.undo", Json::object(), code::unavailable);
     err("edit.history", Json::object(), code::unavailable);
     ok("scene.create", {{"name", "plain"}}); // edits still work, unrecorded
+}
+
+TEST_F(EditHistoryCommands, ARolledBackAtomicBatchRecordsNothingAndKeepsTheRedoBranch) {
+    ok("scene.create", {{"name", "a"}});
+    ok("edit.undo"); // a redo step exists
+    ASSERT_EQ(history.stack.redo_count(), 1U);
+    const Json commands = {{{"method", "scene.create"}, {"params", {{"name", "b"}}}},
+                           {{"method", "scene.destroy"}, {"params", {{"entity", 999999}}}}};
+    const Json r = ok("scene.batch", {{"commands", commands}, {"atomic", true}});
+    EXPECT_EQ(r["applied"], false);
+    EXPECT_EQ(entity_count(), 0U);
+    EXPECT_EQ(history.stack.undo_count(), 0U);
+    EXPECT_EQ(history.stack.redo_count(), 1U) << "a no-op batch must not drop the redo branch";
+}
+
+TEST_F(EditHistoryCommands, ABatchWhoseFirstCommandFailsRecordsNothing) {
+    const Json commands = {{{"method", "scene.destroy"}, {"params", {{"entity", 999999}}}},
+                           {{"method", "scene.create"}, {"params", {{"name", "never"}}}}};
+    ok("scene.batch", {{"commands", commands}}); // stop_on_error: nothing ran
+    EXPECT_EQ(entity_count(), 0U);
+    EXPECT_EQ(history.stack.undo_count(), 0U);
+}
+
+TEST_F(EditHistoryCommands, ANoOpStructuralCallRecordsNothing) {
+    ok("scene.clear", {{"keep_lights", false}}); // an empty scene
+    EXPECT_EQ(history.stack.undo_count(), 0U);
+}
+
+TEST_F(EditHistoryCommands, EditMethodsCannotRunInsideABatch) {
+    const Json commands = {{{"method", "edit.undo"}, {"params", Json::object()}}};
+    err("scene.batch", {{"commands", commands}}, code::invalid_params);
+}
+
+TEST_F(EditHistoryCommands, ReparentDuplicateRemoveAndClearUndo) {
+    const Json a = ok("scene.create", {{"name", "a"}, {"components", {{"point_light", {{"radius", 2}}}}}});
+    const Json b = ok("scene.create", {{"name", "b"}});
+    ok("scene.set_parent", {{"entity", b["id"]}, {"parent", a["id"]}});
+    ASSERT_TRUE(reg().all_of<s::Parent>(entity(b["id"])));
+    ok("edit.undo");
+    EXPECT_FALSE(reg().all_of<s::Parent>(entity(b["id"])));
+    ok("edit.redo");
+    EXPECT_EQ(reg().get<s::Parent>(entity(b["id"])).entity, entity(a["id"]));
+
+    const std::size_t before_dup = entity_count();
+    ok("scene.duplicate", {{"entity", a["id"]}});
+    EXPECT_EQ(entity_count(), before_dup + 1);
+    ok("edit.undo");
+    EXPECT_EQ(entity_count(), before_dup);
+
+    ok("scene.remove_components", {{"entity", a["id"]}, {"components", {"point_light"}}});
+    EXPECT_FALSE(reg().all_of<s::PointLight>(entity(a["id"])));
+    ok("edit.undo");
+    EXPECT_TRUE(reg().all_of<s::PointLight>(entity(a["id"])));
+
+    ok("scene.clear", {{"keep_lights", false}});
+    EXPECT_EQ(entity_count(), 0U);
+    ok("edit.undo");
+    EXPECT_EQ(entity_count(), before_dup);
+}
+
+TEST_F(EditHistoryCommands, ARemoteEditAndAnEditorStepShareOneHistory) {
+    const Json made = ok("scene.create", {{"name", "lamp"}});
+    // The editor records a rename of the same entity into the same history.
+    reg().get<s::Name>(entity(made["id"])).value = "sun";
+    history.record_rename(scene, entity(made["id"]), "lamp", "sun");
+    EXPECT_EQ(ok("edit.history")["undo"][0], "Rename");
+    ok("edit.undo"); // the editor's step, taken back remotely
+    EXPECT_EQ(reg().get<s::Name>(entity(made["id"])).value, "lamp");
+    ok("edit.undo"); // the remote create
+    EXPECT_EQ(entity_count(), 0U);
+}
+
+TEST_F(EditHistoryCommands, ASceneTooLargeToSnapshotForgetsTheHistory) {
+    ok("scene.create", {{"name", "first"}});
+    ASSERT_EQ(history.stack.undo_count(), 1U);
+    for (int i = 0; i < 20'001; ++i) (void)scene.create_entity("filler");
+    history.begin_frame(&scene, true, true); // the loop above is not an edit to record
+    ok("scene.create", {{"name", "last"}});
+    EXPECT_EQ(history.stack.undo_count(), 0U) << "past the cap the edit happens and the history is dropped";
+}
+
+TEST_F(EditHistoryCommands, ASaveMarksTheHistoryClean) {
+    services.save_scene = [](const std::filesystem::path&) -> std::expected<void, engine::core::Error> {
+        return {};
+    };
+    services.project_root = [] { return std::filesystem::temp_directory_path(); };
+    register_commands();
+    history.begin_frame(&scene, true, false);
+    ok("scene.create", {{"name", "x"}});
+    EXPECT_FALSE(history.is_clean());
+    ok("scene.save", {{"path", "e1_clean_test_scene.json"}});
+    EXPECT_TRUE(history.is_clean());
+}
+
+TEST_F(EditHistoryCommands, ARefusedSaveLeavesTheHistoryDirty) {
+    services.save_scene = [](const std::filesystem::path&) -> std::expected<void, engine::core::Error> {
+        return std::unexpected(engine::core::Error{"disk full"});
+    };
+    services.project_root = [] { return std::filesystem::temp_directory_path(); };
+    register_commands();
+    history.begin_frame(&scene, true, false);
+    ok("scene.create", {{"name", "x"}});
+    err("scene.save", {{"path", "e1_dirty_test_scene.json"}}, code::failed);
+    EXPECT_FALSE(history.is_clean());
 }
 
 } // namespace

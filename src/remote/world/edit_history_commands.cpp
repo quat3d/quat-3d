@@ -16,6 +16,7 @@
 
 #include "engine/scene/edit_history.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "internal.hpp"
 
 namespace engine::remote::world {
@@ -42,14 +43,15 @@ struct Rule {
 
 // Add a method here only when everything it changes lives in the scene's
 // entities and components (what the history can restore).
-constexpr std::array<Rule, 8> k_rules = {{
-    {"scene.update", Policy::property, ""},
+constexpr std::array<Rule, 9> k_rules = {{
+    {"scene.update", Policy::property, ""}, // labelled from what changed (describe_edit)
     {"scene.remove_components", Policy::property, "Remove Components"},
     {"scene.create", Policy::structural, "Create Entity"},
     {"scene.destroy", Policy::structural, "Delete Entity"},
     {"scene.set_parent", Policy::structural, "Re-parent"},
     {"scene.duplicate", Policy::structural, "Duplicate"},
     {"scene.clear", Policy::structural, "Clear Scene"},
+    {"asset.spawn_model", Policy::structural, "Spawn Model"},
     {"scene.batch", Policy::batch, "Batch"},
 }};
 
@@ -67,12 +69,19 @@ RpcResult record_structural(Context& ctx, scene::EditHistory& history, std::stri
         if (r) history.reset();
         return r;
     }
+    const scene::SceneChangeLog* log = scene::change_log(ctx.scene->registry());
+    const std::uint64_t          changes_before = log != nullptr ? log->change_count() : 0;
     scene::PendingSceneEdit pending = history.begin_scene_edit(*ctx.scene);
     RpcResult               result = suppress_inner ? [&] {
         scene::EditHistory::SuppressScope quiet(history);
         return next();
     }() : next();
-    history.end_scene_edit(pending, std::move(label), result.has_value(), /*editor_frame=*/false);
+    // Only a call that changed the scene is a step: a refused or rolled-back
+    // batch (a success reply with applied: false) and a no-op (clearing an
+    // empty scene) record nothing, and leave the redo branch alone.
+    const bool changed = log == nullptr || log->change_count() != changes_before;
+    history.end_scene_edit(pending, std::move(label), result.has_value() && changed,
+                           /*editor_frame=*/false);
     return result;
 }
 

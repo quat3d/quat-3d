@@ -13,6 +13,7 @@
 #include "engine/core/utf8_path.hpp"
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
+#include "engine/scene/edit_history.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/core/confined_file.hpp"
 #include "internal.hpp"
@@ -188,6 +189,8 @@ RpcResult save_scene(Context& ctx, const Json& params) {
     if (auto ok = ctx.services.save_scene(*path); !ok) {
         return rpc_fail(rpc_code::failed, "save failed: " + ok.error().message);
     }
+    // The file now holds this state (a save-as counts, as in the editor).
+    if (ctx.services.edit_history != nullptr) ctx.services.edit_history->mark_saved();
     return Json{{"path", relative}};
 }
 
