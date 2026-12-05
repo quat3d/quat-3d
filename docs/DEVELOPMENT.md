@@ -594,11 +594,24 @@ the cache service's rate limit. A job only starts when the jobs it needs
 have finished, so on the full tier `linux-build` builds just the game and
 `linux-tests` compiles the engine a second time in parallel (a build-tree
 artifact for the tests would be gigabytes of objects). Each row file
-(`scripts/screenshots/<scene>.json`) may name its shard (`"shard": K`),
-balanced on lavapipe render times; the last shard takes every row that
-names none, and keeps the time-of-day
+(`scripts/screenshots/<scene>.json`) may name its shard (`"shard": K`);
+the last shard takes every row that names none, and keeps the time-of-day
 rows together, though the merge job also re-runs their order check over
-all shards' rows, so it does not depend on where they land. The determinism
+all shards' rows, so it does not depend on where they land. **The shards are
+balanced by measured time (#606):** `scripts/screenshot_shards.py` assigns
+the scenes longest first to the least loaded shard (greedy
+longest-processing-time) from `scripts/screenshot_timings.json`, the seconds
+each scene took (the median over ten full-tier runs), counting the Determinism scenes twice
+(the shard renders them again). A slow shard 3/3 had set the critical path at
+~55 minutes against ~20 for the others; the plan puts all three at about 32
+minutes of captures. After adding a scene or when one gets slower, take the
+`results.tsv` of each shard artifact of several recent runs (artifacts
+`linux-screenshots-shard-*`; the median is taken over the files), run `scripts/screenshot_shards.py refresh
+<results.tsv>...` and then `apply` (it rewrites the rows' `"shard"` fields;
+`plan` shows the loads, `check` fails when the rows are not the plan).
+`tests/scripts/screenshot_rows_shards_test.py` requires a measured time for
+every row and the committed shards within 10 % of each other. Runner speed
+varies by about 1.5x, so the plan aims at balance on average. The determinism
 step fails if `mountain-forest`, `showcase`, `scatter-curves` or `vista` is no longer a scene.
 
 **Re-runs and artifacts.** "Re-run failed jobs" re-runs only the failed jobs

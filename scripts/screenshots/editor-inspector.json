@@ -8,6 +8,5 @@
     "QUAT_EDITOR_SELECT": "metal_sphere"
   },
   "caption": "Editor with an entity selected (Inspector)",
-  "editor": true,
-  "shard": 1
+  "editor": true
 }

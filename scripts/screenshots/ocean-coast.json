@@ -10,6 +10,7 @@
     "QUAT_TIME_SCALE": "0"
   },
   "caption": "FFT ocean (R16.1) meeting terrain: grassy slopes, cliffs and a beach over depth colour and surf",
+  "shard": 2,
   "notes": [
     "The coastline: a 1.2 km eroded tile flooded to its median height (a bay",
     "under hills), seen from 80 m off a gently rising shore: the water's",

@@ -85,10 +85,11 @@ CAPTURE_DT="${CAPTURE_DT:-0.0666667}"
 # Shards for SHARD=K/N (#270): shard K < N renders the rows whose file says
 # "shard": K, the last shard every row that names none, so a new row lands
 # there unless it is placed. N is the largest shard a row names plus one (CI's
-# matrix must agree; the helper refuses any other N but 1). Balanced on
-# lavapipe render times (PR #281's ci:full run: 37 rows, ~60 min serial;
-# runners vary ~1.5x). The two vista rows, the slowest by far, go to
-# different shards. The last shard keeps the five time-of-day rows together,
+# matrix must agree; the helper refuses any other N but 1). Balanced by each
+# scene's measured capture time (#606: scripts/screenshot_shards.py plans it
+# from scripts/screenshot_timings.json, longest scene first onto the least
+# loaded shard, the determinism scenes counted twice; runners vary ~1.5x).
+# The last shard keeps the five time-of-day rows together,
 # so its own order check sees them all (ci-screenshots-merge.sh also
 # re-checks the order over every shard's rows), and renders the determinism
 # scenes twice.
