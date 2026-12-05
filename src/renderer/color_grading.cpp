@@ -105,6 +105,9 @@ glm::vec3 agx(glm::vec3 x) {
     return glm::clamp(k_rec2020_to_rec709 * c, glm::vec3(0.0F), glm::vec3(1.0F));
 }
 
+// Khronos PBR Neutral Tone Mapper (Khronos 3D Commerce, 2024),
+// https://github.com/KhronosGroup/ToneMapping/tree/main/PBR_Neutral. The
+// engine's default operator (#367).
 glm::vec3 pbr_neutral(glm::vec3 color) {
     constexpr float start_compression = 0.8F - 0.04F;
     constexpr float desaturation = 0.15F;

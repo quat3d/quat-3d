@@ -104,6 +104,12 @@ void expect_strip_matches(const HostImage& img, const r::TonemapLook& look, floa
     }
 }
 
+// #367: a default-constructed look is the default operator, PBR Neutral.
+TEST(TonemapLookDefaults, TheOperatorIsPbrNeutral) {
+    EXPECT_EQ(r::TonemapLook{}.op, r::TonemapOperator::pbr_neutral);
+    EXPECT_EQ(r::TonemapLook{}.op, r::k_default_tonemap_operator);
+}
+
 TEST(GpuTonemapLook, OperatorsMatchTheirReferences) {
     QUAT_REQUIRE_GPU(g);
     auto strip = upload_strip(*g);

@@ -3,6 +3,7 @@
 // decoding (scene files) tolerates newer files; edits merge and are atomic.
 
 #include <string>
+#include <string_view>
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -269,6 +270,36 @@ TEST(RenderSettingsJson, PathFieldsAreCheckedStrings) {
 
     ASSERT_OK(s::apply_render_settings_json(st, json{{"grading", {{"lut", "/abs.cube"}}}}, false));
     EXPECT_EQ(st.grading.lut, "");
+}
+
+// #367: PBR Neutral is the default operator everywhere the default lives.
+TEST(RenderSettingsJson, TheDefaultTonemapOperatorIsPbrNeutral) {
+    const int neutral = static_cast<int>(r::TonemapOperator::pbr_neutral);
+    EXPECT_EQ(r::TonemapSettings{}.op, neutral);
+    EXPECT_EQ(r::RenderSettings{}.tonemap.op, neutral);
+    for (const r::RenderSettingDesc& d : r::render_setting_fields()) {
+        if (d.group == std::string_view("tonemap") && d.name == std::string_view("operator")) {
+            EXPECT_FLOAT_EQ(d.default_value, static_cast<float>(neutral));
+        }
+    }
+    // A scene file that says nothing about the tonemap gets it.
+    r::RenderSettings decoded;
+    ASSERT_OK(s::apply_render_settings_json(decoded, json::object(), /*strict=*/false));
+    EXPECT_EQ(decoded.tonemap.op, neutral);
+}
+
+// A scene that names an operator keeps it, whatever the default is.
+TEST(RenderSettingsJson, ASceneSExplicitTonemapOperatorStillWins) {
+    for (const r::TonemapOperator op :
+         {r::TonemapOperator::aces, r::TonemapOperator::agx, r::TonemapOperator::pbr_neutral}) {
+        const std::string name(r::tonemap_operator_names[static_cast<int>(op)]);
+        r::RenderSettings decoded;
+        ASSERT_OK(s::apply_render_settings_json(decoded, json{{"tonemap", {{"operator", name}}}},
+                                                /*strict=*/true));
+        EXPECT_EQ(decoded.tonemap.op, static_cast<int>(op)) << name;
+        // And a saved scene writes it back out.
+        EXPECT_EQ(s::encode_render_settings(decoded)["tonemap"]["operator"], name);
+    }
 }
 
 } // namespace

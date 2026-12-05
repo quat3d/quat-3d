@@ -2,34 +2,34 @@
   "scene": "clouds-inside-layer",
   "note": "Inside the top of an overcast deck: blue above, neutral grey cloud around and below.",
   "reference": {
-    "run": "runs/pr-316/046eeba8",
-    "sha256": "cb470988e59b60e061e63cb14cff2f849b5415418c45e2129a77ee12ddc9344a",
+    "run": "runs/pr-553/764327ed",
+    "sha256": "e8ffc23bac3b149842275158b357a5cfd2fb8832148c8c7a546a6518be146c2d",
     "flip_mean": {"max": 0.015},
     "flip_p99": {"max": 0.12}
   },
   "global": {
-    "mean_luma": {"value": 139.34, "tol": 4.18},
-    "median_luma": {"value": 148.29, "tol": 4.42},
-    "p5_luma": {"value": 86.09, "tol": 2.7},
-    "p95_luma": {"value": 170.77, "tol": 5.17},
+    "mean_luma": {"value": 104.0, "tol": 4.18},
+    "median_luma": {"value": 110.71, "tol": 4.42},
+    "p5_luma": {"value": 57.16, "tol": 2.7},
+    "p95_luma": {"value": 132.91, "tol": 5.17},
     "clipped": {"value": 0.0, "tol": 0.006},
     "crushed": {"value": 0.0, "tol": 0.006},
-    "contrast": {"value": 0.1123, "tol": 0.006},
-    "chroma": {"value": 4.6694, "tol": 0.9},
-    "noise": {"value": 0.2236, "tol": 0.3}
+    "contrast": {"value": 0.0992, "tol": 0.006},
+    "chroma": {"value": 4.4856, "tol": 0.9},
+    "noise": {"value": 0.2133, "tol": 0.3}
   },
   "regions": {
     "above": {
       "rect": [0, 0, 1, 0.3],
-      "mean_luma": {"value": 105.25, "tol": 4.51},
-      "chroma": {"value": 7.7646, "tol": 1.69},
-      "colour": {"lab": [44.44, 1.5, -7.61], "max_delta_e": 3.0},
+      "mean_luma": {"value": 74.01, "tol": 4.51},
+      "chroma": {"value": 7.1893, "tol": 1.69},
+      "colour": {"lab": [31.38, 1.38, -7.05], "max_delta_e": 3.0},
       "hue": {"min": 260, "max": 290}
     },
     "deck": {
       "rect": [0, 0.7, 1, 1],
-      "mean_luma": {"value": 167.47, "tol": 6.15},
-      "colour": {"lab": [68.67, 0.94, 2.94], "max_delta_e": 3.0}
+      "mean_luma": {"value": 129.43, "tol": 6.15},
+      "colour": {"lab": [54.16, 1.08, 3.15], "max_delta_e": 3.0}
     }
   },
   "relations": [

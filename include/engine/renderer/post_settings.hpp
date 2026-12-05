@@ -32,13 +32,22 @@ struct MotionBlurSettings {
 };
 
 // Tonemap operators (TonemapPass): Narkowicz's ACES fit (the engine's
-// original), AgX (Sobotka, as Blender 4 ships it) and Khronos PBR Neutral.
+// original), AgX (Sobotka, as Blender 4 ships it) and Khronos PBR Neutral
+// (Khronos 3D Commerce, "PBR Neutral Tone Mapper", 2024,
+// https://github.com/KhronosGroup/ToneMapping/tree/main/PBR_Neutral). The
+// enum values are stable (serialised by name, indexed by the shader entry
+// table); only the default changed (#367).
 enum class TonemapOperator : int { aces = 0, agx = 1, pbr_neutral = 2 };
 inline constexpr std::array<std::string_view, 3> tonemap_operator_names = {"aces", "agx",
                                                                            "pbr_neutral"};
 
+// The engine's default operator: PBR Neutral keeps base colours and hue under
+// bright light, which the per-channel ACES fit does not (owner's decision on
+// #367, 2026-12-03; AgX was ruled out). A scene that sets an operator keeps it.
+inline constexpr TonemapOperator k_default_tonemap_operator = TonemapOperator::pbr_neutral;
+
 struct TonemapSettings {
-    int op = static_cast<int>(TonemapOperator::aces); // TonemapOperator
+    int op = static_cast<int>(k_default_tonemap_operator); // TonemapOperator
 };
 
 // Scene-referred colour grading, applied before the tonemap: white balance
