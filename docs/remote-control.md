@@ -473,7 +473,7 @@ refused, and clips decoded into memory (sfx/ui) are capped at 64 MiB;
 `rolloff`, `doppler`, plus write-only `command`: play/stop/pause/resume and
 read-only `state`: `{playing, paused, position_s}` — reported by `scene.get`,
 ignored when written, left out of scene files),
-`audio_listener` (`active`), `script` (`path` relative to `assets/scripts/`,
+`audio_listener` (`active`), `visibility` (`visible`, `enabled`: `visible: false` hides the entity and its children from every draw path; `enabled: false` also stops simulating them; absent means both true; set it with `scene.update`, no extra method), `script` (`path` relative to `assets/scripts/`,
 `enabled`, `properties`: `{name: number | bool | string | [x,y,z]}`, merged
 per name, `null` removes one; see [scripting.md](scripting.md)), `animator`
 (edit only, on an animated model's root: `clip` switches by name among

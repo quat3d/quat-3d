@@ -109,6 +109,10 @@ void Scene::tick(float dt, const FootGroundProbe& ground, const SceneTickHooks& 
         QUAT_ZONE_C("transform_system", core::ProfileCategory::system);
         transform_system(registry_);
     }
+    {
+        QUAT_ZONE_C("visibility_system", core::ProfileCategory::system);
+        visibility_system(registry_);
+    }
     if (hooks.post_transform) hooks.post_transform(dt);
     {
         QUAT_ZONE_C("skin_animation_system", core::ProfileCategory::system);
