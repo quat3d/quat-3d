@@ -1387,7 +1387,7 @@ the engine.
       skirmish hash test (#462).
     - [x] **G21.0.4** The `sim_world` component and the session in Play,
       `units.spawn` / `units.query`, `sim.*` remote / MCP / Lua (#463).
-  - [ ] **G21.0b Map bake** (M, after G21.0). An `*.rtsmap` holding the
+  - [x] **G21.0b Map bake** (M, after G21.0). An `*.rtsmap` holding the
     movement grid, sectors and portals, baked from terrain, colliders and the
     navmesh, with a stale check and `rts.map.bake`.
     - [x] **G21.0b.1** The `*.rtsmap` format, the integer bake (costs, size
@@ -1395,8 +1395,11 @@ the engine.
       untrusted-input parser, the stale check, the scene gatherer (terrain,
       static box colliders, optional navmesh agreement) and the cross-OS
       golden hash.
-    - [ ] **G21.0b.2** `rts.map.bake` / `rts.map.status` over remote,
-      quat-mcp and Lua, writing and reading the sidecar file.
+    - [x] **G21.0b.2** `rts.map.bake` / `rts.map.status` over remote,
+      quat-mcp (`rts_map_bake`, `rts_map_status`) and Lua, writing and
+      reading the sidecar file. The design's editor button is not built:
+      the owner drives maps through MCP and Claude Code; an Inspector button
+      is a later editor item.
   - [ ] **G21.1 Selection and orders.** Box selection from a screen rect to
     entities (GPU-assisted for large counts), control groups, a command queue
     (move, attack, build, patrol), and formations.

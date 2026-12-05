@@ -107,6 +107,12 @@ public:
     [[nodiscard]] engine::renderer::PrecipitationLighting
     prepare(engine::rhi::RenderGraph& graph, const PrecipitationPrepareInputs& in);
 
+    // The frame prepare() filled (null while nothing falls): the GI
+    // classification keeps the probes around its volume on (#598).
+    [[nodiscard]] const engine::renderer::PrecipitationFrame* frame() const {
+        return active_ ? &frame_ : nullptr;
+    }
+
     // Returns the reactive mask for the upscaler (invalid: none this frame).
     [[nodiscard]] engine::rhi::ResourceHandle draw(engine::rhi::RenderGraph& graph,
                                                    const PrecipitationDrawInputs& in);

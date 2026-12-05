@@ -78,6 +78,11 @@ water::OceanSnapshot* prepared_snapshot(entt::registry& r, entt::entity e, bool 
 
 } // namespace
 
+float ocean_wave_extent_m(const OceanFrame& ocean) {
+    const float hs = water::significant_height(ocean.surface.spectrum);
+    return 1.5F * hs * (1.0F + ocean.surface.choppiness) + 0.5F;
+}
+
 entt::entity find_ocean(const entt::registry& registry) {
     for (const entt::entity e : registry.view<const Ocean>()) return e;
     return entt::null;

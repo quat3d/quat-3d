@@ -111,7 +111,11 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   volume that follows the camera, traced through a voxel copy of the scene in
   compute, bounces sunlight and sky light — colour bleeding, darker interiors.
   Glass, water, rain, fog and lit particles take the same indirect light, so
-  fog in a closed room is lit by the room and not by the sky outside.
+  fog in a closed room is lit by the room and not by the sky outside. The
+  probes around glass, water and precipitation stay on even in open air; the
+  ocean's surface and the rain volume are large, so over open water or in rain
+  most probes trace rays (a ray cost, not a visual one), and at most 128
+  blended boxes are kept, the nearest the camera first.
   The probe spacing is picked from the room's free height (0.5 to 1.5 m, a 4 m room
   gets 0.75 m) unless a scene sets `gi.probe_spacing_m`; `render.gi.status` shows
   the pick.
@@ -270,7 +274,10 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   `sim_world` component and Play; drive it with `units.spawn` /
   `units.query` / `sim.*` from Lua, the remote API or MCP — see
   [`docs/design/rts.md`](docs/design/rts.md) and
-  [`docs/remote-control.md`](docs/remote-control.md#simulation-roadmap-g210)
+  [`docs/remote-control.md`](docs/remote-control.md#simulation-roadmap-g210).
+  The simulation reads a baked `*.rtsmap` (movement grid with size classes,
+  costs and heights, sectors and portals; `rts.map.bake` / `rts.map.status`
+  and the `rts_map_bake` MCP tool, with a stale check)
 - Orbit / strategy camera rig: springs, pitch eased with zoom, grab-the-world
   drag, zoom to the cursor, ground following, bounds — see
   [`docs/camera-rig.md`](docs/camera-rig.md)

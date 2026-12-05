@@ -26,6 +26,7 @@ add_library(engine_renderer STATIC
     lighting_pass.cpp
     probe_ambient.cpp
     probe_grid.cpp
+    gi_lit_boxes.cpp
     gi_spacing_advice.cpp
     gi_auto_spacing.cpp
     probe_volume.cpp

@@ -172,3 +172,32 @@ pub struct UnitsQueryParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
 }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RtsMapBakeParams {
+    /// Where to write the map, relative to the project root and ending in `.rtsmap` (e.g. `"maps/skirmish.rtsmap"`). An existing file is replaced.
+    pub path: String,
+    /// The map's minimum corner `[x, z]` in world metres (rounded down to a whole metre). Default: the terrain's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<[f64; 2]>,
+    /// The map's size `[width, height]` in 1 m cells, each 1..4096. Default: the terrain's extent. A scene without terrain needs `origin` and `size`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[u32; 2]>,
+    /// true marks cells outside the baked navmesh unwalkable, so the grid and the navmesh agree (needs `nav_bake` first; default false).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub navmesh: Option<bool>,
+    /// The four size classes' radii in centimetres (default `[50, 150, 300, 600]`: infantry, light vehicle, heavy, one for the game).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radii_cm: Option<[u32; 4]>,
+    /// Cells steeper than this are impassable: height difference to a neighbour in centimetres per metre (default 119, about 50 degrees).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_slope_cm_per_m: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RtsMapStatusParams {
+    /// The map file, relative to the project root.
+    pub path: String,
+}
