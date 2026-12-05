@@ -848,6 +848,7 @@ bool Application::run_frame() {
     editor_.handle_ground_click();
 #endif
     world_.service_navmesh_request(scene_);
+    world_.service_rts_map_jobs(scene_, project_root());
 
     FrameInputs frame_inputs;
     frame_inputs.scene = &frame_scene;

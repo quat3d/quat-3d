@@ -11,7 +11,7 @@ use rmcp::{tool, tool_router};
 use super::QuatServer;
 use super::results::to_params;
 use crate::params::{
-    RtsMapBakeParams, RtsMapStatusParams, SimHashParams, SimPauseParams, SimRecordParams, SimReplayParams, SimSpeedParams, SimStepParams,
+    RtsMapBakeParams, RtsMapJobParams, RtsMapStatusParams, SimHashParams, SimPauseParams, SimRecordParams, SimReplayParams, SimSpeedParams, SimStepParams,
     UnitsQueryParams, UnitsSpawnParams,
 };
 
@@ -21,6 +21,12 @@ impl QuatServer {
     #[tool]
     async fn rts_map_bake(&self, params: Parameters<RtsMapBakeParams>) -> CallToolResult {
         self.run_long("rts.map.bake", Some(to_params(&params.0))).await
+    }
+
+    #[doc = include_str!("../../content/tools/rts_map_job.md")]
+    #[tool]
+    async fn rts_map_job(&self, params: Parameters<RtsMapJobParams>) -> CallToolResult {
+        self.run("rts.map.job", Some(to_params(&params.0))).await
     }
 
     #[doc = include_str!("../../content/tools/rts_map_status.md")]
@@ -93,6 +99,7 @@ use super::policy::{Policy, destroy, read, write};
 pub(super) const POLICIES: &[Policy] = &[
     destroy("rts_map_bake", "Bake RTS map", Sim, true),
     read("rts_map_status", "RTS map status", Sim),
+    destroy("rts_map_job", "RTS map job", Sim, true),
     read("sim_status", "Simulation status", Sim),
     write("sim_step", "Step simulation ticks", Sim, false),
     write("sim_speed", "Set simulation speed", Sim, true),

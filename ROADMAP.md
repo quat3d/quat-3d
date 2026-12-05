@@ -1422,11 +1422,16 @@ the engine.
       untrusted-input parser, the stale check, the scene gatherer (terrain,
       static box colliders, optional navmesh agreement) and the cross-OS
       golden hash.
+    - [x] **G21.0b.3** Bakes that do not block the frame (#611): `async` bake
+      and check jobs (the scene read a few rows per frame and restarted if it
+      changes, the bake and write on a worker taken on a fixed poll in
+      reproducible runs), `rts.map.job` status and cancel over remote,
+      quat-mcp and Lua, a cached stale check, and the Simulation section's
+      map path, Bake / Check buttons, progress bar and stale badge.
     - [x] **G21.0b.2** `rts.map.bake` / `rts.map.status` over remote,
       quat-mcp (`rts_map_bake`, `rts_map_status`) and Lua, writing and
-      reading the sidecar file. The design's editor button is not built:
-      the owner drives maps through MCP and Claude Code; an Inspector button
-      is a later editor item.
+      reading the sidecar file (the design's editor button follows in G21.0b.3,
+      once the bake no longer blocks the frame).
   - [ ] **G21.1 Selection and orders.** Box selection from a screen rect to
     entities (GPU-assisted for large counts), control groups, a command queue
     (move, attack, build, patrol), and formations.

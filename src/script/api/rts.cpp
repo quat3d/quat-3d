@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/scene/rts_map_api.hpp"
+#include "engine/scene/rts_map_job.hpp"
 #include "engine/scene/scene.hpp"
 #include "script/lua_vm.hpp"
 #include "script/script_api.hpp"
@@ -45,6 +46,21 @@ void register_rts(LuaVm& vm, ApiContext& c) {
     // rts.map.status{path = "maps/skirmish.rtsmap"}
     map.set("status", bind(L, [ctx](sol::object spec, sol::this_state s) {
                 return call(*ctx, s.lua_state(), scene::rts_map_status, spec, "rts.map.status");
+            }));
+
+    // rts.map.job{id, cancel?}: the async bake's progress (see rts.map.bake{async = true})
+    map.set("job", bind(L, [ctx](sol::object spec, sol::this_state s) -> Result<sol::object> {
+                auto r = scene_registry(*ctx);
+                if (!r.value) return std::unexpected(r.value.error());
+                nlohmann::json params = nlohmann::json::object();
+                if (spec.valid() && spec.get_type() != sol::type::lua_nil) {
+                    auto json = lua_to_json(spec, true);
+                    if (!json.value) return fail("rts.map.job: " + json.value.error().message);
+                    params = std::move(*json.value);
+                }
+                auto out = scene::rts_map_job(**r.value, params);
+                if (!out) return fail(out.error().message);
+                return json_to_lua(s.lua_state(), *out);
             }));
 
     sol::table rts(L, sol::create);
