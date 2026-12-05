@@ -72,6 +72,10 @@ struct GrassSettings {
     // in the GBuffer): the share of the diffuse light that passes through a
     // blade, so grass lit from behind glows instead of greying out.
     float         translucency = 0.45F;
+    // Whether decals (R24.3) paint the blades standing in their box. The
+    // ground under the blades takes them either way; off, a decal never
+    // tints a blade (a painted blade would look like paint on the grass).
+    bool          receive_decals = true;
     // The ground under and beyond the blades is tinted toward a thatch colour
     // near the camera and toward the blades' average colour at the radius and
     // beyond, so gaps read as undergrowth and the field does not end at the radius.

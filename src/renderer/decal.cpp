@@ -90,6 +90,9 @@ std::optional<DecalGpu> make_decal_gpu(const glm::mat4& world, const DecalLook& 
     const float distance = std::max(finite_or(look.fade_distance, 0.0F), 0.0F);
     const float length = std::clamp(finite_or(look.fade_length, def.fade_length), 0.0F, distance);
     d.fade = {std::cos(start * k_pi / 180.0F), std::cos(end * k_pi / 180.0F), distance, length};
+    d.emissive = {std::max(finite_or(look.emissive.r, 0.0F), 0.0F),
+                  std::max(finite_or(look.emissive.g, 0.0F), 0.0F),
+                  std::max(finite_or(look.emissive.b, 0.0F), 0.0F), 0.0F};
     std::uint32_t flags = look.channels & decal_channel_mask;
     if (det < 0.0F) flags |= decal_flag_mirrored;
     d.textures = {look.albedo_slot, look.normal_slot, look.orm_slot, flags};

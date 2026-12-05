@@ -303,6 +303,32 @@ TEST(DecalClusters, ForwardOpacityFadesAndRespectsTwoSidedSurfaces) {
     EXPECT_FLOAT_EQ(r::forward_decal_opacity(d, 1.0F, glm::vec3(0.0F), -up, true), 0.8F);
 }
 
+// R24.3: the emissive channel adds radiance x the albedo texture's colour x
+// the opacity, and nothing else changes with only that channel.
+TEST(DecalClusters, EmissiveAddsLightWithoutTouchingTheSurface) {
+    r::DecalLook look;
+    look.channels = r::decal_channel_emissive;
+    look.emissive = {4.0F, 2.0F, 0.0F};
+    const r::DecalGpu d = floor_decal(look);
+    r::ForwardDecalSurface s;
+    s.emission = {1.0F, 1.0F, 1.0F};
+    const r::ForwardDecalSurface before = s;
+    r::ForwardDecalSamples texel;
+    texel.albedo = {0.5F, 1.0F, 1.0F, 1.0F};
+    ASSERT_TRUE(r::apply_forward_decal(s, d, 0.5F, texel, false));
+    EXPECT_NEAR(s.emission.x, 1.0F + 4.0F * 0.5F * 0.5F, 1e-6F);
+    EXPECT_NEAR(s.emission.y, 1.0F + 2.0F * 1.0F * 0.5F, 1e-6F);
+    EXPECT_NEAR(s.emission.z, 1.0F, 1e-6F);
+    EXPECT_EQ(s.albedo, before.albedo);
+    EXPECT_EQ(s.alpha, before.alpha);
+    EXPECT_EQ(s.transmission, before.transmission);
+    // Without the channel nothing is added.
+    look.channels = r::decal_channel_albedo;
+    r::ForwardDecalSurface plain;
+    ASSERT_TRUE(r::apply_forward_decal(plain, floor_decal(look), 1.0F, {}, false));
+    EXPECT_EQ(plain.emission, glm::vec3(0.0F));
+}
+
 TEST(DecalClusters, AlbedoPaintsAnOpaqueLayerOverTheSurface) {
     r::DecalLook look;
     look.color = {1.0F, 0.0F, 0.0F, 1.0F};

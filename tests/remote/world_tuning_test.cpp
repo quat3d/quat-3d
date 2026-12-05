@@ -210,6 +210,24 @@ TEST_F(WorldTuning, MaterialOfAPrimitive) {
     EXPECT_FALSE(reg().all_of<s::MaterialOverride>(entity(created["id"])));
 }
 
+// R24.3: whether decals paint an entity is a material field, remote-settable
+// like the others (and reverted by null).
+TEST_F(WorldTuning, MaterialDecalReceiverKeepsDecalsOff) {
+    const Json created = ok("scene.create", {{"name", "hero"},
+                                             {"components", {{"primitive", {{"shape", "capsule"}}}}}});
+    EXPECT_FLOAT_EQ(ok("material.get", {{"entity", "hero"}})["material"]["decal_receiver"].get<float>(),
+                    1.0F);
+    Json m = ok("material.set", {{"entity", created["id"]}, {"material", {{"decal_receiver", 0}}}});
+    EXPECT_FLOAT_EQ(m["material"]["decal_receiver"].get<float>(), 0.0F);
+    EXPECT_EQ(m["overridden"], Json::array({"decal_receiver"}));
+    const auto params = s::effective_material_params(reg(), entity(created["id"]));
+    ASSERT_TRUE(params.has_value());
+    EXPECT_NE(params->flags & engine::asset::material_no_decals, 0U);
+    m = ok("material.set", {{"entity", "hero"}, {"material", {{"decal_receiver", nullptr}}}});
+    EXPECT_TRUE(m["overridden"].empty());
+    EXPECT_FLOAT_EQ(m["material"]["decal_receiver"].get<float>(), 1.0F);
+}
+
 TEST_F(WorldTuning, MaterialOfAMeshIsPerEntity) {
     engine::asset::AssetManager assets;
     engine::asset::PbrMaterialParams base;
