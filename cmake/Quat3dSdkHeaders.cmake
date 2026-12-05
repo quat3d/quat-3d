@@ -24,6 +24,7 @@
 # docs/sdk.md's "What is stable" table lists the same sets (sdk_docs_check,
 # cmake/CheckSdkDocs.cmake).
 set(QUAT3D_SDK_STABLE_HEADERS
+    engine/core/command_stack.hpp
     engine/core/error.hpp
     engine/core/json_fields.hpp
     engine/core/log.hpp
