@@ -151,7 +151,7 @@ TEST_F(EditHistoryCommands, ReparentDuplicateRemoveAndClearUndo) {
     EXPECT_EQ(reg().get<s::Parent>(entity(b["id"])).entity, entity(a["id"]));
 
     const std::size_t before_dup = entity_count();
-    ok("scene.duplicate", {{"entity", a["id"]}});
+    ok("scene.duplicate", {{"entity", a["id"]}, {"recursive", false}}); // a has a child: copy only a
     EXPECT_EQ(entity_count(), before_dup + 1);
     ok("edit.undo");
     EXPECT_EQ(entity_count(), before_dup);
