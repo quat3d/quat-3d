@@ -544,12 +544,16 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
     vkGetPhysicalDeviceFeatures2(dev.physical_device_, &supported2);
     // Float controls (core 1.2 properties, nothing to enable): the 32-bit
     // modes strict-float shaders may declare (spirv_strict_float.hpp, #425).
+    VkPhysicalDeviceVulkan11Properties props11{};
+    props11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES;
     VkPhysicalDeviceVulkan12Properties props12{};
     props12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES;
+    props12.pNext = &props11;
     VkPhysicalDeviceProperties2 props12_query{};
     props12_query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
     props12_query.pNext = &props12;
     vkGetPhysicalDeviceProperties2(dev.physical_device_, &props12_query);
+    if (props11.maxMemoryAllocationSize > 0) dev.max_memory_allocation_size_ = props11.maxMemoryAllocationSize;
     dev.float_controls_f32_.signed_zero_inf_nan_preserve =
         props12.shaderSignedZeroInfNanPreserveFloat32 == VK_TRUE;
     dev.float_controls_f32_.rounding_rte =

@@ -207,7 +207,8 @@ void BiomePlacePass::release(const scene::BiomeJobKey& key) {
 
 std::expected<void, core::Error> BiomePlacePass::prepare(const scene::Biome* biome, std::uint64_t generation,
                                                          const glm::vec3& camera,
-                                                         std::span<const BiomePlaceTile> tiles) {
+                                                         std::span<const BiomePlaceTile> tiles,
+                                                         std::span<const std::uint32_t> recipe_parts) {
     if (!valid()) return fail("not created");
     // The last frame staged work that was never recorded: undo it now,
     // before anything reads its jobs as placed.
@@ -236,7 +237,7 @@ std::expected<void, core::Error> BiomePlacePass::prepare(const scene::Biome* bio
     std::vector<scene::BiomeTileRef> refs;
     refs.reserve(tiles.size());
     for (const BiomePlaceTile& t : tiles) refs.push_back({glm::vec2(t.origin.x, t.origin.z), t.size_m, t.revision});
-    (void)planner_.update(b, biome != nullptr ? generation : 0, glm::vec2(camera.x, camera.z), refs);
+    (void)planner_.update(b, biome != nullptr ? generation : 0, glm::vec2(camera.x, camera.z), refs, recipe_parts);
 
     // Free the jobs that left or whose ground changed; forget stale counts.
     std::map<scene::BiomeJobKey, const scene::BiomeJob*> live;
@@ -423,10 +424,9 @@ std::expected<void, core::Error> BiomePlacePass::stage(Slot& slot, const scene::
     return {};
 }
 
-void BiomePlacePass::add_to_graph(rhi::RenderGraph& graph) {
-    if (!valid()) return;
+rhi::ResourceHandle BiomePlacePass::add_to_graph(rhi::RenderGraph& graph) {
+    if (!valid()) return {};
     Slot& slot = slots_[ring_];
-    if (slot.counting.empty() && slot.writing.empty()) return;
     // Earlier frames' writes to the pool (other chunks) are ordered before
     // this frame's by the barrier the import asks for. The tile images are
     // not graph resources: a tile's heights and fields are complete and in
@@ -436,6 +436,10 @@ void BiomePlacePass::add_to_graph(rhi::RenderGraph& graph) {
     const rhi::ResourceHandle pool = graph.import_buffer("biome instances", pool_.handle(), pool_.size(),
                                                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                                                          VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    if (slot.counting.empty() && slot.writing.empty()) {
+        slot.recorded = true; // nothing staged to commit
+        return pool;
+    }
     const rhi::ResourceHandle counts = graph.import_buffer("biome counts", slot.counts.handle(), slot.counts.size());
     const detail::ComputeKernel* count_kernel = count_kernel_.get();
     const detail::ComputeKernel* write_kernel = write_kernel_.get();
@@ -478,6 +482,7 @@ void BiomePlacePass::add_to_graph(rhi::RenderGraph& graph) {
                 write_kernel->dispatch(cmd, s->write_set, &push, d.segments, 1, 1);
             }
         });
+    return pool;
 }
 
 } // namespace engine::renderer

@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include "engine/scene/biome.hpp"
+#include "engine/scene/biome_models.hpp"
 #include "engine/scene/biome_place.hpp"
 #include "inspect.hpp"
 
@@ -30,13 +31,16 @@ void draw_range_rule(const char* label, scene::BiomeRange& rule, const ui::DragS
     ImGui::PopID();
 }
 
-void draw_recipe(scene::BiomeRecipe& r, const ui::AssetSpec& models) {
+void draw_recipe(scene::BiomeRecipe& r, const ui::AssetSpec& models, const scene::BiomeRecipeModel* model) {
     const scene::BiomeRecipe defaults{};
     (void)ui::prop_text("Name", r.name,
                         {.tooltip = "Keys the recipe's random stream (unique): renaming moves its placements; unnamed, it is keyed by its position"}, true);
     (void)ui::prop_bool("Enabled", r.enabled, {.reset = true});
     (void)ui::prop_asset("Model", r.gltf_path, models, {.tooltip = "glTF relative to the project root"});
     (void)ui::prop_text("Node", r.gltf_node, {.tooltip = "Only this node's subtree (empty = all)"}, true);
+    if (model != nullptr && model->resolved == scene::biome_model_source_hash(r) && !model->error.empty()) {
+        ui::prop_note(("Model: " + model->error).c_str());
+    }
     (void)ui::prop_float("Density", r.density,
                          {.speed = 0.001F, .min = 0.0F, .max = scene::k_max_biome_density, .format = "%.4f /m²"},
                          {.reset = defaults.density, .tooltip = "Placements per square metre where every rule is met"});
@@ -144,7 +148,8 @@ struct ComponentInspector<scene::Biome> {
     static constexpr const char* codec = "biome";
     static constexpr const char* icon = icon::trees;
     static constexpr bool property_grid = true;
-    static void draw(entt::registry&, entt::entity, scene::Biome& b, const panels::InspectorState& state) {
+    static void draw(entt::registry& reg, entt::entity e, scene::Biome& b, const panels::InspectorState& state) {
+        const auto* resolved = reg.try_get<scene::BiomeModels>(e);
         static constexpr std::string_view exts[] = {".gltf", ".glb"};
         const ui::AssetSpec models{.root = state.project_root, .extensions = exts};
         (void)ui::prop_u32("Seed", b.seed, {.min = 0, .max = 0x7FFFFFFF},
@@ -155,7 +160,8 @@ struct ComponentInspector<scene::Biome> {
             std::snprintf(title_buf, sizeof(title_buf), "Recipe %zu%s%s", i + 1,
                           b.recipes[i].name.empty() ? "" : ": ", b.recipes[i].name.c_str());
             ui::prop_separator(title_buf);
-            draw_recipe(b.recipes[i], models);
+            draw_recipe(b.recipes[i], models,
+                        resolved != nullptr && i < resolved->recipes.size() ? &resolved->recipes[i] : nullptr);
             ui::prop_begin("", nullptr, false, false);
             const bool remove = ui::button("Remove recipe");
             (void)ui::prop_end(false, false);

@@ -306,6 +306,9 @@ private:
         std::uint32_t                   descriptor = 0; // material casters only
         std::uint32_t                   draw = 0;       // index in the caster list (culler)
         std::uint32_t                   wind_draw = foliage_wind_none; // R14.2
+        // Its records' array (per-draw push): the list's, or the list's
+        // GPU-written one (R14.4).
+        VkDeviceAddress                 instances = 0;
     };
     struct SetupSlots {
         std::uint32_t params = 0;
@@ -323,9 +326,11 @@ private:
     // the first frame that draws one.
     [[nodiscard]] std::expected<void, core::Error> ensure_relief_casters();
     // Files `d` (already validated) under the opaque, masked or translucent
-    // casters by its material.
+    // casters by its material; `records` is its records' array (the list's
+    // upload, or the list's GPU-written one, R14.4).
     [[nodiscard]] std::expected<void, core::Error> add_caster(const InstancedDraw& d,
-                                                              std::uint32_t index);
+                                                              std::uint32_t index,
+                                                              VkDeviceAddress records);
     // The first frame with material casters clears the fallback texture in
     // its graph: returns the imported handle the caster passes then read
     // (invalid on later frames, when it is already initialised).

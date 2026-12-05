@@ -79,7 +79,7 @@ float biome_reach(const Biome& biome) {
 }
 
 bool BiomeBlockPlanner::update(const Biome& biome, std::uint64_t generation, glm::vec2 camera_xz,
-                               std::span<const BiomeTileRef> tiles) {
+                               std::span<const BiomeTileRef> tiles, std::span<const std::uint32_t> recipe_parts) {
     const bool regenerate = !has_generation_ || generation != generation_;
     generation_ = generation;
     has_generation_ = true;
@@ -135,10 +135,12 @@ bool BiomeBlockPlanner::update(const Biome& biome, std::uint64_t generation, glm
     for (const BiomeJob& j : jobs_) {
         if (j.admitted) was.push_back(j.key);
     }
-    std::uint32_t used = 0;
+    std::uint64_t used = 0;
+    std::uint64_t arena = 0;
     std::uint32_t dropped = 0;
-    bool open = true;  // still inside the admissible prefix
-    bool full = false; // the budget stopped the prefix
+    bool open = true;          // still inside the admissible prefix
+    bool full = false;         // a budget stopped the prefix
+    bool arena_full = false;   // the arena's
     for (BiomeJob& j : jobs) {
         j.admitted = false;
         if (!open) {
@@ -149,24 +151,39 @@ bool BiomeBlockPlanner::update(const Biome& biome, std::uint64_t generation, glm
             open = false;
             continue;
         }
-        if (used + j.chunks() > config_.budget_chunks) {
+        const std::uint64_t parts = j.key.recipe < recipe_parts.size() ? recipe_parts[j.key.recipe] : 0U;
+        const std::uint64_t arena_cost = std::uint64_t{j.chunks()} * parts;
+        const bool over_pool = used + j.chunks() > config_.budget_chunks;
+        const bool over_arena = arena + arena_cost > config_.arena_budget_chunks;
+        if (over_pool || over_arena) {
             open = false;
             full = true;
+            arena_full = !over_pool;
             ++dropped;
             continue;
         }
         used += j.chunks();
+        arena += arena_cost;
         j.admitted = true;
     }
     jobs_ = std::move(jobs);
-    admitted_chunks_ = used;
+    admitted_chunks_ = static_cast<std::uint32_t>(used);
+    admitted_arena_chunks_ = static_cast<std::uint32_t>(arena);
     dropped_ = dropped;
-    if (dropped > 0 && !warned_budget_) {
+    if (dropped > 0 && !arena_full && !warned_budget_) {
         std::fprintf(stderr,
                      "[warn] biome: placements need more than the instance budget of %u chunks (%u "
                      "instances); the farthest blocks and lowest-priority recipes are dropped\n",
                      config_.budget_chunks, config_.budget_chunks * k_biome_chunk_instances);
         warned_budget_ = true;
+    }
+    if (dropped > 0 && arena_full && !warned_arena_) {
+        std::fprintf(stderr,
+                     "[warn] biome: drawing the placements needs more than the arena of %llu part-instances "
+                     "(render setting biome.arena_instances); the farthest blocks and lowest-priority recipes "
+                     "are dropped\n",
+                     static_cast<unsigned long long>(config_.arena_budget_chunks) * k_biome_chunk_instances);
+        warned_arena_ = true;
     }
     std::vector<BiomeJobKey> now;
     for (const BiomeJob& j : jobs_) {

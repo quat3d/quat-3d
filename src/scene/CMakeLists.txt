@@ -59,6 +59,7 @@ add_library(engine_scene STATIC
     scatter.cpp
     scatter_place.cpp
     biome_blocks.cpp
+    biome_models.cpp
     biome_place.cpp
     scatter_curve.cpp
     scatter_surface.cpp
@@ -69,6 +70,7 @@ add_library(engine_scene STATIC
     terrain_edits.cpp
     instanced_mesh.cpp
     instanced_mesh_resolve.cpp
+    model_parts.cpp
     ground_placement.cpp
     camera_framing.cpp
     camera_rig.cpp

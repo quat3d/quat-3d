@@ -147,6 +147,53 @@ fields of vista tiles). A block re-runs when a tile under it or within
 competition reach arrives, leaves or changes, so candidates that were
 pending on a missing tile are placed once it streams in.
 
+## Drawing the placements
+
+Each recipe's `model` (and `node`) resolves like an `instanced_mesh`'s:
+the glTF is loaded under the project root and its static meshes become the
+recipe's **parts** (`scene/biome_models.hpp`; a `BiomeModels` component the
+engine keeps beside the `biome`). A recipe with no model places nothing
+visible; one whose model fails to load is counted in `biome.status`'s
+`unresolved`. Alpha-blended and transmissive parts are not drawn (they need
+sorting, a follow-up); opaque and alpha-tested ones, foliage cards
+included, are.
+
+The draw passes read one 112-byte record per instance (model matrix,
+normal matrix, level-of-detail history key), while a placement is 32 bytes
+in the pool. The **draw arena** (`renderer/biome_arena.hpp`, shader
+`biome_expand.slang`) holds one record per placement and part, on the GPU
+only. A block is **expanded once, when it is placed** (by a compute pass
+before the frame's culling), not every frame. The arena's draws feed the
+same instanced pipeline as every other model: one draw per (recipe, part)
+over every block of the recipe, reading the arena directly. The GPU culler
+then culls each placement per view, picks its level of detail, and fades
+far shadow casters (the recipe's `shadow_distance`, `lod_bias` and
+`cast_shadows`). The draw's records may sit in scattered arena chunks: each
+cull chunk names the run it reads.
+
+**Levels of detail.** Every block and part keeps a range of history slots
+while it is placed, so a placement keeps its level and crossfade as blocks
+around it come and go. A block is expanded again only when its model
+changes or its slots do.
+
+**Velocity.** Placements are static: the velocity target sees only the
+camera's motion over them.
+
+**Memory.** The arena holds `render.settings` `biome.arena_instances`
+records (default 524,288, 56 MiB, allocated once and re-allocated when the
+setting changes; clamped to what the device allows in one allocation and
+one storage-buffer range, `arena_limit`; if the allocation fails the arena
+draws nothing, `biome.status` says why in `arena_error`, and it is retried).
+Admission charges each block its pool chunks and, in the
+arena, its chunks times its recipe's part count: a two-part tree costs two
+records per placement. When either budget runs out, the farthest blocks and
+lowest priorities are dropped, with a warning naming the setting. Freed
+arena chunks wait three frames before reuse, like the pool's.
+
+Not yet: the placements do not bend in the wind and cannot be picked
+(R14.4 PR 3b), are not in the diffuse GI's voxel scene, and do not shelter
+the ground from rain (follow-ups).
+
 ## Remote and MCP
 
 `biome.preview` (MCP: `biome_preview`) runs the CPU reference over the
@@ -158,5 +205,7 @@ resident tiles. It returns, per recipe:
 It can be narrowed to one recipe (index or name) or a world `region`. A
 request above about 2^20 candidate and competitor cells is refused.
 `biome.status` (MCP: `biome_status`) reports what the GPU pass holds around
-the camera. Edit the recipes with `scene.update` / `scene_update` on the
+the camera, the draw arena's use (`arena_used` of `arena_capacity`, its
+size the render setting `biome.arena_instances`, `render_settings_set`), and
+the recipes whose model did not resolve (`unresolved`). Edit the recipes with `scene.update` / `scene_update` on the
 `biome` component. See [`remote-control.md`](remote-control.md).

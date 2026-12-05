@@ -64,7 +64,9 @@ FoliageWindLayout foliage_wind_layout(const InstancedDrawList& list,
     out.draw_index.assign(list.draws.size(), foliage_wind_none);
     for (std::size_t i = 0; i < list.draws.size(); ++i) {
         const InstancedDraw& d = list.draws[i];
-        if (!d.wind.moves() || d.instance_count == 0 ||
+        // GPU-sourced draws (R14.4) have no CPU records to build work from:
+        // they stay still.
+        if (!d.wind.moves() || d.instance_count == 0 || d.source != InstanceSource::list ||
             std::size_t{d.first_instance} + d.instance_count > list.instances.size()) {
             continue;
         }

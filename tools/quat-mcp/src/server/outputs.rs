@@ -412,7 +412,7 @@ pub struct BiomeStatus {
     pub jobs: u64,
     /// Jobs whose instances are written.
     pub placed: u64,
-    /// Jobs dropped by the instance budget (the farthest, lowest priority).
+    /// Jobs dropped by the instance or arena budget (the farthest, lowest priority).
     pub dropped: u64,
     /// Instances in the pool.
     pub instances: u64,
@@ -426,6 +426,19 @@ pub struct BiomeStatus {
     pub counting: u64,
     /// Jobs written this frame.
     pub writing: u64,
+    /// Draw records (placements times model parts) the arena has room for.
+    pub arena_capacity: u64,
+    /// The most the device allows: `biome.arena_instances` is clamped to it.
+    pub arena_limit: u64,
+    /// Why the arena could not be allocated (capacity 0 until a retry succeeds).
+    #[serde(default)]
+    pub arena_error: Option<String>,
+    /// Draw records it holds.
+    pub arena_used: u64,
+    /// Placed jobs and parts waiting for free arena chunks.
+    pub arena_waiting: u64,
+    /// Enabled recipes whose model has no drawable parts.
+    pub unresolved: u64,
 }
 
 /// A stable tool's output contract: its `outputSchema` and the check that

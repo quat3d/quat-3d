@@ -599,6 +599,14 @@ void Application::connect_remote() {
         out.chunk_instances = engine::scene::k_biome_chunk_instances;
         out.counting = st.counting;
         out.writing = st.writing;
+        if (const engine::renderer::BiomeArena* arena = biome->arena()) {
+            out.arena_capacity = arena->stats().capacity;
+            out.arena_limit = std::uint64_t{arena->max_chunks()} * engine::scene::k_biome_chunk_instances;
+            out.arena_error = arena->error();
+            out.arena_used = arena->stats().used;
+            out.arena_waiting = arena->stats().waiting;
+        }
+        out.unresolved = biome->unresolved();
         return out;
     };
     remote_targets.net_status = [this] {

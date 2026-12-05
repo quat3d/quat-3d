@@ -142,14 +142,23 @@ public:
     // left, and stages this frame's count and write dispatches. `biome` null
     // (no biome in the scene) empties the pool. `generation` changes whenever
     // the biome's content does.
+    // `recipe_parts[i]` is the part count of recipe i's drawn model: the
+    // planner charges a job's chunks times it against the draw arena's
+    // budget (set_arena_budget; BiomeArena).
     [[nodiscard]] std::expected<void, core::Error> prepare(const scene::Biome* biome, std::uint64_t generation,
                                                            const glm::vec3& camera,
-                                                           std::span<const BiomePlaceTile> tiles);
+                                                           std::span<const BiomePlaceTile> tiles,
+                                                           std::span<const std::uint32_t> recipe_parts = {});
 
-    // Records this frame's dispatches (nothing when there are none).
-    void add_to_graph(rhi::RenderGraph& graph);
+    // Records this frame's dispatches (nothing when there are none) and
+    // returns the pool as a graph resource, for the passes reading it later
+    // in the frame (BiomeArena's expansion): written here, so they follow.
+    rhi::ResourceHandle add_to_graph(rhi::RenderGraph& graph);
 
-    // The pool and the jobs placed in it (R14.4 PR 3 draws them).
+    // The draw arena's budget in chunks (BiomeArena), from the next prepare.
+    void set_arena_budget(std::uint32_t chunks) { planner_.set_arena_budget(chunks); }
+
+    // The pool and the jobs placed in it (BiomeArena draws them).
     [[nodiscard]] const rhi::GpuBuffer& instances() const { return pool_; }
     [[nodiscard]] const std::map<scene::BiomeJobKey, BiomePlacedJob>& placed() const { return placed_; }
     [[nodiscard]] const scene::BiomeBlockPlanner& planner() const { return planner_; }

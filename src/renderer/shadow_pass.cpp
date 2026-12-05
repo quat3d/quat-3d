@@ -251,12 +251,13 @@ ShadowPass::add_to_graph(rhi::RenderGraph& graph, const CsmView& view,
     for (std::size_t i = 0; i < casters.draws.size(); ++i) {
         const InstancedDraw& d = casters.draws[i];
         if (d.mesh == nullptr || !d.mesh->valid() || d.instance_count == 0) continue;
-        if (static_cast<std::size_t>(d.first_instance) + d.instance_count >
-            casters.instances.size()) {
+        if (!instanced_draw_in_range(casters, d)) {
             return fail("shadow pass: draw instance range exceeds the instance array");
         }
         // Opaque, alpha-tested or translucent, by material.
-        if (auto r = add_caster(d, static_cast<std::uint32_t>(i)); !r) {
+        const VkDeviceAddress records =
+            d.source == InstanceSource::gpu ? casters.gpu.address : frame_instances_;
+        if (auto r = add_caster(d, static_cast<std::uint32_t>(i), records); !r) {
             return std::unexpected(r.error());
         }
     }
@@ -414,16 +415,25 @@ void ShadowPass::record_cascades(VkCommandBuffer cmd, std::uint32_t count) const
             for (const FrameDraw& fd : frame_draws_) {
                 if (half == CullHalf::fading && !culler_.may_fade(fd.draw)) continue;
                 const bool wind_changed = fd.wind_draw != push.wind_draw;
+                const bool records_changed = fd.instances != push.instances;
                 push.wind_draw = fd.wind_draw;
+                push.instances = fd.instances;
                 if (!bound) {
                     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle());
                     vkCmdPushConstants(cmd, pipeline.layout(), kShadowPushStages, 0,
                                        sizeof(push), &push);
                     bound = true;
-                } else if (wind_changed) {
-                    vkCmdPushConstants(cmd, pipeline.layout(), kShadowPushStages,
-                                       offsetof(ShadowPushConstants, wind_draw),
-                                       sizeof(push.wind_draw), &push.wind_draw);
+                } else {
+                    if (wind_changed) {
+                        vkCmdPushConstants(cmd, pipeline.layout(), kShadowPushStages,
+                                           offsetof(ShadowPushConstants, wind_draw),
+                                           sizeof(push.wind_draw), &push.wind_draw);
+                    }
+                    if (records_changed) {
+                        vkCmdPushConstants(cmd, pipeline.layout(), kShadowPushStages,
+                                           offsetof(ShadowPushConstants, instances),
+                                           sizeof(push.instances), &push.instances);
+                    }
                 }
                 const VkDeviceSize offset = 0;
                 vkCmdBindVertexBuffers(cmd, 0, 1, &fd.vertex_buffer, &offset);

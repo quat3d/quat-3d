@@ -91,15 +91,41 @@ struct CullDrawGpu {
     float         lod_bias = 0.0F;        // levels: size scaled by 2^-bias
     std::uint32_t lod_count = 1;          // the mesh's levels (1..max_instance_lods)
     std::uint32_t first_chunk = 0;        // the draw's first entry in the chunk list
-    std::uint32_t pad[3]{};
+    std::uint32_t chunk_count = 0;        // its entries (consecutive)
+    std::uint32_t source = 0;             // cull_source_*: which array its records are in
+    std::uint32_t pad = 0;
 };
 static_assert(sizeof(CullDrawGpu) == 64, "must match instance_cull.slang CullDraw");
 
 inline constexpr std::uint32_t cull_draw_never_cull = 1U; // always visible in every view
+inline constexpr std::uint32_t cull_source_list = 0U;     // the list's instances (g_instances)
+inline constexpr std::uint32_t cull_source_gpu = 1U;      // the list's GPU array (g_gpu_instances)
+
+// One workgroup's work; mirrors uint4 g_chunks in instance_cull.slang: up to
+// cull_chunk_size instances of draw `draw`, the draw's instance slots
+// [first_instance + local, + live) (decisions, visible range), whose records
+// are `live` consecutive ones of the draw's source array from `source_first`.
+// A CPU draw's chunks tile its range (source_first == first_instance + local);
+// a GPU-sourced draw's chunks tile each of its runs (InstanceRun), so its
+// records may be scattered while its slots stay one range.
+struct CullChunkGpu {
+    std::uint32_t draw = 0;
+    std::uint32_t local = 0;
+    std::uint32_t source_first = 0;
+    std::uint32_t live = 0;
+};
+static_assert(sizeof(CullChunkGpu) == 16, "must match instance_cull.slang g_chunks (uint4)");
+
+// The chunks of draw `draw_index`, appended to `out`: one per cull_chunk_size
+// instances of a contiguous range (`runs` empty: source_first follows the
+// slots), or of each run in turn.
+void append_cull_chunks(std::uint32_t draw_index, std::uint32_t first_instance,
+                        std::uint32_t instance_count, std::span<const InstanceRun> runs,
+                        std::vector<CullChunkGpu>& out);
 
 // One visible-list entry; mirrors VisibleInstance in lib/instancing.slang.
 struct VisibleInstanceGpu {
-    std::uint32_t index = 0;   // into the instance array
+    std::uint32_t index = 0;   // into the draw's instance array (the list's, or its GPU source)
     float         fade = 1.0F; // LOD crossfade (instance_lod.hpp LodEntry::fade)
 };
 static_assert(sizeof(VisibleInstanceGpu) == 8, "must match lib/instancing.slang VisibleInstance");
@@ -260,17 +286,22 @@ struct CullEntry {
 
 // CPU reference of the whole pass. `out[v][d][b]` is bucket b
 // (instance_lod.hpp solid_bucket / fading_bucket) of draw d in view v, in
-// ascending instance order (the GPU fills the same set in arbitrary order).
+// ascending slot order (the GPU fills the same set in arbitrary order).
 // `instances[i]` is instance i's record (model + history key). `history`, if
 // given, holds `slots` words per view: read as the previous frame's and
-// updated in place, as the kernel does.
+// updated in place, as the kernel does. `chunks` lists each draw's chunks
+// (append_cull_chunks; empty: every draw's contiguous range), and the draws
+// with source cull_source_gpu read their records from `gpu_instances`; an
+// entry's index is the record's index in its draw's array, as the visible
+// list holds it.
 using CullBuckets = std::array<std::vector<CullEntry>, lod_bucket_count>;
 [[nodiscard]] std::vector<std::vector<CullBuckets>>
 reference_cull(std::span<const CullViewGpu> views, const GpuCascades& cascades,
                std::span<const CullDrawGpu> draws, std::span<const InstanceData> instances,
                const glm::vec3& camera, const CullReceiver* receiver = nullptr,
                const CullLodInput& lod = {}, std::span<std::uint32_t> history = {},
-               std::uint32_t slots = 0);
+               std::uint32_t slots = 0, std::span<const CullChunkGpu> chunks = {},
+               std::span<const InstanceData> gpu_instances = {});
 
 // The surviving instance indices of each (view, draw), every bucket merged
 // (ascending, an instance once): the visibility the LOD buckets split.

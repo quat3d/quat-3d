@@ -4,7 +4,11 @@
 // operation are in include/engine/renderer/instance_cull.hpp.
 //
 // compute_main: one workgroup per chunk of up to 64 instances of one draw
-// (the CPU lists the chunks, so no per-instance records are uploaded). Each
+// (the CPU lists the chunks, so no per-instance records are uploaded). A
+// chunk's instances take consecutive slots of its draw's range (decisions,
+// visible range) and consecutive records of the draw's array: the list's
+// instances, or for a GPU-sourced draw (R14.4, the biome arena) a run of
+// g_gpu_instances, so the records may be scattered in runs. Each
 // thread builds its instance's world bounding sphere once and tests it
 // against every view: the camera's planes, or a sun-shadow cascade whose
 // planes come from the GPU-fitted cascade buffer (Gribb & Hartmann 2001,
@@ -47,8 +51,8 @@
 // zeroed, and the half's draw count for vkCmdDrawIndexedIndirectCount.
 //
 // scatter_main: per instance and view, writes each decision's visible entry
-// (instance index, fade) at its bucket's offset plus its chunk's first slot
-// plus its rank in the chunk.
+// (record index in the draw's array, fade) at its bucket's offset plus its
+// chunk's first slot plus its rank in the chunk.
 //
 // The structure follows Haar & Aaltonen 2015, "GPU-Driven Rendering
 // Pipelines" (SIGGRAPH Advances in Real-Time Rendering).
@@ -63,6 +67,8 @@ static const uint KIND_PLANES = 0;
 static const uint KIND_CASCADE = 1;
 static const uint KIND_ALL = 2;
 static const uint NEVER_CULL = 1;
+static const uint SOURCE_LIST = 0; // g_instances (the list's, uploaded by the pass)
+static const uint SOURCE_GPU = 1;  // g_gpu_instances (written by an earlier GPU pass, R14.4)
 
 // Mirrors engine::renderer::CullDrawGpu (64 bytes).
 struct CullDraw {
@@ -76,9 +82,9 @@ struct CullDraw {
     float  lod_bias;        // size scaled by 2^-bias
     uint   lod_count;       // the mesh's levels
     uint   first_chunk;     // index of the draw's first chunk in g_chunks
+    uint   chunk_count;     // its chunks (consecutive)
+    uint   source;          // SOURCE_*: the array its records are in
     uint   pad0;
-    uint   pad1;
-    uint   pad2;
 }
 
 // Mirrors engine::renderer::CullViewGpu (112 bytes).
@@ -112,7 +118,8 @@ struct CullParams {
 ConstantBuffer<CullParams>       g_params;
 StructuredBuffer<InstanceData>   g_instances;
 StructuredBuffer<CullDraw>       g_draws;
-StructuredBuffer<uint2>          g_chunks;    // (draw, first instance of the chunk within it)
+StructuredBuffer<InstanceData>   g_gpu_instances; // the GPU-sourced draws' records
+StructuredBuffer<uint4>          g_chunks;    // (draw, first slot of the chunk within it, first record, live instances)
 StructuredBuffer<CascadeData>    g_cascades;
 StructuredBuffer<uint2>          g_submeshes; // per (draw, level, submesh): (index count, first index)
 RWStructuredBuffer<uint>         g_counts;    // [(view * draw_count + draw) * BUCKETS + bucket]
@@ -250,12 +257,12 @@ float entry_fade(uint e) {
 void compute_main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     uint chunk = group.y * g_params.groups_x + group.x;
     if (chunk >= g_params.chunk_count) return; // uniform: the whole group
-    uint2 work = g_chunks[chunk];
+    uint4 work = g_chunks[chunk];
     CullDraw draw = g_draws[work.x];
-    uint local = work.y + thread.x;
-    // The threads past the draw's last instance still reach the barriers.
-    bool live = local < draw.instance_count;
-    uint index = draw.first_instance + local;
+    // The threads past the chunk's last instance still reach the barriers.
+    bool live = thread.x < work.w;
+    uint index = draw.first_instance + work.y + thread.x; // the instance's slot
+    uint record = work.z + thread.x;                      // its record in the draw's array
 
     // World bounding sphere: centre through the model, radius scaled by the
     // largest axis scale (instance_cull.hpp world_sphere).
@@ -266,7 +273,7 @@ void compute_main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     uint slots = g_params.lod_info.x;
     bool keyed = false;
     if (live) {
-        InstanceData inst = g_instances[index];
+        InstanceData inst = draw.source == SOURCE_GPU ? g_gpu_instances[record] : g_instances[record];
         centre = inst.world_position(draw.local_sphere.xyz).xyz;
         float3x3 m = (float3x3)inst.model;
         float sx = dot(mul(m, float3(1, 0, 0)), mul(m, float3(1, 0, 0)));
@@ -357,7 +364,7 @@ void scan_main(uint3 id : SV_DispatchThreadID) {
     uint v = view_draw / g_params.draw_count;
     CullDraw draw = g_draws[view_draw - v * g_params.draw_count];
     // The chunks of a draw are consecutive; an invalid draw has none.
-    uint chunks = (draw.instance_count + CHUNK - 1) / CHUNK;
+    uint chunks = draw.chunk_count;
     uint run = 0;
     for (uint c = 0; c < chunks; ++c) {
         uint at = ((draw.first_chunk + c) * g_params.view_count + v) * BUCKETS + bucket;
@@ -372,11 +379,10 @@ void scan_main(uint3 id : SV_DispatchThreadID) {
 void scatter_main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     uint chunk = group.y * g_params.groups_x + group.x;
     if (chunk >= g_params.chunk_count) return;
-    uint2 work = g_chunks[chunk];
+    uint4 work = g_chunks[chunk];
     CullDraw draw = g_draws[work.x];
-    uint local = work.y + thread.x;
-    if (local >= draw.instance_count) return;
-    uint index = draw.first_instance + local;
+    if (thread.x >= work.w) return;
+    uint index = draw.first_instance + work.y + thread.x;
     for (uint v = 0; v < g_params.view_count; ++v) {
         uint4 decision = g_decisions[v * g_params.instance_count + index];
         uint base = (v * g_params.draw_count + work.x) * BUCKETS;
@@ -388,7 +394,7 @@ void scatter_main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
             uint pos = 2 * draw.first_instance + g_offsets[base + bucket] + first +
                        decision[e * 2 + 1];
             VisibleInstance entry;
-            entry.index = index;
+            entry.index = work.z + thread.x; // the record, in the draw's array
             entry.fade = entry_fade(packed);
             g_visible[v * 2 * g_params.instance_count + pos] = entry;
         }
