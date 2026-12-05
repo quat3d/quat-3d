@@ -438,6 +438,35 @@ TEST(CommandStackTransaction, CancelRevertsWhatItApplied) {
     EXPECT_FALSE(stack.end_transaction().has_value());
 }
 
+TEST(CommandStackTransaction, ACancelWhoseRevertFailsKeepsTheTransactionOpen) {
+    Doc doc;
+    Flaky f;
+    CommandStack stack;
+    ASSERT_TRUE(stack.begin_transaction("drag").has_value());
+    ASSERT_TRUE(stack.execute(flaky(doc, f, 5)).has_value());
+    f.fail_revert = true;
+    EXPECT_FALSE(stack.cancel_transaction().has_value());
+    EXPECT_TRUE(stack.in_transaction());
+    EXPECT_EQ(doc.value, 5) << "the edit is still applied";
+    f.fail_revert = false;
+    EXPECT_TRUE(stack.cancel_transaction().has_value());
+    EXPECT_EQ(doc.value, 0);
+    EXPECT_FALSE(stack.in_transaction());
+}
+
+TEST(CommandStackTransaction, MarkingCleanInsideOneStaysDirty) {
+    Doc doc;
+    CommandStack stack;
+    ASSERT_TRUE(stack.begin_transaction("drag").has_value());
+    ASSERT_TRUE(stack.execute(add(doc, 1)).has_value());
+    stack.mark_clean();
+    EXPECT_FALSE(stack.is_clean());
+    ASSERT_TRUE(stack.cancel_transaction().has_value());
+    EXPECT_FALSE(stack.is_clean()) << "the data no longer matches what was saved";
+    stack.mark_clean();
+    EXPECT_TRUE(stack.is_clean());
+}
+
 TEST(CommandStackTransaction, ACommandThatFailsInsideDoesNotJoin) {
     Doc doc;
     Flaky f{.fail_apply = true};
