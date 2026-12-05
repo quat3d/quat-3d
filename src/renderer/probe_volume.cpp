@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <memory>
 #include <span>
 #include <utility>
 #include <vector>
 
 #include "compute_kernel.hpp"
+#include "engine/core/deferred_release_queue.hpp"
 #include "engine/core/profile.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
@@ -82,6 +84,13 @@ struct ProbeVolume::Impl {
     std::vector<FrameSlot>         slots;
 
     detail::TrackedImage irradiance, visibility, probe_data, ambient;
+    // Atlases replaced by a grid-size change live on until the frames that
+    // may still read them have retired (#442): no vkDeviceWaitIdle stall.
+    struct Atlases {
+        detail::TrackedImage irradiance, visibility, probe_data, ambient;
+    };
+    core::DeferredReleaseQueue retired{2};
+    std::uint64_t              updates = 0; // the queue's frame number: one per update()
     glm::ivec3           counts{0}; // the atlases' probe counts
     int                  levels = 0;
 
@@ -108,6 +117,7 @@ ProbeVolume::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     s.device = &device;
     s.allocator = &allocator;
     s.fns = rhi::DescriptorBufferFunctions::load(device.handle());
+    s.retired.set_frames_in_flight(std::max(frames_in_flight, 1U));
     if (!s.fns.valid()) return fail("descriptor buffer functions unavailable");
     const auto build = [&](ComputeKernel& k, const char* shader,
                            std::span<const rhi::BindingRequest> req,
@@ -181,9 +191,6 @@ ProbeVolume::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
 
 std::expected<void, core::Error> ProbeVolume::Impl::ensure(const glm::ivec3& c, int l) {
     if (c == counts && l == levels && irradiance.valid()) return {};
-    // Frames in flight may still read the old atlases (a grid-size change
-    // is a rare, user-driven event).
-    if (irradiance.valid()) vkDeviceWaitIdle(device->handle());
     const VkDevice vk = device->handle();
     auto irr = detail::TrackedImage::create(
         vk, *allocator, gi_irradiance_format,
@@ -199,6 +206,15 @@ std::expected<void, core::Error> ProbeVolume::Impl::ensure(const glm::ivec3& c, 
     auto amb = detail::TrackedImage::create(vk, *allocator, gi_ambient_format,
                                             extent_of(glm::ivec2(c.x * c.y, c.z * l)));
     if (!amb) return std::unexpected(amb.error());
+    // Frames in flight may still read the old atlases: the new ones are built
+    // alongside, and the old ones are destroyed once those frames have retired.
+    // The new cache starts from black: the old probes sit on another lattice
+    // (another spacing), so there is nothing to seed from without a resample.
+    if (irradiance.valid()) {
+        auto old = std::make_shared<Atlases>(Atlases{std::move(irradiance), std::move(visibility),
+                                                     std::move(probe_data), std::move(ambient)});
+        retired.push(updates, [old]() mutable { old.reset(); });
+    }
     irradiance = std::move(*irr);
     visibility = std::move(*vis);
     probe_data = std::move(*data);
@@ -252,6 +268,8 @@ ProbeVolume::update(rhi::RenderGraph& graph, std::uint32_t slot_index, const GiS
     if (slot_index >= s.slots.size()) return fail("frame slot out of range");
     if (!s.placed) return fail("update() before place()");
     const ProbeCascade& cascade = s.cascade;
+    ++s.updates;
+    s.retired.collect(s.updates);
     if (auto r = s.ensure(cascade.finest().counts, cascade.count); !r) {
         return std::unexpected(r.error());
     }

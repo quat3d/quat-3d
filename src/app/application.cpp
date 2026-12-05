@@ -585,6 +585,30 @@ void Application::connect_remote() {
     remote_targets.net_status = [this] {
         return net_status_of(world_.net(), world_.character_entity());
     };
+    remote_targets.gi_status = [this] {
+        const engine::renderer::GiSettings& gi = renderer_.render_settings().gi;
+        const engine::renderer::GiSpacingStatus& spacing = renderer_.gi_spacing_status();
+        engine::remote::GiStatus s;
+        s.enabled = gi.enabled;
+        s.automatic = gi.auto_spacing();
+        s.frozen = spacing.frozen;
+        s.measured = spacing.measured;
+        s.free_height_m = spacing.free_height_m;
+        // Auto: what the chooser picked (the default before its first frame).
+        s.spacing_m = gi.auto_spacing() ? spacing.spacing_m : gi.spacing_m();
+        s.limited = gi.auto_spacing() && spacing.limited;
+        s.wanted_spacing_m = gi.auto_spacing() ? spacing.wanted_spacing_m : s.spacing_m;
+        const engine::renderer::GiSettings run = gi.auto_spacing()
+            ? engine::renderer::gi_settings_with_spacing(gi, s.spacing_m)
+            : gi;
+        s.probes_xz = static_cast<std::uint32_t>(run.sanitized().probes_xz);
+        s.probes_y = static_cast<std::uint32_t>(run.sanitized().probes_y);
+        s.cascades = static_cast<std::uint32_t>(run.sanitized().cascades);
+        const engine::renderer::GiCost cost = engine::renderer::gi_cost(run);
+        s.probes_per_cascade = cost.probes_per_cascade;
+        s.rays_per_frame = cost.rays_per_frame;
+        return s;
+    };
     remote_targets.device_input = &device_injection_; // input.inject_device (#276)
 #endif
     remote_targets.play = world_.has_demo_physics() ? nullptr : play_mode_.request();

@@ -424,6 +424,7 @@ struct RemoteBridge::Impl {
             return out;
         };
         s.net_status = t.net_status;
+        s.gi_status = t.gi_status;
         s.spawn_model = [this](const std::filesystem::path& p) { return spawn_model(p); };
         s.reload_model = [this](const std::filesystem::path& p) {
             return reload_model_cache(*t.assets, t.project_root, p);

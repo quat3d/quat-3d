@@ -4,7 +4,36 @@
 //! `render_settings_schema` is authoritative.
 
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
+
+/// The word that asks the engine to pick the probe spacing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum AutoWord {
+    Auto,
+}
+
+/// `probe_spacing`: "auto" or a distance in metres.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ProbeSpacing {
+    /// The engine picks it from the room's free height around the camera
+    /// (the default): one of 0.5, 0.75, 1.0 and 1.5 m, chosen once and kept
+    /// in a reproducible run.
+    Auto(AutoWord),
+    /// A distance in metres, 0.25..8, used as is.
+    Metres(f64),
+}
+
+/// The engine takes the spacing as `probe_spacing_m`, where 0 means auto.
+impl Serialize for ProbeSpacing {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Auto(_) => serializer.serialize_f64(0.0),
+            Self::Metres(m) => serializer.serialize_f64(*m),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -12,9 +41,18 @@ pub struct GiParams {
     /// Bounced diffuse light from a probe volume that follows the camera (default false).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
-    /// Distance between probes, metres, 0.25..8 (default 1.5; smaller = finer light, smaller volume).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub probe_spacing_m: Option<f64>,
+    /// Distance between probes: "auto" (the default: the engine picks it from
+    /// the room's free height, 0.75 m in a 4 m room, 1.5 m in the open;
+    /// `render_gi_status` shows the pick) or metres, 0.25..8 (smaller =
+    /// finer light, smaller volume; keep at least four probe rows between
+    /// floor and ceiling). `probe_spacing_m` is accepted as a name for it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename(serialize = "probe_spacing_m", deserialize = "probe_spacing"),
+        alias = "probe_spacing_m"
+    )]
+    pub probe_spacing: Option<ProbeSpacing>,
     /// Probes along x and z around the camera, integer 4..32 (default 16).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probes_xz: Option<u32>,
@@ -64,5 +102,25 @@ mod tests {
         assert_eq!(p.probes_xz, Some(24));
         assert_eq!(p.update_period, Some(2));
         assert!(serde_json::from_str::<GiParams>(r#"{"bounces": 2}"#).is_err());
+    }
+
+    #[test]
+    fn probe_spacing_is_auto_or_metres_and_reaches_the_engine_as_probe_spacing_m() {
+        let auto: GiParams = serde_json::from_str(r#"{"probe_spacing": "auto"}"#).expect("auto");
+        assert_eq!(auto.probe_spacing, Some(ProbeSpacing::Auto(AutoWord::Auto)));
+        assert_eq!(
+            serde_json::to_value(&auto).expect("serialises"),
+            serde_json::json!({"probe_spacing_m": 0.0})
+        );
+        let metres: GiParams = serde_json::from_str(r#"{"probe_spacing": 0.75}"#).expect("metres");
+        assert_eq!(metres.probe_spacing, Some(ProbeSpacing::Metres(0.75)));
+        assert_eq!(
+            serde_json::to_value(&metres).expect("serialises"),
+            serde_json::json!({"probe_spacing_m": 0.75})
+        );
+        // The engine's own name still works, and a wrong word does not.
+        let alias: GiParams = serde_json::from_str(r#"{"probe_spacing_m": 1.0}"#).expect("alias");
+        assert_eq!(alias.probe_spacing, Some(ProbeSpacing::Metres(1.0)));
+        assert!(serde_json::from_str::<GiParams>(r#"{"probe_spacing": "fine"}"#).is_err());
     }
 }

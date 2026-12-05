@@ -116,6 +116,11 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   ocean's surface and the rain volume are large, so over open water or in rain
   most probes trace rays (a ray cost, not a visual one), and at most 128
   blended boxes are kept, the nearest the camera first.
+  The probe spacing is picked from the room's free height (0.5 to 1.5 m, a 4 m room
+  gets 0.75 m) unless a scene sets `gi.probe_spacing_m`; the pick is held to 6400
+  probes per cascade (about 0.6 million rays a frame at the defaults, 3x the 1.5 m
+  lattice), so a closet that wants 0.5 m gets 0.75 m. `render.gi.status` shows the
+  pick, what limited it and its cost.
   Off by default; turn it on with the `gi` render settings group
 - Temporal anti-aliasing and upscaling (TAAU) with per-object motion vectors for
   moving, skinned, instanced and wind-animated geometry; render scale modes

@@ -262,6 +262,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `render_settings_get` / `render_settings_set` | `render.settings.get` / `render.settings.set` | Read / merge-update the renderer settings: exposure, bloom, TAA, shadows, sky light, clouds |
 | `render_settings_reset` | `render.settings.reset` | Restore one group's (or every group's) defaults |
 | `render_settings_schema` | `render.settings.schema` | Every tunable field with type, range, default, unit and hint (settings and material factors) |
+| `render_gi_status` | `render.gi.status` | The diffuse GI's probe spacing (auto or manual), what the cache runs with and the room height behind an auto pick |
 | `material_get` / `material_set` | `material.get` / `material.set` | An entity's PBR factors (colour, roughness, metallic, clearcoat, glass, emission …); per-entity edits and reverts |
 | `physics_get` / `physics_set` | `physics.get` / `physics.set` | A body's live state (velocities, mass, sleeping, motion type, layer, tuning); change velocities, motion type, gravity factor, friction, restitution, damping, wake / sleep (play mode) |
 | `physics_apply` | `physics.apply` | Impulse, force, angular impulse or torque on a dynamic body, optionally at a point |

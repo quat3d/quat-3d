@@ -146,6 +146,8 @@ struct RemoteBridgeTargets {
     std::function<engine::remote::TerrainStatus()>                    terrain_status;
     // The networked session (net.status).
     std::function<engine::remote::NetStatus()>                        net_status;
+    // The diffuse GI's chosen spacing and why (render.gi.status).
+    std::function<engine::remote::GiStatus()>                         gi_status;
 
     // Navmesh bake inputs and output.
     const std::optional<engine::terrain::TerrainStreamer>* terrain_streamer = nullptr;
