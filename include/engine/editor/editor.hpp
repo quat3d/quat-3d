@@ -147,6 +147,9 @@ struct EditorContext {
     std::string* instantiate_request = nullptr;
     // Out: scene file paths from the File menu; consumed by the frame loop.
     std::string* save_request = nullptr;
+    // In/out: the frame loop sets it when the requested save was written; the
+    // shell then marks the undo history clean (a failed write leaves it dirty).
+    bool*        save_done = nullptr;
     std::string* load_request = nullptr;
     // In/out play-mode flag (the menu-bar Play/Stop button toggles it; the
     // frame loop snapshots/restores the scene on the transition). Null hides

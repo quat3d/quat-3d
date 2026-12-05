@@ -11,6 +11,7 @@
 #include <nlohmann/json.hpp>
 
 #include "../ui/icons.hpp"
+#include "editor_undo.hpp"
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
@@ -60,8 +61,10 @@ void collect_subtree(const entt::registry& r, entt::entity root, std::vector<ent
 std::span<const CreateKind> create_kinds() { return k_kinds; }
 
 entt::entity create_entity_of(scene::Scene& scene, const CreateKind& kind, entt::entity parent,
-                              const glm::vec3& at) {
+                              const glm::vec3& at, EditorUndo* undo) {
     entt::registry& r = scene.registry();
+    PendingSceneEdit pending;
+    if (undo != nullptr) pending = undo->begin_scene_edit(scene);
     const entt::entity e = scene.create_entity(std::string(kind.name));
     if (!kind.component.empty()) {
         const nlohmann::json params =
@@ -71,6 +74,7 @@ entt::entity create_entity_of(scene::Scene& scene, const CreateKind& kind, entt:
             std::fprintf(stderr, "[editor] create %s failed: %s\n", std::string(kind.id).c_str(),
                          ok.error().message.c_str());
             r.destroy(e);
+            if (undo != nullptr) undo->end_scene_edit(pending, {}, /*commit=*/false);
             return entt::null;
         }
     }
@@ -82,12 +86,28 @@ entt::entity create_entity_of(scene::Scene& scene, const CreateKind& kind, entt:
     }
     auto& t = r.get<scene::Transform>(e);
     t.local = glm::translate(glm::mat4(1.0F), local) * t.local;
+    if (undo != nullptr) undo->end_scene_edit(pending, "Create " + std::string(kind.label));
     return e;
 }
 
-void delete_entity_tree(scene::Scene& scene, entt::entity root, entt::entity& selected) {
+namespace {
+
+[[nodiscard]] std::string name_of(const entt::registry& r, entt::entity e) {
+    if (const auto* n = r.try_get<scene::Name>(e); n != nullptr && !n->value.empty()) {
+        return n->value;
+    }
+    return "entity " + std::to_string(static_cast<std::uint32_t>(e));
+}
+
+} // namespace
+
+void delete_entity_tree(scene::Scene& scene, entt::entity root, entt::entity& selected,
+                        EditorUndo* undo) {
     entt::registry& r = scene.registry();
     if (!r.valid(root)) return;
+    PendingSceneEdit pending;
+    if (undo != nullptr) pending = undo->begin_scene_edit(scene);
+    const std::string label = "Delete " + name_of(r, root);
     // Unlink from the parent first so its Children list stays sane.
     scene.set_parent(root, entt::null);
     std::vector<entt::entity> doomed;
@@ -96,6 +116,17 @@ void delete_entity_tree(scene::Scene& scene, entt::entity root, entt::entity& se
         if (e == selected) selected = entt::null;
         if (r.valid(e)) r.destroy(e);
     }
+    if (undo != nullptr) undo->end_scene_edit(pending, label);
+}
+
+entt::entity duplicate_entity_of(scene::Scene& scene, entt::entity source, EditorUndo* undo) {
+    if (!scene.registry().valid(source)) return entt::null;
+    PendingSceneEdit pending;
+    if (undo != nullptr) pending = undo->begin_scene_edit(scene);
+    const std::string label = "Duplicate " + name_of(scene.registry(), source);
+    const entt::entity copy = scene::duplicate_entity(scene, source);
+    if (undo != nullptr) undo->end_scene_edit(pending, label, copy != entt::null);
+    return copy;
 }
 
 glm::vec3 spawn_point(const glm::mat4& view, float distance) {
@@ -116,7 +147,10 @@ glm::mat4 current_world(const entt::registry& registry, entt::entity e) {
     return world;
 }
 
-ReparentResult reparent_keep_world(scene::Scene& scene, entt::entity child, entt::entity parent) {
+namespace {
+
+ReparentResult reparent_keep_world_impl(scene::Scene& scene, entt::entity child,
+                                        entt::entity parent) {
     entt::registry& r = scene.registry();
     if (!r.valid(child) || (parent != entt::null && !r.valid(parent))) {
         return ReparentResult::refused;
@@ -136,6 +170,19 @@ ReparentResult reparent_keep_world(scene::Scene& scene, entt::entity child, entt
         t->world = world;
     }
     return ReparentResult::done;
+}
+
+} // namespace
+
+ReparentResult reparent_keep_world(scene::Scene& scene, entt::entity child, entt::entity parent,
+                                   EditorUndo* undo) {
+    const entt::registry& r = scene.registry();
+    if (undo == nullptr || !r.valid(child)) return reparent_keep_world_impl(scene, child, parent);
+    PendingSceneEdit pending = undo->begin_scene_edit(scene);
+    const std::string label = "Reparent " + name_of(r, child);
+    const ReparentResult result = reparent_keep_world_impl(scene, child, parent);
+    undo->end_scene_edit(pending, label, result == ReparentResult::done);
+    return result;
 }
 
 } // namespace engine::editor::shell

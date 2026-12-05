@@ -64,3 +64,36 @@ new edit discarded the redo entries it lay in).
 `history()` lists every entry (label, bytes, applied or undone), and
 `version()` counts changes, for a UI or the remote endpoint to tell that the
 stack moved. The stack is single-threaded.
+
+## The editor (E1.2)
+
+`EditorShell` owns an `EditorUndo` (`src/editor/shell/editor_undo.hpp`), which
+owns the stack and turns editor actions into commands from
+`engine/scene/entity_edit.hpp`:
+
+- **Property edits** are `make_entity_edit` commands: one entity's name and
+  writable codec components as JSON before and after, pruned to the
+  components that changed, applied through the component codecs. The shell
+  wraps everything its panels draw: it captures the selected entity before
+  (only on a frame where input is active) and after, and records the edit
+  if they differ. That one scope covers every inspector field, the gizmo,
+  adding and removing a component, a rename, and any panel that writes the
+  selected entity. The merge target is the widget that holds the mouse or
+  keyboard (or the gizmo), so a drag is one step.
+- **Structural edits** (create, duplicate, delete, re-parent) are
+  `make_scene_edit` commands: the whole scene before and after as exact
+  `SceneSnapshot`s, restored with `restore_scene`. Entity ids come back
+  unchanged, so the selection and later commands stay valid. They cost the
+  scene's size; the stack's budget evicts them accordingly.
+  Undoing or redoing one restores the whole scene (`restore_scene`: every
+  entity is destroyed and rebuilt, so physics bodies and audio sources are
+  recreated and `scene_loaded` fires), which also reverts anything changed
+  since that is not in the history: the Renderer, weather and season panels,
+  edits to entities other than the selected one, and (until E1.3) remote
+  edits. A structural command that restores only the affected entities is the
+  longer-term fix.
+- The dirty marker clears when the save is written (the application reports
+  it), not when it is requested: a failed write stays dirty.
+- Nothing is recorded while the scene plays. A scene load or swap the editor
+  did not make (a remote `scene.load`) clears the history, since the entities
+  it names are gone; Play / Stop swaps and the editor's own restores do not.

@@ -54,7 +54,10 @@ void SceneChangeLog::component_changed(entt::entity entity, std::string_view com
     c.components |= component_bit(component);
 }
 
-void SceneChangeLog::scene_loaded() { loaded_ = true; }
+void SceneChangeLog::scene_loaded() {
+    loaded_ = true;
+    ++loads_;
+}
 
 void SceneChangeLog::selection_changed(entt::entity selected) {
     selection_dirty_ = true;
