@@ -528,6 +528,19 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
   (#126) passed every PR check. → Dispatch `release.yml`
   (`workflow_dispatch`) on the merge result before merging a release train,
   and again before tagging.
+- **A tag re-push after a remote delete reuses the old local tag** (v0.4.0,
+  2026-12-05). The owner deleted the remote tag, then `git tag -a` failed with
+  "already exists" and `git push origin v0.4.0` re-pushed the old commit. →
+  When asking the owner to re-tag, give `git tag -d <tag>` first and tag the
+  exact merge SHA, not a branch name.
+- **The release notes PR merges before anyone tags** (v0.4.0). Tagging first
+  fails the notes check, and creating the tag in GitHub's UI publishes an empty
+  release. → Merge the notes + version PR, dry-run `release.yml` on that
+  merge, then send the owner the SHA.
+- **Sessions cannot delete releases or tags** (HTTP 403, and the auto-mode
+  classifier refuses `git push origin :refs/tags/...` even with the owner's
+  permission). → The owner does every tag and release deletion; don't try
+  workarounds.
 - **Release steps after a smoke test inherit what it did** (P8). The macOS
   smoke test uninstalls Homebrew's Vulkan; on Windows, `cargo` under Git
   Bash found Git's coreutils `link`. → Run toolchain-sensitive steps under
