@@ -14,16 +14,17 @@ struct ComponentInspector<scene::Visibility> {
     static void draw(entt::registry& /*registry*/, entt::entity /*entity*/,
                      scene::Visibility& v) {
         (void)ui::prop_bool("Visible", v.visible,
-                            {.reset = true, .tooltip = "Off hides this entity and its children from every draw path"});
+                            {.reset = true,
+                             .tooltip = "Off hides this entity and its children (drawn paths follow in E8.4b2)"});
         (void)ui::prop_bool("Enabled", v.enabled,
                             {.reset = true,
-                             .tooltip = "Off also stops simulating this entity and its children"});
+                             .tooltip = "Off also stops simulating this entity and its children (follows in E8.4b3)"});
     }
 };
 
 void register_visibility_inspector(InspectorRegistry& registry) {
     registry.add({.name = "visibility",
-                  .order = 2980,
+                  .order = 2980, // the codec's order: sections follow their components
                   .icon = icon::eye,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::Visibility>(state, r, e, true);

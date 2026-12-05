@@ -92,6 +92,88 @@ TEST(Visibility, ACyclicHierarchyTerminates) {
     t.r.emplace<s::Visibility>(t.mid, s::Visibility{.visible = false});
     s::visibility_system(t.r);
     EXPECT_FALSE(s::is_visible(t.r, t.root));
+    EXPECT_FALSE(s::is_visible(t.r, t.mid));
+    EXPECT_FALSE(s::is_visible(t.r, t.leaf));
+}
+
+// Through Scene: re-parenting moves the inherited state with the entity.
+TEST(Visibility, ReparentingChangesWhatAChildInherits) {
+    s::Scene scene;
+    const entt::entity hidden = scene.create_entity("Hidden");
+    const entt::entity shown = scene.create_entity("Shown");
+    const entt::entity child = scene.create_entity("Child");
+    scene.registry().emplace<s::Visibility>(hidden, s::Visibility{.visible = false});
+    ASSERT_TRUE(scene.set_parent(child, hidden));
+    scene.tick(0.016F);
+    EXPECT_FALSE(s::is_visible(scene.registry(), child));
+    ASSERT_TRUE(scene.set_parent(child, shown));
+    scene.tick(0.016F);
+    EXPECT_TRUE(s::is_visible(scene.registry(), child)) << "moved out of the hidden parent";
+    ASSERT_TRUE(scene.set_parent(child, hidden));
+    scene.tick(0.016F);
+    EXPECT_FALSE(s::is_visible(scene.registry(), child)) << "moved back under it";
+    ASSERT_TRUE(scene.set_parent(child, entt::null));
+    scene.tick(0.016F);
+    EXPECT_TRUE(s::is_visible(scene.registry(), child)) << "detached to a root";
+}
+
+// Destroying a hidden parent leaves a child with a dangling Parent: it is
+// not hidden by a parent that no longer exists, and nothing crashes.
+TEST(Visibility, ADestroyedHiddenParentHidesNothing) {
+    s::Scene scene;
+    const entt::entity parent = scene.create_entity("Parent");
+    const entt::entity child = scene.create_entity("Child");
+    scene.registry().emplace<s::Visibility>(parent, s::Visibility{.visible = false});
+    ASSERT_TRUE(scene.set_parent(child, parent));
+    scene.tick(0.016F);
+    ASSERT_FALSE(s::is_visible(scene.registry(), child));
+    scene.registry().destroy(parent);
+    scene.tick(0.016F);
+    EXPECT_TRUE(s::is_visible(scene.registry(), child));
+    EXPECT_FALSE(s::is_visible(scene.registry(), parent)) << "an invalid entity is not visible";
+}
+
+// The tags exist by the time Scene::tick reaches pre_render, and are
+// recomputed each tick.
+TEST(Visibility, SceneTickDerivesTheTagsBeforePreRender) {
+    s::Scene scene;
+    const entt::entity e = scene.create_entity("E");
+    scene.registry().emplace<s::Visibility>(e, s::Visibility{.enabled = false});
+    bool seen_hidden = false;
+    bool seen_disabled = false;
+    s::SceneTickHooks hooks;
+    hooks.pre_render = [&](float) {
+        seen_hidden = scene.registry().all_of<s::Hidden>(e);
+        seen_disabled = scene.registry().all_of<s::Disabled>(e);
+    };
+    scene.tick(0.016F, {}, hooks);
+    EXPECT_TRUE(seen_hidden);
+    EXPECT_TRUE(seen_disabled);
+}
+
+// A scene file round trip: encode, re-apply strictly to a fresh entity.
+TEST(Visibility, TheCodecRoundTrips) {
+    entt::registry r;
+    const entt::entity a = r.create();
+    ASSERT_OK(s::apply_component(r, a, "visibility", json{{"visible", false}, {"enabled", true}}, true));
+    const json encoded = s::encode_components(r, a, {});
+    ASSERT_TRUE(encoded.contains("visibility"));
+    const entt::entity b = r.create();
+    for (const auto& [name, value] : encoded.items()) {
+        ASSERT_OK(s::apply_component(r, b, name, value, true)) << name;
+    }
+    EXPECT_EQ(s::encode_components(r, b, {}), encoded);
+    EXPECT_FALSE(r.get<s::Visibility>(b).visible);
+    EXPECT_TRUE(r.get<s::Visibility>(b).enabled);
+}
+
+TEST(Visibility, StrictModeRefusesWrongTypes) {
+    entt::registry r;
+    const entt::entity e = r.create();
+    EXPECT_FALSE(s::apply_component(r, e, "visibility", json{{"enabled", "no"}}, true).has_value());
+    EXPECT_FALSE(s::apply_component(r, e, "visibility", json{{"enabled", 0}}, true).has_value());
+    EXPECT_FALSE(s::apply_component(r, e, "visibility", json::array({true}), true).has_value());
+    EXPECT_FALSE(s::apply_component(r, e, "visibility", json("hidden"), true).has_value());
 }
 
 TEST(Visibility, TheCodecReadsAndWritesBothFlags) {

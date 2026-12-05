@@ -121,8 +121,10 @@ void transform_system(entt::registry& registry);
 // transform_system, before anything that draws or simulates.
 void visibility_system(entt::registry& registry);
 
-// Whether `e` is drawn / simulated, answered from the derived tags (so right
-// after `visibility_system`). An invalid entity is neither.
+// Whether `e` is drawn / simulated, answered from the derived tags: they are
+// rebuilt once per tick, so a change made since the last `visibility_system`
+// run (a `scene.update` handler, say) shows only after the next tick. An
+// invalid entity is neither.
 [[nodiscard]] bool is_visible(const entt::registry& registry, entt::entity e);
 [[nodiscard]] bool is_enabled(const entt::registry& registry, entt::entity e);
 

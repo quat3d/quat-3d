@@ -22,8 +22,8 @@ using core::JsonFields;
 
 std::expected<void, core::Error> register_visibility(ComponentRegistry& registry) {
     ComponentCodec codec{.name = "visibility",
-                         .summary = "Hides this entity and its children (visible), or also stops "
-                                    "simulating them (enabled)",
+                         .summary = "Visible / enabled flags, inherited by children (draw and "
+                                    "simulation honour them from E8.4b2 on)",
                          .addable = true,
                          .writable = true,
                          .order = 2980};

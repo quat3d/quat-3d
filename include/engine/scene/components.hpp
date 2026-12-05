@@ -658,12 +658,15 @@ struct AudioListener {
 struct NetDriven {};
 
 // Author-set visibility of an entity and everything below it in the scene
-// graph (E8.4b). `visible == false` hides it from every draw path (colour,
-// shadows, GI voxelisation, decals, particles, grass, picking); `enabled ==
-// false` additionally takes it out of the simulation (hidden, no scripts or
-// behaviours, no physics body). Absent means visible and enabled. Both are
-// inherited by descendants: see `visibility_system`, which derives the
-// runtime tags below, so draw paths test a tag instead of walking ancestors.
+// graph (E8.4b). Absent means visible and enabled. Both flags are inherited
+// by descendants: `visibility_system` derives the runtime tags below, so
+// consumers test a tag instead of walking ancestors.
+//
+// Status: the flags and tags are recorded and queryable now. The draw paths
+// (`visible == false`: colour, shadows, GI voxelisation, decals, particles,
+// grass, picking) and the simulation (`enabled == false`: scripts,
+// behaviours, physics bodies) start honouring them in the E8.4b2 / b3
+// follow-ups; until then setting them changes no rendering.
 struct Visibility {
     bool visible = true;
     bool enabled = true;

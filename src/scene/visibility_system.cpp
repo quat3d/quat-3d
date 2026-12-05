@@ -12,8 +12,9 @@ namespace engine::scene {
 
 namespace {
 
-// Tag `root` and everything below it. An already tagged entity is skipped
-// with its subtree, which also ends a (malformed) cyclic hierarchy.
+// Tag `root` and everything below it. The walk follows `Children` (kept in
+// step with `Parent` by Scene::set_parent) and skips an already tagged
+// entity with its subtree, which also ends a (malformed) cyclic hierarchy.
 void tag_subtree(entt::registry& registry, entt::entity root, bool disabled) {
     std::vector<entt::entity> stack{root};
     while (!stack.empty()) {
