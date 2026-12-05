@@ -26,6 +26,13 @@ const Command* CommandRegistry::find(std::string_view id) const {
     return nullptr;
 }
 
+Command* CommandRegistry::find_mutable(std::string_view id) {
+    for (Command& c : commands_) {
+        if (c.id == id) return &c;
+    }
+    return nullptr;
+}
+
 bool CommandRegistry::run(std::string_view id) {
     const Command* c = find(id);
     if (c == nullptr || !is_enabled(*c) || !c->action) return false;
@@ -38,6 +45,7 @@ bool CommandRegistry::run(std::string_view id) {
 
 bool CommandRegistry::shortcut_allowed(const Command& c, const ShortcutContext& ctx) {
     if (c.shortcut == 0) return false;
+    if (c.text_field_owns_chord && ctx.typing) return false;
     const bool has_ctrl_or_alt = (c.shortcut & (ImGuiMod_Ctrl | ImGuiMod_Alt)) != 0;
     const ImGuiKey key = static_cast<ImGuiKey>(c.shortcut & ~ImGuiMod_Mask_);
     const bool function_key = key >= ImGuiKey_F1 && key <= ImGuiKey_F24;
@@ -58,7 +66,10 @@ std::string CommandRegistry::dispatch_shortcuts(const ShortcutContext& ctx) {
     for (const Command& c : commands_) {
         if (!shortcut_allowed(c, ctx)) continue;
         // No ImGui focus routing: our own scope rules decide.
-        if (!ImGui::IsKeyChordPressed(c.shortcut)) continue;
+        if (!ImGui::IsKeyChordPressed(c.shortcut) &&
+            !(c.alt_shortcut != 0 && ImGui::IsKeyChordPressed(c.alt_shortcut))) {
+            continue;
+        }
         const std::string id = c.id; // run() may re-register commands
         if (run(id)) return id;
     }

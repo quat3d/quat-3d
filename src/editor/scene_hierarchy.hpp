@@ -20,11 +20,16 @@ class Scene;
 
 namespace engine::editor {
 
+namespace shell {
+class EditorUndo;
+}
+
 struct HierarchyState {
     std::string  filter;
     entt::entity renaming = entt::null; // row showing the inline name field
     std::string  rename_text;
     bool         focus_rename = false;
+    shell::EditorUndo* undo = nullptr; // structural edits become undo steps (E1.2)
 };
 
 // The row label: the Name, or "entity <id>" when it has none or it is empty.
