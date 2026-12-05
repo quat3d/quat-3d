@@ -68,7 +68,7 @@ cmake_minimum_required(VERSION 3.22)
 project(my_game LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 23)
 
-find_package(quat3d 0.3 CONFIG REQUIRED)
+find_package(quat3d 0.4 CONFIG REQUIRED)
 
 quat_add_game(my_game
     SOURCES src/main.cpp src/my_systems.cpp
