@@ -1,0 +1,138 @@
+// E1.2: the editor's structural actions (create, delete, duplicate,
+// re-parent) become undo steps and undo / redo restore the hierarchy.
+
+#ifdef ENGINE_EDITOR
+
+#include <entt/entity/registry.hpp>
+#include <glm/glm.hpp>
+#include <gtest/gtest.h>
+
+#include "editor/shell/scene_actions.hpp"
+#include "engine/scene/components.hpp"
+#include "engine/scene/edit_history.hpp"
+#include "engine/scene/scene.hpp"
+
+namespace {
+
+namespace s = engine::scene;
+namespace sh = engine::editor::shell;
+
+struct Fixture {
+    s::Scene       scene;
+    s::EditHistory undo;
+    Fixture() { undo.begin_frame(&scene, true, false); }
+    [[nodiscard]] entt::registry& reg() { return scene.registry(); }
+};
+
+TEST(SceneActionsUndo, CreateUndoesAndRedoes) {
+    Fixture f;
+    const sh::CreateKind& kind = sh::create_kinds().front();
+    const entt::entity made =
+        sh::create_entity_of(f.scene, kind, entt::null, glm::vec3(1.0F, 2.0F, 3.0F), &f.undo);
+    ASSERT_TRUE(made != entt::null);
+    EXPECT_EQ(f.undo.stack.undo_count(), 1U);
+    ASSERT_TRUE(f.undo.undo(f.scene).has_value());
+    EXPECT_FALSE(f.reg().valid(made));
+    ASSERT_TRUE(f.undo.redo(f.scene).has_value());
+    EXPECT_TRUE(f.reg().valid(made));
+}
+
+TEST(SceneActionsUndo, DeleteUndoesWithTheSubtree) {
+    Fixture f;
+    const entt::entity root = f.scene.create_entity("root");
+    const entt::entity kid = f.scene.create_entity("kid");
+    f.scene.set_parent(kid, root);
+    entt::entity selected = root;
+    sh::delete_entity_tree(f.scene, root, selected, &f.undo);
+    EXPECT_FALSE(f.reg().valid(root));
+    EXPECT_FALSE(f.reg().valid(kid));
+    ASSERT_TRUE(f.undo.undo(f.scene).has_value());
+    ASSERT_TRUE(f.reg().valid(root));
+    ASSERT_TRUE(f.reg().valid(kid));
+    EXPECT_EQ(f.reg().get<s::Parent>(kid).entity, root);
+    ASSERT_TRUE(f.undo.redo(f.scene).has_value());
+    EXPECT_FALSE(f.reg().valid(root));
+}
+
+TEST(SceneActionsUndo, DuplicateUndoesAndRedoes) {
+    Fixture f;
+    const entt::entity src = f.scene.create_entity("src");
+    const std::size_t before = f.reg().view<s::Transform>().size();
+    const entt::entity copy = sh::duplicate_entity_of(f.scene, src, &f.undo);
+    ASSERT_TRUE(copy != entt::null);
+    EXPECT_EQ(f.reg().view<s::Transform>().size(), before + 1);
+    ASSERT_TRUE(f.undo.undo(f.scene).has_value());
+    EXPECT_EQ(f.reg().view<s::Transform>().size(), before);
+    ASSERT_TRUE(f.undo.redo(f.scene).has_value());
+    EXPECT_EQ(f.reg().view<s::Transform>().size(), before + 1);
+}
+
+TEST(SceneActionsUndo, ReparentKeepsParentAndChildrenConsistentThroughUndoAndRedo) {
+    Fixture f;
+    const entt::entity a = f.scene.create_entity("a");
+    const entt::entity b = f.scene.create_entity("b");
+    const entt::entity kid = f.scene.create_entity("kid");
+    f.scene.set_parent(kid, a);
+    ASSERT_EQ(sh::reparent_keep_world(f.scene, kid, b, &f.undo), sh::ReparentResult::done);
+    EXPECT_EQ(f.reg().get<s::Parent>(kid).entity, b);
+    EXPECT_EQ(f.undo.stack.undo_count(), 1U);
+
+    ASSERT_TRUE(f.undo.undo(f.scene).has_value());
+    ASSERT_TRUE(f.reg().all_of<s::Parent>(kid));
+    EXPECT_EQ(f.reg().get<s::Parent>(kid).entity, a);
+    ASSERT_EQ(f.reg().get<s::Children>(a).entities.size(), 1U);
+    EXPECT_EQ(f.reg().get<s::Children>(a).entities[0], kid);
+    const auto* bkids = f.reg().try_get<s::Children>(b);
+    EXPECT_TRUE(bkids == nullptr || bkids->entities.empty());
+
+    ASSERT_TRUE(f.undo.redo(f.scene).has_value());
+    EXPECT_EQ(f.reg().get<s::Parent>(kid).entity, b);
+    ASSERT_EQ(f.reg().get<s::Children>(b).entities.size(), 1U);
+    const auto* akids = f.reg().try_get<s::Children>(a);
+    EXPECT_TRUE(akids == nullptr || akids->entities.empty());
+}
+
+TEST(SceneActionsUndo, ARefusedReparentRecordsNothing) {
+    Fixture f;
+    const entt::entity a = f.scene.create_entity("a");
+    const entt::entity kid = f.scene.create_entity("kid");
+    f.scene.set_parent(kid, a);
+    // Parenting a under its own child is a cycle: refused.
+    EXPECT_EQ(sh::reparent_keep_world(f.scene, a, kid, &f.undo), sh::ReparentResult::refused);
+    EXPECT_EQ(f.undo.stack.undo_count(), 0U);
+}
+
+TEST(SceneActionsUndo, DeleteUndoKeepsTheSiblingOrder) {
+    Fixture f;
+    const entt::entity root = f.scene.create_entity("root");
+    const entt::entity a = f.scene.create_entity("a");
+    const entt::entity b = f.scene.create_entity("b");
+    const entt::entity c = f.scene.create_entity("c");
+    f.scene.set_parent(a, root);
+    f.scene.set_parent(b, root);
+    f.scene.set_parent(c, root);
+    entt::entity selected = entt::null;
+    sh::delete_entity_tree(f.scene, b, selected, &f.undo);
+    ASSERT_TRUE(f.undo.undo(f.scene).has_value());
+    const auto& kids = f.reg().get<s::Children>(root).entities;
+    ASSERT_EQ(kids.size(), 3U);
+    EXPECT_TRUE(kids[0] == a && kids[1] == b && kids[2] == c);
+}
+
+TEST(SceneActionsUndo, APropertyEditStaysUndoableAfterAStructuralUndo) {
+    Fixture f;
+    const entt::entity lamp = f.scene.create_entity("lamp");
+    f.reg().emplace<s::PointLight>(lamp).lumens = 100.0F;
+    s::PendingPropertyEdit pending = f.undo.begin_property_edit(f.scene, lamp, true);
+    f.reg().get<s::PointLight>(lamp).lumens = 200.0F;
+    f.undo.end_property_edit(pending, 0);
+    entt::entity selected = entt::null;
+    sh::delete_entity_tree(f.scene, lamp, selected, &f.undo);
+    ASSERT_TRUE(f.undo.undo(f.scene).has_value()); // the lamp is back under its id
+    ASSERT_TRUE(f.undo.undo(f.scene).has_value()) << "the earlier property step still applies";
+    EXPECT_FLOAT_EQ(f.reg().get<s::PointLight>(lamp).lumens, 100.0F);
+}
+
+} // namespace
+
+#endif // ENGINE_EDITOR

@@ -66,6 +66,13 @@ void EditHistory::begin_frame(Scene* scene, bool recording, bool scene_swap_expe
         return;
     }
     if (loads != seen_loads_) {
+        // While playing nothing is recorded and Stop puts the edited scene
+        // back (same ids), so a load there (gameplay, a script reload) leaves
+        // the history valid: only note it.
+        if (!recording_) {
+            seen_loads_ = loads;
+            return;
+        }
         // A load or swap the editor did not make: the entities the history
         // names may be gone (and a snapshot restore would overwrite the new
         // scene), so forget it. Play / Stop swap the scene and put it back.
@@ -123,6 +130,18 @@ void EditHistory::end_scene_edit(PendingSceneEdit& pending, std::string label, b
     SceneSnapshot after = capture_scene(*pending.scene, SnapshotMode::exact);
     (void)stack.record(make_scene_edit(*pending.scene, std::move(label),
                                               std::move(pending.before), std::move(after)));
+    stack.seal();
+}
+
+void EditHistory::record_rename(Scene& scene, entt::entity entity, std::string_view before,
+                                std::string_view after) {
+    if (!recording() || before == after) return;
+    structural_this_frame_ = true; // the frame's property scope must not record it again
+    EntityValues now = capture_entity_values(scene, entity);
+    if (!now.exists) return;
+    EntityValues was = now;
+    was.name = std::string(before);
+    (void)stack.record(make_entity_edit(scene, entity, "Rename", std::move(was), std::move(now)));
     stack.seal();
 }
 

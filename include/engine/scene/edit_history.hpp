@@ -77,6 +77,10 @@ public:
     void end_scene_edit(PendingSceneEdit& pending, std::string label, bool commit = true,
                         bool editor_frame = true);
 
+    // A rename of one entity from the hierarchy (not necessarily selected).
+    void record_rename(Scene& scene, entt::entity entity, std::string_view before,
+                       std::string_view after);
+
     // While a scope is open, nothing nested inside it records: a batch records
     // itself as one step. Nests.
     class SuppressScope {

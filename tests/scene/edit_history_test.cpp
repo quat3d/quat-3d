@@ -165,6 +165,42 @@ TEST(EditHistory, APlayStopSwapKeepsTheHistory) {
     EXPECT_TRUE(undo.can_undo());
 }
 
+TEST(EditHistory, ARenameUndoesWithoutTouchingTheComponents) {
+    s::Scene scene;
+    s::EditHistory undo;
+    entt::registry& r = scene.registry();
+    const entt::entity e = scene.create_entity("lamp");
+    r.emplace<s::PointLight>(e).lumens = 640.0F;
+    undo.begin_frame(&scene, true, false);
+    r.get<s::Name>(e).value = "sun";
+    undo.record_rename(scene, e, "lamp", "sun");
+    EXPECT_EQ(undo.undo_label(), "Rename");
+    ASSERT_TRUE(undo.undo(scene).has_value());
+    EXPECT_EQ(r.get<s::Name>(e).value, "lamp");
+    ASSERT_TRUE(r.all_of<s::PointLight>(e));
+    EXPECT_FLOAT_EQ(r.get<s::PointLight>(e).lumens, 640.0F);
+    ASSERT_TRUE(undo.redo(scene).has_value());
+    EXPECT_EQ(r.get<s::Name>(e).value, "sun");
+    EXPECT_TRUE(r.all_of<s::PointLight>(e));
+}
+
+TEST(EditHistory, ASceneLoadWhilePlayingKeepsTheHistory) {
+    s::Scene scene;
+    s::EditHistory undo;
+    const entt::entity e = scene.create_entity("lamp");
+    scene.registry().emplace<s::PointLight>(e).lumens = 100.0F;
+    edit_frame(undo, scene, e, 0, [&] { scene.registry().get<s::PointLight>(e).lumens = 200.0F; });
+    ASSERT_TRUE(undo.can_undo());
+    // Play: a gameplay scene load while playing, nothing recorded.
+    undo.begin_frame(&scene, /*recording=*/false, /*scene_swap_expected=*/true);
+    s::change_log(scene.registry())->scene_loaded();
+    undo.begin_frame(&scene, false, false);
+    // Stop puts the edit scene back (the same ids).
+    s::change_log(scene.registry())->scene_loaded();
+    undo.begin_frame(&scene, true, /*scene_swap_expected=*/true);
+    EXPECT_TRUE(undo.stack.undo_count() == 1U);
+}
+
 TEST(EditHistory, DescribesWhatChanged) {
     s::Scene scene;
     const entt::entity e = scene.create_entity("lamp");

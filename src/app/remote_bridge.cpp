@@ -49,6 +49,7 @@
 #include "engine/rhi/shader_hot_reload.hpp"
 #include "engine/scene/dynamic_mesh_gpu.hpp"
 #include "engine/scene/components.hpp"
+#include "engine/scene/edit_history.hpp"
 #include "engine/scene/gltf_loader.hpp"
 #include "engine/scene/biome_models.hpp"
 #include "engine/scene/instanced_mesh.hpp"
@@ -446,8 +447,10 @@ struct RemoteBridge::Impl {
             if (is_playing()) return fail("stop play mode first (sim.stop)");
             engine::scene::SceneEnvironment environment;
             if (t.hdri_info) environment.hdri = t.hdri_info().path;
-            return engine::scene::save_scene(*t.scene, p, t.render_settings, &environment,
-                                             t.project_root);
+            auto saved = engine::scene::save_scene(*t.scene, p, t.render_settings, &environment,
+                                                   t.project_root);
+            if (saved && t.history != nullptr) t.history->mark_saved(); // the file holds this state
+            return saved;
         };
         s.load_scene = [this](const std::filesystem::path& p) { return load_scene(p); };
         s.rts_map_terrain = [this] { return rts_map_terrain(); };

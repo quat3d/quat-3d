@@ -161,7 +161,6 @@ void EditorShell::save_scene_as(std::string relative) {
         return;
     }
     *ctx->save_request = resolve_scene_path(relative);
-    history->mark_saved();
     scene_path = relative;
     push_recent(recent_scenes, std::move(relative));
 }
@@ -454,6 +453,10 @@ void EditorShell::draw_panels() {
     // Submission order is the tab order within each dock group.
     const EditorContext& c = *ctx;
     const auto open = [this](Panel p) { return &panel_open[static_cast<std::size_t>(p)]; };
+    if (c.save_done != nullptr && *c.save_done) { // the requested save reached the disk
+        *c.save_done = false;
+        history->mark_saved();
+    }
     // The selected entity's values around everything the panels draw: an
     // inspector field, the gizmo, add / remove component, ... become one undo
     // step. A run of edits ends when no widget or gizmo holds the input.

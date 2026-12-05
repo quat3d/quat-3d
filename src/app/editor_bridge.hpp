@@ -181,6 +181,7 @@ private:
     std::optional<std::string> pending_hdri_; // R21: the Renderer panel's HDRI request
     bool        new_scene_ = false;   // File > New
     std::string pending_save_;        // scene file requests from the File menu
+    bool        save_done_ = false;   // the last requested save was written
     std::string pending_load_;
     bool play_use_scene_camera_ = false; // menu-bar "Game camera" checkbox
     std::optional<engine::editor::EditorContext::GroundClick> ground_click_; // 13.4

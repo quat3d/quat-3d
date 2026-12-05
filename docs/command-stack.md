@@ -85,6 +85,15 @@ owns the stack and turns editor actions into commands from
   `SceneSnapshot`s, restored with `restore_scene`. Entity ids come back
   unchanged, so the selection and later commands stay valid. They cost the
   scene's size; the stack's budget evicts them accordingly.
+  Undoing or redoing one restores the whole scene (`restore_scene`: every
+  entity is destroyed and rebuilt, so physics bodies and audio sources are
+  recreated and `scene_loaded` fires), which also reverts anything changed
+  since that is not in the history: the Renderer, weather and season panels,
+  edits to entities other than the selected one, and (until E1.3) remote
+  edits. A structural command that restores only the affected entities is the
+  longer-term fix.
+- The dirty marker clears when the save is written (the application reports
+  it), not when it is requested: a failed write stays dirty.
 - Nothing is recorded while the scene plays. A scene load or swap the editor
   did not make (a remote `scene.load`) clears the history, since the entities
   it names are gone; Play / Stop swaps and the editor's own restores do not.
