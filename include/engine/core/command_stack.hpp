@@ -19,7 +19,8 @@
 //     entry. `cancel_transaction` reverts what the transaction applied and
 //     drops it.
 //   * A memory budget. Each command reports `bytes()`; the oldest undo
-//     entries are dropped past `max_bytes` / `max_entries`, never the newest.
+//     entries are dropped once all entries' bytes pass `max_bytes`, or past
+//     `max_entries`, never the newest.
 //   * A clean marker. `mark_clean()` records the state a save wrote;
 //     `is_clean()` is true whenever the stack is back at that state, through
 //     undo and redo, and false once the marked state can no longer be reached
@@ -130,7 +131,9 @@ public:
     void absorb(Command& next) override { after_ = static_cast<ValueEdit&>(next).after_; }
 
 private:
-    static constexpr char type_tag = 0;
+    // Non-const on purpose: a const char is a candidate for identical-constant
+    // folding (MSVC /OPT:ICF), which would give two instantiations one address.
+    static inline char type_tag = 0;
 
     std::string   label_;
     std::uint64_t target_;
@@ -140,8 +143,8 @@ private:
 };
 
 struct CommandStackOptions {
-    // The undo entries' total bytes() above which the oldest are dropped
-    // (0: no limit). The newest entry always stays.
+    // The entries' total bytes() (redo entries included) above which the
+    // oldest undo entries are dropped (0: no limit). The newest always stays.
     std::size_t max_bytes = std::size_t{16} * 1024 * 1024;
     // The most undo entries kept (0: no limit).
     std::size_t max_entries = 1000;
@@ -158,6 +161,7 @@ class CommandStack {
 public:
     explicit CommandStack(CommandStackOptions options = {});
     ~CommandStack();
+    // A moved-from stack can only be destroyed or assigned to.
     CommandStack(CommandStack&&) noexcept;
     CommandStack& operator=(CommandStack&&) noexcept;
     CommandStack(const CommandStack&) = delete;
@@ -183,12 +187,16 @@ public:
     // The next execute() starts a new entry even if it could merge.
     void seal();
 
+    // Opens a transaction (or nests in the open one, whose label stays: a
+    // nested label is ignored). Returns expected for a future failure; today
+    // it always succeeds.
     [[nodiscard]] std::expected<void, Error> begin_transaction(std::string label);
     // Closes one level; the outermost makes the entry (an empty transaction
     // makes none, a one-command transaction records that command alone).
     [[nodiscard]] std::expected<void, Error> end_transaction();
     // Reverts what the open transaction applied, and closes it (whatever its
-    // nesting depth).
+    // nesting depth). If a revert fails the transaction stays open with every
+    // edit still applied, and the error is returned.
     [[nodiscard]] std::expected<void, Error> cancel_transaction();
     [[nodiscard]] bool in_transaction() const;
 
@@ -206,7 +214,8 @@ public:
     // the remote endpoint can tell that it changed.
     [[nodiscard]] std::uint64_t version() const;
 
-    // The clean marker.
+    // The clean marker. Marking inside an open transaction leaves the stack
+    // dirty (the transaction's edits are in no entry yet) until the next mark.
     void mark_clean();
     [[nodiscard]] bool is_clean() const;
 
