@@ -41,7 +41,12 @@ struct BiomePickHit {
     std::uint32_t recipe = 0;
     std::string   name;
     glm::ivec2    block{0, 0};
-    std::uint32_t placement = 0; // its index among its block's placements (lattice order)
+    // Its index among its block's placements: the placement pass writes a
+    // job's placements in lattice order (a per-segment exclusive scan plus
+    // the CPU's prefix, biome_place_pass.hpp) and the expansion keeps each
+    // index, so this is the placement's rank in lattice order, stable while
+    // the recipe and the ground are.
+    std::uint32_t placement = 0;
     std::uint32_t part = 0;      // the model part drawn there
 };
 

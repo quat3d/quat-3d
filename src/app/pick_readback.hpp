@@ -8,7 +8,6 @@
 
 #include <cstdint>
 #include <optional>
-#include <string>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -47,8 +46,6 @@ struct PickAnswer {
     bool                                        terrain = false;
     bool                                        failed = false; // the pass could not run
 };
-
-
 
 class PickReadback {
 public:

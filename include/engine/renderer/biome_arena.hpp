@@ -167,8 +167,9 @@ public:
     // record's root this frame (R14.2's field, foliage_wind_sample.slang
     // range_main), into this frame slot's InstanceWind array, one per arena
     // record. Every record of a part that bends is evaluated, culled or not
-    // (two field samples each, at most foliage_wind_max_gpu_records): the
-    // GBuffer and every shadow cascade then read the same array. Returns the
+    // (two field samples each, at most foliage_wind_max_gpu_records, whole
+    // parts in (recipe, part) order: a part past it gets no record and stays
+    // still): the GBuffer and every shadow cascade then read the same array. Returns the
     // binding append_draws hands the lists (inactive: nothing bends, or no
     // wind this frame).
     [[nodiscard]] std::expected<GpuInstanceWind, core::Error>
@@ -187,6 +188,9 @@ public:
     // part), in that order (tests).
     [[nodiscard]] const std::vector<FoliageWindDraw>& wind_records() const { return wind_records_; }
     [[nodiscard]] const FoliageWindPass& wind_pass() const { return wind_[ring_]; }
+    // The most bending records evaluated a frame (whole parts, in (recipe,
+    // part) order; the rest stay still). Tests lower it.
+    void set_wind_budget(std::uint32_t records) { wind_budget_ = records; }
 
     [[nodiscard]] const Stats& stats() const { return stats_; }
     // The arena buffer (tests read it back).
@@ -257,6 +261,8 @@ private:
     std::array<FoliageWindPass, biome_place_ring>   wind_; // per ring slot: its output is read in flight
     std::vector<FoliageWindDraw>                    wind_records_;
     std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> wind_record_of_; // (recipe, part)
+    std::uint32_t                                   wind_budget_ = foliage_wind_max_gpu_records;
+    bool                                            warned_wind_budget_ = false;
     std::uint32_t                                   ring_ = 0;
     std::map<EntryKey, Entry>                       entries_;
     std::vector<std::uint32_t>                      free_chunks_;

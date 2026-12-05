@@ -61,10 +61,98 @@ std::size_t differing(const std::vector<std::uint8_t>& a, const std::vector<std:
     return n;
 }
 
+// One frame with the wind: the draws the arena appends, and its wind
+// array read back.
+struct WindFrame {
+    r::InstancedDrawList       list;
+    std::vector<r::InstanceWind> wind;
+    bool                       active = false;
+};
+
+WindFrame wind_frame(quat::test::GpuContext& g, Rig& rig, const s::Biome& b, glm::vec3 eye, const Tiles& tiles,
+                     const std::vector<r::BiomeArenaRecipe>& rs, const r::FoliageWindInput& input) {
+    WindFrame out;
+    rig.lod.begin_frame();
+    EXPECT_TRUE(rig.pass.prepare(&b, 1, eye, tiles.gpu, part_counts(rs)).has_value());
+    EXPECT_TRUE(rig.arena.prepare(rig.pass, rs, k_salt, rig.lod).has_value());
+    rhi::TransientImagePool pool(g.device, g.allocator);
+    rhi::RenderGraph graph(pool);
+    const rhi::ResourceHandle h = rig.pass.add_to_graph(graph);
+    const rhi::ResourceHandle arena = rig.arena.add_to_graph(
+        graph, h, rhi::buffer_device_address(g.device.handle(), rig.pass.instances()), rig.pass.instances().size());
+    auto wind = rig.arena.add_wind_to_graph(graph, arena, rs, input);
+    EXPECT_TRUE(wind.has_value());
+    out.active = wind.has_value() && wind->active();
+    rig.arena.append_draws(arena, rs, out.list, nullptr, wind.value_or(r::GpuInstanceWind{}));
+    EXPECT_TRUE(graph.compile());
+    EXPECT_TRUE(quat::test::submit_and_wait(g.device, [&](VkCommandBuffer cmd) { graph.execute(cmd); }).has_value());
+    if (out.active) out.wind = read_buffer<r::InstanceWind>(g, rig.arena.wind_pass().output_buffer());
+    return out;
+}
+
+// The arena records of (recipe, part).
+std::vector<std::uint32_t> records_of(const r::BiomeArena& arena, std::uint32_t recipe, std::uint32_t part) {
+    std::vector<std::uint32_t> out;
+    for (const auto& [key, e] : arena.entries()) {
+        if (key.job.recipe != recipe || key.part != part) continue;
+        for (std::uint32_t i = 0; i < e.count; ++i) {
+            out.push_back(e.chunks[i / s::k_biome_chunk_instances] * s::k_biome_chunk_instances +
+                          i % s::k_biome_chunk_instances);
+        }
+    }
+    return out;
+}
+
+// Every record of (recipe, part) has the wind the per-instance pass
+// (compute_main) gives the same record uploaded from the CPU, bit for bit.
+// Returns the records compared.
+std::size_t expect_reference_wind(quat::test::GpuContext& g, const r::BiomeArena& arena,
+                                  const std::vector<r::InstanceWind>& gpu, const r::FoliageWindDraw& draw,
+                                  std::uint32_t recipe, std::uint32_t part, const r::FoliageWindInput& input) {
+    const std::vector<std::uint32_t> bending = records_of(arena, recipe, part);
+    if (bending.empty()) return 0;
+    const std::vector<r::InstanceData> records = read_buffer<r::InstanceData>(g, arena.buffer());
+    r::InstancedDrawList cpu;
+    for (const std::uint32_t at : bending) cpu.instances.push_back(records[at]);
+    auto box = quat::test::cull::unit_box(g, false);
+    EXPECT_TRUE(box.has_value());
+    r::InstancedDraw d;
+    d.mesh = &*box;
+    d.instance_count = static_cast<std::uint32_t>(cpu.instances.size());
+    d.wind = draw;
+    cpu.draws.push_back(d);
+    auto pass = r::FoliageWindPass::create(g.device, g.allocator, g.cache, g.shader_dir);
+    EXPECT_TRUE(pass.has_value());
+    r::InstanceBuffer upload;
+    auto address = upload.upload(g.device, g.allocator, cpu.instances);
+    EXPECT_TRUE(address.has_value());
+    {
+        rhi::TransientImagePool pool(g.device, g.allocator);
+        rhi::RenderGraph graph(pool);
+        auto binding = pass->add_to_graph(graph, "reference_wind", cpu, *address, 0, input);
+        EXPECT_TRUE(binding.has_value() && binding->active());
+        EXPECT_TRUE(graph.compile());
+        EXPECT_TRUE(quat::test::submit_and_wait(g.device, [&](VkCommandBuffer cmd) { graph.execute(cmd); }).has_value());
+    }
+    const std::vector<r::InstanceWind> want = read_buffer<r::InstanceWind>(g, pass->output_buffer());
+    std::size_t mismatched = 0;
+    for (std::size_t k = 0; k < bending.size(); ++k) {
+        if (bending[k] >= gpu.size() || std::memcmp(&gpu[bending[k]], &want[k], sizeof(r::InstanceWind)) != 0) {
+            ++mismatched;
+        }
+    }
+    EXPECT_EQ(mismatched, 0U) << "recipe " << recipe << " part " << part << " of " << bending.size();
+    EXPECT_GT(want[0].current.x, 1.0F); // the field blows at its speed
+    return bending.size();
+}
+
 // The arena's wind (range_main over its runs) equals the per-instance pass
-// (compute_main) over the same records uploaded as a CPU list: the same
-// field at the same roots, bit for bit; and only the bending parts' draws
-// carry a wind record.
+// (compute_main) over the same records uploaded from the CPU, with a part
+// that does not bend between two that do (the trees' trunk, between no part
+// and their crown; then the shrubs), and runs shorter than 64 (a job's
+// count is rarely a multiple of it); again after the jobs are evicted and
+// placed anew. Only the bending parts' draws carry a record, and their
+// bounds grow by the reach.
 TEST(GpuBiomeWind, ArenaWindMatchesThePerInstancePass) {
     QUAT_REQUIRE_GPU(g);
     const Tiles tiles = make_tiles(*g);
@@ -72,86 +160,79 @@ TEST(GpuBiomeWind, ArenaWindMatchesThePerInstancePass) {
     auto box = quat::test::cull::unit_box(*g, false);
     ASSERT_OK(box);
     std::vector<r::BiomeArenaRecipe> rs = recipes(&*box);
-    rs[0].parts[1].wind = plant(4.0F); // the trees' crowns bend; trunks and shrubs stay still
+    rs[0].parts[1].wind = plant(4.0F); // the trees' crowns bend; their trunks stay still
+    rs[1].parts[0].wind = plant(1.0F); // the shrubs bend too
     auto rig = make_rig(*g, 4096);
     ASSERT_OK(rig);
     const glm::vec3 eye(10.0F, 0.0F, -20.0F);
     ASSERT_TRUE(settle(*g, *rig, b, eye, tiles, rs));
     const r::FoliageWindInput input = steady_input(9.0F, 21.5F, 0.05F);
 
-    // One frame with the wind.
-    rig->lod.begin_frame();
-    ASSERT_OK(rig->pass.prepare(&b, 1, eye, tiles.gpu, part_counts(rs)));
-    ASSERT_OK(rig->arena.prepare(rig->pass, rs, k_salt, rig->lod));
-    std::vector<r::InstanceWind> gpu;
-    std::vector<std::uint32_t> bending; // arena records of the crowns
-    {
-        rhi::TransientImagePool pool(g->device, g->allocator);
-        rhi::RenderGraph graph(pool);
-        const rhi::ResourceHandle h = rig->pass.add_to_graph(graph);
-        const rhi::ResourceHandle arena = rig->arena.add_to_graph(
-            graph, h, rhi::buffer_device_address(g->device.handle(), rig->pass.instances()),
-            rig->pass.instances().size());
-        auto wind = rig->arena.add_wind_to_graph(graph, arena, rs, input);
-        ASSERT_OK(wind);
-        ASSERT_TRUE(wind->active());
-        ASSERT_EQ(rig->arena.wind_records().size(), 1U);
+    bool short_run = false;
+    for (const auto& [key, e] : rig->arena.entries()) short_run = short_run || e.count % 64 != 0;
+    EXPECT_TRUE(short_run);
 
-        // The draws: only the crown draw bends.
-        r::InstancedDrawList list;
-        rig->arena.append_draws(arena, rs, list, nullptr, *wind);
-        ASSERT_EQ(list.draws.size(), 3U);
-        EXPECT_EQ(list.draws[0].gpu_wind_draw, r::foliage_wind_none); // trunk
-        EXPECT_EQ(list.draws[1].gpu_wind_draw, 0U);                   // crown
-        EXPECT_EQ(list.draws[2].gpu_wind_draw, r::foliage_wind_none); // shrub
-        EXPECT_TRUE(list.gpu_wind.active());
-        // The crown's bounds grew by the reach.
-        ASSERT_TRUE(list.draws[1].bounds.has_value());
-        EXPECT_GT(list.draws[1].bounds->max.x, box->bounds.max.x);
+    WindFrame f = wind_frame(*g, *rig, b, eye, tiles, rs, input);
+    ASSERT_TRUE(f.active);
+    ASSERT_EQ(rig->arena.wind_records().size(), 2U);
+    ASSERT_EQ(f.list.draws.size(), 3U);
+    EXPECT_EQ(f.list.draws[0].gpu_wind_draw, r::foliage_wind_none); // trunk
+    EXPECT_EQ(f.list.draws[1].gpu_wind_draw, 0U);                   // crown
+    EXPECT_EQ(f.list.draws[2].gpu_wind_draw, 1U);                   // shrub
+    EXPECT_TRUE(f.list.gpu_wind.active());
+    ASSERT_TRUE(f.list.draws[1].bounds.has_value());
+    EXPECT_GT(f.list.draws[1].bounds->max.x, box->bounds.max.x);
+    EXPECT_GT(expect_reference_wind(*g, rig->arena, f.wind, rs[0].parts[1].wind, 0, 1, input), 100U);
+    EXPECT_GT(expect_reference_wind(*g, rig->arena, f.wind, rs[1].parts[0].wind, 1, 0, input), 100U);
 
-        ASSERT_TRUE(graph.compile());
-        ASSERT_OK(quat::test::submit_and_wait(g->device, [&](VkCommandBuffer cmd) { graph.execute(cmd); }));
-        gpu = read_buffer<r::InstanceWind>(*g, rig->arena.wind_pass().output_buffer());
-        for (const auto& [key, e] : rig->arena.entries()) {
-            if (key.job.recipe != 0 || key.part != 1) continue;
-            for (std::uint32_t i = 0; i < e.count; ++i) {
-                bending.push_back(e.chunks[i / s::k_biome_chunk_instances] * s::k_biome_chunk_instances +
-                                  i % s::k_biome_chunk_instances);
-            }
-        }
+    // Evicted (the camera far away), then placed anew (in other chunks).
+    for (std::uint32_t i = 0; i < r::biome_place_ring + 2; ++i) {
+        ASSERT_TRUE(frame(*g, *rig, &b, glm::vec3(20000.0F, 0.0F, 20000.0F), tiles, rs));
     }
-    ASSERT_GT(bending.size(), 100U);
-    const std::vector<r::InstanceData> records = read_buffer<r::InstanceData>(*g, rig->arena.buffer());
+    ASSERT_TRUE(rig->arena.entries().empty());
+    ASSERT_TRUE(settle(*g, *rig, b, eye, tiles, rs));
+    f = wind_frame(*g, *rig, b, eye, tiles, rs, input);
+    ASSERT_TRUE(f.active);
+    EXPECT_GT(expect_reference_wind(*g, rig->arena, f.wind, rs[0].parts[1].wind, 0, 1, input), 100U);
+    EXPECT_GT(expect_reference_wind(*g, rig->arena, f.wind, rs[1].parts[0].wind, 1, 0, input), 100U);
+}
 
-    // The reference: the crowns' records as a CPU list, one bending draw.
-    r::InstancedDrawList cpu;
-    for (const std::uint32_t at : bending) cpu.instances.push_back(records[at]);
-    r::InstancedDraw d;
-    d.mesh = &*box;
-    d.instance_count = static_cast<std::uint32_t>(cpu.instances.size());
-    d.wind = rs[0].parts[1].wind;
-    cpu.draws.push_back(d);
-    auto wind_pass = r::FoliageWindPass::create(g->device, g->allocator, g->cache, g->shader_dir);
-    ASSERT_OK(wind_pass);
-    r::InstanceBuffer upload;
-    auto address = upload.upload(g->device, g->allocator, cpu.instances);
-    ASSERT_OK(address);
-    {
-        rhi::TransientImagePool pool(g->device, g->allocator);
-        rhi::RenderGraph graph(pool);
-        auto binding = wind_pass->add_to_graph(graph, "reference_wind", cpu, *address, 0, input);
-        ASSERT_OK(binding);
-        ASSERT_TRUE(binding->active());
-        ASSERT_TRUE(graph.compile());
-        ASSERT_OK(quat::test::submit_and_wait(g->device, [&](VkCommandBuffer cmd) { graph.execute(cmd); }));
-    }
-    const std::vector<r::InstanceWind> want = read_buffer<r::InstanceWind>(*g, wind_pass->output_buffer());
-    for (std::size_t k = 0; k < bending.size(); ++k) {
-        ASSERT_LT(bending[k], gpu.size());
-        ASSERT_EQ(std::memcmp(&gpu[bending[k]], &want[k], sizeof(r::InstanceWind)), 0) << "record " << bending[k];
-    }
-    // The wind is real (the field blows at its speed).
-    EXPECT_GT(want[0].current.x, 1.0F);
+// Over the record budget, whole parts stay still, in (recipe, part) order:
+// their draws carry no record (nothing reads wind that was never written),
+// and the parts within it keep theirs.
+TEST(GpuBiomeWind, PartsOverTheBudgetStayStill) {
+    QUAT_REQUIRE_GPU(g);
+    const Tiles tiles = make_tiles(*g);
+    const s::Biome b = quat::test::biome::biome();
+    auto box = quat::test::cull::unit_box(*g, false);
+    ASSERT_OK(box);
+    std::vector<r::BiomeArenaRecipe> rs = recipes(&*box);
+    rs[0].parts[1].wind = plant(4.0F);
+    rs[1].parts[0].wind = plant(1.0F);
+    auto rig = make_rig(*g, 4096);
+    ASSERT_OK(rig);
+    const glm::vec3 eye(10.0F, 0.0F, -20.0F);
+    ASSERT_TRUE(settle(*g, *rig, b, eye, tiles, rs));
+    const r::FoliageWindInput input = steady_input(9.0F, 21.5F, 0.05F);
+    const auto crowns = static_cast<std::uint32_t>(records_of(rig->arena, 0, 1).size());
+    ASSERT_GT(records_of(rig->arena, 1, 0).size(), 0U);
+
+    // Room for the crowns only: the shrubs stay still.
+    rig->arena.set_wind_budget(crowns);
+    WindFrame f = wind_frame(*g, *rig, b, eye, tiles, rs, input);
+    ASSERT_TRUE(f.active);
+    ASSERT_EQ(f.list.draws.size(), 3U);
+    EXPECT_EQ(f.list.draws[1].gpu_wind_draw, 0U);
+    EXPECT_EQ(f.list.draws[2].gpu_wind_draw, r::foliage_wind_none);
+    EXPECT_FALSE(f.list.draws[2].bounds.has_value());
+    EXPECT_GT(expect_reference_wind(*g, rig->arena, f.wind, rs[0].parts[1].wind, 0, 1, input), 100U);
+
+    // Room for nothing: no wind at all, every draw still.
+    rig->arena.set_wind_budget(crowns - 1);
+    f = wind_frame(*g, *rig, b, eye, tiles, rs, input);
+    EXPECT_FALSE(f.active);
+    EXPECT_FALSE(f.list.gpu_wind.active());
+    for (const r::InstancedDraw& d : f.list.draws) EXPECT_EQ(d.gpu_wind_draw, r::foliage_wind_none);
 }
 
 // A GPU-sourced draw bending with its array's wind (range_main) lights the

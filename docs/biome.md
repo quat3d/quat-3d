@@ -199,8 +199,9 @@ of a bending part is evaluated, culled or not (two field samples each, at most
 2^20 records a frame).
 
 **Picking.** `render.pick` / `render_pick` reports a placement as
-`kind: "biome"`, with its recipe, block, index among the block's placements,
-and the model part under the pixel.
+`kind: "biome"`, with its recipe, block, index among the block's placements
+(their lattice order: the placement pass writes a block's placements in that
+order and the expansion keeps it), and the model part under the pixel.
 
 Not yet: the placements are not in the diffuse GI's voxel scene, and do not
 shelter the ground from rain (#638).
