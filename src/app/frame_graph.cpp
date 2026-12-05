@@ -400,7 +400,8 @@ bool FrameRenderer::record(const FrameInputs& in) {
     failed_picks_[frame_].reset();
     if (in.pick && !picks_[frame_].add_to_graph(graph, *allocator_, *in.pick, render_extent,
                                                  cam.view_proj, cam.position, opaque_batches,
-                                                 fr.mesh, in.terrain)) {
+                                                 fr.mesh, in.terrain,
+                                                 in.biome != nullptr ? in.biome->pick_table() : GpuPickTable{})) {
         failed_picks_[frame_] = in.pick->ticket;
     }
     // R13.2: the rain-occlusion map (covered ground stays dry), puddle

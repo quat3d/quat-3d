@@ -15,6 +15,7 @@
 #include <entt/entity/fwd.hpp>
 #include <glm/glm.hpp>
 
+#include "app/gpu_pick.hpp"
 #include "engine/renderer/biome_arena.hpp"
 #include "engine/renderer/biome_place_pass.hpp"
 #include "engine/renderer/biome_settings.hpp"
@@ -64,6 +65,10 @@ public:
     // frame's lists (after their CPU instances).
     void append_draws(engine::renderer::InstancedDrawList& opaque, engine::renderer::InstancedDrawList& shadow) const;
 
+    // What this frame's arena records are, for a pick recorded this frame
+    // (render.pick names the biome placement it hits).
+    [[nodiscard]] GpuPickTable pick_table() const;
+
     // The passes (null until a biome was first seen, or when one failed).
     [[nodiscard]] const engine::renderer::BiomePlacePass* pass() const { return pass_ ? &*pass_ : nullptr; }
     [[nodiscard]] const engine::renderer::BiomeArena* arena() const { return arena_ ? &*arena_ : nullptr; }
@@ -87,6 +92,8 @@ private:
     engine::rhi::ResourceHandle                     arena_handle_{};
     engine::renderer::GpuInstanceWind               wind_{};
     std::uint32_t                                   unresolved_ = 0;
+    std::uint32_t                                   owner_ = 0xFFFFFFFFU; // the biome entity
+    std::vector<std::string>                        recipe_names_;
     std::vector<std::string>                        warned_transparent_;
 };
 

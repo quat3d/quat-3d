@@ -65,6 +65,11 @@ engine::remote::PickResult pick_result(const PickAnswer& answer) {
         out.object = answer.owner.object;
         out.instanced = answer.owner.element != engine::renderer::PickOwner::none;
         out.element = out.instanced ? answer.owner.element : 0;
+        if (answer.biome) {
+            out.biome = engine::remote::PickResult::Biome{answer.biome->recipe, answer.biome->name,
+                                                          answer.biome->block, answer.biome->placement,
+                                                          answer.biome->part};
+        }
     }
     return out;
 }

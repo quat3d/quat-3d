@@ -679,7 +679,15 @@ later.
 
 | Method | Params | Result |
 |---|---|---|
-| `render.pick` | `{x, y}` in [0, 1] | `{hit: false}` or `{hit: true, kind: "mesh" \| "instance" \| "terrain", entity, name, instance?, point, normal, distance}` |
+| `render.pick` | `{x, y}` in [0, 1] | `{hit: false}` or `{hit: true, kind: "mesh" \| "instance" \| "biome" \| "terrain", entity, name, instance?, biome?, point, normal, distance}` |
+
+`kind: "instance"` is a placement of an `instanced_mesh` (`instance`: its
+index in the component's `instances`). `kind: "biome"` is a placement of the
+GPU biome placement (R14.4): `entity` is the biome entity, and `biome` is
+`{recipe, recipe_name, block: [x, z], placement, part}`, the recipe, its
+128 m block, the placement's index among the block's placements in lattice
+order (stable while the recipe and the ground stay unchanged), and the part
+of the recipe's model under the pixel.
 
 How it works (`engine/renderer/pick.hpp`, `pick_pass.hpp`):
 

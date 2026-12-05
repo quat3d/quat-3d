@@ -101,7 +101,9 @@ void BiomeRuntime::add_to_graph(engine::rhi::RenderGraph& graph, const entt::reg
     // The recipes as the arena draws them: the resolved models' drawable
     // parts (transparent ones need sorting: left out, with a warning).
     recipes_.clear();
+    recipe_names_.clear();
     unresolved_ = 0;
+    owner_ = biome != nullptr ? static_cast<std::uint32_t>(entt::to_integral(owner)) : 0xFFFFFFFFU;
     std::vector<std::uint32_t> parts;
     if (biome != nullptr) {
         const auto* models = registry.try_get<s::BiomeModels>(owner);
@@ -144,6 +146,7 @@ void BiomeRuntime::add_to_graph(engine::rhi::RenderGraph& graph, const entt::reg
             if (recipe.enabled && !recipe.gltf_path.empty() && out.parts.empty()) ++unresolved_;
             parts.push_back(static_cast<std::uint32_t>(out.parts.size()));
             recipes_.push_back(std::move(out));
+            recipe_names_.push_back(recipe.name);
         }
     }
     std::vector<r::BiomePlaceTile> tiles;
@@ -187,6 +190,22 @@ void BiomeRuntime::add_to_graph(engine::rhi::RenderGraph& graph, const entt::reg
         last_error_ = w.error().message;
         std::fprintf(stderr, "[warn] biome wind: %s\n", last_error_.c_str());
     }
+}
+
+GpuPickTable BiomeRuntime::pick_table() const {
+    GpuPickTable table;
+    if (!arena_ || !arena_handle_.valid()) return table;
+    table.object = owner_;
+    table.chunk_records = s::k_biome_chunk_instances;
+    table.recipe_names = recipe_names_;
+    table.chunks.resize(arena_->capacity_chunks());
+    for (const auto& [key, e] : arena_->entries()) {
+        for (std::size_t k = 0; k < e.chunks.size(); ++k) {
+            if (e.chunks[k] >= table.chunks.size()) continue;
+            table.chunks[e.chunks[k]] = {true, key.job.recipe, key.job.block, key.part, static_cast<std::uint32_t>(k)};
+        }
+    }
+    return table;
 }
 
 void BiomeRuntime::append_draws(r::InstancedDrawList& opaque, r::InstancedDrawList& shadow) const {

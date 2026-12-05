@@ -261,6 +261,17 @@ struct PickResult {
     std::uint32_t object = 0xFFFFFFFFU;
     std::uint32_t element = 0; // the InstancedMesh placement, for instanced entities
     bool          instanced = false;
+    // A GPU-placed biome instance (R14.4; `object` is the biome entity): its
+    // recipe (index and name), 128 m block, index among the block's
+    // placements and the model part under the pixel.
+    struct Biome {
+        std::uint32_t recipe = 0;
+        std::string   name;
+        glm::ivec2    block{0, 0};
+        std::uint32_t placement = 0;
+        std::uint32_t part = 0;
+    };
+    std::optional<Biome> biome;
     bool          terrain = false;
     glm::vec3     point{0.0F};   // world space
     glm::vec3     normal{0.0F, 1.0F, 0.0F};
