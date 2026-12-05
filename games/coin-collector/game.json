@@ -2,7 +2,7 @@
   "format": 2,
   "name": "Coin Collector",
   "id": "dev.quat3d.coin-collector",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "start_scene": "assets/scenes/coin_collector.json",
   "window": {
     "title": "Coin Collector",
@@ -13,5 +13,5 @@
   "modules": [
     "coin_collector"
   ],
-  "engine": ">=0.1,<0.4"
+  "engine": ">=0.1,<0.5"
 }
