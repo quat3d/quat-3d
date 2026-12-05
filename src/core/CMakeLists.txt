@@ -6,6 +6,7 @@
 # ---------------------------------------------------------------------------
 add_library(engine_core STATIC
     log.cpp
+    command_stack.cpp
     stderr_capture.cpp
     sim_clock.cpp
     event_ring.cpp

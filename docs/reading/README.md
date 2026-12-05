@@ -499,3 +499,10 @@ Design: [`docs/design/rts.md`](../design/rts.md) (ROADMAP G21, A14.4).
 | 🔧 | **On the theory of oscillatory waves** — Stokes, 1847; linear (Airy) wave theory as in **Water Wave Mechanics for Engineers and Scientists** — Dean & Dalrymple, World Scientific, 1991, ch. 3–4. | R16.3: the orbital velocity of the FFT ocean as the analytic time derivative of the evolved spectrum, decaying below the surface as e^{k z} (per cascade, at its velocity-weighted mean k): `CascadeField`, `OceanSnapshot::velocity_at_source`, `src/water/ocean_reference.cpp` |
 | 🔧 | **ITTC 1957 model-ship correlation line** — Proceedings of the 8th International Towing Tank Conference, Madrid, 1957; **ITTC Recommended Procedures 7.5-02-02-02** (resistance test, 2017). | R16.2: skin friction C_F = 0.075 / (log10 Rn − 2)² on the wetted hull (`ittc_friction`, `src/water/hull_buoyancy.cpp`) |
 | 🔧 | **Marine Hydrodynamics** — J. N. Newman, MIT Press, 1977, ch. 4 (added mass) and ch. 6 (waves and bodies). | R16.2: added mass as a fraction of the displaced mass (a deeply submerged sphere's is exactly one half), carried by the solver each tick so (m + m_a) a = F for every force, contacts included (`PhysicsWorld::set_added_mass`, `src/scene/ocean_buoyancy.cpp`) |
+
+## Editing: undo and redo
+
+| | Source | Where it lives |
+|---|---|---|
+| 🔧 | **Design Patterns: Elements of Reusable Object-Oriented Software** — Gamma, Helm, Johnson & Vlissides, Addison-Wesley, 1994, the *Command* pattern: an edit as an object that applies and reverts itself, kept on a history. | E1.1: `engine::core::Command` and `CommandStack` (`include/engine/core/command_stack.hpp`, `src/core/command_stack.cpp`) |
+| 🔧 | **Qt `QUndoStack` / `QUndoCommand`** — The Qt Company, Qt documentation ("Overview of Qt's Undo Framework"). The model for merging by id (a drag is one step), macros (transactions), the clean index, and an undo limit. [doc.qt.io](https://doc.qt.io/qt-6/qundo.html) | E1.1: `Command::merge_id` / `absorb`, `begin_transaction`, `mark_clean`, `CommandStackOptions` |
