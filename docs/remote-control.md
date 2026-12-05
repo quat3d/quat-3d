@@ -531,6 +531,7 @@ values. Unknown fields are errors (they name the known fields).
 | `scatter.stroke` | `{entity, centre:[x,z] (world), op?: "add" \| "erase", radius?=2, density?=0.5, strength?=1, seed?}` (adds a `scatter_brush` when absent; the centre is stored relative to the entity) | `{entity, strokes, seed}` — see [`scatter.md`](scatter.md) |
 | `scatter.undo` | `{entity, count?=1}` | `{entity, removed, strokes}` |
 | `scatter.info` | `{entity}` | `{entity, instances, generation, from_scatter, after_brush, masks, strokes, recent_strokes?, warning?}` (the last frame's generation) |
+| `biome.preview` | `{entity?, recipe? (index or name), region?: {min: [x, z], max: [x, z]}, samples?=32 (≤ 512)}` | `{entity, seed, tiles, area_m2, kept, recipes: [{index, name, enabled, candidates, kept, suppressed, pending, per_hectare}], samples: [{recipe, position, rotation, scale}], warning?}`: the CPU reference placement of a `biome` (ROADMAP R14.4) over the resident terrain tiles. `suppressed`: cleared by a higher-priority recipe's clearance; `pending`: a competitor stands on a tile that is not resident. Refused above about 2^20 candidate and competitor cells (narrow `region` or `recipe`) |
 | `input.mouse` | `{release?: bool}` | `{captured, released}`: whether the window holds the mouse (the editor's right-drag fly look hides and captures it); `release` hands it back as releasing the button does (#305). `unavailable` without a window |
 | `input.actions` | `{action?}` | `{contexts:[{name, on_stack, exclusive, consume}], stack:[names], actions:[{name, type, context, trigger, bindings, value:[x,y], active, actuated, held_s}]}` — see [`input.md`](input.md) |
 | `input.inject` | `{action, value: bool \| number \| [x,y], frames?=1}` or `{action, clear:true}` | `{action, value, frames}`; the value replaces the bindings' for those frames and goes through the trigger |
@@ -2011,6 +2012,53 @@ state where recording started, the commands applied after it and the hash
 after every tick; the world that plays it must register the same game rules.
 A replay that cannot start leaves the running simulation exactly as it was,
 and `units.spawn` is refused while a replay plays.
+
+### RTS map bake (ROADMAP G21.0b)
+
+The simulation reads no terrain: it reads an `*.rtsmap` baked once from the
+scene (docs/design/rts.md §4.5, §6.1). These methods work in the editor and
+in play, with or without a simulation.
+
+| Method | Params | Result |
+|---|---|---|
+| `rts.map.bake` | `{path, origin?: [x, z], size?: [w, h], navmesh? = false, radii_cm?: [4] = [50, 150, 300, 600], max_slope_cm_per_m? = 119}` | `{path, width, height, origin, sectors, portals, links, bytes, hash, source_hash, navmesh}`: writes the project-relative `*.rtsmap` |
+| `rts.map.status` | `{path}` | the same fields plus `{stale, stale_reason?}` |
+
+- **Inputs.** The terrain heights (rounded to whole centimetres), static box
+  colliders and, with `navmesh: true`, the baked navmesh (`nav.bake` first;
+  cells farther than 0.75 m from a walkable polygon are blocked). A collider
+  blocks a cell when it stands between 0.5 m and 1.5 m above the ground at
+  the cell's centre; kerbs, overhead beams and moving bodies do not block.
+  Cells off the terrain are blocked. A scene without terrain is flat at y = 0
+  and needs `origin` and `size`. Maps are at most 4096 x 4096 cells.
+- **What it holds.** Per 1 m cell: a passability bit per size class (the
+  static map eroded by the class radius, an exact distance transform), a
+  cost 1..254 from the slope, and the height in integer centimetres; the
+  32 x 32-cell sectors, the portals along their edges and the cost between
+  every pair of portals inside a sector. All integers: the same bytes on
+  every platform. `hash` is the file's xxhash64, which lockstep peers compare.
+- **Stale check.** `source_hash` covers the quantised heights, blocked cells
+  and bake settings. `rts.map.status` re-gathers the scene with the settings
+  stored in the file and compares: `stale` is true after a terrain edit, a
+  moved collider or a changed navmesh (a map baked with `navmesh: true` is
+  stale while no navmesh exists).
+- **Per platform.** The bake from integer sources is identical everywhere
+  (the golden test), but gathering them reads float terrain and colliders, so
+  a map baked on one OS can differ by a centimetre from a re-gather on
+  another and read as stale there. Bake on the machine that checks it; the
+  `hash` is what lockstep peers compare, and it is a corruption check, not
+  tamper-proof (xxhash64). A bake-logic change bumps `k_rts_bake_revision`,
+  which is part of `source_hash`, so older maps read as stale. A file is
+  refused when its portals are not the ones its own grid implies.
+- **Blocking, and shipping builds.** Both methods run on the main thread and
+  block the frame while they work (`nav.bake`'s precedent; a bake of a
+  1024 x 1024 map takes about 1.5 s of integer work plus the gather, and
+  `rts.map.status` re-gathers the scene on every call, so do not poll it).
+  Remote control is compiled out of shipping builds, and so is the terrain
+  source Lua's `rts.map.*` reads: there they report `unavailable`.
+- **Errors.** A path outside the project or not ending in `.rtsmap` is
+  `invalid_params`; a missing file is `not_found`; a damaged file names what
+  is wrong (the parser checks every count, index and the trailing hash).
 
 ## Runtime geometry (ROADMAP R23.2)
 

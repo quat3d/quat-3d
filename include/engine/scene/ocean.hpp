@@ -179,6 +179,11 @@ struct OceanFrame {
     water::WakeStamps wake;
 };
 
+// A bound on how far the waves move a surface point from the mean level
+// (culling, and the GI classification's surface band): crests rise about Hs
+// above the mean and choppy crests move sideways as far.
+[[nodiscard]] float ocean_wave_extent_m(const OceanFrame& ocean);
+
 [[nodiscard]] entt::entity find_ocean(const entt::registry& registry);
 
 // The surface parameters of `ocean`, wind resolved from `weather_speed` /

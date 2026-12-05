@@ -224,6 +224,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `spline_get` / `spline_set` / `spline_sample` / `spline_closest` / `spline_crossings` / `spline_offset` | `spline.*` | Read, edit and query an entity's spline (samples with frames, closest point, crossings, offsets) |
 | `spline_network` / `spline_fit` | `spline.network` / `spline.fit` | A curve network's junction graph; fit a drawn stroke into a spline |
 | `scatter_stroke` / `scatter_undo` / `scatter_info` | `scatter.*` | Paint and undo seeded scatter-brush strokes; read what a scatter or brush generated |
+| `biome_preview` | `biome.preview` | Per-recipe counts and sample placements of a terrain `biome` over the loaded tiles (the CPU reference), optionally for one recipe or region |
 | `editor_selection` / `editor_select` | `editor.selection.get` / `editor.select` | Read or set what the person has selected in the editor, optionally framing it in their viewport (editor builds only) |
 | `input_actions` / `input_inject` / `input_bind` / `input_context` | `input.*` | List input actions and contexts; make an action read a value for N frames (playtests); rebind (saved per user); push / pop contexts |
 | `input_mouse` | `input.mouse` | Whether the window holds the mouse (fly look), and hand it back |
@@ -239,6 +240,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `sim_play` / `sim_stop` | `sim.*` | Enter / leave play mode |
 | `sim_status` / `sim_step` / `sim_pause` / `sim_speed` | `sim.*` | The deterministic fixed-tick simulation (scenes with a `sim_world` component, in play): status, run ticks now, pause, game speed |
 | `sim_hash` / `sim_record` / `sim_replay` | `sim.*` | Per-tick state hashes; record a replay file; replay one and report the first tick whose hash differs |
+| `rts_map_bake` / `rts_map_status` | `rts.map.*` | Bake the terrain, static colliders and navmesh into the `*.rtsmap` movement map (size-class passability, costs, heights, sectors, portals) and check whether it is stale |
 | `units_spawn` / `units_query` | `units.*` | Spawn simulation units (a command applied at the next tick); read them by team, owner, definition, id or region |
 | `scene_save` / `scene_load` | `scene.save` / `scene.load` | Project-relative JSON scene files |
 | `nav_bake` | `nav.bake` | Bake the navmesh for NPC agents |
@@ -382,7 +384,7 @@ with `server/discover`, and 2025-11-25 clients (and older) with the
   `scene_load`, `world_ground_height`, `terrain_status`,
   `physics_get_gravity`, `physics_set_gravity`, `script_list`,
   `shader_list`, `events_poll`, `project_build_status`, `scatter_stroke`,
-  `scatter_undo`, `scatter_info`. A reply that no
+  `scatter_undo`, `scatter_info`, `biome_preview`. A reply that no
   longer matches its schema (an engine of another version) is a tool error
   that says so.
 - **Resource links.** `scene_create` and `asset_spawn_model` link to the new

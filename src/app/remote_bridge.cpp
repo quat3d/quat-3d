@@ -315,6 +315,16 @@ struct RemoteBridge::Impl {
         return t.navmesh->polygon_count();
     }
 
+    engine::scene::RtsMapTerrain rts_map_terrain() {
+        const engine::terrain::TerrainStreamer* streamer =
+            t.terrain_streamer != nullptr && t.terrain_streamer->has_value()
+                ? &**t.terrain_streamer
+                : nullptr;
+        return quat::app::rts_map_terrain(t.scene->registry(), streamer, t.terrain_heightmap,
+                                          t.terrain_anchor != nullptr ? *t.terrain_anchor : glm::vec3(0.0F),
+                                          t.navmesh);
+    }
+
     [[nodiscard]] remote::FrameStats frame_stats() const {
         remote::FrameStats fs;
         fs.frame = *t.frame_counter;
@@ -408,6 +418,11 @@ struct RemoteBridge::Impl {
         }
         s.terrain_height = t.terrain_height;
         s.terrain_status = t.terrain_status;
+        s.terrain_tiles = [this] {
+            std::vector<engine::scene::BiomeGround> out;
+            for (const engine::scene::GroundTile& g : ground_tiles()) out.push_back({g.map, g.origin});
+            return out;
+        };
         s.net_status = t.net_status;
         s.spawn_model = [this](const std::filesystem::path& p) { return spawn_model(p); };
         s.reload_model = [this](const std::filesystem::path& p) {
@@ -431,6 +446,7 @@ struct RemoteBridge::Impl {
                                              t.project_root);
         };
         s.load_scene = [this](const std::filesystem::path& p) { return load_scene(p); };
+        s.rts_map_terrain = [this] { return rts_map_terrain(); };
         if (t.navmesh != nullptr) {
             s.nav_bake = [this] { return nav_bake(); };
             s.navmesh = [this]() -> const engine::nav::NavMesh* { return t.navmesh; };
@@ -685,11 +701,9 @@ struct RemoteBridge::Impl {
         }
     }
 
-    // The ground scatters stand on: the streamed tiles or the single editing
-    // tile of the (first) Terrain entity; none (flat ground) without terrain.
-    // While a tile is still generating the ground is known to exist but not
-    // where, so placements wait for it.
-    [[nodiscard]] engine::scene::ScatterGround scatter_ground() const {
+    // The resident terrain tiles, world origins: the streamed tiles or the
+    // single editing tile of the (first) Terrain entity; none without terrain.
+    [[nodiscard]] std::vector<engine::scene::GroundTile> ground_tiles() const {
         const entt::registry& r = t.scene->registry();
         const auto terrains = r.view<const engine::scene::Terrain>();
         if (terrains.begin() == terrains.end()) return {};
@@ -708,7 +722,16 @@ struct RemoteBridge::Impl {
             const float half = t.terrain_heightmap->tile_size_m * 0.5F;
             tiles.push_back({t.terrain_heightmap, anchor - glm::vec3(half, 0.0F, half)});
         }
-        return engine::scene::make_tile_ground(std::move(tiles));
+        return tiles;
+    }
+
+    // The ground scatters stand on (flat ground without terrain). While a
+    // tile is still generating the ground is known to exist but not where,
+    // so placements wait for it.
+    [[nodiscard]] engine::scene::ScatterGround scatter_ground() const {
+        const auto terrains = t.scene->registry().view<const engine::scene::Terrain>();
+        if (terrains.begin() == terrains.end()) return {};
+        return engine::scene::make_tile_ground(ground_tiles());
     }
 
     // R9.2 / R9.5: regenerate changed scatters and brush layers, then (re)build the models of
@@ -783,6 +806,14 @@ float RemoteBridge::advance_sim(float real_dt) {
     m.frame_next = (m.frame_next + 1) % Impl::k_frame_window;
     m.frame_count = std::min(m.frame_count + 1, Impl::k_frame_window);
     return m.clock.advance(real_dt);
+}
+
+engine::scene::RtsMapTerrain RemoteBridge::rts_map_terrain() {
+#if defined(QUAT_SHIPPING)
+    return {}; // not reached: Application sets no provider in shipping builds
+#else
+    return impl_->rts_map_terrain();
+#endif
 }
 
 std::expected<std::vector<entt::entity>, engine::core::Error>

@@ -111,7 +111,11 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   volume that follows the camera, traced through a voxel copy of the scene in
   compute, bounces sunlight and sky light — colour bleeding, darker interiors.
   Glass, water, rain, fog and lit particles take the same indirect light, so
-  fog in a closed room is lit by the room and not by the sky outside.
+  fog in a closed room is lit by the room and not by the sky outside. The
+  probes around glass, water and precipitation stay on even in open air; the
+  ocean's surface and the rain volume are large, so over open water or in rain
+  most probes trace rays (a ray cost, not a visual one), and at most 128
+  blended boxes are kept, the nearest the camera first.
   Off by default; turn it on with the `gi` render settings group
 - Temporal anti-aliasing and upscaling (TAAU) with per-object motion vectors for
   moving, skinned, instanced and wind-animated geometry; render scale modes
@@ -267,7 +271,10 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   `sim_world` component and Play; drive it with `units.spawn` /
   `units.query` / `sim.*` from Lua, the remote API or MCP — see
   [`docs/design/rts.md`](docs/design/rts.md) and
-  [`docs/remote-control.md`](docs/remote-control.md#simulation-roadmap-g210)
+  [`docs/remote-control.md`](docs/remote-control.md#simulation-roadmap-g210).
+  The simulation reads a baked `*.rtsmap` (movement grid with size classes,
+  costs and heights, sectors and portals; `rts.map.bake` / `rts.map.status`
+  and the `rts_map_bake` MCP tool, with a stale check)
 - Orbit / strategy camera rig: springs, pitch eased with zoom, grab-the-world
   drag, zoom to the cursor, ground following, bounds — see
   [`docs/camera-rig.md`](docs/camera-rig.md)
@@ -286,6 +293,13 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   with a face-normal filter), inclusion / exclusion masks, and painted brush
   layers whose seeded strokes replay exactly (undo = pop a stroke); placements
   are bit-identical on every platform — see [`docs/scatter.md`](docs/scatter.md)
+- Biome recipes on the terrain (`biome` component, in progress): vegetation
+  placed by height, slope, aspect, an aspect-shifted tree line, the erosion
+  fields and a clustering noise, recipes clearing ground for higher-priority
+  ones (canopy clearance), on a world-space hashed lattice so streamed
+  tiles meet without seams; preview the counts with `biome.preview` /
+  the `biome_preview` MCP tool (the GPU placement pass lands next) — see
+  [`docs/biome.md`](docs/biome.md)
 - NPC navigation (Recast/Detour navmesh), path following, patrol routes
 - Data-driven behaviour trees (JSON)
 - Multiplayer foundations: client/server transport, state replication,
@@ -993,6 +1007,7 @@ The plan lives in [`ROADMAP.md`](ROADMAP.md), grouped into tracks:
 | [`docs/geometry.md`](docs/geometry.md) | Runtime procedural geometry: polygons, straight-skeleton roofs, sweeps, stones, determinism |
 | [`docs/splines.md`](docs/splines.md) | Splines, curve networks and stroke capture (library, component, editor, remote, Lua) |
 | [`docs/scatter.md`](docs/scatter.md) | Scatter: terrain areas, curves, surfaces, masks and brush layers (components, determinism, remote, MCP, Lua) |
+| [`docs/biome.md`](docs/biome.md) | Biomes: vegetation recipes placed by terrain rules, competition by priority and clearance, determinism, the streaming rim strip, remote and MCP |
 | [`docs/cinematic-showcase.md`](docs/cinematic-showcase.md) | The CC0 cinematic forest scene: assets and credits, fetching, renders, the MCP recipe |
 | [`docs/reading/README.md`](docs/reading/README.md) | Reading list: the papers and talks behind the engine's techniques, with where each lives in the code |
 | [`docs/remote-control.md`](docs/remote-control.md) | The remote-control protocol AI tools use to drive the engine |

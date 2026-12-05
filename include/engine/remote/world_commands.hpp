@@ -49,7 +49,9 @@
 #include "engine/remote/rpc_server.hpp"
 #include "engine/renderer/hdri_sun.hpp"
 #include "engine/renderer/physical_camera.hpp"
+#include "engine/scene/biome_place.hpp"
 #include "engine/scene/debug_lines.hpp"
+#include "engine/scene/rts_map_api.hpp"
 #include "engine/weather/wind_field.hpp"
 
 namespace engine::core {
@@ -307,6 +309,9 @@ struct WorldServices {
     // transform, so edits earlier in a batch apply at once (issue #39).
     std::function<std::optional<float>(float local_x, float local_z)> terrain_height;
     std::function<TerrainStatus()>                                    terrain_status;
+    // The resident terrain tiles (world origins, anchor included) for
+    // biome.preview; the heightmaps stay valid until the next frame.
+    std::function<std::vector<scene::BiomeGround>()>                  terrain_tiles;
     // The networked session (net.status, #507). Empty: unavailable.
     std::function<NetStatus()>                                        net_status;
 
@@ -348,6 +353,9 @@ struct WorldServices {
 
     // Bake the navmesh from the current static world; returns its polygon count.
     std::function<std::expected<std::size_t, core::Error>()> nav_bake;
+    // The terrain tiles and navmesh rts.map.bake / rts.map.status read
+    // (G21.0b); without it the methods report themselves unavailable.
+    std::function<scene::RtsMapTerrain()> rts_map_terrain;
 
     // ---- Lighting environment (ROADMAP R21) --------------------------------------
     // The HDRI panorama's status, and loading one: `relative` is a project-

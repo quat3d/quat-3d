@@ -324,6 +324,10 @@ private:
     std::optional<ParticleRuntime>           particles_; // uploads flipbooks via terrain_transfer_
     std::optional<PrecipitationRuntime>      precipitation_;
     std::future<engine::terrain::Heightmap>  terrain_job_;
+    // terrain_job_ runs on the GPU backend (its producer progresses between
+    // frames), not on a CPU worker; polls count a CPU job's lockstep (#604).
+    bool                                     terrain_job_external_ = false;
+    std::uint32_t                            terrain_job_polls_ = 0;
     engine::terrain::CancelToken             terrain_cancel_; // stops terrain_job_ on the CPU
     engine::terrain::Heightmap               terrain_heightmap_; // CPU copy retained for physics (12.3)
     std::optional<engine::terrain::TerrainStreamer> terrain_streamer_; // 12.4
