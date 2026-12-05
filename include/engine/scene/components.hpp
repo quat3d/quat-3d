@@ -657,6 +657,24 @@ struct AudioListener {
 // reconciliation), so character_system leaves it alone. Runtime-only.
 struct NetDriven {};
 
+// Author-set visibility of an entity and everything below it in the scene
+// graph (E8.4b). `visible == false` hides it from every draw path (colour,
+// shadows, GI voxelisation, decals, particles, grass, picking); `enabled ==
+// false` additionally takes it out of the simulation (hidden, no scripts or
+// behaviours, no physics body). Absent means visible and enabled. Both are
+// inherited by descendants: see `visibility_system`, which derives the
+// runtime tags below, so draw paths test a tag instead of walking ancestors.
+struct Visibility {
+    bool visible = true;
+    bool enabled = true;
+};
+
+// Derived by `visibility_system` each tick (never serialised): the entity or
+// an ancestor has `Visibility::visible == false` or `enabled == false`.
+struct Hidden {};
+// Derived: the entity or an ancestor has `Visibility::enabled == false`.
+struct Disabled {};
+
 // Human-readable label. Editor-only metadata, not on any hot path.
 struct Name {
     std::string value;
