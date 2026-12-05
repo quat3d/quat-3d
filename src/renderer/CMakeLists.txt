@@ -107,6 +107,7 @@ add_library(engine_renderer STATIC
     wind_field_pass.cpp
     foliage_shading.cpp
     foliage_wind.cpp
+    biome_place_pass.cpp
     foliage_wind_pass.cpp
     ocean_lod.cpp
     ocean_sim_pass.cpp

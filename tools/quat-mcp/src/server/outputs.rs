@@ -403,6 +403,31 @@ pub struct BiomePreview {
     pub warning: Option<String>,
 }
 
+/// `biome_status`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BiomeStatus {
+    /// Whether a biome is being placed around the camera.
+    pub active: bool,
+    /// Resident (block, recipe) jobs.
+    pub jobs: u64,
+    /// Jobs whose instances are written.
+    pub placed: u64,
+    /// Jobs dropped by the instance budget (the farthest, lowest priority).
+    pub dropped: u64,
+    /// Instances in the pool.
+    pub instances: u64,
+    /// Chunks taken.
+    pub chunks: u64,
+    /// The pool's size in chunks.
+    pub budget_chunks: u64,
+    /// Instances per chunk.
+    pub chunk_instances: u64,
+    /// Jobs counted this frame.
+    pub counting: u64,
+    /// Jobs written this frame.
+    pub writing: u64,
+}
+
 /// A stable tool's output contract: its `outputSchema` and the check that
 /// a reply honours it. Built with [`contract`] in the tool's policy row.
 #[derive(Clone, Copy)]

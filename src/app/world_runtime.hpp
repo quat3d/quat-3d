@@ -28,6 +28,7 @@
 #include "app/module_runtime.hpp"
 #include "app/play_mode.hpp"
 #include "app/decal_runtime.hpp"
+#include "app/biome_runtime.hpp"
 #include "app/grass_runtime.hpp"
 #include "app/particle_runtime.hpp"
 #include "app/precipitation_runtime.hpp"
@@ -253,6 +254,8 @@ public:
     [[nodiscard]] engine::renderer::TerrainPass& terrain_pass() { return terrain_pass_; }
     // GPU grass (R9.3); null before init().
     [[nodiscard]] GrassRuntime* grass() { return grass_ ? &*grass_ : nullptr; }
+    // GPU biome placement (R14.4); null before init().
+    [[nodiscard]] BiomeRuntime* biome() { return biome_ ? &*biome_ : nullptr; }
     // Deferred decals (R24.1); null before init().
     [[nodiscard]] DecalRuntime* decals() { return decals_ ? &*decals_ : nullptr; }
     // GPU particles (R10.3); null before init().
@@ -320,6 +323,7 @@ private:
     engine::rhi::TransferContext             terrain_transfer_{};
     engine::renderer::TerrainPass            terrain_pass_;
     std::optional<GrassRuntime>              grass_; // samples terrain_pass_'s tiles
+    std::optional<BiomeRuntime>              biome_; // places on terrain_pass_'s tiles
     std::optional<DecalRuntime>              decals_; // uploads textures via terrain_transfer_
     std::optional<ParticleRuntime>           particles_; // uploads flipbooks via terrain_transfer_
     std::optional<PrecipitationRuntime>      precipitation_;

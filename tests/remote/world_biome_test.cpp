@@ -104,5 +104,34 @@ TEST_F(WorldBiome, ErrorsNameTheField) {
                 1000.0, 100.0);
 }
 
+class WorldBiomeStatus : public WorldCommands {};
+
+TEST_F(WorldBiomeStatus, UnavailableWithoutARenderer) {
+    register_commands();
+    EXPECT_NE(err("biome.status", Json::object(), rc::unavailable).find("GPU biome placement"), std::string::npos);
+}
+
+TEST_F(WorldBiomeStatus, ReportsTheGpuPlacement) {
+    services.biome_status = [] {
+        engine::remote::BiomeRuntimeStatus s;
+        s.active = true;
+        s.jobs = 12;
+        s.placed = 10;
+        s.instances = 4321;
+        s.chunks = 7;
+        s.budget_chunks = 2048;
+        s.chunk_instances = 1024;
+        return s;
+    };
+    register_commands();
+    const Json out = ok("biome.status");
+    EXPECT_EQ(out["active"], true);
+    EXPECT_EQ(out["jobs"], 12);
+    EXPECT_EQ(out["placed"], 10);
+    EXPECT_EQ(out["instances"], 4321);
+    EXPECT_EQ(out["budget_chunks"], 2048);
+    EXPECT_NE(err("biome.status", {{"verbose", true}}, rc::invalid_params).find("verbose"), std::string::npos);
+}
+
 } // namespace
 } // namespace quat::test

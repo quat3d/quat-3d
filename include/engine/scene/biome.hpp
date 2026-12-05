@@ -84,6 +84,9 @@ struct BiomeRecipe {
     // k_biome_clearance_cells of its own cells.
     std::int32_t priority = 0;
     float        clearance_m = 0.0F;
+    // Placed within this distance of the camera (in 128 m blocks; kept to
+    // 64 m beyond, biome_blocks.hpp). The CPU reference ignores it.
+    float range_m = 300.0F;
     // Rules over the ground.
     BiomeRange    height;           // metres
     BiomeRange    slope;            // degrees
@@ -110,6 +113,7 @@ struct BiomeRecipe {
 
 inline constexpr std::size_t k_max_biome_recipes = 32;
 inline constexpr float       k_max_biome_density = 10.0F; // per m²
+inline constexpr float       k_max_biome_range_m = 20000.0F;
 // A clearance reaches at most this many of the recipe's own cells, so a
 // competition test reads at most (2 x 3 + 1)² = 49 cells per competitor.
 inline constexpr float       k_biome_clearance_cells = 3.0F;

@@ -81,6 +81,7 @@ json encode_recipe(const BiomeRecipe& r) {
               {"min_spacing", r.min_spacing},
               {"priority", r.priority},
               {"clearance", r.clearance_m},
+              {"range", r.range_m},
               {"height", range_value(r.height)},
               {"slope", range_value(r.slope)},
               {"flow", range_value(r.flow)},
@@ -118,6 +119,7 @@ void decode_recipe(JsonFields& f, BiomeRecipe& r) {
     f.number("min_spacing", r.min_spacing, 0.0F, 1000.0F);
     f.integer("priority", r.priority, -1000, 1000);
     f.number("clearance", r.clearance_m, 0.0F, 1000.0F);
+    f.number("range", r.range_m, 0.0F, k_max_biome_range_m);
     read_rule(f, "height", r.height, -100000.0F, 100000.0F, 10000.0F);
     read_rule(f, "slope", r.slope, 0.0F, 90.0F, 90.0F);
     read_rule(f, "flow", r.flow, 0.0F, 1.0F, 1.0F);

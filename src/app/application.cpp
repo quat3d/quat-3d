@@ -582,6 +582,25 @@ void Application::connect_remote() {
     // terrain.status only (remote control): wired here, not in WorldRuntime,
     // whose library the shipping player shares with quat-player.
     remote_targets.terrain_status = [this] { return world_.terrain_status(); };
+    // biome.status (R14.4), remote control only as terrain.status.
+    remote_targets.biome_status = [this] {
+        engine::remote::BiomeRuntimeStatus out;
+        const BiomeRuntime* biome = world_.biome();
+        const engine::renderer::BiomePlacePass* pass = biome != nullptr ? biome->pass() : nullptr;
+        if (pass == nullptr) return out;
+        const auto& st = pass->stats();
+        out.active = st.jobs > 0;
+        out.jobs = st.jobs;
+        out.placed = st.placed;
+        out.dropped = st.dropped;
+        out.instances = st.instances;
+        out.chunks = st.chunks;
+        out.budget_chunks = pass->planner().config().budget_chunks;
+        out.chunk_instances = engine::scene::k_biome_chunk_instances;
+        out.counting = st.counting;
+        out.writing = st.writing;
+        return out;
+    };
     remote_targets.net_status = [this] {
         return net_status_of(world_.net(), world_.character_entity());
     };
@@ -850,6 +869,7 @@ bool Application::run_frame() {
     frame_inputs.debug_lines =
         debug_overlays_.collect(scene_.registry(), &world_.navmesh().mesh, shot_overlays);
     frame_inputs.grass = world_.grass();
+    frame_inputs.biome = world_.biome();
     frame_inputs.decals = world_.decals();
     frame_inputs.particles = world_.particles();
     if (PrecipitationRuntime* precipitation = world_.precipitation()) {

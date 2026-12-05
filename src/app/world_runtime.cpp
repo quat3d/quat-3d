@@ -191,6 +191,10 @@ void WorldRuntime::init(const engine::rhi::Device& device, engine::rhi::GpuAlloc
     }
     grass_.emplace(device, allocator, pipeline_cache, terrain_transfer_, shader_dir,
                    k_frames_in_flight);
+    // The biome pass reads its counts back when its ring returns to a slot:
+    // that frame must have finished, i.e. the ring outlasts the frames in flight.
+    static_assert(engine::renderer::biome_place_ring > k_frames_in_flight);
+    biome_.emplace(device, allocator, pipeline_cache, terrain_transfer_, shader_dir);
     decals_.emplace(device, allocator, pipeline_cache, terrain_transfer_, shader_dir,
                     k_frames_in_flight, project_root, engine_root);
     particles_.emplace(device, allocator, pipeline_cache, terrain_transfer_, shader_dir,

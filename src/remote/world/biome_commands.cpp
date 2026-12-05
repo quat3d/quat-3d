@@ -184,9 +184,26 @@ RpcResult biome_preview(Context& ctx, const Json& params) {
     return out;
 }
 
+// {} -> the GPU placement's state.
+RpcResult biome_status(Context& ctx, const Json& params) {
+    if (!ctx.services.biome_status) return unavailable("GPU biome placement");
+    core::JsonFields f(params, "");
+    if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
+    const BiomeRuntimeStatus s = ctx.services.biome_status();
+    return Json{{"active", s.active},       {"jobs", s.jobs},     {"placed", s.placed},
+                {"dropped", s.dropped},     {"instances", s.instances}, {"chunks", s.chunks},
+                {"budget_chunks", s.budget_chunks}, {"chunk_instances", s.chunk_instances},
+                {"counting", s.counting},   {"writing", s.writing}};
+}
+
 } // namespace
 
 void register_biome_commands(RpcServer& server, const ContextPtr& ctx) {
+    server.add_method("biome.status",
+                      "The GPU biome placement around the camera: {} -> {active, jobs (resident block x recipe "
+                      "jobs), placed (written), dropped (over the instance budget), instances, chunks, "
+                      "budget_chunks, chunk_instances, counting, writing (jobs dispatched this frame)}.",
+                      [ctx](const Json& p) { return biome_status(*ctx, p); });
     server.add_method("biome.preview",
                       "What a biome's recipes place on the resident terrain tiles (CPU reference): {entity? (default: "
                       "the first with a biome), recipe? (index or name), region?: {min: [x, z], max: [x, z]}, "

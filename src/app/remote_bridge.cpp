@@ -418,6 +418,7 @@ struct RemoteBridge::Impl {
         }
         s.terrain_height = t.terrain_height;
         s.terrain_status = t.terrain_status;
+        s.biome_status = t.biome_status;
         s.terrain_tiles = [this] {
             std::vector<engine::scene::BiomeGround> out;
             for (const engine::scene::GroundTile& g : ground_tiles()) out.push_back({g.map, g.origin});

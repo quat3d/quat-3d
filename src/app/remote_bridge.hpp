@@ -144,6 +144,7 @@ struct RemoteBridgeTargets {
     // Terrain heights above the anchor and generation state (world runtime).
     std::function<std::optional<float>(float local_x, float local_z)> terrain_height;
     std::function<engine::remote::TerrainStatus()>                    terrain_status;
+    std::function<engine::remote::BiomeRuntimeStatus()>               biome_status;
     // The networked session (net.status).
     std::function<engine::remote::NetStatus()>                        net_status;
     // The diffuse GI's chosen spacing and why (render.gi.status).
