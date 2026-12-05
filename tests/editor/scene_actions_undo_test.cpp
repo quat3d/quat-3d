@@ -102,6 +102,37 @@ TEST(SceneActionsUndo, ARefusedReparentRecordsNothing) {
     EXPECT_EQ(f.undo.stack.undo_count(), 0U);
 }
 
+TEST(SceneActionsUndo, DeleteUndoKeepsTheSiblingOrder) {
+    Fixture f;
+    const entt::entity root = f.scene.create_entity("root");
+    const entt::entity a = f.scene.create_entity("a");
+    const entt::entity b = f.scene.create_entity("b");
+    const entt::entity c = f.scene.create_entity("c");
+    f.scene.set_parent(a, root);
+    f.scene.set_parent(b, root);
+    f.scene.set_parent(c, root);
+    entt::entity selected = entt::null;
+    sh::delete_entity_tree(f.scene, b, selected, &f.undo);
+    ASSERT_TRUE(f.undo.undo(f.scene).has_value());
+    const auto& kids = f.reg().get<s::Children>(root).entities;
+    ASSERT_EQ(kids.size(), 3U);
+    EXPECT_TRUE(kids[0] == a && kids[1] == b && kids[2] == c);
+}
+
+TEST(SceneActionsUndo, APropertyEditStaysUndoableAfterAStructuralUndo) {
+    Fixture f;
+    const entt::entity lamp = f.scene.create_entity("lamp");
+    f.reg().emplace<s::PointLight>(lamp).lumens = 100.0F;
+    sh::PendingPropertyEdit pending = f.undo.begin_property_edit(f.scene, lamp, true);
+    f.reg().get<s::PointLight>(lamp).lumens = 200.0F;
+    f.undo.end_property_edit(pending, 0);
+    entt::entity selected = entt::null;
+    sh::delete_entity_tree(f.scene, lamp, selected, &f.undo);
+    ASSERT_TRUE(f.undo.undo(f.scene).has_value()); // the lamp is back under its id
+    ASSERT_TRUE(f.undo.undo(f.scene).has_value()) << "the earlier property step still applies";
+    EXPECT_FLOAT_EQ(f.reg().get<s::PointLight>(lamp).lumens, 100.0F);
+}
+
 } // namespace
 
 #endif // ENGINE_EDITOR
