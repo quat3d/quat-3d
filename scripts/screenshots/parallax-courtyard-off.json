@@ -8,7 +8,7 @@
     "QUAT_SCENE": "@OUT@/parallax_courtyard_off.json"
   },
   "caption": "parallax-courtyard with relief off (render_settings.parallax.enabled false): the same materials drawn flat, for an off vs on comparison",
-  "shard": 2,
+  "shard": 1,
   "assets": "assets/showcase/parallax/assets.json",
   "notes": [
     "R28: the parallax-courtyard scene with parallax.enabled false, written to",

@@ -10,7 +10,6 @@
     "QUAT_TIME_SCALE": "0"
   },
   "caption": "Clouds v2: cumulus at sunset (world clock)",
-  "shard": 1,
   "checks": [
     {
       "args": "--min-cloud-form 1.4",

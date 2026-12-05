@@ -4,6 +4,5 @@
   "env": {
     "QUAT_NO_UI": "1"
   },
-  "caption": "Showcase scene, no UI",
-  "shard": 1
+  "caption": "Showcase scene, no UI"
 }

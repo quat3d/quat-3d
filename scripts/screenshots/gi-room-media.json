@@ -6,7 +6,7 @@
     "QUAT_SCENE": "@OUT@/gi_room_media.json"
   },
   "caption": "GI for the forward passes (R15.2): gi-room filled with fog, with a glass pane and a blended pane; the fog, the glass's reflection and the pane are lit by the room's bounced light, not by the sky outside",
-  "shard": 2,
+  "shard": 1,
   "notes": [
     "R15.2.1: gi_room.json plus a fog volume filling the room, a glass pane",
     "and an orange blended pane (written to OUT_DIR by ci-screenshots.sh).",

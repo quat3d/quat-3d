@@ -6,7 +6,6 @@
     "QUAT_HDRI": "hdri-cache/kloofendal_48d_partly_cloudy_2k.hdr"
   },
   "caption": "Showcase lit by a CC0 Poly Haven HDRI (R21: HDRI IBL, its sun as the shadowed light, SSR)",
-  "shard": 1,
   "hdris": [
     "kloofendal_48d_partly_cloudy 2k"
   ]

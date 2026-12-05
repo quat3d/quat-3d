@@ -6,7 +6,7 @@
     "QUAT_SCENE": "assets/scenes/decals_courtyard.json"
   },
   "caption": "Decals (R24.1/R24.2): road paint over a crack (sort order), a normal-mapped crack and metal drain grate, an oil stain kept off the crate's sides by the angle fade, moss projected onto the wall, and an arrow sticker on a glass pane",
-  "shard": 2,
+  "shard": 1,
   "notes": [
     "R24.1: every decal writes the GBuffer before lighting, so it is lit and",
     "shadowed with the surface. The arrow (sort_order 1) paints over the crack",

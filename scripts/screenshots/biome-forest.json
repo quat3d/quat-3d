@@ -1,0 +1,23 @@
+{
+  "order": 2710,
+  "frames": 60,
+  "timeout": 900,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_PLAY": "1",
+    "QUAT_GAME_CAMERA": "1",
+    "QUAT_WINDOW_SIZE": "960x540",
+    "QUAT_SCENE": "assets/scenes/biome_forest.json"
+  },
+  "caption": "GPU biome placement (R14.4): spruce, birch, boulders and bushes placed by recipe rules",
+  "assets": "assets/showcase/cinematic/assets.json",
+  "notes": [
+    "A biome on terrain-forest's ground: four recipes the GPU places in 128 m",
+    "blocks around the camera and draws from the biome arena through the culled",
+    "instanced pipeline (levels of detail, cascaded shadows). Spruce (priority 3,",
+    "slope <= 30 deg) clear a 3 m canopy of the lower recipes; birch gather in",
+    "40 m patches; boulders lean with the ground; bushes clump in 15 m patches.",
+    "60 frames: a block is counted, read back three frames later and written,",
+    "a few blocks per frame."
+  ]
+}

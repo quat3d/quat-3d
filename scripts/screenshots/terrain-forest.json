@@ -10,6 +10,7 @@
     "QUAT_SCENE": "assets/scenes/terrain_forest.json"
   },
   "caption": "Fir forest on forest-floor terrain (R26.1 + hashed alpha foliage R26.3)",
+  "shard": 2,
   "assets": "assets/showcase/cinematic/assets.json",
   "notes": [
     "Layered terrain material (R26): a meadow valley under scree, rock and",

@@ -5,5 +5,6 @@
     "QUAT_NO_UI": "1",
     "QUAT_TERRAIN": "1"
   },
-  "caption": "Showcase + GPU-generated terrain tile"
+  "caption": "Showcase + GPU-generated terrain tile",
+  "shard": 2
 }

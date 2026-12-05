@@ -7,7 +7,6 @@
     "QUAT_SCENE": "assets/scenes/foliage_backlit.json"
   },
   "caption": "Foliage wind and translucency (R14.2): oaks, birches, bushes and spruces against a low sun, leaves glowing through (two-sided foliage shading), bending and swaying in a 13 m/s gusty wind",
-  "shard": 2,
   "notes": [
     "R14.2: a small grove of the generated nature models (assets/meshes/nature,",
     "with quat_foliage extras) on a flat meadow, weather wind 13 m/s toward +X",
