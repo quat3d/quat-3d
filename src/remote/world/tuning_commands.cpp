@@ -100,6 +100,10 @@ RpcResult gi_status(Context& ctx, const Json& params) {
                 {"spacing_m", s.spacing_m},
                 {"free_height_m", s.automatic && s.measured ? Json(s.free_height_m) : Json(nullptr)},
                 {"frozen", s.frozen},
+                {"spacing_limited", s.limited},
+                {"wanted_spacing_m", s.wanted_spacing_m},
+                {"probes_per_cascade", s.probes_per_cascade},
+                {"rays_per_frame", s.rays_per_frame},
                 {"probes_xz", s.probes_xz},
                 {"probes_y", s.probes_y},
                 {"cascades", s.cascades}};

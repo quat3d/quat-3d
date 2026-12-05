@@ -4,6 +4,7 @@
 // only after several agreeing measurements, and frozen for reproducible
 // runs. CPU-only (meshes with bounds, no GPU).
 
+#include <cstdint>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -182,7 +183,17 @@ TEST(GiAutoSpacing, ASwitchWaitsForAgreeingMeasurements) {
     }
 }
 
-// A reproducible run chooses on the first frame with draws and never again,
+// Runs `frames` frames of `items` and returns the last spacing.
+float run_frames(r::GiAutoSpacing& chooser, const std::vector<r::DrawItem>& items, unsigned frames,
+                 bool reproducible = true, glm::vec3 camera = k_camera) {
+    float spacing = 0.0F;
+    for (unsigned f = 0; f < frames; ++f) {
+        spacing = chooser.resolve(r::GiSettings{}, items, camera, reproducible).probe_spacing_m;
+    }
+    return spacing;
+}
+
+// A reproducible run chooses once the scene has loaded, then never again,
 // whatever the camera sees later.
 TEST(GiAutoSpacing, AReproducibleRunChoosesOnceAndFreezes) {
     const Room low(4.0F);
@@ -192,12 +203,77 @@ TEST(GiAutoSpacing, AReproducibleRunChoosesOnceAndFreezes) {
     // The scene is still loading: nothing chosen, nothing frozen.
     EXPECT_FLOAT_EQ(auto_spacing.resolve(s, {}, k_camera, true).probe_spacing_m, 1.5F);
     EXPECT_FALSE(auto_spacing.status().frozen);
+    // The first measurement picks, a second agreeing one freezes it.
     EXPECT_FLOAT_EQ(auto_spacing.resolve(s, low.items(), k_camera, true).probe_spacing_m, 0.75F);
+    EXPECT_FALSE(auto_spacing.status().frozen);
+    run_frames(auto_spacing, low.items(), r::GiAutoSpacing::k_measure_frames);
     EXPECT_TRUE(auto_spacing.status().frozen);
     for (unsigned f = 0; f < 10 * r::GiAutoSpacing::k_measure_frames; ++f) {
         EXPECT_FLOAT_EQ(auto_spacing.resolve(s, high.items(), {3.0F, 1.6F, 2.0F}, true).probe_spacing_m,
                         0.75F);
     }
+}
+
+// The first frames with draws can be a partial scene: only the floor has
+// loaded. That must neither freeze at the default nor at the wrong rung.
+TEST(GiAutoSpacing, AReproducibleRunDoesNotFreezeOnAPartialScene) {
+    const Room room(4.0F);
+    r::GiAutoSpacing auto_spacing;
+    const std::vector<r::DrawItem> floor_only{{&room.floor, nullptr, glm::mat4(1.0F)}};
+    // The floor alone, for a few measure periods (fewer than the open-air settle).
+    EXPECT_FLOAT_EQ(run_frames(auto_spacing, floor_only, 3 * r::GiAutoSpacing::k_measure_frames), 1.5F);
+    EXPECT_FALSE(auto_spacing.status().frozen);
+    EXPECT_FALSE(auto_spacing.status().measured);
+    // The roof arrives (a new draw count): measured, picked, not yet frozen ...
+    EXPECT_FLOAT_EQ(run_frames(auto_spacing, room.items(), 1), 0.75F);
+    EXPECT_TRUE(auto_spacing.status().measured);
+    EXPECT_FALSE(auto_spacing.status().frozen);
+    // ... frozen once the answer holds.
+    EXPECT_FLOAT_EQ(run_frames(auto_spacing, room.items(), r::GiAutoSpacing::k_measure_frames), 0.75F);
+    EXPECT_TRUE(auto_spacing.status().frozen);
+}
+
+// Draws that keep arriving keep it open; open air that stays put freezes at the default.
+TEST(GiAutoSpacing, AReproducibleRunFreezesOpenAirOnceItHasSettled) {
+    const Room room(4.0F);
+    r::GiAutoSpacing auto_spacing;
+    const std::vector<r::DrawItem> floor_only{{&room.floor, nullptr, glm::mat4(1.0F)}};
+    run_frames(auto_spacing, floor_only,
+               (r::GiAutoSpacing::k_unmeasured_settle - 1) * r::GiAutoSpacing::k_measure_frames);
+    EXPECT_FALSE(auto_spacing.status().frozen);
+    EXPECT_FLOAT_EQ(run_frames(auto_spacing, floor_only, 2 * r::GiAutoSpacing::k_measure_frames), 1.5F);
+    EXPECT_TRUE(auto_spacing.status().frozen);
+    EXPECT_FLOAT_EQ(run_frames(auto_spacing, room.items(), 5), 1.5F); // frozen: the roof changes nothing
+}
+
+// 0.5 m would need 32 x 16 x 32 probes a cascade: the budget keeps the room at 0.75 m.
+TEST(GiAutoSpacing, TheProbeBudgetHoldsTheFinestRungBack) {
+    const Room closet(2.5F); // 2.5 m wants 0.5 m
+    r::GiAutoSpacing auto_spacing;
+    const r::GiSettings out = auto_spacing.resolve(r::GiSettings{}, closet.items(), k_camera, false);
+    EXPECT_FLOAT_EQ(out.probe_spacing_m, 0.75F);
+    EXPECT_TRUE(auto_spacing.status().limited);
+    EXPECT_FLOAT_EQ(auto_spacing.status().wanted_spacing_m, 0.5F);
+    EXPECT_FLOAT_EQ(auto_spacing.status().spacing_m, 0.75F);
+    EXPECT_LE(r::gi_cost(out).probes_per_cascade, r::k_gi_auto_max_probes);
+    // A 4 m room is not limited.
+    r::GiAutoSpacing other;
+    const Room room(4.0F);
+    EXPECT_FLOAT_EQ(other.resolve(r::GiSettings{}, room.items(), k_camera, false).probe_spacing_m, 0.75F);
+    EXPECT_FALSE(other.status().limited);
+}
+
+// The cost of every rung the chooser can emit, for the docs and the budget.
+TEST(GiAutoSpacing, EveryRungOnTheLadderFitsTheBudgetOrIsTheCoarsest) {
+    std::uint64_t previous = 0;
+    for (const float spacing : r::k_gi_spacing_ladder) {
+        const r::GiCost cost = r::gi_cost(r::gi_settings_with_spacing(r::GiSettings{}, spacing));
+        EXPECT_GT(cost.rays_per_frame, 0U);
+        if (previous != 0) EXPECT_LE(cost.probes_per_cascade, previous) << spacing; // coarser: not more
+        previous = cost.probes_per_cascade;
+    }
+    EXPECT_EQ(r::gi_cost(r::gi_settings_with_spacing(r::GiSettings{}, 0.5F)).probes_per_cascade, 16384U);
+    EXPECT_EQ(r::gi_cost(r::gi_settings_with_spacing(r::GiSettings{}, 0.75F)).probes_per_cascade, 6336U);
 }
 
 // The same scene gives the same spacing and settings every time.

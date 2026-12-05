@@ -596,12 +596,17 @@ void Application::connect_remote() {
         s.free_height_m = spacing.free_height_m;
         // Auto: what the chooser picked (the default before its first frame).
         s.spacing_m = gi.auto_spacing() ? spacing.spacing_m : gi.spacing_m();
+        s.limited = gi.auto_spacing() && spacing.limited;
+        s.wanted_spacing_m = gi.auto_spacing() ? spacing.wanted_spacing_m : s.spacing_m;
         const engine::renderer::GiSettings run = gi.auto_spacing()
             ? engine::renderer::gi_settings_with_spacing(gi, s.spacing_m)
             : gi;
         s.probes_xz = static_cast<std::uint32_t>(run.sanitized().probes_xz);
         s.probes_y = static_cast<std::uint32_t>(run.sanitized().probes_y);
         s.cascades = static_cast<std::uint32_t>(run.sanitized().cascades);
+        const engine::renderer::GiCost cost = engine::renderer::gi_cost(run);
+        s.probes_per_cascade = cost.probes_per_cascade;
+        s.rays_per_frame = cost.rays_per_frame;
         return s;
     };
     remote_targets.device_input = &device_injection_; // input.inject_device (#276)

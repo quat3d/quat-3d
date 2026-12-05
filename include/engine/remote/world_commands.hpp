@@ -193,6 +193,10 @@ struct GiStatus {
     bool          measured = false;  // the last measurement found a floor and a ceiling
     float         free_height_m = 0.0F;
     float         spacing_m = 1.5F;  // what the cache runs with
+    bool          limited = false;   // the probe budget made it coarser than the room wants
+    float         wanted_spacing_m = 1.5F; // the room's pick, before the budget
+    std::uint64_t probes_per_cascade = 0;
+    std::uint64_t rays_per_frame = 0; // the cache's tracing cost each frame
     std::uint32_t probes_xz = 0;     // the finest volume's probes across (auto may widen it)
     std::uint32_t probes_y = 0;
     std::uint32_t cascades = 0;

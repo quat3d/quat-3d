@@ -630,7 +630,14 @@ JSON-RPC over loopback TCP to the engine.
       **Done (PR #622):** `gi.probe_spacing_m` 0 (the default) is auto: the
       free height around the camera picks 0.5, 0.75, 1.0 or 1.5 m
       (`gi_auto_spacing.hpp`); gi-room reads within 0.75 to 1.33 on the
-      engine's picks. Corners below the probe spacing (0.2 m from two walls,
+      engine's picks (defaults except the hysteresis, 0.5, the cache's settling
+      time only). Cost, per cascade: 1.5 m 2048 probes, 1.0 m 2592, 0.75 m
+      6336, 0.5 m 16384; at 3 cascades, 128 rays, update period 4 that is
+      0.2, 0.25, 0.61 and 1.6 million rays a frame. The auto pick is held to
+      6400 probes per cascade (0.5 m falls to 0.75 m, with a warning and
+      `spacing_limited` in `render.gi.status`); a re-lattice builds the new
+      atlases alongside and retires the old ones with the frames in flight.
+      Corners below the probe spacing (0.2 m from two walls,
       1.7 of the path tracer) stay a known limit, guarded at 1.8: #625
       (v0.5.0).
 - [ ] **R16 — Water.** FFT ocean (JONSWAP) with single-layer water shading and

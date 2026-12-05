@@ -31,7 +31,15 @@ TEST_F(WorldGiStatus, AutoReportsThePickAndTheHeightBehindIt) {
     status.probes_xz = 24;
     status.probes_y = 8;
     status.cascades = 3;
+    status.limited = true;
+    status.wanted_spacing_m = 0.5F;
+    status.probes_per_cascade = 6336;
+    status.rays_per_frame = 608256;
     const Json s = ok("render.gi.status");
+    EXPECT_EQ(s["spacing_limited"], true);
+    EXPECT_FLOAT_EQ(s["wanted_spacing_m"].get<float>(), 0.5F);
+    EXPECT_EQ(s["probes_per_cascade"], 6336);
+    EXPECT_EQ(s["rays_per_frame"], 608256);
     EXPECT_EQ(s["enabled"], true);
     EXPECT_EQ(s["probe_spacing"], "auto");
     EXPECT_FLOAT_EQ(s["spacing_m"].get<float>(), 0.75F);

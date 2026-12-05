@@ -114,24 +114,56 @@ GiSettings gi_settings_with_spacing(const GiSettings& settings, float spacing_m)
     return s;
 }
 
+GiCost gi_cost(const GiSettings& settings) {
+    const GiSettings s = settings.sanitized();
+    GiCost c;
+    c.probes_per_cascade = static_cast<std::uint64_t>(s.probes_xz) * static_cast<std::uint64_t>(s.probes_y) *
+                           static_cast<std::uint64_t>(s.probes_xz);
+    c.rays_per_frame = c.probes_per_cascade * static_cast<std::uint64_t>(s.cascades) *
+                       static_cast<std::uint64_t>(s.rays_per_probe) /
+                       static_cast<std::uint64_t>(s.update_period);
+    return c;
+}
+
+namespace {
+
+// The finest rung at or coarser than `rung` whose lattice fits the probe budget.
+int rung_within_budget(const GiSettings& settings, int rung) {
+    const int last = static_cast<int>(k_gi_spacing_ladder.size()) - 1;
+    while (rung < last &&
+           gi_cost(gi_settings_with_spacing(settings, k_gi_spacing_ladder[static_cast<std::size_t>(rung)]))
+                   .probes_per_cascade > k_gi_auto_max_probes) {
+        ++rung;
+    }
+    return rung;
+}
+
+} // namespace
+
 GiSettings GiAutoSpacing::resolve(const GiSettings& settings, std::span<const DrawItem> items,
                                   const glm::vec3& camera, bool reproducible) {
     status_.automatic = settings.auto_spacing();
     if (!status_.automatic) {
         status_.frozen = false;
         status_.spacing_m = settings.spacing_m();
+        status_.wanted_spacing_m = status_.spacing_m;
+        status_.limited = false;
         status_.rung = -1;
         // Start over if it goes back to auto.
         measured_draws_ = static_cast<std::size_t>(-1);
         candidate_ = -1;
         candidate_count_ = 0;
+        last_wanted_ = -1;
+        stable_ = 0;
+        settled_ = 0;
         return settings;
     }
     if (status_.frozen) return gi_settings_with_spacing(settings, status_.spacing_m);
-    // Nothing to measure yet (the scene is still loading): the default,
-    // and a reproducible run waits for its draws.
+    // Nothing to measure yet (the scene is still loading): the default.
     if (items.empty()) {
         status_.spacing_m = GiSettings::k_default_spacing_m;
+        status_.wanted_spacing_m = status_.spacing_m;
+        status_.limited = false;
         return gi_settings_with_spacing(settings, status_.spacing_m);
     }
     const bool changed = items.size() != measured_draws_;
@@ -144,7 +176,7 @@ GiSettings GiAutoSpacing::resolve(const GiSettings& settings, std::span<const Dr
         const int last = static_cast<int>(k_gi_spacing_ladder.size()) - 1;
         const int wanted = h.measured ? pick_gi_spacing_rung(h.height_m, status_.rung) : last;
         if (status_.rung < 0 || reproducible) {
-            status_.rung = wanted; // the first choice, and a reproducible run's only one
+            status_.rung = wanted; // the first choice; a reproducible run follows it until it freezes
             candidate_ = -1;
             candidate_count_ = 0;
         } else if (wanted == status_.rung) {
@@ -159,9 +191,20 @@ GiSettings GiAutoSpacing::resolve(const GiSettings& settings, std::span<const Dr
                 candidate_count_ = 0;
             }
         }
-        status_.spacing_m = k_gi_spacing_ladder[static_cast<std::size_t>(status_.rung)];
-        if (reproducible) status_.frozen = true;
+        if (reproducible) {
+            // Freeze on a loaded scene: a valid measurement that two periods
+            // in a row agreed on (with the draw count unchanged), or open air
+            // that stayed unchanged for several periods.
+            settled_ = changed ? 0 : settled_ + 1;
+            stable_ = (!changed && h.measured && wanted == last_wanted_) ? stable_ + 1 : 0;
+            if (stable_ >= 1 || (!h.measured && settled_ >= k_unmeasured_settle)) status_.frozen = true;
+        }
+        last_wanted_ = h.measured ? wanted : -1;
     }
+    const int effective = rung_within_budget(settings, status_.rung);
+    status_.limited = effective != status_.rung;
+    status_.wanted_spacing_m = k_gi_spacing_ladder[static_cast<std::size_t>(status_.rung)];
+    status_.spacing_m = k_gi_spacing_ladder[static_cast<std::size_t>(effective)];
     return gi_settings_with_spacing(settings, status_.spacing_m);
 }
 

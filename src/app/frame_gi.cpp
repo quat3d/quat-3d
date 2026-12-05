@@ -77,6 +77,16 @@ FrameRenderer::add_gi(engine::rhi::RenderGraph& graph, const FrameInputs& in, co
         requested, fs.draws, camera, engine::core::async_lockstep());
     // A manual spacing with fewer than four probe rows between floor and
     // ceiling: say so once per spacing.
+    // An auto pick the probe budget made coarser: say so once per spacing.
+    if (const auto& st = gi_auto_.status(); st.automatic && st.limited && st.spacing_m != gi_budget_warned_m_) {
+        gi_budget_warned_m_ = st.spacing_m;
+        std::fprintf(stderr,
+                     "[warn] GI auto spacing: this room wants %.2f m probes, but that is more than %llu probes "
+                     "per cascade; using %.2f m (render.gi.status shows it as spacing_limited)\n",
+                     static_cast<double>(st.wanted_spacing_m),
+                     static_cast<unsigned long long>(engine::renderer::k_gi_auto_max_probes),
+                     static_cast<double>(st.spacing_m));
+    }
     if (!gi_auto_.status().automatic) {
         if (const auto warning = gi_spacing_.check(fs.draws, camera, settings.spacing_m())) {
             std::fprintf(stderr, "[warn] %s\n", warning->c_str());

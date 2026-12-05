@@ -515,15 +515,15 @@ TEST(GpuGiRoom, TheLookupAcrossTheBlendedPaneIsSmooth) {
 // spacing from both walls (0.4 m), where the cache claims resolution, bounded
 // at that.
 void check_walls(quat::test::GpuContext& g, const r::GiSettings& gi, float close_corner_most,
-                 float half_corner_most) {
+                 float half_corner_most, int frames = k_frames) {
     const occ::Camera cam = gi_room_camera();
     auto scene = make_scene(g, gi_room_boxes(), {colors().begin(), colors().end()}, cam);
     ASSERT_OK(scene);
     auto passes = make_passes(g);
     ASSERT_OK(passes);
-    ASSERT_OK(render(g, *passes, *scene, gi_room_sun(), gi, k_frames));
+    ASSERT_OK(render(g, *passes, *scene, gi_room_sun(), gi, frames));
     const r::ProbeCascade& cascade = passes->probes.cascade();
-    const r::GpuProbeVolume c = r::make_gpu_probe_volume(cascade, cascade, false, gi, k_frames - 1,
+    const r::GpuProbeVolume c = r::make_gpu_probe_volume(cascade, cascade, false, gi, frames - 1,
                                                          passes->tracer->hit_distance_error());
     const TracedScene traced = gi_room_traced({colors().begin(), colors().end()});
     struct Spot {
@@ -584,15 +584,20 @@ TEST(GpuGiRoom, TheLookupBesideAWallAndInACornerMatchesAPathTracedReference) {
 }
 
 // The settings the engine picks for gi-room with nothing set per scene
-// (#442): the defaults, the probe spacing chosen from the room's free height
-// (a reproducible run: once, from the first frame's draws), and the
-// settings that only let the test settle in k_frames (hysteresis, one
-// update period) and keep it quick (one cascade: the finest alone lights the
-// room, whose every point it covers).
+// (#442): the defaults (three cascades, an update period of 4, 128 rays), the
+// probe spacing chosen from the room's free height by the chooser run as it
+// runs in a reproducible capture (the frames until it freezes). The one
+// override is the hysteresis (0.5 instead of 0.97): it is only the cache's
+// settling time, which would need ~170 frames on lavapipe instead of
+// k_auto_frames; it does not change what the cache converges to.
 struct AutoRoom {
     r::GiSettings        gi;
     r::GiSpacingStatus   status;
 };
+
+// Frames for the hysteresis above to settle with the default update period of 4
+// (each probe updates every 4th frame: 6 updates, 0.5^4 per update).
+constexpr int k_auto_frames = 24;
 
 AutoRoom auto_room_settings(const Scene& scene, const occ::Camera& cam) {
     r::GiSettings requested; // every default, spacing auto
@@ -600,11 +605,13 @@ AutoRoom auto_room_settings(const Scene& scene, const occ::Camera& cam) {
     r::GiAutoSpacing chooser;
     const std::vector<r::DrawItem> items = scene.draws();
     AutoRoom out;
-    out.gi = chooser.resolve(requested, items, cam.position, /*reproducible=*/true);
+    // The engine's frames before the pick freezes (a loaded scene's draw
+    // count, then two agreeing measurements).
+    for (unsigned f = 0; f < 4 * r::GiAutoSpacing::k_measure_frames && !chooser.status().frozen; ++f) {
+        out.gi = chooser.resolve(requested, items, cam.position, /*reproducible=*/true);
+    }
     out.status = chooser.status();
     out.gi.hysteresis = 0.5F;
-    out.gi.update_period = 1;
-    out.gi.cascades = 1;
     return out;
 }
 
@@ -635,7 +642,7 @@ TEST(GpuGiRoom, IndirectLightMatchesAPathTracedReferenceOnTheEnginesAutoSettings
     auto scene = make_scene(*g, gi_room_boxes(), {colors().begin(), colors().end()}, cam);
     ASSERT_OK(scene);
     const AutoRoom room = auto_room_settings(*scene, cam);
-    auto img = render_indirect(*g, *scene, k_frames, room.gi);
+    auto img = render_indirect(*g, *scene, k_auto_frames, room.gi);
     ASSERT_OK(img);
     const TracedScene traced = gi_room_traced({colors().begin(), colors().end()});
     std::string dump;
@@ -666,7 +673,7 @@ TEST(GpuGiRoom, TheLookupBesideAWallAndInACornerOnTheEnginesAutoSettings) {
     const occ::Camera cam = gi_room_camera();
     auto scene = make_scene(*g, gi_room_boxes(), {colors().begin(), colors().end()}, cam);
     ASSERT_OK(scene);
-    check_walls(*g, auto_room_settings(*scene, cam).gi, 1.8F, 1.33F);
+    check_walls(*g, auto_room_settings(*scene, cam).gi, 1.8F, 1.33F, k_auto_frames);
 }
 
 } // namespace

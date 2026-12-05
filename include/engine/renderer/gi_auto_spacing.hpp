@@ -25,11 +25,21 @@
 //    measurements, since a change re-lattices the cache (a few frames of
 //    convergence).
 //  * Reproducible runs (a fixed frame time; captures, CI screenshots) choose
-//    once, on the first frame with draws, and never change: a re-lattice must
-//    not land in a captured frame.
+//    once and never change: a re-lattice must not land in a captured frame.
+//    The choice waits for a loaded scene: it freezes once two measurements in
+//    a row (a measure period apart) see the same draw count and the same
+//    answer, or, when nothing can be measured (open air), once the draw count
+//    has stayed put for k_unmeasured_settle periods. Until then the cache
+//    follows the measurement undebounced.
+//  * A cost budget: a finer spacing means more probes (the lattice widens to
+//    keep the room covered), so a rung whose finest cascade would hold more
+//    than k_gi_auto_max_probes probes is skipped for the next coarser one
+//    that fits (0.5 m would need 32 x 16 x 32 = 16384). The status says when
+//    the budget lowered the pick.
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 
 #include <glm/glm.hpp>
@@ -51,6 +61,18 @@ inline constexpr float k_gi_auto_rows = 5.0F;
 // and the fade band of the volume's outermost spacing below the top).
 inline constexpr float k_gi_auto_extent_m = 18.0F;
 inline constexpr float k_gi_auto_height_m = 8.0F;
+
+// The most probes one cascade may hold on an auto pick: the 0.75 m rung of a
+// room (24 x 11 x 24 = 6336), about 3x the default 1.5 m lattice.
+inline constexpr std::uint64_t k_gi_auto_max_probes = 6400;
+
+// What a GI configuration costs each frame: the finest cascade's probes, and
+// the rays traced (every cascade, 1 / update_period of the probes per frame).
+struct GiCost {
+    std::uint64_t probes_per_cascade = 0;
+    std::uint64_t rays_per_frame = 0;
+};
+[[nodiscard]] GiCost gi_cost(const GiSettings& settings);
 
 struct GiFreeHeight {
     bool  measured = false;
@@ -83,13 +105,16 @@ struct GiSpacingStatus {
     bool  measured = false;   // the last measurement found a floor and a ceiling
     float free_height_m = 0.0F;
     float spacing_m = GiSettings::k_default_spacing_m; // what the cache uses
-    int   rung = -1;
+    int   rung = -1;           // the rung the height wants (before the budget)
+    bool  limited = false;     // the probe budget made spacing_m coarser than `rung`
+    float wanted_spacing_m = GiSettings::k_default_spacing_m; // the rung's, before the budget
 };
 
 class GiAutoSpacing {
 public:
     static constexpr unsigned k_measure_frames = 30;  // re-measure this often ...
     static constexpr unsigned k_debounce = 3;         // ... and switch after this many agreeing measurements
+    static constexpr unsigned k_unmeasured_settle = 10; // reproducible: freeze open air after this many periods
 
     // The settings the cache runs with this frame: `settings` as is for a
     // manual spacing, else with the auto spacing applied. `reproducible`:
@@ -105,6 +130,9 @@ private:
     unsigned        since_measured_ = 0;
     int             candidate_ = -1;
     unsigned        candidate_count_ = 0;
+    int             last_wanted_ = -1;   // the previous measurement's rung (-1: none / unmeasured)
+    unsigned        stable_ = 0;         // reproducible: consecutive agreeing measurements
+    unsigned        settled_ = 0;        // reproducible: periods with an unchanged draw count
 };
 
 } // namespace engine::renderer
