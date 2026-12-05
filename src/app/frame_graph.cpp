@@ -352,7 +352,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // tile's images live on for three frames (terrain_pass.cpp).
     if (in.biome != nullptr) {
         in.biome->add_to_graph(graph, *in.registry, cam.position, in.terrain, in.terrain_anchor,
-                               settings_.biome, lod_slots_);
+                               settings_.biome, lod_slots_, foliage_wind, settings_.foliage);
         in.biome->append_draws(batches.opaque, batches.shadow);
     }
     const engine::renderer::InstancedDrawList& shadow_batches = batches.shadow;

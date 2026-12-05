@@ -100,7 +100,87 @@ FoliageWindPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     auto pipeline = cache.create_compute_pipeline(info);
     if (!pipeline) return std::unexpected(pipeline.error());
     out.pipeline_ = std::move(*pipeline);
+    info.entry = "range_main";
+    auto range = cache.create_compute_pipeline(info);
+    if (!range) return std::unexpected(range.error());
+    out.range_pipeline_ = std::move(*range);
     return out;
+}
+
+std::expected<void, core::Error> FoliageWindPass::ensure_output(VkDeviceSize bytes) {
+    if (bytes <= output_capacity_) return {};
+    // Growing frees the old buffer: safe, this pass's previous frame is
+    // complete (one instance per frame slot, see the header).
+    const VkDeviceSize capacity = std::max(kMinOutputBytes, std::bit_ceil(bytes));
+    auto buffer = allocator_->create_buffer(
+        capacity,
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+            VK_BUFFER_USAGE_TRANSFER_SRC_BIT, // tests read it back
+        VMA_MEMORY_USAGE_AUTO, 0);
+    if (!buffer) return fail(std::string("foliage wind buffer: ") + buffer.error().message);
+    output_ = std::move(*buffer);
+    output_address_ = rhi::buffer_device_address(device_->handle(), output_);
+    output_capacity_ = capacity;
+    return {};
+}
+
+std::expected<FoliageWindBinding, core::Error>
+FoliageWindPass::add_runs_to_graph(rhi::RenderGraph& graph, const char* name, VkDeviceAddress records,
+                                   rhi::ResourceHandle records_handle, std::uint32_t count,
+                                   std::span<const FoliageWindDraw> draws, std::span<const FoliageWindRun> runs,
+                                   const FoliageWindInput& input) {
+    FoliageWindBinding binding;
+    if (!input.enabled || !valid() || records == 0 || runs.empty() || draws.empty()) return binding;
+    // Within the budget: whole runs, in order.
+    std::uint64_t total = 0;
+    std::size_t kept = 0;
+    for (; kept < runs.size(); ++kept) {
+        if (total + runs[kept].live > foliage_wind_max_gpu_records) break;
+        total += runs[kept].live;
+    }
+    if (kept < runs.size() && !warned_budget_) {
+        std::fprintf(stderr, "[warn] %s: bending records over the budget of %u stay still\n", name,
+                     foliage_wind_max_gpu_records);
+        warned_budget_ = true;
+    }
+    runs = runs.first(kept);
+    if (runs.empty()) return binding;
+
+    // Inputs: frame | draws | runs.
+    const VkDeviceSize draws_bytes = draws.size_bytes();
+    const VkDeviceSize runs_offset = (kDrawsOffset + draws_bytes + 15U) & ~VkDeviceSize{15U};
+    std::vector<std::byte> bytes(runs_offset + runs.size_bytes());
+    std::memcpy(bytes.data(), &input.frame, sizeof(FoliageWindFrame));
+    std::memcpy(bytes.data() + kDrawsOffset, draws.data(), draws_bytes);
+    std::memcpy(bytes.data() + runs_offset, runs.data(), runs.size_bytes());
+    auto base = inputs_.upload_bytes(*device_, *allocator_, bytes.data(), bytes.size());
+    if (!base) return std::unexpected(base.error());
+    if (auto ok = ensure_output(VkDeviceSize{count} * sizeof(InstanceWind)); !ok) return std::unexpected(ok.error());
+
+    constexpr std::uint32_t k_max_groups_x = 65535;
+    FoliageWindPush push;
+    push.frame = *base;
+    push.instances = records;
+    push.draws = *base + kDrawsOffset;
+    push.runs = *base + runs_offset;
+    push.out = output_address_;
+    push.count = static_cast<std::uint32_t>(runs.size());
+    push.groups_x = std::min(push.count, k_max_groups_x);
+    binding.wind = output_address_;
+    binding.draws = push.draws;
+    binding.buffer = graph.import_buffer(name, output_.handle(), output_capacity_);
+    const VkPipeline pipeline = range_pipeline_.handle();
+    const VkPipelineLayout pipeline_layout = range_pipeline_.layout();
+    auto pass = graph.add_pass(name, rhi::PassType::compute);
+    if (records_handle.valid()) pass.reads(records_handle, rhi::ResourceUsage::buffer_read_compute);
+    pass.writes(binding.buffer, rhi::ResourceUsage::buffer_write_compute)
+        .execute([pipeline, pipeline_layout, push](rhi::PassContext& ctx) {
+            VkCommandBuffer cmd = ctx.cmd();
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+            vkCmdPushConstants(cmd, pipeline_layout, kComputeStage, 0, sizeof(push), &push);
+            vkCmdDispatch(cmd, push.groups_x, (push.count + push.groups_x - 1) / push.groups_x, 1);
+        });
+    return binding;
 }
 
 std::expected<FoliageWindBinding, core::Error>
@@ -136,18 +216,8 @@ FoliageWindPass::add_to_graph(rhi::RenderGraph& graph, const char* name,
 
     // Indexed by instance (records of instances without work stay unwritten
     // and unread).
-    const VkDeviceSize out_bytes = list.instances.size() * sizeof(InstanceWind);
-    if (out_bytes > output_capacity_) {
-        const VkDeviceSize capacity = std::max(kMinOutputBytes, std::bit_ceil(out_bytes));
-        auto buffer = allocator_->create_buffer(
-            capacity,
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
-                VK_BUFFER_USAGE_TRANSFER_SRC_BIT, // tests read it back
-            VMA_MEMORY_USAGE_AUTO, 0);
-        if (!buffer) return fail(std::string("foliage wind buffer: ") + buffer.error().message);
-        output_ = std::move(*buffer);
-        output_address_ = rhi::buffer_device_address(device_->handle(), output_);
-        output_capacity_ = capacity;
+    if (auto ok = ensure_output(list.instances.size() * sizeof(InstanceWind)); !ok) {
+        return std::unexpected(ok.error());
     }
 
     FoliageWindPush push;

@@ -307,8 +307,10 @@ private:
         std::uint32_t                   draw = 0;       // index in the caster list (culler)
         std::uint32_t                   wind_draw = foliage_wind_none; // R14.2
         // Its records' array (per-draw push): the list's, or the list's
-        // GPU-written one (R14.4).
+        // GPU-written one (R14.4); and the wind arrays wind_draw indexes.
         VkDeviceAddress                 instances = 0;
+        VkDeviceAddress                 wind = 0;
+        VkDeviceAddress                 wind_draws = 0;
     };
     struct SetupSlots {
         std::uint32_t params = 0;
@@ -330,7 +332,8 @@ private:
     // upload, or the list's GPU-written one, R14.4).
     [[nodiscard]] std::expected<void, core::Error> add_caster(const InstancedDraw& d,
                                                               std::uint32_t index,
-                                                              VkDeviceAddress records);
+                                                              VkDeviceAddress records,
+                                                              const GpuInstanceWind& gpu_wind);
     // The first frame with material casters clears the fallback texture in
     // its graph: returns the imported handle the caster passes then read
     // (invalid on later frames, when it is already initialised).
@@ -363,6 +366,7 @@ private:
     FoliageWindPass        wind_pass_;   // R14.2
     FoliageWindInput       wind_input_{};
     FoliageWindBinding     frame_wind_{};
+    rhi::ResourceHandle    frame_gpu_wind_{}; // the casters' GPU wind (R14.4)
     LodSettings            lod_settings_{};
     std::uint32_t          lod_slots_ = 0;
     float                  lod_reference_height_ = 1080.0F;

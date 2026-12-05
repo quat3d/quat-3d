@@ -52,9 +52,13 @@ public:
     // around `camera` on `terrain`'s tiles (null: no terrain, nothing placed)
     // and expands the placed ones into the draw arena (sized by `settings`),
     // keying their LOD history slots in `lod`.
+    // `wind` is the frame's foliage wind (the bending recipes' placements
+    // follow it) and `tuning` the foliage settings their bend is scaled by.
     void add_to_graph(engine::rhi::RenderGraph& graph, const entt::registry& registry, const glm::vec3& camera,
                       const engine::renderer::TerrainPass* terrain, const glm::vec3& terrain_anchor,
-                      const engine::renderer::BiomeSettings& settings, engine::renderer::LodSlots& lod);
+                      const engine::renderer::BiomeSettings& settings, engine::renderer::LodSlots& lod,
+                      const engine::renderer::FoliageWindInput& wind,
+                      const engine::renderer::FoliageWindTuning& tuning);
 
     // After add_to_graph: this frame's placement draws, appended to the
     // frame's lists (after their CPU instances).
@@ -81,6 +85,7 @@ private:
     // This frame's recipes as the arena draws them, and its graph handle.
     std::vector<engine::renderer::BiomeArenaRecipe> recipes_;
     engine::rhi::ResourceHandle                     arena_handle_{};
+    engine::renderer::GpuInstanceWind               wind_{};
     std::uint32_t                                   unresolved_ = 0;
     std::vector<std::string>                        warned_transparent_;
 };

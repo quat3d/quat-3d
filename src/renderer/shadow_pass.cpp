@@ -257,11 +257,12 @@ ShadowPass::add_to_graph(rhi::RenderGraph& graph, const CsmView& view,
         // Opaque, alpha-tested or translucent, by material.
         const VkDeviceAddress records =
             d.source == InstanceSource::gpu ? casters.gpu.address : frame_instances_;
-        if (auto r = add_caster(d, static_cast<std::uint32_t>(i), records); !r) {
+        if (auto r = add_caster(d, static_cast<std::uint32_t>(i), records, casters.gpu_wind); !r) {
             return std::unexpected(r.error());
         }
     }
     frame_extra_.assign(extra_casters.begin(), extra_casters.end());
+    frame_gpu_wind_ = casters.gpu_wind.active() ? casters.gpu_wind.buffer : rhi::ResourceHandle{};
 
     CascadedShadows out;
     out.cascades_address = cascades_address_;
@@ -365,6 +366,7 @@ ShadowPass::add_to_graph(rhi::RenderGraph& graph, const CsmView& view,
     if (frame_wind_.active()) {
         depth_pass.reads(frame_wind_.buffer, rhi::ResourceUsage::buffer_read_vertex);
     }
+    if (frame_gpu_wind_.valid()) depth_pass.reads(frame_gpu_wind_, rhi::ResourceUsage::buffer_read_vertex);
     for (const ShadowCaster& extra : frame_extra_) {
         for (const auto& [resource, usage] : extra.reads) depth_pass.reads(resource, usage);
     }
@@ -414,8 +416,11 @@ void ShadowPass::record_cascades(VkCommandBuffer cmd, std::uint32_t count) const
             bool bound = false;
             for (const FrameDraw& fd : frame_draws_) {
                 if (half == CullHalf::fading && !culler_.may_fade(fd.draw)) continue;
-                const bool wind_changed = fd.wind_draw != push.wind_draw;
+                const bool wind_changed = fd.wind_draw != push.wind_draw || fd.wind != push.wind ||
+                                          fd.wind_draws != push.wind_draws;
                 const bool records_changed = fd.instances != push.instances;
+                push.wind = fd.wind;
+                push.wind_draws = fd.wind_draws;
                 push.wind_draw = fd.wind_draw;
                 push.instances = fd.instances;
                 if (!bound) {
@@ -425,9 +430,12 @@ void ShadowPass::record_cascades(VkCommandBuffer cmd, std::uint32_t count) const
                     bound = true;
                 } else {
                     if (wind_changed) {
+                        // wind, wind_draws, wind_draw: adjacent.
                         vkCmdPushConstants(cmd, pipeline.layout(), kShadowPushStages,
-                                           offsetof(ShadowPushConstants, wind_draw),
-                                           sizeof(push.wind_draw), &push.wind_draw);
+                                           offsetof(ShadowPushConstants, wind),
+                                           offsetof(ShadowPushConstants, wind_draw) + sizeof(push.wind_draw) -
+                                               offsetof(ShadowPushConstants, wind),
+                                           &push.wind);
                     }
                     if (records_changed) {
                         vkCmdPushConstants(cmd, pipeline.layout(), kShadowPushStages,

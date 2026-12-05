@@ -85,6 +85,11 @@ std::expected<BiomeArena, core::Error> BiomeArena::create(const rhi::Device& dev
         if (!set) return std::unexpected(set.error());
         slot.set = std::move(*set);
     }
+    for (FoliageWindPass& wind : out.wind_) {
+        auto pass = FoliageWindPass::create(device, allocator, cache, cooked_shader_dir);
+        if (!pass) return std::unexpected(pass.error());
+        wind = std::move(*pass);
+    }
     // The whole arena is bound as one storage-buffer range (here and in the
     // cull pass) and is one allocation: neither device limit may be passed.
     const VkDeviceSize limit = std::min<VkDeviceSize>(device.properties().limits.maxStorageBufferRange,
@@ -325,8 +330,48 @@ rhi::ResourceHandle BiomeArena::add_to_graph(rhi::RenderGraph& graph, rhi::Resou
     return arena;
 }
 
+std::expected<GpuInstanceWind, core::Error>
+BiomeArena::add_wind_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle arena,
+                              std::span<const BiomeArenaRecipe> recipes, const FoliageWindInput& input) {
+    wind_records_.clear();
+    wind_record_of_.clear();
+    if (!arena.valid() || !input.enabled || entries_.empty()) return GpuInstanceWind{};
+    // One record per bending (recipe, part), equal ones shared.
+    for (std::uint32_t r = 0; r < recipes.size(); ++r) {
+        for (std::uint32_t p = 0; p < recipes[r].parts.size(); ++p) {
+            const FoliageWindDraw& w = recipes[r].parts[p].wind;
+            if (!w.moves()) continue;
+            const auto it = std::ranges::find(wind_records_, w);
+            const auto index = static_cast<std::uint32_t>(it - wind_records_.begin());
+            if (it == wind_records_.end()) wind_records_.push_back(w);
+            wind_record_of_[{r, p}] = index;
+        }
+    }
+    if (wind_records_.empty()) return GpuInstanceWind{};
+    std::vector<FoliageWindRun> runs;
+    std::uint32_t span = 0; // the output covers the records up to the last bending one
+    for (const auto& [key, e] : entries_) {
+        const auto rec = wind_record_of_.find({key.job.recipe, key.part});
+        if (rec == wind_record_of_.end()) continue;
+        for (std::size_t k = 0; k < e.chunks.size(); ++k) {
+            const std::uint32_t count = std::min(k_chunk, e.count - static_cast<std::uint32_t>(k) * k_chunk);
+            for (std::uint32_t t = 0; t < count; t += k_group) {
+                runs.push_back({e.chunks[k] * k_chunk + t, std::min(k_group, count - t), rec->second, 0});
+                span = std::max(span, runs.back().first + runs.back().live);
+            }
+        }
+    }
+    auto binding = wind_[ring_].add_runs_to_graph(
+        graph, "biome_wind", rhi::buffer_device_address(device_->handle(), arena_), arena,
+        span, wind_records_, runs, input);
+    if (!binding) return std::unexpected(binding.error());
+    if (!binding->active()) return GpuInstanceWind{};
+    return GpuInstanceWind{binding->wind, binding->draws, binding->buffer};
+}
+
 void BiomeArena::append_draws(rhi::ResourceHandle arena, std::span<const BiomeArenaRecipe> recipes,
-                              InstancedDrawList& opaque, InstancedDrawList* shadow) const {
+                              InstancedDrawList& opaque, InstancedDrawList* shadow,
+                              const GpuInstanceWind& wind) const {
     if (!arena.valid() || entries_.empty()) return;
     const GpuInstanceSource source{rhi::buffer_device_address(device_->handle(), arena_), arena_.size(), arena};
     // Runs per (recipe, part), in key order (recipe, block, part): stable.
@@ -348,10 +393,19 @@ void BiomeArena::append_draws(rhi::ResourceHandle arena, std::span<const BiomeAr
         d.material = part.material;
         d.shadow_distance = recipe.shadow_distance;
         d.lod_bias = recipe.lod_bias;
+        if (const auto rec = wind_record_of_.find(rp); wind.active() && rec != wind_record_of_.end()) {
+            // Bending: its record, and bounds grown by the reach (as
+            // apply_foliage_wind grows a drawn item's).
+            d.wind = part.wind;
+            d.gpu_wind_draw = rec->second;
+            d.bounds = foliage_wind_bounds(part.mesh->bounds, part.wind);
+        }
         opaque.gpu = source;
+        if (wind.active()) opaque.gpu_wind = wind;
         (void)append_gpu_draw(opaque, d, list);
         if (shadow != nullptr && recipe.cast_shadows) {
             shadow->gpu = source;
+            if (wind.active()) shadow->gpu_wind = wind;
             (void)append_gpu_draw(*shadow, d, list);
         }
     }

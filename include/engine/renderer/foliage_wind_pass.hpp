@@ -21,6 +21,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -46,10 +47,6 @@ struct WindFieldParams;
 }
 
 namespace engine::renderer {
-
-// The draw index a pass pushes for a draw that does not bend (mirrors
-// FOLIAGE_WIND_NONE in lib/foliage_wind.slang).
-inline constexpr std::uint32_t foliage_wind_none = 0xFFFFFFFFU;
 
 // The most bending instances one pass evaluates per frame (its budget: two
 // field samples each). Draws past it, whole, stay still that frame, with a
@@ -79,7 +76,11 @@ struct FoliageWindInput {
                                                        const weather::WindFieldParams& previous,
                                                        double time_s, double prev_time_s);
 
-// Mirrors PushConstants in foliage_wind_sample.slang (56 bytes).
+// Mirrors PushConstants in foliage_wind_sample.slang (72 bytes): `work`
+// holds the FoliageWindWork items of compute_main, `runs` the
+// FoliageWindRun items of range_main (whose groups fold into y past
+// `groups_x`); `count` items of whichever the entry point reads. Two typed
+// pointers rather than one cast: a pointer cast declares Int64.
 struct FoliageWindPush {
     VkDeviceAddress frame = 0;
     VkDeviceAddress instances = 0;
@@ -87,10 +88,28 @@ struct FoliageWindPush {
     VkDeviceAddress work = 0;
     VkDeviceAddress draws = 0;
     VkDeviceAddress out = 0;
+    VkDeviceAddress runs = 0;
     std::uint32_t   count = 0;
     std::uint32_t   has_motion = 0;
+    std::uint32_t   groups_x = 0;
+    std::uint32_t   pad = 0;
 };
-static_assert(sizeof(FoliageWindPush) == 56, "must match foliage_wind_sample.slang");
+static_assert(sizeof(FoliageWindPush) == 72, "must match foliage_wind_sample.slang");
+
+// One work item of add_runs_to_graph (mirrors WindRun in
+// foliage_wind_sample.slang): `live` (at most 64) consecutive records from
+// `first` of a GPU instance array, all bending with record `draw`.
+struct FoliageWindRun {
+    std::uint32_t first = 0;
+    std::uint32_t live = 0;
+    std::uint32_t draw = 0;
+    std::uint32_t pad = 0;
+};
+static_assert(sizeof(FoliageWindRun) == 16, "must match foliage_wind_sample.slang");
+
+// The most GPU-array records one add_runs_to_graph evaluates per frame (two
+// field samples each); runs past it stay still that frame, with a warning.
+inline constexpr std::uint32_t foliage_wind_max_gpu_records = 1U << 20;
 
 // What a pass's vertex shaders read for one frame.
 struct FoliageWindBinding {
@@ -158,15 +177,30 @@ public:
                  VkDeviceAddress instances, VkDeviceAddress motion,
                  const FoliageWindInput& input);
 
+    // The wind of a GPU instance array's records (R14.4, the biome arena):
+    // `count` InstanceData at `records` (graph resource `records_handle`,
+    // read here), static (no motion records), of which `runs` bend with the
+    // records `draws`. The output holds one InstanceWind per record of the
+    // array, indexed like it (only the runs' are written). Returns an
+    // inactive binding (no draw_index: the GPU draws carry their own record)
+    // when nothing bends or the frame has no wind.
+    [[nodiscard]] std::expected<FoliageWindBinding, core::Error>
+    add_runs_to_graph(rhi::RenderGraph& graph, const char* name, VkDeviceAddress records,
+                      rhi::ResourceHandle records_handle, std::uint32_t count,
+                      std::span<const FoliageWindDraw> draws, std::span<const FoliageWindRun> runs,
+                      const FoliageWindInput& input);
+
 private:
     const rhi::Device* device_ = nullptr;    // non-owning
     rhi::GpuAllocator* allocator_ = nullptr; // non-owning
     rhi::ManagedPipeline pipeline_;
+    rhi::ManagedPipeline range_pipeline_;
     InstanceBuffer       inputs_;  // frame record, draw records, instance -> draw indices
     rhi::GpuBuffer       output_;  // InstanceWind per instance (device-local)
     VkDeviceAddress      output_address_ = 0;
     VkDeviceSize         output_capacity_ = 0;
     bool                 warned_budget_ = false;
+    [[nodiscard]] std::expected<void, core::Error> ensure_output(VkDeviceSize bytes);
 };
 
 } // namespace engine::renderer

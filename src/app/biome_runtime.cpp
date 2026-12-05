@@ -16,6 +16,7 @@
 #include "engine/scene/biome_models.hpp"
 #include "engine/scene/biome_blocks.hpp"
 #include "engine/scene/biome_place.hpp"
+#include "engine/scene/instanced_mesh.hpp"
 
 namespace quat::app {
 
@@ -54,8 +55,10 @@ BiomeRuntime::BiomeRuntime(const engine::rhi::Device& device, engine::rhi::GpuAl
 void BiomeRuntime::add_to_graph(engine::rhi::RenderGraph& graph, const entt::registry& registry,
                                 const glm::vec3& camera, const r::TerrainPass* terrain,
                                 const glm::vec3& terrain_anchor, const r::BiomeSettings& settings,
-                                r::LodSlots& lod) {
+                                r::LodSlots& lod, const r::FoliageWindInput& wind,
+                                const r::FoliageWindTuning& tuning) {
     arena_handle_ = {};
+    wind_ = {};
     const s::Biome* biome = nullptr;
     entt::entity owner = entt::null;
     for (const auto [e, b] : registry.view<const s::Biome>().each()) {
@@ -116,7 +119,11 @@ void BiomeRuntime::add_to_graph(engine::rhi::RenderGraph& graph, const entt::reg
             if (model != nullptr) {
                 out.revision = model->revision;
                 bool skipped = false;
-                for (const s::InstancedMeshPart& p : model->parts) {
+                // R14.2: the model bends as an instanced mesh's does.
+                const std::vector<r::FoliageWindDraw> part_wind =
+                    s::instanced_parts_wind(model->parts, tuning, recipe.wind_scale);
+                for (std::size_t k = 0; k < model->parts.size(); ++k) {
+                    const s::InstancedMeshPart& p = model->parts[k];
                     const engine::asset::MeshAsset* mesh = p.mesh.valid() ? &*p.mesh : nullptr;
                     const engine::asset::MaterialAsset* mat = p.material.valid() ? &*p.material : nullptr;
                     if (mesh == nullptr || !mesh->valid()) continue;
@@ -124,7 +131,7 @@ void BiomeRuntime::add_to_graph(engine::rhi::RenderGraph& graph, const entt::reg
                         skipped = true;
                         continue;
                     }
-                    out.parts.push_back({mesh, mat, p.local});
+                    out.parts.push_back({mesh, mat, p.local, k < part_wind.size() ? part_wind[k] : r::FoliageWindDraw{}});
                 }
                 if (skipped && std::ranges::find(warned_transparent_, recipe.name) == warned_transparent_.end()) {
                     warned_transparent_.push_back(recipe.name);
@@ -174,10 +181,16 @@ void BiomeRuntime::add_to_graph(engine::rhi::RenderGraph& graph, const entt::reg
     arena_handle_ = arena_->add_to_graph(graph, pool,
                                          engine::rhi::buffer_device_address(device_.handle(), pass_->instances()),
                                          pass_->instances().size());
+    if (auto w = arena_->add_wind_to_graph(graph, arena_handle_, recipes_, wind); w) {
+        wind_ = *w;
+    } else if (w.error().message != last_error_) {
+        last_error_ = w.error().message;
+        std::fprintf(stderr, "[warn] biome wind: %s\n", last_error_.c_str());
+    }
 }
 
 void BiomeRuntime::append_draws(r::InstancedDrawList& opaque, r::InstancedDrawList& shadow) const {
-    if (arena_) arena_->append_draws(arena_handle_, recipes_, opaque, &shadow);
+    if (arena_) arena_->append_draws(arena_handle_, recipes_, opaque, &shadow, wind_);
 }
 
 } // namespace quat::app

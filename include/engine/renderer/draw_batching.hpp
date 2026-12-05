@@ -132,6 +132,18 @@ struct GpuInstanceSource {
     [[nodiscard]] bool valid() const { return address != 0 && handle.valid(); }
 };
 
+// The wind of a GPU instance array's bending records (R14.4: the biome
+// arena's, renderer/biome_arena.hpp): InstanceWind per record of the array
+// (indexed like it), the FoliageWindDraw records the GPU draws' gpu_wind_draw
+// index, and the graph resource the wind is written to (its passes read it
+// in the vertex stage).
+struct GpuInstanceWind {
+    VkDeviceAddress     wind = 0;
+    VkDeviceAddress     draws = 0;
+    rhi::ResourceHandle buffer{};
+    [[nodiscard]] bool active() const { return wind != 0 && buffer.valid(); }
+};
+
 // One instanced draw: `instance_count` instances of `mesh` with `material`,
 // reading InstancedDrawList::instances[first_instance ..
 // first_instance + instance_count). The same shape serves the automatic
@@ -160,6 +172,10 @@ struct InstancedDraw {
     InstanceSource              source = InstanceSource::list;
     std::uint32_t               first_run = 0;
     std::uint32_t               run_count = 0;
+    // A GPU-sourced draw that bends (R14.4): its record in the list's
+    // gpu_wind.draws (foliage_wind_none: still). CPU draws get theirs from
+    // the pass's FoliageWindPass instead.
+    std::uint32_t               gpu_wind_draw = foliage_wind_none;
 };
 
 // Draws plus the flat instance array they index. Every draw's instance range
@@ -185,6 +201,7 @@ struct InstancedDrawList {
     std::vector<PickOwner>      owners;
     bool                        with_owners = false;
     GpuInstanceSource           gpu{};
+    GpuInstanceWind             gpu_wind{};
     std::vector<InstanceRun>    runs;
     std::uint32_t               gpu_slots = 0;
     // Instance slots: the CPU records, then the GPU-sourced draws' ranges.
