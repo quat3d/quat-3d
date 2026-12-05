@@ -112,3 +112,9 @@ edits (one entity before and after), `scene.create` / `destroy` /
 it changes lives in the scene's entities and components. A scene too large to
 snapshot (20 000 entities) is edited but forgets the history rather than
 leaving it stale.
+
+Methods outside the table (`material.set`, `physics.set`, `terrain.set`, ...)
+change the scene without recording, so a later structural undo restores the
+whole scene and reverts them silently; #652 tracks restoring only the
+affected subtree. A call that fails after partly changing the scene is not
+recorded either.
