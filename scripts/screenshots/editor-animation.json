@@ -1,0 +1,14 @@
+{
+  "order": 220,
+  "frames": 30,
+  "env": {
+    "QUAT_WINDOW_SIZE": "1600x900",
+    "QUAT_EDITOR_LAYOUT": "default",
+    "QUAT_EDITOR_CAPTURE": "1",
+    "QUAT_SCENE": "assets/scenes/morph_birds.json",
+    "QUAT_EDITOR_SELECT": "Rig",
+    "QUAT_EDITOR_FOCUS": "Animation"
+  },
+  "caption": "Editor with the Animation panel in front (an animated model selected)",
+  "editor": true
+}
