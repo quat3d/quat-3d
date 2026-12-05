@@ -222,6 +222,8 @@ struct BiomeRuntimeStatus {
     // room for, placed (job, part) pairs waiting for free chunks, and enabled
     // recipes whose model has not resolved into drawable parts.
     std::uint64_t arena_capacity = 0;
+    std::uint64_t arena_limit = 0;  // the most the device allows (the setting is clamped to it)
+    std::string   arena_error;      // why the arena could not be allocated ("" when it was)
     std::uint64_t arena_used = 0;
     std::uint32_t arena_waiting = 0;
     std::uint32_t unresolved = 0;

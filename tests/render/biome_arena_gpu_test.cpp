@@ -446,6 +446,7 @@ TEST(GpuBiomeArena, AFailedAllocationIsRetried) {
     EXPECT_FALSE(rig->arena.set_capacity(size).has_value());
     EXPECT_EQ(rig->arena.capacity_chunks(), 0U);
     EXPECT_EQ(rig->arena.stats().capacity, 0U);
+    EXPECT_NE(rig->arena.error().find("simulated failure"), std::string::npos) << rig->arena.error();
     // As the runtime does each frame: the budget follows the capacity.
     const auto runtime_frame = [&] {
         (void)rig->arena.set_capacity(size);
@@ -464,6 +465,7 @@ TEST(GpuBiomeArena, AFailedAllocationIsRetried) {
         back = rig->arena.capacity_chunks() == size;
     }
     ASSERT_TRUE(back);
+    EXPECT_TRUE(rig->arena.error().empty());
     ASSERT_TRUE(settle(*g, *rig, b, eye, tiles, rs));
     EXPECT_FALSE(rig->arena.entries().empty());
     EXPECT_EQ(rig->pass.stats().dropped, 0U);

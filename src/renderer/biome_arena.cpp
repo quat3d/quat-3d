@@ -86,9 +86,10 @@ std::expected<BiomeArena, core::Error> BiomeArena::create(const rhi::Device& dev
         slot.set = std::move(*set);
     }
     // The whole arena is bound as one storage-buffer range (here and in the
-    // cull pass), which may not exceed the device's limit.
-    out.max_chunks_ = static_cast<std::uint32_t>(VkDeviceSize{device.properties().limits.maxStorageBufferRange} /
-                                                 (VkDeviceSize{k_chunk} * sizeof(InstanceData)));
+    // cull pass) and is one allocation: neither device limit may be passed.
+    const VkDeviceSize limit = std::min<VkDeviceSize>(device.properties().limits.maxStorageBufferRange,
+                                                      device.max_memory_allocation_size());
+    out.max_chunks_ = static_cast<std::uint32_t>(limit / (VkDeviceSize{k_chunk} * sizeof(InstanceData)));
     if (auto ok = out.set_capacity(config.capacity_chunks); !ok) return std::unexpected(ok.error());
     return out;
 }
@@ -122,7 +123,7 @@ std::expected<void, core::Error> BiomeArena::set_capacity(std::uint32_t chunks) 
         if (!warned_limit_) {
             std::fprintf(stderr,
                          "[warn] biome: the draw arena is limited to %u chunks (%llu part-instances) by the "
-                         "device's maxStorageBufferRange\n",
+                         "device's maxStorageBufferRange / maxMemoryAllocationSize\n",
                          max_chunks_, static_cast<unsigned long long>(max_chunks_) * k_chunk);
             warned_limit_ = true;
         }
@@ -144,6 +145,7 @@ std::expected<void, core::Error> BiomeArena::set_capacity(std::uint32_t chunks) 
     for (Slot& slot : slots_) slot.staged.clear();
     auto ok = allocate(chunks);
     retry_in_ = ok ? 0U : k_retry_frames;
+    error_ = ok ? std::string{} : ok.error().message;
     refresh_stats();
     return ok;
 }

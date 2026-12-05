@@ -181,7 +181,10 @@ camera's motion over them.
 
 **Memory.** The arena holds `render.settings` `biome.arena_instances`
 records (default 524,288, 56 MiB, allocated once and re-allocated when the
-setting changes). Admission charges each block its pool chunks and, in the
+setting changes; clamped to what the device allows in one allocation and
+one storage-buffer range, `arena_limit`; if the allocation fails the arena
+draws nothing, `biome.status` says why in `arena_error`, and it is retried).
+Admission charges each block its pool chunks and, in the
 arena, its chunks times its recipe's part count: a two-part tree costs two
 records per placement. When either budget runs out, the farthest blocks and
 lowest priorities are dropped, with a warning naming the setting. Freed

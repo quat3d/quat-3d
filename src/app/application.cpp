@@ -601,6 +601,8 @@ void Application::connect_remote() {
         out.writing = st.writing;
         if (const engine::renderer::BiomeArena* arena = biome->arena()) {
             out.arena_capacity = arena->stats().capacity;
+            out.arena_limit = std::uint64_t{arena->max_chunks()} * engine::scene::k_biome_chunk_instances;
+            out.arena_error = arena->error();
             out.arena_used = arena->stats().used;
             out.arena_waiting = arena->stats().waiting;
         }

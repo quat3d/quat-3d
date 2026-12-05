@@ -133,8 +133,11 @@ public:
     [[nodiscard]] std::expected<void, core::Error> set_capacity(std::uint32_t chunks);
     // The capacity of the buffer that exists (0 when none does).
     [[nodiscard]] std::uint32_t capacity_chunks() const { return config_.capacity_chunks; }
-    // The most the device's maxStorageBufferRange allows.
+    // The most the device allows: the arena is one allocation bound as one
+    // storage-buffer range (maxMemoryAllocationSize, maxStorageBufferRange).
     [[nodiscard]] std::uint32_t max_chunks() const { return max_chunks_; }
+    // Why the last allocation failed ("" when the arena is as asked).
+    [[nodiscard]] const std::string& error() const { return error_; }
     static constexpr std::uint32_t k_retry_frames = 30;
     // Tests: make the next allocations fail (as the device running out of
     // memory would).
@@ -224,6 +227,7 @@ private:
     std::uint32_t                                   retry_in_ = 0;
     bool                                            warned_limit_ = false;
     bool                                            simulate_failure_ = false;
+    std::string                                     error_;
     rhi::GpuBuffer                                  arena_;
     std::vector<Retired>                            retired_;
     std::array<Slot, biome_place_ring>              slots_;

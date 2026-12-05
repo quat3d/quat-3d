@@ -428,6 +428,11 @@ pub struct BiomeStatus {
     pub writing: u64,
     /// Draw records (placements times model parts) the arena has room for.
     pub arena_capacity: u64,
+    /// The most the device allows: `biome.arena_instances` is clamped to it.
+    pub arena_limit: u64,
+    /// Why the arena could not be allocated (capacity 0 until a retry succeeds).
+    #[serde(default)]
+    pub arena_error: Option<String>,
     /// Draw records it holds.
     pub arena_used: u64,
     /// Placed jobs and parts waiting for free arena chunks.
