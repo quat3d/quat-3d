@@ -27,10 +27,10 @@ public:
     }
 
     [[nodiscard]] std::expected<void, core::Error> apply() override {
-        return restore_entity_values(*scene_, entity_, after_, changed_);
+        return restore_entity_values(*scene_, entity_, after_, changed_, !changed_.empty());
     }
     [[nodiscard]] std::expected<void, core::Error> revert() override {
-        return restore_entity_values(*scene_, entity_, before_, changed_);
+        return restore_entity_values(*scene_, entity_, before_, changed_, !changed_.empty());
     }
     [[nodiscard]] std::string_view label() const override { return label_; }
     [[nodiscard]] std::size_t bytes() const override {
@@ -71,7 +71,8 @@ public:
     }
 
 private:
-    static constexpr char type_tag = 0;
+    // Non-const: identical constants can fold into one address (MSVC ICF).
+    static inline char type_tag = 0;
 
     // Keeps only the components whose JSON differs between the two states
     // (and notes them in changed_): the rest are identical, so a revert or
@@ -155,7 +156,8 @@ EntityValues capture_entity_values(const Scene& scene, entt::entity entity) {
 
 std::expected<void, core::Error> restore_entity_values(Scene& scene, entt::entity entity,
                                                        const EntityValues& values,
-                                                       std::span<const std::string> only) {
+                                                       std::span<const std::string> only,
+                                                       bool restore_components) {
     entt::registry& r = scene.registry();
     if (!values.exists) return fail("cannot restore an entity that did not exist");
     if (entity == entt::null || !r.valid(entity)) return fail("the entity no longer exists");
@@ -164,6 +166,7 @@ std::expected<void, core::Error> restore_entity_values(Scene& scene, entt::entit
     } else {
         r.emplace<Name>(entity, values.name);
     }
+    if (!restore_components) return {}; // a rename: the components stay as they are
     EncodeOptions options;
     options.transform_as_matrix = true;
     options.include_read_only = false;

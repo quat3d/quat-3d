@@ -51,6 +51,13 @@ void EditorUndo::begin_frame(scene::Scene* scene, bool recording, bool scene_swa
         return;
     }
     if (loads != seen_loads_) {
+        // While playing nothing is recorded and Stop puts the edited scene
+        // back (same ids), so a load there (gameplay, a script reload) leaves
+        // the history valid: only note it.
+        if (!recording_) {
+            seen_loads_ = loads;
+            return;
+        }
         // A load or swap the editor did not make: the entities the history
         // names may be gone (and a snapshot restore would overwrite the new
         // scene), so forget it. Play / Stop swap the scene and put it back.

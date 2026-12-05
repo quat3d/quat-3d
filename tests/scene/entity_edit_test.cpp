@@ -148,6 +148,27 @@ TEST(EntityEdit, AMergedDragKeepsEveryComponentItChanged) {
     EXPECT_EQ(glm::vec3(scene.registry().get<s::Transform>(e).local[3]), glm::vec3(1.0F, 2.0F, 3.0F));
 }
 
+TEST(EntityEdit, ANameOnlyEditKeepsEveryComponentThroughUndoAndRedo) {
+    s::Scene scene;
+    core::CommandStack stack;
+    entt::registry& r = scene.registry();
+    const entt::entity e = scene.create_entity("lamp");
+    r.emplace<s::PointLight>(e).lumens = 321.0F;
+
+    const s::EntityValues before = s::capture_entity_values(scene, e);
+    r.get<s::Name>(e).value = "renamed";
+    const s::EntityValues after = s::capture_entity_values(scene, e);
+    ASSERT_TRUE(stack.record(s::make_entity_edit(scene, e, "Rename", before, after)).has_value());
+
+    ASSERT_TRUE(stack.undo().has_value());
+    EXPECT_EQ(r.get<s::Name>(e).value, "lamp");
+    ASSERT_TRUE(r.all_of<s::PointLight>(e)) << "a rename must not strip the light";
+    EXPECT_FLOAT_EQ(r.get<s::PointLight>(e).lumens, 321.0F);
+    ASSERT_TRUE(stack.redo().has_value());
+    EXPECT_EQ(r.get<s::Name>(e).value, "renamed");
+    EXPECT_TRUE(r.all_of<s::PointLight>(e));
+}
+
 TEST(EntityEdit, AddingAndRemovingAComponentUndoes) {
     s::Scene scene;
     core::CommandStack stack;

@@ -55,10 +55,12 @@ struct EntityValues {
 // is left alone (applying it again could restart what it drives). With a
 // non-empty `only`, just those components are touched. Components apply in
 // the registry's canonical order, so one that refers to another comes after
-// it. Fails when the entity is invalid or `values.exists` is false.
+// it. `components` false restores the name alone and leaves every component
+// as it is (a rename). Fails when the entity is invalid or `values.exists` is
+// false.
 [[nodiscard]] std::expected<void, core::Error>
 restore_entity_values(Scene& scene, entt::entity entity, const EntityValues& values,
-                      std::span<const std::string> only = {});
+                      std::span<const std::string> only = {}, bool components = true);
 
 // A property edit of `entity`, from `before` to `after`. A non-zero
 // `merge_target` merges consecutive edits of one entity with the same target
