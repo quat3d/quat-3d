@@ -167,6 +167,11 @@ public:
     // transaction it joins the transaction instead. If apply() fails the
     // error is returned and nothing is recorded.
     [[nodiscard]] std::expected<void, Error> execute(std::unique_ptr<Command> command);
+    // Records a command whose edit has already happened (a widget wrote the
+    // value, the user finished a gizmo drag): everything execute() does
+    // except calling apply(). The command's revert() must undo the edit as
+    // it stands, and its apply() must redo it.
+    [[nodiscard]] std::expected<void, Error> record(std::unique_ptr<Command> command);
 
     // Reverts the newest applied entry / re-applies the newest undone one.
     // Both fail while a transaction is open or when there is nothing to do,

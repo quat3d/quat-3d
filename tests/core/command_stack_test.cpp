@@ -111,6 +111,45 @@ TEST(CommandStack, ANullCommandIsRefused) {
     EXPECT_EQ(stack.undo_count(), 0U);
 }
 
+TEST(CommandStack, RecordKeepsAnEditThatAlreadyHappened) {
+    Doc doc;
+    CommandStack stack;
+    doc.value = 7; // the edit was made by the caller
+    doc.log.clear();
+    ASSERT_TRUE(stack.record(add(doc, 7, "seven")).has_value());
+    EXPECT_EQ(doc.value, 7);
+    EXPECT_TRUE(doc.log.empty()) << "record never applies";
+    EXPECT_EQ(stack.undo_label(), "seven");
+    ASSERT_TRUE(stack.undo().has_value());
+    EXPECT_EQ(doc.value, 0);
+    ASSERT_TRUE(stack.redo().has_value());
+    EXPECT_EQ(doc.value, 7);
+    EXPECT_FALSE(stack.record(nullptr).has_value());
+}
+
+TEST(CommandStack, RecordMergesLikeExecuteAndJoinsATransaction) {
+    Doc doc;
+    CommandStack stack;
+    doc.value = 1; // the first drag step already happened
+    ASSERT_TRUE(stack.record(set_value(doc, 3, 0, 1)).has_value());
+    doc.value = 2;
+    ASSERT_TRUE(stack.record(set_value(doc, 3, 1, 2)).has_value());
+    EXPECT_EQ(stack.undo_count(), 1U);
+    ASSERT_TRUE(stack.undo().has_value());
+    EXPECT_EQ(doc.value, 0);
+
+    ASSERT_TRUE(stack.redo().has_value());
+    ASSERT_TRUE(stack.begin_transaction("group").has_value());
+    doc.value += 10;
+    ASSERT_TRUE(stack.record(add(doc, 10, "ten")).has_value());
+    doc.value += 100;
+    ASSERT_TRUE(stack.record(add(doc, 100, "hundred")).has_value());
+    ASSERT_TRUE(stack.end_transaction().has_value());
+    EXPECT_EQ(stack.undo_count(), 2U);
+    ASSERT_TRUE(stack.undo().has_value());
+    EXPECT_EQ(doc.value, 2);
+}
+
 TEST(CommandStack, AFailedApplyIsNotRecorded) {
     Doc doc;
     Flaky f{.fail_apply = true};

@@ -152,9 +152,14 @@ CommandStack::CommandStack(CommandStack&&) noexcept = default;
 CommandStack& CommandStack::operator=(CommandStack&&) noexcept = default;
 
 std::expected<void, Error> CommandStack::execute(std::unique_ptr<Command> command) {
-    Impl& s = *impl_;
     if (!command) return fail("cannot execute a null command");
     if (auto r = command->apply(); !r) return r;
+    return record(std::move(command));
+}
+
+std::expected<void, Error> CommandStack::record(std::unique_ptr<Command> command) {
+    Impl& s = *impl_;
+    if (!command) return fail("cannot record a null command");
     if (s.transaction) {
         s.transaction->add(std::move(command));
         ++s.version;

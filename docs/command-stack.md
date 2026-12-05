@@ -25,6 +25,10 @@ stack.undo();   // intensity is old_value again
 stack.redo();
 ```
 
+`record(command)` is `execute` without the `apply()`: it records an edit that
+has already happened (a widget wrote the value, a gizmo drag finished), whose
+`revert()` undoes it as it stands. The editor records through it.
+
 Everything returns `std::expected`: a command whose `apply()` fails is not
 recorded, and an undo or redo whose command fails leaves the stack where it
 was.
