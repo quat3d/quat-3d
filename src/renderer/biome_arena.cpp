@@ -336,6 +336,8 @@ BiomeArena::add_wind_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle arena
                               std::span<const BiomeArenaRecipe> recipes, const FoliageWindInput& input) {
     wind_records_.clear();
     wind_record_of_.clear();
+    stats_.wind_records = 0;
+    stats_.wind_dropped = 0;
     if (!arena.valid() || !input.enabled || entries_.empty()) return GpuInstanceWind{};
     // One record per bending (recipe, part), equal ones shared.
     for (std::uint32_t r = 0; r < recipes.size(); ++r) {
@@ -376,6 +378,7 @@ BiomeArena::add_wind_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle arena
     for (auto& [rp, g] : groups) {
         if (total + g.records > wind_budget_) {
             wind_record_of_.erase(rp);
+            ++stats_.wind_dropped;
             if (!warned_wind_budget_) {
                 std::fprintf(stderr,
                              "[warn] biome wind: bending placements over the budget of %u records stay still\n",
@@ -393,6 +396,7 @@ BiomeArena::add_wind_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle arena
     for (auto it = wind_record_of_.begin(); it != wind_record_of_.end();) {
         it = groups.contains(it->first) ? std::next(it) : wind_record_of_.erase(it);
     }
+    stats_.wind_records = total;
     if (runs.empty()) return GpuInstanceWind{};
     auto binding = wind_[ring_].add_runs_to_graph(
         graph, "biome_wind", rhi::buffer_device_address(device_->handle(), arena_), arena,

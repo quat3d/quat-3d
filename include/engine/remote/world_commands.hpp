@@ -227,6 +227,11 @@ struct BiomeRuntimeStatus {
     std::uint64_t arena_used = 0;
     std::uint32_t arena_waiting = 0;
     std::uint32_t unresolved = 0;
+    // Foliage wind over the placements (R14.4 PR 3b): bending records whose
+    // wind was evaluated this frame, and bending recipe parts left still
+    // because the per-frame budget was full.
+    std::uint64_t wind_records = 0;
+    std::uint32_t wind_dropped = 0;
 };
 
 struct TerrainStatus {

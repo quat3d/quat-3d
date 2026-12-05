@@ -114,6 +114,8 @@ public:
         std::uint32_t entries = 0;   // expanded (job, part) pairs
         std::uint32_t expanding = 0; // staged this frame
         std::uint32_t waiting = 0;   // placed (job, part) pairs not expanded for want of free chunks
+        std::uint64_t wind_records = 0; // bending records whose wind was evaluated this frame
+        std::uint32_t wind_dropped = 0; // bending (recipe, part)s left still over the wind budget
     };
 
     [[nodiscard]] static std::expected<BiomeArena, core::Error>

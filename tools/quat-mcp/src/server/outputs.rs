@@ -439,6 +439,10 @@ pub struct BiomeStatus {
     pub arena_waiting: u64,
     /// Enabled recipes whose model has no drawable parts.
     pub unresolved: u64,
+    /// Bending records whose wind was evaluated this frame.
+    pub wind_records: u64,
+    /// Bending recipe parts left still because the per-frame wind budget was full.
+    pub wind_dropped: u64,
 }
 
 /// A stable tool's output contract: its `outputSchema` and the check that

@@ -225,6 +225,9 @@ TEST(GpuBiomeWind, PartsOverTheBudgetStayStill) {
     EXPECT_EQ(f.list.draws[1].gpu_wind_draw, 0U);
     EXPECT_EQ(f.list.draws[2].gpu_wind_draw, r::foliage_wind_none);
     EXPECT_FALSE(f.list.draws[2].bounds.has_value());
+    // biome.status reports it.
+    EXPECT_EQ(rig->arena.stats().wind_dropped, 1U);
+    EXPECT_EQ(rig->arena.stats().wind_records, crowns);
     EXPECT_GT(expect_reference_wind(*g, rig->arena, f.wind, rs[0].parts[1].wind, 0, 1, input), 100U);
 
     // Room for nothing: no wind at all, every draw still.
@@ -232,6 +235,8 @@ TEST(GpuBiomeWind, PartsOverTheBudgetStayStill) {
     f = wind_frame(*g, *rig, b, eye, tiles, rs, input);
     EXPECT_FALSE(f.active);
     EXPECT_FALSE(f.list.gpu_wind.active());
+    EXPECT_EQ(rig->arena.stats().wind_dropped, 2U);
+    EXPECT_EQ(rig->arena.stats().wind_records, 0U);
     for (const r::InstancedDraw& d : f.list.draws) EXPECT_EQ(d.gpu_wind_draw, r::foliage_wind_none);
 }
 
