@@ -20,6 +20,7 @@ add_library(engine_rhi STATIC
     pipeline_cache_persist.cpp
     queue_submit.cpp
     spirv_strict_float.cpp
+    spirv_validate.cpp
     descriptor_buffer.cpp
     render_graph.cpp
     render_graph_copy.cpp
