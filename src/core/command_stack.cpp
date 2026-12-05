@@ -28,8 +28,7 @@ public:
     [[nodiscard]] std::expected<void, Error> apply() override {
         for (std::size_t i = 0; i < children_.size(); ++i) {
             if (auto r = children_[i]->apply(); !r) {
-                undo_first(i);
-                return r;
+                return with_rollback(std::move(r), undo_first(i));
             }
         }
         return {};
@@ -38,8 +37,7 @@ public:
     [[nodiscard]] std::expected<void, Error> revert() override {
         for (std::size_t i = children_.size(); i-- > 0;) {
             if (auto r = children_[i]->revert(); !r) {
-                redo_from(i + 1);
-                return r;
+                return with_rollback(std::move(r), redo_from(i + 1));
             }
         }
         return {};
@@ -56,13 +54,29 @@ public:
     }
 
 private:
-    // Children [0, count) were applied: revert them, newest first.
-    void undo_first(std::size_t count) {
-        for (std::size_t i = count; i-- > 0;) (void)children_[i]->revert();
+    // Children [0, count) were applied: revert them, newest first. Returns
+    // the messages of the reverts that failed (the data may then be
+    // inconsistent; the caller reports it).
+    [[nodiscard]] std::string undo_first(std::size_t count) {
+        std::string failures;
+        for (std::size_t i = count; i-- > 0;) {
+            if (auto r = children_[i]->revert(); !r) failures += "; " + r.error().message;
+        }
+        return failures;
     }
     // Children [first, size) had been reverted: apply them again, oldest first.
-    void redo_from(std::size_t first) {
-        for (std::size_t i = first; i < children_.size(); ++i) (void)children_[i]->apply();
+    [[nodiscard]] std::string redo_from(std::size_t first) {
+        std::string failures;
+        for (std::size_t i = first; i < children_.size(); ++i) {
+            if (auto r = children_[i]->apply(); !r) failures += "; " + r.error().message;
+        }
+        return failures;
+    }
+    // `first` failed; `rollback` is what going back to the old state failed on.
+    [[nodiscard]] static std::expected<void, Error> with_rollback(std::expected<void, Error> first,
+                                                                   const std::string& rollback) {
+        if (!rollback.empty()) first.error().message += " (rollback also failed" + rollback + ")";
+        return first;
     }
 
     std::string                           label_;
@@ -225,11 +239,13 @@ std::expected<void, Error> CommandStack::end_transaction() {
 std::expected<void, Error> CommandStack::cancel_transaction() {
     Impl& s = *impl_;
     if (!s.transaction) return fail("no transaction is open");
-    std::unique_ptr<Composite> done = std::move(s.transaction);
+    // A revert that fails puts back what it had reverted, so the data still
+    // holds every edit: keep the transaction open to retry or end it.
+    if (auto r = s.transaction->revert_all(); !r) return r;
     s.transaction.reset();
     s.depth = 0;
     ++s.version;
-    return done->revert_all();
+    return {};
 }
 
 bool CommandStack::in_transaction() const { return impl_->transaction != nullptr; }
@@ -267,7 +283,9 @@ std::vector<CommandHistoryEntry> CommandStack::history() const {
 }
 
 void CommandStack::mark_clean() {
-    impl_->clean = static_cast<std::ptrdiff_t>(impl_->cursor);
+    // The open transaction's edits are in the data but not yet in an entry,
+    // so no cursor names this state: stay dirty until the next mark.
+    impl_->clean = impl_->transaction ? -1 : static_cast<std::ptrdiff_t>(impl_->cursor);
     // The saved state ends a run of merged edits.
     impl_->sealed = true;
     ++impl_->version;
