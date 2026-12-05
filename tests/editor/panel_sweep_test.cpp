@@ -1,6 +1,6 @@
 // Duplicate-ID sweep over the real panels (ROADMAP E8.3): the Hierarchy (a
 // small tree), the Inspector on an entity carrying many components, the
-// Console and the Assets browser draw side by side in a renderer-less ImGui
+// Console, the Assets browser and the Physics panel draw side by side in a renderer-less ImGui
 // context while the mouse visits every point of a grid. ImGui reports an ID
 // submitted twice when it is hovered (ConfigDebugHighlightIdConflicts), and
 // its recoverable errors (unbalanced Push/Pop, Begin/End) are counted.
@@ -9,6 +9,8 @@
 
 #include <filesystem>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <entt/entity/registry.hpp>
 #include <gtest/gtest.h>
@@ -20,6 +22,7 @@
 #include "editor/inspector.hpp"
 #include "editor/panels/console.hpp"
 #include "editor/panels/inspector_parts.hpp"
+#include "editor/physics_debug.hpp"
 #include "editor/scene_hierarchy.hpp"
 #include "editor/ui/fonts.hpp"
 #include "editor/ui/theme.hpp"
@@ -27,6 +30,7 @@
 #include "engine/core/log.hpp"
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
+#include "engine/scene/debug_lines.hpp"
 #include "engine/scene/scene.hpp"
 #include "support/expect_ok.hpp"
 
@@ -52,7 +56,14 @@ struct Panels {
     ed::AssetBrowserState      assets;
     std::string                instantiate;
     std::string                root = QUAT_PROJECT_ROOT;
+    // The Physics panel: overlay toggles, a baked navmesh and a failed bake.
+    s::DebugOverlays           overlays;
+    bool                       navmesh_request = false;
+    std::vector<std::pair<glm::vec3, glm::vec3>> nav_edges{{glm::vec3(0.0F), glm::vec3(1.0F)}};
+    std::string                nav_status = "bake failed: no geometry";
 };
+
+constexpr int k_columns = 5;
 
 void place(int column) {
     ImGui::SetNextWindowPos(ImVec2(k_panel_w * static_cast<float>(column), 0.0F));
@@ -69,6 +80,8 @@ void draw(Panels& p) {
     ed::panels::draw_console(p.console, "Console", nullptr);
     place(3);
     ed::draw_asset_browser(p.root, p.instantiate, p.assets, "Assets", nullptr);
+    place(4);
+    ed::draw_physics_debug(&p.overlays, &p.navmesh_request, &p.nav_edges, &p.nav_status);
 }
 
 class EditorPanelSweep : public ::testing::Test {
@@ -77,7 +90,7 @@ protected:
         ctx_ = ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.IniFilename = nullptr;
-        io.DisplaySize = ImVec2(k_panel_w * 4.0F, k_panel_h);
+        io.DisplaySize = ImVec2(k_panel_w * static_cast<float>(k_columns), k_panel_h);
         io.DeltaTime = 1.0F / 60.0F;
         io.ConfigDebugHighlightIdConflicts = true;
         io.ConfigErrorRecoveryEnableAssert = false;
@@ -142,7 +155,7 @@ TEST_F(EditorPanelSweep, RealPanelsHaveNoDuplicateIds) {
         ui::apply_theme(*theme, 1.0F);
         for (int i = 0; i < 3; ++i) (void)frame(p, ImVec2(-1.0F, -1.0F));
         for (float y = 2.0F; y < k_panel_h; y += 9.0F) {
-            for (float x = 6.0F; x < k_panel_w * 4.0F; x += 46.0F) {
+            for (float x = 6.0F; x < k_panel_w * static_cast<float>(k_columns); x += 46.0F) {
                 for (int k = 0; k < 2; ++k) {
                     const ImGuiID conflict = frame(p, ImVec2(x, y));
                     ASSERT_EQ(conflict, 0U)
@@ -153,6 +166,8 @@ TEST_F(EditorPanelSweep, RealPanelsHaveNoDuplicateIds) {
         EXPECT_EQ(g_errors, 0) << theme->name << ": " << g_last_error;
     }
     EXPECT_EQ(p.selected, e) << "hovering never changes the selection";
+    EXPECT_FALSE(p.navmesh_request) << "hovering never presses Build navmesh";
+    EXPECT_FALSE(p.overlays.colliders) << "hovering never toggles an overlay";
 }
 
 } // namespace
