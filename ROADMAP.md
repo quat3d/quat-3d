@@ -1467,7 +1467,7 @@ the engine.
     `Command` (apply / revert / label / bytes / merge id), `CommandStack`
     (execute, undo, redo, merging, transactions, a byte and entry budget,
     the clean marker, history), `LambdaCommand` and `ValueEdit<T>`.
-  - [ ] **E1.2 The editor:** inspector edits (drag merging), gizmo
+  - [x] **E1.2 The editor** (`docs/command-stack.md`): inspector edits (drag merging), gizmo
     transforms, create / delete / re-parent / rename, add / remove
     component, through the stack; Edit > Undo / Redo and Ctrl+Z / Ctrl+Y /
     Ctrl+Shift+Z in the E8 command registry; a dirty marker.

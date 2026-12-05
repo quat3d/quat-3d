@@ -45,6 +45,7 @@ add_library(engine_scene STATIC
     particle_json.cpp
     script_component.cpp
     scene_snapshot.cpp
+    entity_edit.cpp
     debug_lines.cpp
     component_json_animation.cpp
     material_override.cpp
