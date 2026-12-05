@@ -84,11 +84,12 @@ function(quat_spirv_validate_command out_var spv)
 endfunction()
 
 # Sets <out_var> to the always-on structural check of <spv> (#630), run in the
-# same build step that writes it: size, word alignment and the magic number.
+# same build step that writes it: the loader's own check (the magic number, the
+# header, every instruction's word count fitting in the file), by the
+# spirv_check tool (src/rhi/spirv_check_main.cpp). A module truncated at any
+# word fails the build, naming the file.
 function(quat_spirv_check_command out_var spv)
-    set(${out_var}
-        COMMAND ${CMAKE_COMMAND} -DSPV=${spv} -P ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/CheckSpirv.cmake
-        PARENT_SCOPE)
+    set(${out_var} COMMAND $<TARGET_FILE:spirv_check> ${spv} PARENT_SCOPE)
 endfunction()
 
 function(add_shader_compilation TARGET_NAME)
@@ -136,7 +137,7 @@ function(add_shader_compilation TARGET_NAME)
                     -o ${spv} -reflection-json ${json}
             ${check}
             ${validate}
-            DEPENDS ${src} ${module_outputs} ${tool_stamps}
+            DEPENDS ${src} ${module_outputs} ${tool_stamps} spirv_check
             COMMENT "slangc ${name}.slang -> SPIR-V + reflection"
             VERBATIM)
         list(APPEND outputs ${spv} ${json})
@@ -161,7 +162,7 @@ function(add_shader_compilation TARGET_NAME)
                         -o ${spv} -reflection-json ${json}
                 ${check}
                 ${validate}
-                DEPENDS ${src} ${module_outputs} ${tool_stamps}
+                DEPENDS ${src} ${module_outputs} ${tool_stamps} spirv_check
                 COMMENT "slangc material ${name}.slang (${variant}) -> SPIR-V + reflection"
                 VERBATIM)
             list(APPEND outputs ${spv} ${json})

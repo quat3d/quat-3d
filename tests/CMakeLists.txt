@@ -211,15 +211,14 @@ if(ENGINE_VALIDATE_SHADERS)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/spirv_val_gate_test.cmake)
 endif()
 
-# The always-on cook check (#630, cmake/CheckSpirv.cmake) accepts a cooked
-# module and refuses a file that is not SPIR-V.
-add_test(NAME spirv_check_accepts_cooked
-    COMMAND ${CMAKE_COMMAND} -DSPV=${PROJECT_SOURCE_DIR}/cooked/shaders/mesh.spv
-            -P ${PROJECT_SOURCE_DIR}/cmake/CheckSpirv.cmake)
+# The always-on cook check (#630, the spirv_check tool) refuses a file that
+# is not SPIR-V, naming it. (It accepts every cooked module: the build runs it
+# after each slangc call.) PASS_REGULAR_EXPRESSION, not WILL_FAIL: a tool that
+# could not start must not pass.
 add_test(NAME spirv_check_refuses_a_text_file
-    COMMAND ${CMAKE_COMMAND} -DSPV=${PROJECT_SOURCE_DIR}/CMakeLists.txt
-            -P ${PROJECT_SOURCE_DIR}/cmake/CheckSpirv.cmake)
-set_tests_properties(spirv_check_refuses_a_text_file PROPERTIES WILL_FAIL TRUE)
+    COMMAND spirv_check ${PROJECT_SOURCE_DIR}/CMakeLists.txt)
+set_tests_properties(spirv_check_refuses_a_text_file PROPERTIES
+    PASS_REGULAR_EXPRESSION "spirv_check: .*SPIR-V.*CMakeLists.txt")
 
 # The CI capture guards (#166) reject the frames they were written for:
 # scripts/check_capture.py against synthetic copies of the reported night

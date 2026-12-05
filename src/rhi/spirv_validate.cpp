@@ -55,11 +55,16 @@ std::expected<std::vector<std::uint32_t>, core::Error> read_spirv_file(const std
         return fail("cannot open SPIR-V file: " + path);
     }
     const std::streamsize bytes = file.tellg();
-    if (bytes <= 0 || bytes % 4 != 0) {
+    if (bytes < 0) {
+        return fail("failed reading the size of SPIR-V file: " + path);
+    }
+    if (bytes == 0 || bytes % 4 != 0) {
         return fail(std::format("invalid SPIR-V size ({} bytes, not a whole number of 4-byte "
                                 "words): {}",
                                 static_cast<long long>(bytes), path));
     }
+    // Words are read in host byte order, which is what Vulkan requires of the
+    // pCode of a shader module; a byte-swapped file fails the magic check.
     std::vector<std::uint32_t> words(static_cast<std::size_t>(bytes) / 4);
     file.seekg(0);
     file.read(reinterpret_cast<char*>(words.data()), bytes);
