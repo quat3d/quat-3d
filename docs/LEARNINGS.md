@@ -1382,3 +1382,17 @@ the queue is empty, or land them first and only then start the others' CI.
   - #586/#587: run new grid/index code under ASan before the first push. A stale check needs every setting it compares stored in the output. Float-derived rebuilds are exact only on the producing build. Request paths go through `core::read_confined`/`write_confined`. A push cancels running jobs and aggregate jobs then read red: check the sub-jobs. Guard wrappers of members compiled out under `QUAT_SHIPPING` too.
   - #606/#617: balance CI shards by measured per-scene seconds (longest-first), not by name or count; `results.tsv` already records them.
   - #608: a test harness's sampled-only depth image (no attachment usage) missed #594's dedicated-memory rule and produced the 24 remaining L4 volume failures; the 64 KiB placement issue follows the depth format, not the usage.
+- **Orchestrator lessons** (2026-12-05 night):
+  - A render-diff base must contain every merge the candidate's CI merge contained. #613's "yellow→brown" pane was #569's intended CSM change, flagged because the base run predated #569. Check byte-identity with the merged PR's own run before blaming the candidate. A look-check pass is not "no rows changed": a row without a look target can move by 13 and pass.
+  - Check the assignment record (STATUS in-flight list, session task summaries, open PRs referencing the issue) before assigning. #611 went to two workers, producing duplicates #626/#627.
+  - For a global look change (tonemapper, exposure), show the owner a cross-scene sheet, not only the failing look targets. #553 failed 3 targets but darkens every scene by ~30 levels.
+  - An owner approval that doesn't name the PR is not a bless approval; ask which.
+  - A flaky crash that ejects queue groups is the top priority, above feature work: #620 stalled every merge for about 4 h.
+  - Start the watchdog only with `run_in_background` and a timeout above its `--max-minutes` (the 30 min default killed one). Never with `&` or `/dev/null`: twice more this stretch.
+- **Worker lessons** (2026-12-05 night):
+  - #620/#621: release builds compile entt's asserts out, so a second `emplace` of a component the entity already has silently corrupts the pool and crashes later, intermittently and only on some platforms. `ENGINE_ENTT_ASSERTS` (#631) keeps them on in CI. Stack symbol names can be identical-code-folding artefacts (the "AudioListener" frame was Transform's pool). A pool-by-pool diagnostic found it where page heap and valgrind didn't.
+  - #614: before blaming your PR for a flaky failure, check master's own runs and runs without your change. Correlating only post-queue runs misled.
+  - #624: don't rebuild the test binary while the full suite runs (TestWatchdog re-execs it). Remote targets wired in shared runtime code reach the shipping player: wire them behind `QUAT_SHIPPING` guards (`quat_player_shipping_has_no_remote`).
+  - #615/#608: key memory-placement rules on what the image is (depth format), not only on usage flags.
+  - #622: a CI runner can serve a truncated cooked shader (406 tests failed with an opaque Mesa error at one offset). Validate SPIR-V at cook and load (#630).
+  - #626: a cancel that must wait for a worker reports "cancelling" until it returns. Don't let a test race the state.
