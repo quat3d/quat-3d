@@ -403,11 +403,17 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
         fd.submeshes = d.mesh->submeshes;
         fd.prev_positions = d.prev_positions;
         fd.wind_draw = frame_wind_.active() ? frame_wind_.index(draw_index) : foliage_wind_none;
+        fd.wind = frame_wind_.wind;
+        fd.wind_draws = frame_wind_.draws;
         if (d.source == InstanceSource::gpu) {
             // R14.4: GPU-written records, static (camera-only velocity); pick
-            // ids after the list's owners.
+            // ids after the list's owners; the wind of their array.
             fd.instances = list.gpu.address;
             fd.pick_base = static_cast<std::uint32_t>(list.instances.size());
+            const bool bends = list.gpu_wind.active() && d.gpu_wind_draw != foliage_wind_none;
+            fd.wind = bends ? list.gpu_wind.wind : 0;
+            fd.wind_draws = bends ? list.gpu_wind.draws : 0;
+            fd.wind_draw = bends ? d.gpu_wind_draw : foliage_wind_none;
         } else {
             fd.instances = frame_instances_;
             fd.motion = frame_motion_;
@@ -458,6 +464,8 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
     auto pass = graph.add_pass("gbuffer", rhi::PassType::graphics);
     culler_.declare_reads(pass);
     if (frame_wind_.active()) pass.reads(frame_wind_.buffer, rhi::ResourceUsage::buffer_read_vertex);
+    if (list.gpu_wind.active()) pass.reads(list.gpu_wind.buffer, rhi::ResourceUsage::buffer_read_vertex);
+    frame_gpu_wind_ = list.gpu_wind.active() ? list.gpu_wind.buffer : rhi::ResourceHandle{};
     pass.writes(t.albedo, rhi::ResourceUsage::color_attachment)
         .writes(t.normal, rhi::ResourceUsage::color_attachment)
         .writes(t.material, rhi::ResourceUsage::color_attachment)
@@ -543,7 +551,7 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
                 }
                 if (!program_changed && wind_push_changed) {
                     vkCmdPushConstants(cmd, bound_pipeline->layout(), k_push_stages,
-                                       k_wind_push_offset, k_wind_push_bytes, &push.wind_draw);
+                                       k_wind_push_offset, k_wind_push_bytes, &push.wind);
                 }
                 if (fd.descriptor_index != bound_descriptor) {
                     frame_descriptors_[fd.descriptor_index].bind(

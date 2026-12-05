@@ -323,6 +323,10 @@ private:
         VkDeviceAddress          motion = 0;
         std::uint32_t            has_motion = 0;
         std::uint32_t            pick_base = 0;
+        // Per-draw push constants: the wind arrays `wind_draw` indexes (the
+        // pass's FoliageWindPass, or the list's GPU wind, R14.4).
+        VkDeviceAddress          wind = 0;
+        VkDeviceAddress          wind_draws = 0;
         std::uint32_t            first_instance = 0;
         std::uint32_t            instance_count = 0;
         std::uint32_t            descriptor_index = 0;
@@ -388,6 +392,7 @@ private:
     FoliageWindPass                    wind_pass_;
     FoliageWindInput                   wind_input_{};
     FoliageWindBinding                 frame_wind_{};
+    rhi::ResourceHandle                frame_gpu_wind_{}; // the list's GPU wind (R14.4), for the pick pass
     std::shared_ptr<InstanceLodHistory> lod_history_;
     LodSettings                        lod_settings_{};
     std::uint32_t                      lod_slots_ = 0;

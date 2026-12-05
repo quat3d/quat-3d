@@ -233,7 +233,8 @@ std::expected<void, core::Error> ShadowPass::ensure_relief_casters() {
 
 std::expected<void, core::Error> ShadowPass::add_caster(const InstancedDraw& d,
                                                         std::uint32_t index,
-                                                        VkDeviceAddress records) {
+                                                        VkDeviceAddress records,
+                                                        const GpuInstanceWind& gpu_wind) {
     FrameDraw fd;
     fd.draw = index;
     fd.instances = records;
@@ -244,6 +245,15 @@ std::expected<void, core::Error> ShadowPass::add_caster(const InstancedDraw& d,
     fd.first_instance = d.first_instance;
     fd.instance_count = d.instance_count;
     fd.wind_draw = frame_wind_.active() ? frame_wind_.index(index) : foliage_wind_none;
+    fd.wind = frame_wind_.wind;
+    fd.wind_draws = frame_wind_.draws;
+    if (d.source == InstanceSource::gpu) {
+        // R14.4: a GPU-sourced caster bends with its array's wind.
+        const bool bends = gpu_wind.active() && d.gpu_wind_draw != foliage_wind_none;
+        fd.wind = bends ? gpu_wind.wind : 0;
+        fd.wind_draws = bends ? gpu_wind.draws : 0;
+        fd.wind_draw = bends ? d.gpu_wind_draw : foliage_wind_none;
+    }
     // Relief casters on the material's first frame, before its height map
     // has streamed in (#459).
     if (relief_ && d.material != nullptr && d.material->valid() &&
@@ -332,6 +342,7 @@ ShadowPass::add_translucent_pass(rhi::RenderGraph& graph, CascadedShadows& out,
         .writes(out.transmittance, rhi::ResourceUsage::color_attachment);
     culler_.declare_reads(pass);
     if (frame_wind_.active()) pass.reads(frame_wind_.buffer, rhi::ResourceUsage::buffer_read_vertex);
+    if (frame_gpu_wind_.valid()) pass.reads(frame_gpu_wind_, rhi::ResourceUsage::buffer_read_vertex);
     if (fallback.valid()) pass.reads(fallback, rhi::ResourceUsage::sampled);
     pass.execute([this, count](rhi::PassContext& ctx) { record_translucent(ctx.cmd(), count); });
     return {};
@@ -359,11 +370,15 @@ void ShadowPass::draw_material_casters(VkCommandBuffer cmd, const rhi::ManagedPi
     std::uint32_t bound = std::numeric_limits<std::uint32_t>::max();
     for (const FrameDraw& fd : draws) {
         if (half == CullHalf::fading && !fades(fd)) continue;
-        if (fd.wind_draw != push.wind_draw) {
+        if (fd.wind_draw != push.wind_draw || fd.wind != push.wind || fd.wind_draws != push.wind_draws) {
+            push.wind = fd.wind;
+            push.wind_draws = fd.wind_draws;
             push.wind_draw = fd.wind_draw;
-            vkCmdPushConstants(cmd, pipeline.layout(), kPushStages,
-                               offsetof(ShadowMaterialPushConstants, wind_draw),
-                               sizeof(push.wind_draw), &push.wind_draw);
+            // wind, wind_draws, wind_draw: adjacent.
+            vkCmdPushConstants(cmd, pipeline.layout(), kPushStages, offsetof(ShadowMaterialPushConstants, wind),
+                               offsetof(ShadowMaterialPushConstants, wind_draw) + sizeof(push.wind_draw) -
+                                   offsetof(ShadowMaterialPushConstants, wind),
+                               &push.wind);
         }
         if (fd.instances != push.instances) {
             push.instances = fd.instances;

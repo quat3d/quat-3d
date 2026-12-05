@@ -190,9 +190,21 @@ records per placement. When either budget runs out, the farthest blocks and
 lowest priorities are dropped, with a warning naming the setting. Freed
 arena chunks wait three frames before reuse, like the pool's.
 
-Not yet: the placements do not bend in the wind and cannot be picked
-(R14.4 PR 3b), are not in the diffuse GI's voxel scene, and do not shelter
-the ground from rain (follow-ups).
+**Wind.** A recipe whose model has foliage materials bends like an
+`instanced_mesh` of it (its `wind_scale` scales the bend). Once a frame, a
+compute pass evaluates the wind field at every bending record's root, in runs
+of 64 arena records (`foliage_wind_sample.slang` `range_main`), into a
+per-record array that the GBuffer and every shadow cascade read. Every record
+of a bending part is evaluated, culled or not (two field samples each, at most
+2^20 records a frame).
+
+**Picking.** `render.pick` / `render_pick` reports a placement as
+`kind: "biome"`, with its recipe, block, index among the block's placements
+(their lattice order: the placement pass writes a block's placements in that
+order and the expansion keeps it), and the model part under the pixel.
+
+Not yet: the placements are not in the diffuse GI's voxel scene, and do not
+shelter the ground from rain (#638).
 
 ## Remote and MCP
 

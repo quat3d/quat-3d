@@ -65,7 +65,7 @@ mod tests {
         assert!(status.check(&json!({"active": true, "jobs": 12, "placed": 10, "dropped": 0,
             "instances": 4321, "chunks": 7, "budget_chunks": 2048, "chunk_instances": 1024,
             "counting": 1, "writing": 0, "arena_capacity": 524_288, "arena_limit": 1_198_080, "arena_used": 9000,
-            "arena_waiting": 0, "unresolved": 1})).is_ok());
+            "arena_waiting": 0, "unresolved": 1, "wind_records": 70_000, "wind_dropped": 1})).is_ok());
         assert!(status.check(&json!({"active": true})).is_err());
     }
 

@@ -352,7 +352,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // tile's images live on for three frames (terrain_pass.cpp).
     if (in.biome != nullptr) {
         in.biome->add_to_graph(graph, *in.registry, cam.position, in.terrain, in.terrain_anchor,
-                               settings_.biome, lod_slots_);
+                               settings_.biome, lod_slots_, foliage_wind, settings_.foliage);
         in.biome->append_draws(batches.opaque, batches.shadow);
     }
     const engine::renderer::InstancedDrawList& shadow_batches = batches.shadow;
@@ -400,7 +400,8 @@ bool FrameRenderer::record(const FrameInputs& in) {
     failed_picks_[frame_].reset();
     if (in.pick && !picks_[frame_].add_to_graph(graph, *allocator_, *in.pick, render_extent,
                                                  cam.view_proj, cam.position, opaque_batches,
-                                                 fr.mesh, in.terrain)) {
+                                                 fr.mesh, in.terrain,
+                                                 in.biome != nullptr ? in.biome->pick_table() : GpuPickTable{})) {
         failed_picks_[frame_] = in.pick->ticket;
     }
     // R13.2: the rain-occlusion map (covered ground stays dry), puddle

@@ -531,7 +531,7 @@ values. Unknown fields are errors (they name the known fields).
 | `scatter.stroke` | `{entity, centre:[x,z] (world), op?: "add" \| "erase", radius?=2, density?=0.5, strength?=1, seed?}` (adds a `scatter_brush` when absent; the centre is stored relative to the entity) | `{entity, strokes, seed}` — see [`scatter.md`](scatter.md) |
 | `scatter.undo` | `{entity, count?=1}` | `{entity, removed, strokes}` |
 | `scatter.info` | `{entity}` | `{entity, instances, generation, from_scatter, after_brush, masks, strokes, recent_strokes?, warning?}` (the last frame's generation) |
-| `biome.status` | `{}` | `{active, jobs, placed, dropped, instances, chunks, budget_chunks, chunk_instances, counting, writing, arena_capacity, arena_limit, arena_error?, arena_used, arena_waiting, unresolved}`: the GPU biome placement around the camera (R14.4: 128 m block × recipe jobs within each recipe's `range`; `dropped` is over the instance or draw-arena budget); the draw arena's records (placements × model parts) used and its capacity (render setting `biome.arena_instances`, clamped to the device's `arena_limit`; `arena_error` when it could not be allocated, capacity 0 until a retry succeeds), placed jobs waiting for arena space, and enabled recipes whose model has no drawable parts |
+| `biome.status` | `{}` | `{active, jobs, placed, dropped, instances, chunks, budget_chunks, chunk_instances, counting, writing, arena_capacity, arena_limit, arena_error?, arena_used, arena_waiting, unresolved, wind_records, wind_dropped}`: the GPU biome placement around the camera (R14.4: 128 m block × recipe jobs within each recipe's `range`; `dropped` is over the instance or draw-arena budget); the draw arena's records (placements × model parts) used and its capacity (render setting `biome.arena_instances`, clamped to the device's `arena_limit`; `arena_error` when it could not be allocated, capacity 0 until a retry succeeds), placed jobs waiting for arena space, enabled recipes whose model has no drawable parts, bending records whose wind was evaluated this frame (`wind_records`), and bending recipe parts left still over the per-frame wind budget (`wind_dropped`) |
 | `biome.preview` | `{entity?, recipe? (index or name), region?: {min: [x, z], max: [x, z]}, samples?=32 (≤ 512)}` | `{entity, seed, tiles, area_m2, kept, recipes: [{index, name, enabled, candidates, kept, suppressed, pending, per_hectare}], samples: [{recipe, position, rotation, scale}], warning?}`: the CPU reference placement of a `biome` (ROADMAP R14.4) over the resident terrain tiles. `suppressed`: cleared by a higher-priority recipe's clearance; `pending`: a competitor stands on a tile that is not resident. Refused above about 2^20 candidate and competitor cells (narrow `region` or `recipe`) |
 | `input.mouse` | `{release?: bool}` | `{captured, released}`: whether the window holds the mouse (the editor's right-drag fly look hides and captures it); `release` hands it back as releasing the button does (#305). `unavailable` without a window |
 | `input.actions` | `{action?}` | `{contexts:[{name, on_stack, exclusive, consume}], stack:[names], actions:[{name, type, context, trigger, bindings, value:[x,y], active, actuated, held_s}]}` — see [`input.md`](input.md) |
@@ -679,7 +679,15 @@ later.
 
 | Method | Params | Result |
 |---|---|---|
-| `render.pick` | `{x, y}` in [0, 1] | `{hit: false}` or `{hit: true, kind: "mesh" \| "instance" \| "terrain", entity, name, instance?, point, normal, distance}` |
+| `render.pick` | `{x, y}` in [0, 1] | `{hit: false}` or `{hit: true, kind: "mesh" \| "instance" \| "biome" \| "terrain", entity, name, instance?, biome?, point, normal, distance}` |
+
+`kind: "instance"` is a placement of an `instanced_mesh` (`instance`: its
+index in the component's `instances`). `kind: "biome"` is a placement of the
+GPU biome placement (R14.4): `entity` is the biome entity, and `biome` is
+`{recipe, recipe_name, block: [x, z], placement, part}`, the recipe, its
+128 m block, the placement's index among the block's placements in lattice
+order (stable while the recipe and the ground stay unchanged), and the part
+of the recipe's model under the pixel.
 
 How it works (`engine/renderer/pick.hpp`, `pick_pass.hpp`):
 

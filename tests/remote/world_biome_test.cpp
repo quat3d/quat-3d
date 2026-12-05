@@ -126,6 +126,8 @@ TEST_F(WorldBiomeStatus, ReportsTheGpuPlacement) {
         s.arena_used = 9000;
         s.arena_waiting = 1;
         s.unresolved = 2;
+        s.wind_records = 70000;
+        s.wind_dropped = 1;
         return s;
     };
     register_commands();
@@ -141,6 +143,8 @@ TEST_F(WorldBiomeStatus, ReportsTheGpuPlacement) {
     EXPECT_EQ(out["arena_used"], 9000);
     EXPECT_EQ(out["arena_waiting"], 1);
     EXPECT_EQ(out["unresolved"], 2);
+    EXPECT_EQ(out["wind_records"], 70000);
+    EXPECT_EQ(out["wind_dropped"], 1);
     EXPECT_NE(err("biome.status", {{"verbose", true}}, rc::invalid_params).find("verbose"), std::string::npos);
 }
 

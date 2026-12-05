@@ -573,7 +573,7 @@ JSON-RPC over loopback TCP to the engine.
     area density (Ross 1981). `foliage-backlit` / `foliage-frontlit` CI rows.
   - [ ] **R14.3 Octahedral impostors** (Brucks 2018) for the far field,
     crossfading from the last mesh LOD and bending with the same wind.
-  - [ ] **R14.4 GPU density placement** from R10.2 terrain maps with
+  - [x] **R14.4 GPU density placement** from R10.2 terrain maps with
     **biome recipes authored over MCP**. A `biome` component on the terrain
     lists recipes (model, density, min spacing; rules over height, slope,
     aspect, an aspect-shifted tree line and the vista erosion fields; a

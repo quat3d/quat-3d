@@ -143,6 +143,20 @@ TEST_F(RenderPick, ReportsInstancesTerrainMissesAndFailures) {
     EXPECT_EQ(r["instance"], 41);
     EXPECT_EQ(r["name"], "forest");
 
+    // R14.4: a GPU-placed biome instance names its recipe and placement.
+    const entt::entity land = scene.create_entity("land");
+    remote::PickResult placed;
+    placed.hit = true;
+    placed.object = entt::to_integral(land);
+    placed.biome = remote::PickResult::Biome{1, "pines", {-2, 3}, 517, 1};
+    r = ask(placed)["result"];
+    EXPECT_EQ(r["kind"], "biome");
+    EXPECT_EQ(r["entity"], entt::to_integral(land));
+    EXPECT_EQ(r["name"], "land");
+    EXPECT_EQ(r["biome"], (Json{{"recipe", 1}, {"recipe_name", "pines"}, {"block", {-2, 3}}, {"placement", 517},
+                               {"part", 1}}));
+    EXPECT_FALSE(r.contains("instance"));
+
     remote::PickResult terrain;
     terrain.hit = true;
     terrain.terrain = true;

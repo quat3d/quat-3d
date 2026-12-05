@@ -66,6 +66,7 @@ std::expected<void, core::Error> MeshPass::add_pick_to_graph(rhi::RenderGraph& g
     culler_.declare_reads(pass);
     // R14.2: bending draws are picked where the GBuffer drew them.
     if (frame_wind_.active()) pass.reads(frame_wind_.buffer, rhi::ResourceUsage::buffer_read_vertex);
+    if (frame_gpu_wind_.valid()) pass.reads(frame_gpu_wind_, rhi::ResourceUsage::buffer_read_vertex);
     pass.writes(t.id, rhi::ResourceUsage::color_attachment)
         .writes(t.normal, rhi::ResourceUsage::color_attachment)
         .writes(t.depth, rhi::ResourceUsage::depth_attachment)
@@ -117,7 +118,7 @@ std::expected<void, core::Error> MeshPass::add_pick_to_graph(rhi::RenderGraph& g
                 }
                 if (!program_changed && wind_push_changed) {
                     vkCmdPushConstants(cmd, bound->layout(), k_push_stages, k_wind_push_offset,
-                                       k_wind_push_bytes, &push.wind_draw);
+                                       k_wind_push_bytes, &push.wind);
                 }
                 if (fd.descriptor_index != bound_descriptor) {
                     frame_descriptors_[fd.descriptor_index].bind(

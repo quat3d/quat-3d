@@ -204,7 +204,9 @@ RpcResult biome_status(Context& ctx, const Json& params) {
                 {"arena_limit", s.arena_limit},
                 {"arena_used", s.arena_used},
                 {"arena_waiting", s.arena_waiting},
-                {"unresolved", s.unresolved}};
+                {"unresolved", s.unresolved},
+                {"wind_records", s.wind_records},
+                {"wind_dropped", s.wind_dropped}};
     if (!s.arena_error.empty()) out["arena_error"] = s.arena_error;
     return out;
 }
@@ -219,7 +221,8 @@ void register_biome_commands(RpcServer& server, const ContextPtr& ctx) {
                       "arena_capacity, arena_limit, arena_error? (draw records: placements x model parts; "
                       "render setting biome.arena_instances, clamped to the device's arena_limit; arena_error "
                       "when it could not be allocated, capacity 0), arena_used, arena_waiting (placed, not yet drawable), unresolved (enabled "
-                      "recipes whose model has no drawable parts)}.",
+                      "recipes whose model has no drawable parts), wind_records (bending records whose wind was evaluated this "
+                      "frame), wind_dropped (bending recipe parts left still over the per-frame wind budget)}.",
                       [ctx](const Json& p) { return biome_status(*ctx, p); });
     server.add_method("biome.preview",
                       "What a biome's recipes place on the resident terrain tiles (CPU reference): {entity? (default: "

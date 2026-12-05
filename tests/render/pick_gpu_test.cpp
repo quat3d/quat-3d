@@ -7,7 +7,9 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <expected>
+#include <functional>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -123,9 +125,11 @@ protected:
     }
 
     // The same for any draw items and camera.
+    // `edit`, when set, changes the list once the graph exists.
     void pick_items(quat::test::GpuContext& g, const std::vector<renderer::DrawItem>& items,
                     const glm::mat4& view_proj, const renderer::PickRegion& region,
-                    std::vector<renderer::PickTexel>& texels, renderer::InstancedDrawList& list) {
+                    std::vector<renderer::PickTexel>& texels, renderer::InstancedDrawList& list,
+                    const std::function<void(renderer::InstancedDrawList&, rhi::RenderGraph&)>& edit = {}) {
         list = renderer::batch_draws(items, /*with_owners=*/true);
         auto mesh_pass = renderer::MeshPass::create(g.device, g.allocator, g.cache, g.transfer,
                                                     g.shader_dir);
@@ -140,6 +144,7 @@ protected:
         pick_vp = renderer::pick_view_proj(view_proj, kExtent.width, kExtent.height, region);
         rhi::TransientImagePool pool(g.device, g.allocator);
         rhi::RenderGraph graph(pool);
+        if (edit) edit(list, graph);
         ASSERT_OK(mesh_pass->add_to_graph(graph, kExtent, view_proj, list));
         const renderer::PickTargets targets = renderer::add_pick_targets(graph, extent);
         ASSERT_OK(mesh_pass->add_pick_to_graph(graph, targets, pick_vp));
@@ -287,6 +292,56 @@ TEST_F(GpuPick, ARectangleReportsEveryVisibleInstance) {
     }
     std::sort(objects.begin(), objects.end());
     EXPECT_EQ(objects, (std::vector<std::uint32_t>{10, 11}));
+}
+
+// R14.4: GPU-sourced draws are picked too. Their records sit in a GPU array
+// with no owners, so their ids follow the list's: owners + record + 1, which
+// the application resolves through its arena snapshot (gpu_pick.hpp).
+TEST_F(GpuPick, GpuSourcedDrawsArePickedPastTheOwners) {
+    QUAT_REQUIRE_GPU(g);
+    auto s = make_scene(*g);
+    ASSERT_OK(s);
+    const glm::mat4 view_proj = ortho_view_proj();
+    // Cubes 12 and 13 (draw 0's last two instances) move to records 37 and 5
+    // of a GPU array; draw 0 keeps cubes 10 and 11.
+    std::vector<renderer::InstanceData> records(64, renderer::make_instance_data(glm::mat4(0.0F)));
+    records[37] = renderer::make_instance_data(glm::translate(glm::mat4(1.0F), kCentres[2]));
+    records[5] = renderer::make_instance_data(glm::translate(glm::mat4(1.0F), kCentres[3]));
+    auto buffer = g->allocator.create_buffer(
+        records.size() * sizeof(renderer::InstanceData),
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, VMA_MEMORY_USAGE_AUTO,
+        VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT);
+    ASSERT_OK(buffer);
+    std::memcpy(buffer->mapped(), records.data(), records.size() * sizeof(renderer::InstanceData));
+    ASSERT_OK(buffer->flush());
+    const auto to_gpu = [&](renderer::InstancedDrawList& list, rhi::RenderGraph& graph) {
+        list.gpu.address = rhi::buffer_device_address(g->device.handle(), *buffer);
+        list.gpu.bytes = buffer->size();
+        list.gpu.handle = graph.import_buffer("test_gpu_instances", buffer->handle(), buffer->size());
+        renderer::InstancedDraw copy = list.draws[0];
+        list.draws[0].instance_count = 2;
+        const std::array<renderer::InstanceRun, 2> runs{{{37, 1}, {5, 1}}};
+        ASSERT_TRUE(renderer::append_gpu_draw(list, copy, runs));
+    };
+    for (std::size_t i = 0; i < kCentres.size(); ++i) {
+        const glm::vec2 uv = viewport_of(view_proj, kCentres[i] + glm::vec3(0.2F, 0.1F, 0.5F));
+        std::vector<renderer::PickTexel> texels;
+        renderer::InstancedDrawList list;
+        pick_items(*g, draw_items(*s), view_proj, renderer::pick_pixel(uv.x, uv.y, kExtent.width, kExtent.height),
+                   texels, list, to_gpu);
+        ASSERT_EQ(texels.size(), 1U);
+        const auto hit = renderer::decode_pick_texel(texels[0], 0, 0, 1, 1, pick_vp, kEye);
+        ASSERT_TRUE(hit.has_value()) << "cube " << i << " not picked";
+        const std::size_t owners = list.owners.size();
+        if (i == 0) {
+            EXPECT_EQ(list.owners[hit->id - 1].object, 10U);
+        } else if (i == 2) {
+            EXPECT_EQ(hit->id, owners + 37 + 1) << "cube 12: record 37";
+        } else if (i == 3) {
+            EXPECT_EQ(hit->id, owners + 5 + 1) << "cube 13: record 5";
+        }
+        EXPECT_NEAR(hit->normal.z, 1.0F, 1e-3F);
+    }
 }
 
 } // namespace

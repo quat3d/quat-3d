@@ -51,6 +51,8 @@
 #include "engine/core/error.hpp"
 #include "engine/renderer/biome_place_pass.hpp"
 #include "engine/renderer/draw_batching.hpp"
+#include "engine/renderer/foliage_wind.hpp"
+#include "engine/renderer/foliage_wind_pass.hpp"
 #include "engine/renderer/instance_buffer.hpp"
 #include "engine/renderer/instance_lod.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
@@ -79,6 +81,9 @@ struct BiomeArenaPart {
     const asset::MeshAsset*     mesh = nullptr;
     const asset::MaterialAsset* material = nullptr; // null: the passes' default
     glm::mat4                   local{1.0F};        // in the placement's frame
+    // How it bends (scene::instanced_parts_wind of the recipe's model, with
+    // its wind_scale); the default is still.
+    FoliageWindDraw             wind{};
 };
 
 // What the arena needs of a recipe (parallel to Biome::recipes).
@@ -109,6 +114,8 @@ public:
         std::uint32_t entries = 0;   // expanded (job, part) pairs
         std::uint32_t expanding = 0; // staged this frame
         std::uint32_t waiting = 0;   // placed (job, part) pairs not expanded for want of free chunks
+        std::uint64_t wind_records = 0; // bending records whose wind was evaluated this frame
+        std::uint32_t wind_dropped = 0; // bending (recipe, part)s left still over the wind budget
     };
 
     [[nodiscard]] static std::expected<BiomeArena, core::Error>
@@ -158,12 +165,34 @@ public:
     rhi::ResourceHandle add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle pool,
                                      VkDeviceAddress pool_address, VkDeviceSize pool_bytes);
 
+    // After add_to_graph (`arena`: its handle): the wind at every bending
+    // record's root this frame (R14.2's field, foliage_wind_sample.slang
+    // range_main), into this frame slot's InstanceWind array, one per arena
+    // record. Every record of a part that bends is evaluated, culled or not
+    // (two field samples each, at most foliage_wind_max_gpu_records, whole
+    // parts in (recipe, part) order: a part past it gets no record and stays
+    // still): the GBuffer and every shadow cascade then read the same array. Returns the
+    // binding append_draws hands the lists (inactive: nothing bends, or no
+    // wind this frame).
+    [[nodiscard]] std::expected<GpuInstanceWind, core::Error>
+    add_wind_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle arena, std::span<const BiomeArenaRecipe> recipes,
+                      const FoliageWindInput& input);
+
     // Appends one GPU-sourced draw per (recipe, part) with records, to
     // `opaque` and (recipes that cast shadows) to `shadow`, and sets their
-    // GPU source. Call after add_to_graph, with `arena` its handle, and
-    // after the lists' CPU instances are complete.
+    // GPU source and wind (`wind`, from add_wind_to_graph). Call after
+    // add_to_graph, with `arena` its handle, and after the lists' CPU
+    // instances are complete.
     void append_draws(rhi::ResourceHandle arena, std::span<const BiomeArenaRecipe> recipes,
-                      InstancedDrawList& opaque, InstancedDrawList* shadow) const;
+                      InstancedDrawList& opaque, InstancedDrawList* shadow,
+                      const GpuInstanceWind& wind = {}) const;
+    // The wind records add_wind_to_graph uploaded, one per bending (recipe,
+    // part), in that order (tests).
+    [[nodiscard]] const std::vector<FoliageWindDraw>& wind_records() const { return wind_records_; }
+    [[nodiscard]] const FoliageWindPass& wind_pass() const { return wind_[ring_]; }
+    // The most bending records evaluated a frame (whole parts, in (recipe,
+    // part) order; the rest stay still). Tests lower it.
+    void set_wind_budget(std::uint32_t records) { wind_budget_ = records; }
 
     [[nodiscard]] const Stats& stats() const { return stats_; }
     // The arena buffer (tests read it back).
@@ -231,6 +260,11 @@ private:
     rhi::GpuBuffer                                  arena_;
     std::vector<Retired>                            retired_;
     std::array<Slot, biome_place_ring>              slots_;
+    std::array<FoliageWindPass, biome_place_ring>   wind_; // per ring slot: its output is read in flight
+    std::vector<FoliageWindDraw>                    wind_records_;
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> wind_record_of_; // (recipe, part)
+    std::uint32_t                                   wind_budget_ = foliage_wind_max_gpu_records;
+    bool                                            warned_wind_budget_ = false;
     std::uint32_t                                   ring_ = 0;
     std::map<EntryKey, Entry>                       entries_;
     std::vector<std::uint32_t>                      free_chunks_;

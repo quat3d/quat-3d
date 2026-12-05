@@ -33,12 +33,15 @@ inline constexpr VkShaderStageFlags k_push_stages =
 inline constexpr std::uint32_t k_draw_push_begin = offsetof(GBufferPushConstants, instances);
 inline constexpr std::uint32_t k_draw_push_end = offsetof(GBufferPushConstants, camera);
 static_assert(k_draw_push_begin < k_draw_push_end);
-// The other per-draw push constants: the draw's foliage wind record (R14.2)
-// and its pick id base (R14.4), adjacent.
-inline constexpr std::uint32_t k_wind_push_offset = offsetof(GBufferPushConstants, wind_draw);
+// The other per-draw push constants, adjacent: the draw's foliage wind
+// arrays and record (R14.2; a GPU-sourced draw reads its array's wind,
+// R14.4) and its pick id base (R14.4).
+inline constexpr std::uint32_t k_wind_push_offset = offsetof(GBufferPushConstants, wind);
 inline constexpr std::uint32_t k_wind_push_bytes =
     offsetof(GBufferPushConstants, pick_base) + sizeof(std::uint32_t) - k_wind_push_offset;
-static_assert(offsetof(GBufferPushConstants, pick_base) == k_wind_push_offset + sizeof(std::uint32_t));
+static_assert(offsetof(GBufferPushConstants, wind_draws) == k_wind_push_offset + sizeof(VkDeviceAddress));
+static_assert(offsetof(GBufferPushConstants, wind_draw) == k_wind_push_offset + 2 * sizeof(VkDeviceAddress));
+static_assert(offsetof(GBufferPushConstants, pick_base) == offsetof(GBufferPushConstants, wind_draw) + sizeof(std::uint32_t));
 
 // Writes draw `fd`'s values of the per-draw range into `push`; true when
 // they changed.
@@ -54,10 +57,13 @@ template <typename Draw>
     push.has_motion = fd.has_motion;
     return changed;
 }
-// The same for the wind record and pick base.
+// The same for the wind arrays, record and pick base.
 template <typename Draw>
 [[nodiscard]] bool set_wind_push(GBufferPushConstants& push, const Draw& fd) {
-    const bool changed = fd.wind_draw != push.wind_draw || fd.pick_base != push.pick_base;
+    const bool changed = fd.wind_draw != push.wind_draw || fd.pick_base != push.pick_base ||
+                         fd.wind != push.wind || fd.wind_draws != push.wind_draws;
+    push.wind = fd.wind;
+    push.wind_draws = fd.wind_draws;
     push.wind_draw = fd.wind_draw;
     push.pick_base = fd.pick_base;
     return changed;

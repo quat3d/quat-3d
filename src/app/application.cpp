@@ -605,6 +605,8 @@ void Application::connect_remote() {
             out.arena_error = arena->error();
             out.arena_used = arena->stats().used;
             out.arena_waiting = arena->stats().waiting;
+            out.wind_records = arena->stats().wind_records;
+            out.wind_dropped = arena->stats().wind_dropped;
         }
         out.unresolved = biome->unresolved();
         return out;
