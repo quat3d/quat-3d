@@ -246,7 +246,7 @@ jobs:
       - name: Configure
         id: configure
         run: |
-          cmake --preset release -DENGINE_WERROR=ON -DENGINE_VALIDATE_SHADERS=ON \
+          cmake --preset release -DENGINE_WERROR=ON -DENGINE_VALIDATE_SHADERS=ON -DENGINE_ENTT_ASSERTS=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
       # Saved right after configure (where vcpkg builds the dependencies) and
@@ -536,7 +536,7 @@ jobs:
       - name: Configure
         id: configure
         run: |
-          cmake --preset release -DENGINE_WERROR=ON -DENGINE_VALIDATE_SHADERS=ON \
+          cmake --preset release -DENGINE_WERROR=ON -DENGINE_VALIDATE_SHADERS=ON -DENGINE_ENTT_ASSERTS=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
       - name: Look for new vcpkg archives
@@ -703,7 +703,7 @@ jobs:
       - name: Configure the dependency tree (release preset)
         id: configure
         run: |
-          cmake --preset release -DENGINE_WERROR=ON -DENGINE_VALIDATE_SHADERS=ON \
+          cmake --preset release -DENGINE_WERROR=ON -DENGINE_VALIDATE_SHADERS=ON -DENGINE_ENTT_ASSERTS=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
       # As in linux-build: a dependency change builds the ports in both jobs
@@ -1830,7 +1830,7 @@ jobs:
       - name: Configure
         id: configure
         run: >-
-          cmake --preset windows-release -DENGINE_WERROR=ON -DENGINE_VALIDATE_SHADERS=ON
+          cmake --preset windows-release -DENGINE_WERROR=ON -DENGINE_VALIDATE_SHADERS=ON -DENGINE_ENTT_ASSERTS=ON
           -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           -DCMAKE_POLICY_DEFAULT_CMP0141=NEW
           '-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>'
@@ -2078,7 +2078,7 @@ jobs:
       - name: Configure
         id: configure
         run: |
-          cmake --preset macos-release -DENGINE_WERROR=ON -DENGINE_VALIDATE_SHADERS=ON \
+          cmake --preset macos-release -DENGINE_WERROR=ON -DENGINE_VALIDATE_SHADERS=ON -DENGINE_ENTT_ASSERTS=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
       # Only when configure built something: every entry is a full copy of
