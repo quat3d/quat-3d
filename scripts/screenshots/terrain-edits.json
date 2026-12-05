@@ -6,7 +6,6 @@
     "QUAT_SCENE": "assets/scenes/terrain_edits.json"
   },
   "caption": "Terrain edits: flattened plinth, painted path and garden, grass mask over the slope fade",
-  "shard": 1,
   "notes": [
     "Terrain edits (G19.1): a plinth flattened into a hillside, a gravel apron,",
     "a garden patch and a dirt path with the grass mask cleared and smoothed."

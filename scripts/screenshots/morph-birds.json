@@ -8,7 +8,6 @@
     "QUAT_SCENE": "assets/scenes/morph_birds.json"
   },
   "caption": "Morph targets (#302): three birds flapping, their wings bent by two morph targets on the GPU (down, mid-stroke, up)",
-  "shard": 2,
   "notes": [
     "Morph targets (#302): three birds (assets/meshes/morph/flapping_bird.gltf,",
     "scripts/gen-morph-bird.py) a quarter beat apart, so after 2 simulated",

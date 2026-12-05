@@ -1,7 +1,7 @@
 {
   "note": "Seconds each scene took to capture on a CI lavapipe shard (results.tsv of a full-tier run); see scripts/screenshot_shards.py.",
   "scenes": {
-    "biome-forest": 590,
+    "biome-forest": 166,
     "cinematic": 246,
     "clouds-clear": 56,
     "clouds-cumulus": 65,

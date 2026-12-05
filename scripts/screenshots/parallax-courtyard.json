@@ -8,7 +8,7 @@
     "QUAT_SCENE": "assets/scenes/parallax_courtyard.json"
   },
   "caption": "Parallax occlusion (R28): a brick wall over a cobblestone floor at grazing angles under a low sun; recessed mortar and stone gaps, relief self-shadow, a post's shadow across the cobbles",
-  "shard": 2,
+  "shard": 1,
   "assets": "assets/showcase/parallax/assets.json",
   "notes": [
     "R28: both surfaces are seen at grazing angles under a low evening sun",

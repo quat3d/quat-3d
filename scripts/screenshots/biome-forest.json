@@ -1,5 +1,6 @@
 {
   "order": 2710,
+  "shard": 1,
   "frames": 60,
   "timeout": 900,
   "env": {

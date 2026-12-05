@@ -7,7 +7,7 @@
     "QUAT_SCENE": "assets/scenes/foliage_frontlit.json"
   },
   "caption": "Foliage wind (R14.2): the same grove with the sun behind the camera, front-lit, bent downwind (+X) in a 13 m/s gusty wind at a fixed time",
-  "shard": 2,
+  "shard": 1,
   "notes": [
     "R14.2: a small grove of the generated nature models (assets/meshes/nature,",
     "with quat_foliage extras) on a flat meadow, weather wind 13 m/s toward +X",
