@@ -1396,3 +1396,12 @@ the queue is empty, or land them first and only then start the others' CI.
   - #615/#608: key memory-placement rules on what the image is (depth format), not only on usage flags.
   - #622: a CI runner can serve a truncated cooked shader (406 tests failed with an opaque Mesa error at one offset). Validate SPIR-V at cook and load (#630).
   - #626: a cancel that must wait for a worker reports "cancelling" until it returns. Don't let a test race the state.
+- **Orchestrator lessons** (2026-12-05 early morning):
+  - master run 99cbdfcd differs from 35dc3fee in decals-courtyard/parallax-* (~0.08, max 7) though neither #614 nor #621 touches them — a master run itself can carry this noise. When a PR diff shows only those rows, cross-check against a second post-merge base (another PR's run) before calling it a look change.
+  - #631 force-included a header into every TU, so every sccache key changed; the next queue run (#624) rebuilt 1530 TUs cold (~55 min) and the 65-min Linux tests job was cancelled after one test. A PR that changes global compile flags/force-includes cold-starts the cache: expect the first queue runs behind it to time out, read the step timestamps before blaming the PR, re-queue.
+  - started the watchdog with & twice more tonight while typing the long command by hand. Wrapped it in the scratchpad wd.sh wrapper so the only call is `bash the scratchpad wd.sh wrapper <quiet PRs>` with run_in_background + timeout 7200000.
+- **Worker lessons** (2026-12-05 early morning):
+  - #635 (#634): hand the same socket from "down" to "up" instead of re-binding a released port number (another process can take it in between; Windows AddrInUse).
+  - #632 (#630): the cook-time check must be the same validator the loader uses; a shallower CMake-script check passed whole-word truncations.
+  - #632: a closing keyword in ANY commit message closes the issue on merge (merge queue keeps commits), whatever the PR body says. Use "Part of #N" in every commit when part of an issue is left.
+  - #622: a test on the engine's real defaults must scale the settling parameter to the update period (hysteresis 0.5 at update period 4 is 0.5^4 per update).
