@@ -5,12 +5,15 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <chrono>
 #include <string>
+#include <thread>
 
 #include <gtest/gtest.h>
 
 #include "engine/remote/image_encode.hpp"
 #include "engine/renderer/decal_textures.hpp"
+#include "support/async_lockstep_scope.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
 #include "support/temp_dir.hpp"
@@ -169,6 +172,35 @@ TEST(GpuDecalTextures, ChangedFilesReloadOnlyWithHotReload) {
     (void)t.wait();
     ASSERT_TRUE(asked_and_ready(t));
     EXPECT_NE(t.views()[0], first) << "with hot reload on, the changed file is loaded";
+}
+
+// #604: in a reproducible run a finished decode is taken on the second poll,
+// not on whichever poll first finds it done (free-running: the first poll
+// after the worker finishes). The decode has long finished at the first poll
+// here, so the two modes differ by exactly that poll.
+TEST(GpuDecalTextures, LockstepTakesAFinishedDecodeOnTheSecondPoll) {
+    QUAT_REQUIRE_GPU(g);
+    for (const bool lockstep : {false, true}) {
+        const quat::test::AsyncLockstepScope scope(lockstep);
+        quat::test::TempDir project("decal-textures-lockstep");
+        write_png(project.path() / k_path, 4, 200);
+        r::DecalTextures t(g->allocator, g->transfer);
+        t.set_roots(project.path(), {});
+        EXPECT_FALSE(asked_and_ready(t)) << "the first ask starts the load";
+        std::this_thread::sleep_for(std::chrono::milliseconds(300)); // the worker is done
+        t.begin_frame();
+        (void)t.poll();
+        const auto after_first = t.status(k_path, r::DecalTextureKind::albedo);
+        ASSERT_TRUE(after_first.has_value());
+        EXPECT_EQ(after_first->state == r::DecalTextureState::loaded, !lockstep)
+            << "lockstep " << lockstep << ": the first poll";
+        t.begin_frame();
+        (void)t.poll();
+        const auto after_second = t.status(k_path, r::DecalTextureKind::albedo);
+        ASSERT_TRUE(after_second.has_value());
+        EXPECT_EQ(after_second->state, r::DecalTextureState::loaded)
+            << "lockstep " << lockstep << ": the second poll";
+    }
 }
 
 } // namespace

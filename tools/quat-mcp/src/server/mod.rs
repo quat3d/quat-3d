@@ -94,6 +94,7 @@ tool_groups! {
     asset_tools,
     authoring_tools,
     behavior_tools,
+    biome_tools,
     camera_tools,
     crash_tools,
     debug_tools,

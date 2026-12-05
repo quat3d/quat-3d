@@ -58,6 +58,7 @@ add_library(engine_scene STATIC
     primitive_resolve.cpp
     scatter.cpp
     scatter_place.cpp
+    biome_place.cpp
     scatter_curve.cpp
     scatter_surface.cpp
     scatter_mask.cpp

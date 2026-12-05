@@ -519,6 +519,33 @@ struct Placed {
 // back zeros on NVIDIA (L4) although VMA's ranges never overlapped (issue #554),
 // so the placement is the contract, and no two images may share memory. The
 // driver's own requirements are printed with each placement.
+// Issue #608: the volumetrics harness's scene depth has no attachment usage
+// (cleared and copied into, then sampled) and still read back zeros.
+TEST(GpuClearSemantics, DepthImagesWithoutAttachmentUsageGetTheirOwnDeviceMemory) {
+    QUAT_REQUIRE_GPU(g);
+    namespace r = engine::renderer;
+    std::vector<rhi::GpuImage> images;
+    for (std::size_t i = 0; i < 6; ++i) {
+        auto c = g->allocator.create_image(r::gbuffer_color_formats[i], k_extent,
+                                           VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                               VK_IMAGE_USAGE_SAMPLED_BIT);
+        ASSERT_OK(c);
+        images.push_back(std::move(*c));
+    }
+    auto d = g->allocator.create_image(VK_FORMAT_D32_SFLOAT, k_extent,
+                                       VK_IMAGE_USAGE_SAMPLED_BIT |
+                                           VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+    ASSERT_OK(d);
+    VmaAllocationInfo di{};
+    vmaGetAllocationInfo(g->allocator.handle(), d->allocation(), &di);
+    EXPECT_EQ(di.offset, 0U);
+    for (const rhi::GpuImage& c : images) {
+        VmaAllocationInfo ci{};
+        vmaGetAllocationInfo(g->allocator.handle(), c.allocation(), &ci);
+        EXPECT_NE(ci.deviceMemory, di.deviceMemory);
+    }
+}
+
 TEST(GpuClearSemantics, AttachmentImagesGetTheirOwnDeviceMemory) {
     QUAT_REQUIRE_GPU(g);
     namespace r = engine::renderer;
