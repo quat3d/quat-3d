@@ -83,6 +83,15 @@ function(quat_spirv_validate_command out_var spv)
     endif()
 endfunction()
 
+# Sets <out_var> to the always-on structural check of <spv> (#630), run in the
+# same build step that writes it: the loader's own check (the magic number, the
+# header, every instruction's word count fitting in the file), by the
+# spirv_check tool (src/rhi/spirv_check_main.cpp). A module truncated at any
+# word fails the build, naming the file.
+function(quat_spirv_check_command out_var spv)
+    set(${out_var} COMMAND $<TARGET_FILE:spirv_check> ${spv} PARENT_SCOPE)
+endfunction()
+
 function(add_shader_compilation TARGET_NAME)
     set(shader_src_dir ${PROJECT_SOURCE_DIR}/assets/shaders)
     set(shader_lib_dir ${shader_src_dir}/lib)
@@ -118,6 +127,7 @@ function(add_shader_compilation TARGET_NAME)
         get_filename_component(name ${src} NAME_WE)
         set(spv  ${shader_out_dir}/${name}.spv)
         set(json ${shader_out_dir}/${name}.json)
+        quat_spirv_check_command(check ${spv})
         quat_spirv_validate_command(validate ${spv})
         add_custom_command(
             OUTPUT ${spv} ${json}
@@ -125,8 +135,9 @@ function(add_shader_compilation TARGET_NAME)
             COMMAND ${SLANGC_EXECUTABLE} -I ${shader_lib_dir} ${src}
                     -target spirv -emit-spirv-directly -fvk-use-entrypoint-name
                     -o ${spv} -reflection-json ${json}
+            ${check}
             ${validate}
-            DEPENDS ${src} ${module_outputs} ${tool_stamps}
+            DEPENDS ${src} ${module_outputs} ${tool_stamps} spirv_check
             COMMENT "slangc ${name}.slang -> SPIR-V + reflection"
             VERBATIM)
         list(APPEND outputs ${spv} ${json})
@@ -140,6 +151,7 @@ function(add_shader_compilation TARGET_NAME)
             set(driver ${shader_out_dir}/material_pass_${variant}.slang-module)
             set(spv  ${material_out_dir}/${name}.${variant}.spv)
             set(json ${material_out_dir}/${name}.${variant}.json)
+            quat_spirv_check_command(check ${spv})
             quat_spirv_validate_command(validate ${spv})
             add_custom_command(
                 OUTPUT ${spv} ${json}
@@ -148,8 +160,9 @@ function(add_shader_compilation TARGET_NAME)
                         ${src} ${driver}
                         -target spirv -emit-spirv-directly -fvk-use-entrypoint-name
                         -o ${spv} -reflection-json ${json}
+                ${check}
                 ${validate}
-                DEPENDS ${src} ${module_outputs} ${tool_stamps}
+                DEPENDS ${src} ${module_outputs} ${tool_stamps} spirv_check
                 COMMENT "slangc material ${name}.slang (${variant}) -> SPIR-V + reflection"
                 VERBATIM)
             list(APPEND outputs ${spv} ${json})
