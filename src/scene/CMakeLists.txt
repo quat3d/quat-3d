@@ -17,6 +17,7 @@ add_library(engine_scene STATIC
     components.cpp
     scene.cpp
     scene_changes.cpp
+    visibility_system.cpp
     environment_changes.cpp
     anim_state_machine.cpp
     animation_system.cpp
