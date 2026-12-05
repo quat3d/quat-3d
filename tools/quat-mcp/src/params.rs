@@ -28,6 +28,7 @@ param_groups! {
     crash,
     debug,
     decal,
+    edit,
     editor,
     geometry,
     gi,

@@ -46,6 +46,7 @@ add_library(engine_scene STATIC
     script_component.cpp
     scene_snapshot.cpp
     entity_edit.cpp
+    edit_history.cpp
     debug_lines.cpp
     component_json_animation.cpp
     material_override.cpp

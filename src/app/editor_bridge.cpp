@@ -310,6 +310,7 @@ const ImDrawData* EditorBridge::build_ui(float dt, int draw_count, VkExtent2D re
     ui_ctx.scripts = world.scripts();
     ui_ctx.profiler = &engine::core::profiler();
     ui_ctx.scene = &scene;
+    ui_ctx.history = t_.history;
     ui_ctx.renderer = t_.render_settings;
     if (!through_scene_camera()) {
         ui_ctx.view_lens = &t_.camera->lens;

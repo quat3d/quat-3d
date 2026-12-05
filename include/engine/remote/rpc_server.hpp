@@ -167,6 +167,14 @@ public:
     [[nodiscard]] std::uint16_t port() const;
     [[nodiscard]] std::size_t client_count() const;
 
+    // A hook around every synchronous method, whether it arrives over the
+    // socket or through call(): `next()` runs the handler. The undo history
+    // uses it to record what a method changed (E1.3). One filter; setting
+    // another replaces it, and an empty one removes it.
+    using CallFilter = std::function<RpcResult(const std::string& method, const Json& params,
+                                               const std::function<RpcResult()>& next)>;
+    void set_call_filter(CallFilter filter);
+
     void add_method(std::string name, std::string summary, SyncHandler handler);
     void add_deferred_method(std::string name, std::string summary, DeferredHandler handler);
     // Attaches JSON Schemas to a registered method (rpc.methods lists them);

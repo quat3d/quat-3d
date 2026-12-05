@@ -434,6 +434,7 @@ bool Application::init_subsystems() {
                   .allocator = &allocator_,
                   .assets = &assets_,
                   .scene = &scene_,
+                  .history = &edit_history_,
                   .world = &world_,
                   .camera = &camera_,
                   .play_mode = &play_mode_,
@@ -530,6 +531,7 @@ void Application::connect_remote() {
     remote_targets.allocator = &allocator_;
     remote_targets.assets = &assets_;
     remote_targets.scene = &scene_;
+    remote_targets.history = &edit_history_;
     remote_targets.frame_counter = &presented_;
     remote_targets.cam_pos = &camera_.pos;
     remote_targets.cam_yaw = &camera_.yaw;
@@ -732,6 +734,14 @@ bool Application::run_frame() {
         if (auto* log = engine::scene::change_log(scene_.registry()); log != nullptr) {
             (void)log->flush(engine::core::scene_event_ring(), frame_time_sum_);
         }
+    }
+    // The undo history's frame (E1): edits record while the scene is edited, a
+    // scene load nobody here made forgets the history, and the swap a Play or
+    // Stop of the last frame made does not.
+    {
+        const bool playing = play_mode_.active();
+        edit_history_.begin_frame(&scene_, !playing, playing != history_was_playing_);
+        history_was_playing_ = playing;
     }
     remote_->poll();
 #if !defined(QUAT_SHIPPING)
