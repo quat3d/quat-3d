@@ -153,6 +153,12 @@ std::expected<void, core::Error> TerrainPass::set_tile(const glm::ivec2& coord,
                                        VK_FORMAT_R32_SFLOAT);
     if (!view) return std::unexpected(view.error());
     tile.view = std::move(*view);
+    if (tile.fields.handle() != VK_NULL_HANDLE) {
+        auto fv = rhi::create_image_view(device_->handle(), tile.fields.handle(),
+                                         VK_FORMAT_R16G16B16A16_UNORM);
+        if (!fv) return std::unexpected(fv.error());
+        tile.fields_view = std::move(*fv);
+    }
 
     // Edit paint: the GPU's when it painted the synthesised tile, else the
     // CPU's, else the shared unpainted texel.
@@ -383,6 +389,7 @@ std::vector<TerrainHeightTile> TerrainPass::height_tiles(const glm::vec2& centre
         if (dist > radius) continue;
         TerrainHeightTile t;
         t.view = tile.view.handle();
+        t.fields = tile.fields_view.handle();
         t.paint = tile_paint_view(tile);
         t.attributes = tile.attributes_view.handle() != VK_NULL_HANDLE
                            ? tile.attributes_view.handle()

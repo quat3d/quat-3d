@@ -79,15 +79,25 @@ namespace engine::renderer {
 //   - material.a: coverage (0 = background, >= 0.5 = geometry) carrying the
 //     relief self-shadow on codes 128..255 (R28).
 //   - clearcoat (RGBA8, the shading-model target; lib/shading_model.slang):
-//     a = shading model (< 0.5 standard, >= 0.5 foliage, R14.2); standard:
-//     rg = coat strength and roughness; foliage: rg = forward scatter and
-//     wrap, b = sqrt(canopy extinction / 10).
+//     a = a byte of bit fields (shading_alpha_encode / shading_code_decode,
+//     read back exactly): bits 0..1 the shading model (R14.2: 0 standard,
+//     1 foliage), bit 2 no-decals (R24.3). standard: rg = coat strength and
+//     roughness; foliage: rg = forward scatter and wrap, b = sqrt(canopy
+//     extinction / 10).
+//     Writers: gbuffer_pack (mesh pass; relief output passes it through),
+//     terrain.slang (0: standard, receives decals), grass.slang (foliage).
+//     Readers: lighting.slang (model, coat, foliage lobe), decal_apply.slang
+//     (no-decals bit). Encode / decode only through lib/shading_model.slang.
 inline constexpr VkFormat gbuffer_albedo_format    = VK_FORMAT_R8G8B8A8_UNORM;
 inline constexpr VkFormat gbuffer_normal_format    = VK_FORMAT_R16G16_SFLOAT;
 inline constexpr VkFormat gbuffer_material_format  = VK_FORMAT_R8G8B8A8_UNORM;
 // The shading-model target (lib/shading_model.slang): rg clearcoat or the
 // foliage lobe, b foliage canopy extinction, a shading model (R14.2).
 inline constexpr VkFormat gbuffer_clearcoat_format = VK_FORMAT_R8G8B8A8_UNORM;
+// The target's alpha byte (R24.3); mirror SHADING_MODEL_MASK / SHADING_NO_DECALS
+// in lib/shading_model.slang.
+inline constexpr std::uint8_t gbuffer_shading_model_mask = 3;
+inline constexpr std::uint8_t gbuffer_shading_no_decals = 4;
 inline constexpr VkFormat gbuffer_emissive_format  = VK_FORMAT_R16G16B16A16_SFLOAT;
 inline constexpr VkFormat gbuffer_depth_format     = VK_FORMAT_D32_SFLOAT;
 
@@ -175,13 +185,18 @@ struct GBufferPushConstants {
     VkDeviceAddress wind = 0;
     VkDeviceAddress wind_draws = 0;
     std::uint32_t   wind_draw = 0xFFFFFFFFU;
-    std::uint32_t   pad_wind[3]{};
+    // Per draw (render.pick): added to the record index to make the pick id;
+    // 0 for the list's instances, the list's instance count for GPU-sourced
+    // draws (R14.4), so their ids follow the owners'.
+    std::uint32_t   pick_base = 0;
+    std::uint32_t   pad_wind[2]{};
 };
 static_assert(sizeof(GBufferPushConstants) <= rhi::required_push_constant_bytes,
               "over the push-constant budget (engine/rhi/push_constants.hpp)");
 static_assert(sizeof(GBufferPushConstants) == 256, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, wind) == 224, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, wind_draw) == 240, "must match gbuffer_common.slang");
+static_assert(offsetof(GBufferPushConstants, pick_base) == 244, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, instances) == 128, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, visible) == 144, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, has_prev_positions) == 164,
@@ -312,6 +327,16 @@ private:
         std::span<const asset::SubMesh> submeshes{};
         VkDeviceAddress          prev_positions = 0; // per-draw push constant
         std::uint32_t            wind_draw = foliage_wind_none; // per-draw push constant
+        // Per-draw push constants: the records' array (the list's, or a
+        // GPU-written one, R14.4), its motion records and the pick id base.
+        VkDeviceAddress          instances = 0;
+        VkDeviceAddress          motion = 0;
+        std::uint32_t            has_motion = 0;
+        std::uint32_t            pick_base = 0;
+        // Per-draw push constants: the wind arrays `wind_draw` indexes (the
+        // pass's FoliageWindPass, or the list's GPU wind, R14.4).
+        VkDeviceAddress          wind = 0;
+        VkDeviceAddress          wind_draws = 0;
         std::uint32_t            first_instance = 0;
         std::uint32_t            instance_count = 0;
         std::uint32_t            descriptor_index = 0;
@@ -343,6 +368,7 @@ private:
     // ground cover (GrassPass) tints the ground's albedo in place.
     VkImageUsageFlags    albedo_storage_ = 0;
     VkImageUsageFlags    material_storage_ = 0; // R14.1: the weather GBuffer pass
+    VkImageUsageFlags    emissive_storage_ = 0; // R24.3: decals add emission in place
 
     rhi::DescriptorBufferFunctions db_fns_{};
     rhi::DescriptorSetLayout       material_layout_;
@@ -377,6 +403,7 @@ private:
     FoliageWindPass                    wind_pass_;
     FoliageWindInput                   wind_input_{};
     FoliageWindBinding                 frame_wind_{};
+    rhi::ResourceHandle                frame_gpu_wind_{}; // the list's GPU wind (R14.4), for the pick pass
     std::shared_ptr<InstanceLodHistory> lod_history_;
     LodSettings                        lod_settings_{};
     std::uint32_t                      lod_slots_ = 0;

@@ -28,6 +28,7 @@
 #include "app/module_runtime.hpp"
 #include "app/play_mode.hpp"
 #include "app/decal_runtime.hpp"
+#include "app/biome_runtime.hpp"
 #include "app/grass_runtime.hpp"
 #include "app/particle_runtime.hpp"
 #include "app/precipitation_runtime.hpp"
@@ -200,6 +201,10 @@ public:
     void update_terrain_far(engine::scene::Scene& scene, const glm::vec3& camera_pos);
     // Bakes the navmesh if requested (blocking, logged).
     void service_navmesh_request(engine::scene::Scene& scene);
+    // Once per frame, in edit mode and in play: advances the RTS map bake jobs
+    // (G21.0b, #611) and starts the one the editor asked for. `project_root`
+    // is where the map file goes.
+    void service_rts_map_jobs(engine::scene::Scene& scene, const std::filesystem::path& project_root);
 
     // ---- Editor play mode --------------------------------------------------
     // Brings up the play physics world with the terrain as static height
@@ -248,11 +253,13 @@ public:
     // terrain.status, issue #39).
     [[nodiscard]] engine::remote::TerrainStatus terrain_status() const;
     [[nodiscard]] bool terrain_drawable() const {
-        return terrain_present_ && terrain_pass_.has_tiles();
+        return terrain_present_ && !terrain_hidden_ && terrain_pass_.has_tiles();
     }
     [[nodiscard]] engine::renderer::TerrainPass& terrain_pass() { return terrain_pass_; }
     // GPU grass (R9.3); null before init().
     [[nodiscard]] GrassRuntime* grass() { return grass_ ? &*grass_ : nullptr; }
+    // GPU biome placement (R14.4); null before init().
+    [[nodiscard]] BiomeRuntime* biome() { return biome_ ? &*biome_ : nullptr; }
     // Deferred decals (R24.1); null before init().
     [[nodiscard]] DecalRuntime* decals() { return decals_ ? &*decals_ : nullptr; }
     // GPU particles (R10.3); null before init().
@@ -320,10 +327,15 @@ private:
     engine::rhi::TransferContext             terrain_transfer_{};
     engine::renderer::TerrainPass            terrain_pass_;
     std::optional<GrassRuntime>              grass_; // samples terrain_pass_'s tiles
+    std::optional<BiomeRuntime>              biome_; // places on terrain_pass_'s tiles
     std::optional<DecalRuntime>              decals_; // uploads textures via terrain_transfer_
     std::optional<ParticleRuntime>           particles_; // uploads flipbooks via terrain_transfer_
     std::optional<PrecipitationRuntime>      precipitation_;
     std::future<engine::terrain::Heightmap>  terrain_job_;
+    // terrain_job_ runs on the GPU backend (its producer progresses between
+    // frames), not on a CPU worker; polls count a CPU job's lockstep (#604).
+    bool                                     terrain_job_external_ = false;
+    std::uint32_t                            terrain_job_polls_ = 0;
     engine::terrain::CancelToken             terrain_cancel_; // stops terrain_job_ on the CPU
     engine::terrain::Heightmap               terrain_heightmap_; // CPU copy retained for physics (12.3)
     std::optional<engine::terrain::TerrainStreamer> terrain_streamer_; // 12.4
@@ -339,6 +351,7 @@ private:
     glm::vec3 terrain_anchor_{0.0F};
     float     terrain_snowline_ = 110.0F;
     bool      terrain_present_ = false;
+    bool      terrain_hidden_ = false; // the Terrain entity is Hidden: not drawn (E8.4b)
     bool      terrain_stream_mode_ = false;
 
     NavmeshState nav_;

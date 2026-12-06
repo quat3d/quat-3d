@@ -499,7 +499,8 @@ BtStatus bt_tick(BehaviorTree& bt, entt::registry& registry, entt::entity entity
 }
 
 void bt_system(entt::registry& registry, float dt, const BtWorld& world) {
-    for (auto [e, bt] : registry.view<BehaviorTree>().each()) {
+    // Disabled entities (E8.4b) do not tick their tree (its state is kept).
+    for (auto [e, bt] : registry.view<BehaviorTree>(entt::exclude<Disabled>).each()) {
         if (!bt.enabled || bt.source.empty()) continue;
         if (bt.compiled == nullptr) {
             if (bt.parse_failed) continue;

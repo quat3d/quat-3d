@@ -91,9 +91,7 @@ void FrameRenderer::add_ocean_surface(engine::rhi::RenderGraph& graph, DeferredF
     in.wake = wake ? &*wake : nullptr;
     in.eye = glm::dvec3(cam.position);
     in.sea_level = o.sea_level;
-    // Crests rise about Hs above the mean; choppy crests move sideways as far.
-    const float hs = engine::water::significant_height(o.surface.spectrum);
-    in.wave_extent_m = 1.5F * hs * (1.0F + o.surface.choppiness) + 0.5F;
+    in.wave_extent_m = engine::scene::ocean_wave_extent_m(o);
     in.view_proj = fs.jittered_vp;
     in.motion = fs.motion;
     in.light = fs.light;

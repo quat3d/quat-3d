@@ -32,6 +32,11 @@ struct Command {
     const char*           icon = nullptr;
     ImGuiKeyChord         shortcut = 0; // 0 = none
     ShortcutScope         scope = ShortcutScope::global;
+    // A second chord for the same action (redo: Ctrl+Y and Ctrl+Shift+Z).
+    ImGuiKeyChord         alt_shortcut = 0;
+    // The chord belongs to a focused text field (it has its own undo): the
+    // shortcut stays quiet while one is active, even with Ctrl held.
+    bool                  text_field_owns_chord = false;
     std::string           hint{};     // tooltip / palette detail (one line)
     std::function<bool()> enabled{};  // null = always enabled
     std::function<bool()> checked{};  // null = not a toggle
@@ -51,6 +56,8 @@ public:
     // Registers (or replaces) a command; returns it for further setup.
     Command& add(Command command);
     [[nodiscard]] const Command* find(std::string_view id) const;
+    // For commands whose label or hint follows state (Undo "<what>").
+    [[nodiscard]] Command* find_mutable(std::string_view id);
     [[nodiscard]] std::span<const Command> all() const { return commands_; }
 
     [[nodiscard]] bool is_enabled(const Command& c) const { return !c.enabled || c.enabled(); }

@@ -7,6 +7,7 @@
 
 #include <entt/entity/registry.hpp>
 
+#include "engine/core/photometric_units.hpp"
 #include "engine/core/profile.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/scene/components.hpp"
@@ -26,6 +27,7 @@ namespace sc = engine::scene;
     look.roughness = d.roughness;
     look.metallic = d.metallic;
     look.normal_strength = d.normal_strength;
+    look.emissive = d.emissive_nits / engine::core::photometry::k_nits_per_unit;
     look.channels = d.channels & r::decal_channel_mask;
     look.angle_fade_start_deg = d.angle_fade_start;
     look.angle_fade_end_deg = d.angle_fade_end;
@@ -62,7 +64,8 @@ void DecalRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t s
         (void)textures_->poll();
         textures_->begin_frame();
     }
-    const auto view = registry.view<const sc::Transform, const sc::Decal>();
+    // Hidden (own or inherited, E8.4b) decals project nothing.
+    const auto view = registry.view<const sc::Transform, const sc::Decal>(entt::exclude<sc::Hidden>);
     if (view.begin() == view.end() || failed_ || slot >= passes_.size()) {
         gpu_cache_.end_frame(); // drops the records of decals that are gone
         return;

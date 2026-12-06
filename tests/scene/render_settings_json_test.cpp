@@ -130,6 +130,32 @@ TEST(RenderSettingsJson, StrictErrorsArePreciseAndAtomic) {
     EXPECT_FLOAT_EQ(st.bloom.intensity, r::BloomSettings{}.intensity);
 }
 
+// R14.4: the biome draw arena's size is refused out of range (strict, as
+// remote and MCP send it), clamped when read from a scene file.
+TEST(RenderSettingsJson, BiomeArenaSizeIsRangeChecked) {
+    r::RenderSettings st;
+    ASSERT_TRUE(s::apply_render_settings_json(st, json{{"biome", {{"arena_instances", 1048576}}}}, true));
+    EXPECT_EQ(st.biome.arena_instances, 1048576);
+    for (const json& bad : {json(-1), json(5000000), json(1.5)}) {
+        auto e = s::apply_render_settings_json(st, json{{"biome", {{"arena_instances", bad}}}}, true);
+        ASSERT_FALSE(e) << bad;
+        EXPECT_TRUE(contains(e.error().message,
+                             "biome.arena_instances: expected an integer in [0, 4194304] (instances)"))
+            << e.error().message;
+    }
+    EXPECT_EQ(st.biome.arena_instances, 1048576); // unchanged
+    ASSERT_TRUE(s::apply_render_settings_json(st, json{{"biome", {{"arena_instances", 9000000}}}}, false));
+    EXPECT_EQ(st.biome.arena_instances, r::BiomeSettings::k_max_arena_instances);
+    // Chunks round up; negative and huge values clamp.
+    r::BiomeSettings b;
+    b.arena_instances = 1025;
+    EXPECT_EQ(b.arena_chunks(1024), 2U);
+    b.arena_instances = -5;
+    EXPECT_EQ(b.arena_chunks(1024), 0U);
+    b.arena_instances = 1 << 30;
+    EXPECT_EQ(b.arena_chunks(1024), 4096U);
+}
+
 // R22.2.1: the exposure-multiplier clamps have no EV100 equivalent, so an
 // old scene file or client naming them fails with the replacement instead of
 // silently rendering with different exposure limits.

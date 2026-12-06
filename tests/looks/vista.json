@@ -2,42 +2,43 @@
   "scene": "vista",
   "note": "Aerial vista over an eroded range: far ridges blue with aerial perspective, near slopes yellow-green.",
   "reference": {
-    "run": "runs/pr-553/764327ed",
-    "sha256": "b5abab429203a80e89832ed47d08f539f54331ea825c1ad1dd1bfd83a4c1e0bb",
+    "run": "runs/pr-636/0b83a673",
+    "sha256": "0821fbd838ddd7982c1affe6a9abdff10820c72e9619fea1cd1b66f23e8cf79b",
     "flip_mean": {"max": 0.015},
     "flip_p99": {"max": 0.12}
   },
   "global": {
-    "mean_luma": {"value": 111.41, "tol": 4.15},
-    "median_luma": {"value": 93.77, "tol": 4.02},
-    "p5_luma": {"value": 53.04, "tol": 2.42},
-    "p95_luma": {"value": 222.25, "tol": 5.92},
+    "mean_luma": {"value": 140.62, "tol": 4.15},
+    "median_luma": {"value": 127.49, "tol": 4.02},
+    "p5_luma": {"value": 80.97, "tol": 2.42},
+    "p95_luma": {"value": 225.63, "tol": 5.92},
     "clipped": {"value": 0.0, "tol": 0.006},
     "crushed": {"value": 0.0, "tol": 0.006},
-    "contrast": {"value": 0.1971, "tol": 0.00798},
-    "chroma": {"value": 14.38, "tol": 1.04},
-    "noise": {"value": 5.129, "tol": 1.03}
+    "contrast": {"value": 0.1795, "tol": 0.00798},
+    "chroma": {"value": 14.41, "tol": 1.04},
+    "noise": {"value": 5.563, "tol": 1.03}
   },
   "regions": {
     "sky": {
       "rect": [0, 0, 1, 0.08],
-      "mean_luma": {"value": 103.32, "tol": 5.3},
-      "chroma": {"value": 24.12, "tol": 2.81},
-      "colour": {"lab": [43.83, 2.27, -20.05], "max_delta_e": 3.0},
+      "mean_luma": {"value": 130.03, "tol": 5.3},
+      "chroma": {"value": 25.2, "tol": 2.81},
+      "colour": {"lab": [54.69, 1.91, -23.83], "max_delta_e": 3.0},
       "hue": {"min": 255, "max": 285}
     },
     "far_range": {
       "rect": [0, 0.42, 1, 0.5],
-      "mean_luma": {"value": 114.31, "tol": 6.38},
-      "chroma": {"value": 8.6488, "tol": 1.5},
-      "colour": {"lab": [47.87, 0.96, -3.39], "max_delta_e": 4.0}
+      "mean_luma": {"value": 149.09, "tol": 6.38},
+      "chroma": {"value": 8.7289, "tol": 1.5},
+      "colour": {"lab": [61.53, -0.06, -4.01], "max_delta_e": 4.0}
     },
     "near_slopes": {
       "rect": [0, 0.85, 1, 1],
-      "mean_luma": {"value": 79.83, "tol": 4.86},
-      "chroma": {"value": 21.36, "tol": 1.83},
-      "colour": {"lab": [34.2, -4.56, 20.82], "max_delta_e": 3.0},
-      "hue": {"min": 90, "max": 120}
+      "mean_luma": {"value": 107.52, "tol": 4.86},
+      "chroma": {"value": 22.48, "tol": 1.83},
+      "colour": {"lab": [45.7, -13.77, 17.61], "max_delta_e": 3.0},
+      "hue": {"min": 100, "max": 140},
+      "note": "hue: the calibrated meadow matches the grass blades (h_ab 114 deg tip to 126 deg base, #636 / #192); same green band as cinematic's foreground. Was 90-120 around the old yellow-olive meadow."
     }
   },
   "relations": [

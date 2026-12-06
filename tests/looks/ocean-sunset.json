@@ -1,20 +1,20 @@
 {
   "scene": "ocean-sunset",
   "reference": {
-    "run": "runs/pr-553/764327ed",
-    "sha256": "f40975605579ff2a45b0a79a8cdb12b7fe394741d964de2170a1d39a6dfaa6ea",
+    "run": "runs/pr-316/046eeba8",
+    "sha256": "8f139f44e5a1f1b5155ce374b3b0a1a4526024d322916cd243fb0317e5b608f8",
     "flip_mean": {"max": 0.03},
     "flip_p99": {"max": 0.25}
   },
   "global": {
-    "mean_luma": {"value": 99.56, "tol": 6.32},
-    "median_luma": {"value": 97.76, "tol": 6.38},
-    "p5_luma": {"value": 23.2, "tol": 4.0},
-    "p95_luma": {"value": 198.86, "tol": 11.4},
-    "clipped": {"value": 0.0033, "tol": 0.01},
+    "mean_luma": {"value": 126.33, "tol": 6.32},
+    "median_luma": {"value": 133.07, "tol": 6.38},
+    "p5_luma": {"value": 28.2, "tol": 4.0},
+    "p95_luma": {"value": 219.42, "tol": 11.4},
+    "clipped": {"value": 0.0114, "tol": 0.01},
     "crushed": {"value": 0.0, "tol": 0.01},
-    "contrast": {"value": 0.2225, "tol": 0.0244},
-    "chroma": {"value": 15.05, "tol": 1.5},
-    "noise": {"value": 5.6766, "tol": 1.36}
+    "contrast": {"value": 0.2378, "tol": 0.0244},
+    "chroma": {"value": 13.33, "tol": 1.5},
+    "noise": {"value": 5.8791, "tol": 1.36}
   }
 }

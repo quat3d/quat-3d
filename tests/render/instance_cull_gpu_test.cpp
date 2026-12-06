@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <expected>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -33,6 +34,7 @@
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "render/instance_cull_fixtures.hpp"
+#include "render/instance_cull_lit.hpp"
 #include "render/occlusion_fixtures.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
@@ -56,96 +58,6 @@ std::size_t differing(const std::vector<std::uint8_t>& a, const std::vector<std:
     return n;
 }
 
-// The scattered field on a floor, with the passes that light it.
-struct Lit {
-    asset::MeshAsset     floor;
-    asset::MeshAsset     a;
-    asset::MeshAsset     b;
-    asset::MaterialAsset grey;
-    r::MeshPass          mesh;
-    r::HiZPass           hiz;
-    r::ShadowPass        shadow;
-    r::LightingPass      lighting;
-};
-
-std::expected<void, Error> make_lit(quat::test::GpuContext& g, Lit& out) {
-    auto floor = occ::upload_box(g, {-150.0F, -0.5F, -200.0F}, {150.0F, 0.0F, 30.0F});
-    if (!floor) return std::unexpected(floor.error());
-    auto a = unit_box(g, false);
-    if (!a) return std::unexpected(a.error());
-    auto b = unit_box(g, true);
-    if (!b) return std::unexpected(b.error());
-    auto grey = occ::upload_grey(g);
-    if (!grey) return std::unexpected(grey.error());
-    auto mesh = r::MeshPass::create(g.device, g.allocator, g.cache, g.transfer, g.shader_dir);
-    if (!mesh) return std::unexpected(mesh.error());
-    auto hiz = r::HiZPass::create(g.device, g.allocator, g.cache, g.shader_dir);
-    if (!hiz) return std::unexpected(hiz.error());
-    auto shadow = r::ShadowPass::create(g.device, g.allocator, g.cache, g.shader_dir);
-    if (!shadow) return std::unexpected(shadow.error());
-    auto lighting = r::LightingPass::create(g.device, g.allocator, g.cache, g.shader_dir);
-    if (!lighting) return std::unexpected(lighting.error());
-    out.floor = std::move(*floor);
-    out.a = std::move(*a);
-    out.b = std::move(*b);
-    out.grey = std::move(*grey);
-    out.mesh = std::move(*mesh);
-    out.hiz = std::move(*hiz);
-    out.shadow = std::move(*shadow);
-    out.lighting = std::move(*lighting);
-    return {};
-}
-
-// GBuffer -> (Hi-Z, when the cascades fit to its depth bounds) -> cascades
-// -> lighting of the field (plus the floor, which casts too); returns the
-// HDR image, and the frame's cascades in `cascades` when given.
-std::expected<quat::test::HostImage, Error> render_lit(quat::test::GpuContext& g, Lit& lit,
-                                                       const r::CsmSettings& csm,
-                                                       r::GpuCascades* cascades = nullptr) {
-    constexpr VkExtent2D extent{320, 240};
-    const occ::Camera cam = occ::look_at(k_eye, k_target, 60.0F, 4.0F / 3.0F, 0.1F, 150.0F);
-    r::InstancedDrawList list = scatter(lit.a, lit.b, &lit.grey);
-    r::InstancedDraw floor_draw;
-    floor_draw.mesh = &lit.floor;
-    floor_draw.material = &lit.grey;
-    floor_draw.first_instance = static_cast<std::uint32_t>(list.instances.size());
-    floor_draw.instance_count = 1;
-    list.instances.push_back(r::make_instance_data(glm::mat4(1.0F)));
-    list.draws.push_back(floor_draw);
-
-    rhi::TransientImagePool pool(g.device, g.allocator);
-    rhi::RenderGraph graph(pool);
-    auto gbuffer = lit.mesh.add_to_graph(graph, extent, cam.view_proj, list);
-    if (!gbuffer) return std::unexpected(gbuffer.error());
-    std::expected<r::HiZTargets, Error> hiz = r::HiZTargets{};
-    if (csm.gpu_depth_bounds) hiz = lit.hiz.add_to_graph(graph, gbuffer->depth, extent);
-    if (!hiz) return std::unexpected(hiz.error());
-    auto shadows = lit.shadow.add_to_graph(graph, csm_view(cam), csm,
-                                           csm.gpu_depth_bounds ? &*hiz : nullptr, list);
-    if (!shadows) return std::unexpected(shadows.error());
-    std::expected<rhi::GpuBuffer, Error> fitted = rhi::GpuBuffer{};
-    if (cascades != nullptr) {
-        fitted = read_back(g, graph, shadows->cascades, sizeof(r::GpuCascades), "read_cascades");
-        if (!fitted) return std::unexpected(fitted.error());
-    }
-    r::DirectionalLightParams sun;
-    sun.direction = glm::vec4(k_to_light, 0.0F);
-    sun.color = {1.0F, 1.0F, 1.0F, 3.0F};
-    sun.ambient = {0.05F, 0.05F, 0.05F, 0.0F};
-    r::LightingOcclusion occlusion;
-    occlusion.shadows = *shadows;
-    occlusion.csm = csm;
-    occlusion.projection = cam.proj;
-    auto hdr = lit.lighting.add_to_graph(graph, *gbuffer, extent, sun,
-                                         glm::inverse(cam.view_proj), cam.position, occlusion);
-    if (!hdr) return std::unexpected(hdr.error());
-    auto image = quat::test::render_to_host(g, graph, *hdr, extent, 8);
-    if (image && cascades != nullptr) {
-        (void)fitted->invalidate_mapped();
-        std::memcpy(cascades, fitted->mapped(), sizeof(*cascades));
-    }
-    return image;
-}
 
 // Pixels lit at under half the brightest pixel's luminance (shadowed floor).
 std::size_t shadowed_pixels(const quat::test::HostImage& img) {
@@ -307,6 +219,13 @@ TEST(GpuInstanceCull, MatchesTheCpuReferenceInEveryView) {
                     EXPECT_LE(fade, 1.0F);
                 }
             }
+            // A bucket lists its instances in index order, run to run (#599).
+            EXPECT_TRUE(std::is_sorted(gpu.begin(), gpu.begin() + kept) &&
+                        std::adjacent_find(gpu.begin(), gpu.begin() + kept) == gpu.begin() + kept)
+                << "view " << v << " draw " << d << ": solid entries out of order";
+            EXPECT_TRUE(std::is_sorted(gpu.begin() + kept, gpu.end()) &&
+                        std::adjacent_find(gpu.begin() + kept, gpu.end()) == gpu.end())
+                << "view " << v << " draw " << d << ": fading entries out of order";
             std::sort(gpu.begin(), gpu.end());
             ASSERT_EQ(std::adjacent_find(gpu.begin(), gpu.end()), gpu.end()) << "duplicate slot";
             // Every instance the reference decides with a margin (radius
@@ -360,6 +279,105 @@ TEST(GpuInstanceCull, MatchesTheCpuReferenceInEveryView) {
     EXPECT_LT(kept_in(0), n / 2);
     EXPECT_LT(kept_in(1), n / 2);
     EXPECT_EQ(kept_in(3), n);
+}
+
+// A bucket's entries come out in instance index order, the same on every
+// run (#599). The slot of a survivor used to come from an atomic across
+// workgroups, so the order of a draw's instances, and with it which of two
+// overlapping fragments wins a tie or blends last, depended on how the
+// device scheduled the workgroups. Many chunks (a draw of 5000 instances is
+// 79) and a draw whose count is not a multiple of the chunk size, so the
+// second one's first chunk is not the first of its range.
+TEST(GpuInstanceCull, ListsEachBucketInInstanceOrderOnEveryRun) {
+    QUAT_REQUIRE_GPU(g);
+    if (!g->device.indirect_caps().first_instance) GTEST_SKIP() << "no drawIndirectFirstInstance";
+    auto box = unit_box(*g, false);
+    ASSERT_OK(box);
+    r::InstancedDrawList list;
+    std::uint32_t        seed = 777U;
+    const auto rnd = [&seed]() {
+        seed = seed * 1664525U + 1013904223U;
+        return static_cast<float>(seed >> 8) / 16777216.0F;
+    };
+    for (const std::uint32_t count : {5000U, 301U}) {
+        r::InstancedDraw draw;
+        draw.mesh = &*box;
+        draw.first_instance = static_cast<std::uint32_t>(list.instances.size());
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const glm::vec3 p(rnd() * 400.0F - 200.0F, rnd() * 3.0F, rnd() * 400.0F - 300.0F);
+            list.instances.push_back(r::make_instance_data(glm::translate(glm::mat4(1.0F), p)));
+        }
+        draw.instance_count = count;
+        list.draws.push_back(draw);
+    }
+    const occ::Camera cam = occ::look_at(k_eye, k_target, 60.0F, 1.0F, 0.1F, 150.0F);
+    const std::array<r::CullViewGpu, 2> views{r::camera_cull_view(cam.view_proj),
+                                              r::keep_all_cull_view()};
+    r::InstanceBuffer instances;
+    auto address = instances.upload(g->device, g->allocator, list.instances);
+    ASSERT_OK(address);
+    auto culler = r::InstanceCuller::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(culler);
+    ASSERT_TRUE(culler->indirect());
+
+    const std::size_t n = list.instances.size();
+    std::vector<std::vector<std::uint32_t>> camera_lists; // per run: draw 0's, then draw 1's
+    for (int run_index = 0; run_index < 4; ++run_index) {
+        rhi::TransientImagePool pool(g->device, g->allocator);
+        rhi::RenderGraph graph(pool);
+        r::InstanceCullInput in;
+        in.instances = *address;
+        in.views = views;
+        in.camera = cam.position;
+        ASSERT_OK(culler->add_to_graph(graph, list, in));
+        const r::InstanceCuller::Outputs out = culler->outputs();
+        ASSERT_TRUE(out.visible.valid());
+        const std::size_t commands = culler->command_count();
+        ASSERT_EQ(commands, 4U); // two draws x one submesh x (solid, fading)
+        auto visible = read_back(*g, graph, out.visible, views.size() * 2 * n * 8, "test_visible");
+        ASSERT_OK(visible);
+        auto cmds = read_back(*g, graph, out.commands, views.size() * commands * 20, "test_commands");
+        ASSERT_OK(cmds);
+        auto counts = read_back(*g, graph, out.draw_counts, views.size() * 2 * 2 * 4, "test_counts");
+        ASSERT_OK(counts);
+        ASSERT_OK(run(*g, graph));
+        const std::vector<std::uint32_t> vis = host_u32(*visible, views.size() * 2 * n * 2);
+        const std::vector<std::uint32_t> cmd = host_u32(*cmds, views.size() * commands * 5);
+        const std::vector<std::uint32_t> cnt = host_u32(*counts, views.size() * 2 * 2);
+
+        std::vector<std::uint32_t> camera_list;
+        for (std::size_t v = 0; v < views.size(); ++v) {
+            for (std::size_t d = 0; d < list.draws.size(); ++d) {
+                const r::InstancedDraw& draw = list.draws[d];
+                const std::uint32_t kept =
+                    cnt[(v * 2 + d) * 2] == 0U ? 0U : cmd[(v * commands + d * 2) * 5 + 1];
+                std::vector<std::uint32_t> entries;
+                for (std::uint32_t k = 0; k < kept; ++k) {
+                    entries.push_back(vis[(v * 2 * n + 2 * draw.first_instance + k) * 2]);
+                }
+                if (v == 1) {
+                    // Keep-all: every instance, in order.
+                    ASSERT_EQ(kept, draw.instance_count);
+                    for (std::uint32_t k = 0; k < kept; ++k) {
+                        ASSERT_EQ(entries[k], draw.first_instance + k)
+                            << "run " << run_index << " draw " << d << " slot " << k;
+                    }
+                } else {
+                    // The camera's survivors: some, not all, in ascending order.
+                    EXPECT_GT(kept, 0U);
+                    EXPECT_LT(kept, draw.instance_count);
+                    EXPECT_TRUE(std::adjacent_find(entries.begin(), entries.end(),
+                                                   std::greater_equal<>()) == entries.end())
+                        << "run " << run_index << " draw " << d << ": entries out of order";
+                    camera_list.insert(camera_list.end(), entries.begin(), entries.end());
+                }
+            }
+        }
+        camera_lists.push_back(std::move(camera_list));
+    }
+    for (std::size_t i = 1; i < camera_lists.size(); ++i) {
+        EXPECT_EQ(camera_lists[i], camera_lists[0]) << "run " << i << " differs from run 0";
+    }
 }
 
 // The lit frame of the scattered field on a floor: culled casters (camera,

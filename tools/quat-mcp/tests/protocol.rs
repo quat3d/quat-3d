@@ -86,6 +86,17 @@ fn handler(method: &str, params: &Value) -> Action {
         "scatter.info" => Action::Reply(json!({"entity": 3, "instances": 12, "generation": 2,
             "from_scatter": 10, "after_brush": 12, "masks": 1, "strokes": 1,
             "recent_strokes": [{"op": "add", "centre": [0.0, 0.0], "radius": 2.0, "seed": 17}]})),
+        "biome.preview" => Action::Reply(json!({"entity": 4, "seed": 1, "tiles": 1,
+            "area_m2": 4096.0, "kept": 2, "recipes": [{"index": 0, "name": "pines",
+            "enabled": true, "candidates": 40, "kept": 2, "suppressed": 1, "pending": 0,
+            "per_hectare": 4.9}],
+            "samples": [{"recipe": 0, "position": [1.0, 2.0, 3.0],
+            "rotation": [0.0, 0.0, 0.0, 1.0], "scale": 1.0}]})),
+        "biome.status" => Action::Reply(json!({"active": true, "jobs": 3, "placed": 3,
+            "dropped": 0, "instances": 120, "chunks": 3, "budget_chunks": 2048,
+            "chunk_instances": 1024, "counting": 0, "writing": 0, "arena_capacity": 524_288,
+            "arena_limit": 1_198_080, "arena_used": 360, "arena_waiting": 0, "unresolved": 0,
+            "wind_records": 0, "wind_dropped": 0})),
         // A reply that breaks `physics_get_gravity`'s output schema.
         "physics.get_gravity" => Action::Reply(json!({"gravity": "down"})),
         _ => Action::Error(-32601, format!("no method {method}")),
@@ -586,6 +597,8 @@ async fn structured_content_matches_the_declared_schemas() {
         ("scatter_stroke", json!({"entity": 3, "centre": [1.0, 2.0]})),
         ("scatter_undo", json!({"entity": 3})),
         ("scatter_info", json!({"entity": 3})),
+        ("biome_preview", json!({"recipe": "pines"})),
+        ("biome_status", json!({})),
     ];
     for v in &VERSIONS {
         let client = connect(&engine, (), v).await;

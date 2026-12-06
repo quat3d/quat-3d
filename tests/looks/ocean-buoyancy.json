@@ -2,35 +2,35 @@
   "scene": "ocean-buoyancy",
   "note": "R16.2: a red barge (cabin, mast), two crates, a barrel and an orange buoy afloat on a 7 m/s wind sea, with the foam they churn up (R16.3). The barge region must stay the barge's red-orange above the blue sea: a sunk or missing barge reads as sea.",
   "reference": {
-    "run": "runs/pr-553/764327ed",
-    "sha256": "24294370f1901935f7a5768e4521ef85793d210a244a41279bc75363b1d5dacb",
+    "run": "runs/pr-483/3eb7ebf0",
+    "sha256": "36583af9f9e5945e6afc29d5779a220ae54495a26110491d64a02c41ce0eb5b4",
     "flip_mean": {"max": 0.03},
     "flip_p99": {"max": 0.25}
   },
   "global": {
-    "mean_luma": {"value": 122.07, "tol": 7.04},
-    "median_luma": {"value": 96.96, "tol": 6.54},
-    "p5_luma": {"value": 47.69, "tol": 4.0},
-    "p95_luma": {"value": 234.74, "tol": 12.1},
-    "clipped": {"value": 0.0032, "tol": 0.01},
+    "mean_luma": {"value": 140.6, "tol": 7.04},
+    "median_luma": {"value": 131.54, "tol": 6.54},
+    "p5_luma": {"value": 51.34, "tol": 4.0},
+    "p95_luma": {"value": 242.72, "tol": 12.1},
+    "clipped": {"value": 0.0004, "tol": 0.01},
     "crushed": {"value": 0.0, "tol": 0.01},
-    "contrast": {"value": 0.2771, "tol": 0.0279},
-    "chroma": {"value": 20.97, "tol": 2.09},
-    "noise": {"value": 8.9682, "tol": 2.09}
+    "contrast": {"value": 0.2797, "tol": 0.0279},
+    "chroma": {"value": 20.76, "tol": 2.09},
+    "noise": {"value": 8.3943, "tol": 2.09}
   },
   "regions": {
     "barge": {
       "rect": [0.385, 0.37, 0.545, 0.45],
-      "mean_luma": {"value": 104.43, "tol": 10},
-      "chroma": {"value": 38.26, "tol": 6},
-      "colour": {"lab": [46.46, 26.7, 26.12], "max_delta_e": 8.0},
+      "mean_luma": {"value": 133.41, "tol": 10},
+      "chroma": {"value": 35.72, "tol": 6},
+      "colour": {"lab": [57.51, 25.16, 24.51], "max_delta_e": 8.0},
       "hue": {"min": 20, "max": 70},
       "note": "the barge's red hull, at its waterline"
     },
     "sea": {
       "rect": [0.0, 0.62, 0.25, 0.95],
-      "mean_luma": {"value": 57.67, "tol": 10},
-      "chroma": {"value": 26.8, "tol": 6},
+      "mean_luma": {"value": 71.95, "tol": 10},
+      "chroma": {"value": 33.73, "tol": 6},
       "hue": {"min": 245, "max": 300},
       "note": "open water in the left foreground"
     }

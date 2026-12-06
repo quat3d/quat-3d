@@ -1,20 +1,20 @@
 {
   "scene": "sunset",
   "reference": {
-    "run": "runs/pr-553/764327ed",
-    "sha256": "7da9d6dd9e4d6b9d7a2dea744b544bbc48f76fa8ec0b0a74692a98ad540b68a8",
+    "run": "runs/pr-316/046eeba8",
+    "sha256": "2bdbeb332dd326df5b7253178b37897650c2f966ca5ded530a6b818d5ab0d1cc",
     "flip_mean": {"max": 0.03},
     "flip_p99": {"max": 0.25}
   },
   "global": {
-    "mean_luma": {"value": 89.57, "tol": 6.22},
-    "median_luma": {"value": 84.72, "tol": 5.51},
-    "p5_luma": {"value": 44.4, "tol": 4.75},
-    "p95_luma": {"value": 184.61, "tol": 11.6},
-    "clipped": {"value": 0.0, "tol": 0.01},
+    "mean_luma": {"value": 120.87, "tol": 6.22},
+    "median_luma": {"value": 117.13, "tol": 5.51},
+    "p5_luma": {"value": 70.47, "tol": 4.75},
+    "p95_luma": {"value": 217.04, "tol": 11.6},
+    "clipped": {"value": 0.0001, "tol": 0.01},
     "crushed": {"value": 0.0, "tol": 0.01},
-    "contrast": {"value": 0.1418, "tol": 0.016},
-    "chroma": {"value": 20.74, "tol": 1.71},
-    "noise": {"value": 2.1576, "tol": 0.5}
+    "contrast": {"value": 0.1461, "tol": 0.016},
+    "chroma": {"value": 20.92, "tol": 1.71},
+    "noise": {"value": 2.1682, "tol": 0.5}
   }
 }

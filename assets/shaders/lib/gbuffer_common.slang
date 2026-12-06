@@ -30,8 +30,10 @@ __exported import pick;
 import shading_model;
 
 // Mirrors engine::renderer::GBufferPushConstants (256 bytes). Everything is
-// per pass except has_prev_positions / prev_positions and wind_draw, which
-// the pass pushes per draw.
+// per pass except instances, motion, has_motion, has_prev_positions /
+// prev_positions, wind_draw and pick_base, which the pass pushes per draw:
+// a draw reads its records from the list's array or from a GPU-written one
+// (R14.4, the biome arena, whose draws have no motion records).
 //
 // prev_positions lives here rather than in InstanceMotion: MoltenVK's SPIR-V
 // -> MSL translator (SPIRV-Cross) folds the index of an OpPtrAccessChain on a
@@ -78,6 +80,10 @@ public struct GBufferPushConstants {
     public InstanceWind*    wind;
     public FoliageWindDraw* wind_draws;
     public uint             wind_draw;
+    // Per draw: added to the record index to make the pick id (render.pick):
+    // 0 for the list's records (the id indexes its owners), past them for a
+    // GPU-written array's.
+    public uint             pick_base;
 }
 [[vk::push_constant]] public GBufferPushConstants pc;
 
@@ -264,7 +270,7 @@ public GBufferVertex gbuffer_vertex_base(GBufferVsIn input) {
                        ((asuint(visible.fade) >> 31) << 1) |
                        (uint(round(saturate(abs(visible.fade)) * 65535.0)) << 16);
     v.base = o;
-    v.slot = instance;
+    v.slot = instance + pc.pick_base;
     v.origin = inst.world_position(float3(0.0, 0.0, 0.0)).xyz;
     return v;
 }
@@ -493,17 +499,20 @@ public GBufferOut gbuffer_pack(GBufferVsOut input, SurfaceSample s, bool front_f
 
     GBufferOut o;
     // Alpha: the relief depth code (lib/relief_shadow.slang), 1.0 = no
-    // relief; gbuffer_relief_output writes the relief's.
+    // relief; gbuffer_relief_output writes the relief's. A material flagged
+    // MATERIAL_NO_DECALS sets the shading-model byte's no-decals bit
+    // (R24.3, lib/shading_model.slang).
+    const bool no_decals = (g_material.params.flags & MATERIAL_NO_DECALS) != 0;
     o.albedo    = float4(saturate(s.albedo), 1.0);
     o.normal    = oct_encode(world_n);
     o.material  = float4(saturate(s.metallic), roughness, saturate(s.occlusion), 1.0);
-    o.clearcoat = shading_standard(s.clearcoat, coat_roughness);
+    o.clearcoat = shading_standard(s.clearcoat, coat_roughness, no_decals);
     // R14.2: foliage materials shade with the two-sided foliage model, its
     // back-lighting lobe and canopy extinction in place of the coat
     // (lib/shading_model.slang).
     if ((g_material.params.flags & MATERIAL_FOLIAGE) != 0) {
         o.clearcoat = shading_foliage(g_material.params.foliage.x, g_material.params.foliage.y,
-                                      g_material.params.foliage_canopy.x);
+                                      g_material.params.foliage_canopy.x, no_decals);
     }
     o.emissive  = float4(max(s.emissive, float3(0.0)), saturate(s.transmission));
     o.velocity  = surface_velocity(input.cur_clip, input.prev_clip, pc.jitter_ndc);

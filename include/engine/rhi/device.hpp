@@ -134,6 +134,9 @@ public:
         bool denorm_preserve = false;
     };
     [[nodiscard]] FloatControls32 float_controls_f32() const { return float_controls_f32_; }
+    // The largest single memory allocation the device allows (core 1.1
+    // maxMemoryAllocationSize; at least 1 GiB by the spec).
+    [[nodiscard]] VkDeviceSize max_memory_allocation_size() const { return max_memory_allocation_size_; }
     // Indirect-draw features (each enabled whenever offered) for GPU-driven
     // draws: a non-zero firstInstance in indirect commands, several commands
     // per call, and vkCmdDrawIndexedIndirectCount (Vulkan 1.2 drawIndirectCount).
@@ -263,6 +266,7 @@ private:
     float                    max_sampler_anisotropy_ = 0.0F;
     bool                     independent_blend_ = false;
     FloatControls32          float_controls_f32_{};
+    VkDeviceSize             max_memory_allocation_size_ = VkDeviceSize{1} << 30U;
     IndirectCaps             indirect_caps_{};
     bool                     non_uniform_image_indexing_ = false;
     bool                     dynamic_image_indexing_ = false;

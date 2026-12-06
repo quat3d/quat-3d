@@ -606,6 +606,23 @@ if q.total > 10 then
 end
 ```
 
+## `rts` (G21.0b)
+
+The RTS map bake, through the same surface as the remote `rts.map.*` methods
+([`remote-control.md`](remote-control.md#rts-map-bake-roadmap-g210b): the
+sim reads the baked `*.rtsmap`, never the terrain).
+
+| Call | Result |
+|---|---|
+| `rts.map.bake{path, origin?, size?, navmesh?, radii_cm?, max_slope_cm_per_m?, async?}` | `{path, width, height, origin, sectors, portals, links, bytes, hash, source_hash, navmesh}`; writes the project-relative `.rtsmap`. |
+| `rts.map.status{path, async?}` | The same plus `stale` (and `stale_reason`). |
+| `rts.map.job{id?, cancel?}` | An async job's `{state, progress, result?, error?}` (`async = true` returns `{job}` at once); no `id` lists the jobs. |
+
+```lua
+local status = rts.map.status({ path = "maps/skirmish.rtsmap" })
+if status.stale then rts.map.bake({ path = "maps/skirmish.rtsmap" }) end
+```
+
 ## `ocean`
 
 The scene's FFT ocean (R16.1): the same surface as the remote `ocean.*`
@@ -638,7 +655,7 @@ whose texture is missing is not drawn, and the log names the file.
 
 | Call | Returns |
 |---|---|
-| `decals.place{...}` | A new decal entity: `position` (centre on the surface), `normal`, `size` (`{w, h}` m or one number), `depth`, `rotation_deg`, `name`, plus any decal field (`albedo`, `normal_map`, `orm`, `color`, `opacity`, `roughness`, `metallic`, `channels`, `angle_fade`, `sort_order`, ...). Bad fields raise an error and create nothing. |
+| `decals.place{...}` | A new decal entity: `position` (centre on the surface), `normal`, `size` (`{w, h}` m or one number), `depth`, `rotation_deg`, `name`, plus any decal field (`albedo`, `normal_map`, `orm`, `color`, `opacity`, `roughness`, `metallic`, `emissive_nits` (cd/m²; the `emissive` channel makes the decal glow), `channels`, `angle_fade`, `sort_order`, ...). Bad fields raise an error and create nothing. |
 | `decals.edit(e, {...})` | Changes placement or decal fields of decal `e` (all or nothing); returns its report. |
 | `decals.get(e)` | `{name, position, normal, size, depth, rotation_deg, decal = {fields}, entity}`; `position` and `normal` are `vec3`. |
 | `decals.query{at = {x, y, z}}` / `{near = ..., radius = m}` / `{}` | Reports of the matching decals in draw order. |

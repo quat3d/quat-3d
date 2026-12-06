@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -252,7 +253,7 @@ TEST(StreakCameraVelocity, NoHistoryOrNoTimeGivesNoVelocity) {
 
 // Along the view axis from the camera to the mid box's fade, the two layers'
 // opacities sum to 1 (no band without particles), and the mid layer's larger
-// drops never show inside the near box's inner 80 %.
+// drops never show inside the near volume's fade band.
 TEST(PrecipitationLayerFade, TheLayersHandOverWithoutAGap) {
     const glm::vec3 camera(3.0F, 1.7F, -2.0F);
     const glm::vec3 forward = glm::normalize(glm::vec3(0.3F, -0.1F, -1.0F));
@@ -265,10 +266,10 @@ TEST(PrecipitationLayerFade, TheLayersHandOverWithoutAGap) {
         const glm::vec3 p = camera + ahead * d;
         const float near_fade = w::particle_layer_fade(0, p, c0, h0, c1, h1);
         const float mid_fade = w::particle_layer_fade(1, p, c0, h0, c1, h1);
-        if (w::box_edge(p, c1, h1) < 0.8F) {
+        if (w::layer_edge(p, c1, h1) < w::k_layer_fade_start) {
             EXPECT_NEAR(near_fade + mid_fade, 1.0F, 1e-5F) << d << " m ahead";
         }
-        if (w::box_edge(p, c0, h0) < 0.8F) {
+        if (w::layer_edge(p, c0, h0) < w::k_layer_fade_start) {
             EXPECT_EQ(mid_fade, 0.0F) << d << " m ahead: inside the near box";
         }
     }
@@ -277,6 +278,147 @@ TEST(PrecipitationLayerFade, TheLayersHandOverWithoutAGap) {
     EXPECT_NEAR(w::particle_layer_fade(0, behind, c0, h0, c1, h1) +
                     w::particle_layer_fade(1, behind, c0, h0, c1, h1),
                 1.0F, 1e-5F);
+}
+
+// ---- The volume's edge never shows (#668) -----------------------------------
+
+struct Rig {
+    glm::vec3 camera{3.0F, 1.7F, -2.0F};
+    glm::vec3 forward = glm::normalize(glm::vec3(0.3F, -0.4F, -1.0F));
+    glm::vec3 c0 = w::layer_centre(w::k_near_layer, camera, forward);
+    glm::vec3 c1 = w::layer_centre(w::k_mid_layer, camera, forward);
+    glm::vec3 h0 = w::k_near_layer.half_extents;
+    glm::vec3 h1 = w::k_mid_layer.half_extents;
+    float beta = w::layer_coverage(w::k_mid_layer);
+};
+
+// Each layer's opacity reaches 0 strictly inside its box, in every direction
+// and at every height: no particle is drawn on the box's faces, so no line
+// shows where the streaks stop.
+TEST(PrecipitationLayerFade, ReachesZeroBeforeTheVolumeEdge) {
+    const Rig r;
+    for (std::uint32_t layer = 0; layer < 2; ++layer) {
+        const glm::vec3 c = layer == 0 ? r.c0 : r.c1;
+        const glm::vec3 h = layer == 0 ? r.h0 : r.h1;
+        for (int a = 0; a < 64; ++a) {
+            const float ang = static_cast<float>(a) * 6.2831853F / 64.0F;
+            const glm::vec2 dir(std::cos(ang), std::sin(ang));
+            for (float y : {-0.6F, 0.0F, 0.6F}) {
+                // Along the ray from the centre: the last distance with any
+                // opacity is inside the fade band's end, short of the face.
+                float last = 0.0F;
+                for (float t = 0.0F; t <= 1.5F; t += 0.002F) {
+                    const glm::vec3 p = c + glm::vec3(dir.x * t * h.x, y * h.y, dir.y * t * h.z);
+                    if (w::particle_layer_fade(layer, p, r.c0, r.h0, r.c1, r.h1) > 0.0F) last = t;
+                }
+                EXPECT_LE(last, w::k_layer_fade_end + 0.002F) << "layer " << layer << " angle " << ang;
+                EXPECT_LT(w::k_layer_fade_end, 1.0F);
+            }
+        }
+        // Above and below: the vertical fade ends inside the box too.
+        const glm::vec3 top = c + glm::vec3(0.0F, h.y * w::k_layer_fade_end, 0.0F);
+        const glm::vec3 bottom = c - glm::vec3(0.0F, h.y * w::k_layer_fade_end, 0.0F);
+        EXPECT_EQ(w::particle_layer_fade(layer, top, r.c0, r.h0, r.c1, r.h1), 0.0F);
+        EXPECT_EQ(w::particle_layer_fade(layer, bottom, r.c0, r.h0, r.c1, r.h1), 0.0F);
+    }
+}
+
+// The fade is round in plan: points as far from the near volume's axis
+// along a face's normal and toward a corner fade alike (a box-shaped fade
+// would draw a square on the ground).
+TEST(PrecipitationLayerFade, IsRoundInPlan) {
+    const Rig r;
+    for (float d = 0.0F; d < 16.0F; d += 0.5F) {
+        const float axis = w::particle_layer_fade(0, r.c0 + glm::vec3(d, 0.0F, 0.0F), r.c0, r.h0, r.c1, r.h1);
+        const float diag = w::particle_layer_fade(
+            0, r.c0 + glm::vec3(d * 0.70710678F, 0.0F, d * 0.70710678F), r.c0, r.h0, r.c1, r.h1);
+        EXPECT_NEAR(axis, diag, 1e-4F) << d << " m from the axis";
+    }
+}
+
+// Along any view ray, the drawn rain is the same at every distance: the
+// near particles, the mid layer (at its coverage) and the far sheets sum to
+// the near layer's coverage, with no step anywhere (the sheets take over
+// where the particles leave off). Inside the near volume's opaque core no
+// sheet is drawn.
+TEST(FarSheets, TakeOverContinuouslyWhereTheParticlesLeaveOff) {
+    const Rig r;
+    ASSERT_GT(r.beta, 0.0F);
+    ASSERT_LT(r.beta, 0.2F); // the mid layer is far sparser than the near one
+    for (int a = 0; a < 32; ++a) {
+        const float ang = static_cast<float>(a) * 6.2831853F / 32.0F;
+        for (float down : {0.0F, 0.15F, 0.4F}) {
+            const glm::vec3 dir = glm::normalize(glm::vec3(std::cos(ang), -down, std::sin(ang)));
+            float previous = -1.0F;
+            for (float t = 0.0F; t < 30.0F; t += 0.05F) {
+                const glm::vec3 q = r.camera + dir * t;
+                const float n = w::particle_layer_fade(0, q, r.c0, r.h0, r.c1, r.h1);
+                const float m = w::particle_layer_fade(1, q, r.c0, r.h0, r.c1, r.h1);
+                const float sheet = w::far_sheet_weight(q, r.c0, r.h0, r.c1, r.h1, r.beta);
+                if (w::layer_edge(q, r.c1, r.h1) < w::k_layer_fade_start) {
+                    EXPECT_NEAR(n + r.beta * m + sheet, 1.0F, 1e-5F) << t << " m, angle " << ang;
+                }
+                if (w::layer_edge(q, r.c0, r.h0) < w::k_layer_fade_start) {
+                    EXPECT_EQ(sheet, 0.0F) << t << " m: inside the near volume";
+                }
+                if (previous >= 0.0F) {
+                    EXPECT_LT(std::abs(sheet - previous), 0.03F) << "sheet weight jumps at " << t << " m";
+                }
+                previous = sheet;
+            }
+        }
+    }
+}
+
+[[nodiscard]] float haze_numeric(float d, float k, float start, float end) {
+    double sum = 0.0;
+    const int steps = 20000;
+    for (int i = 0; i < steps; ++i) {
+        const double s = (static_cast<double>(i) + 0.5) * d / steps;
+        const double u = std::clamp((s - start) / (end - start), 0.0, 1.0);
+        sum += u * u * (3.0 - 2.0 * u) * d / steps;
+    }
+    return static_cast<float>(k * sum);
+}
+
+// The haze's optical depth is the integral of its ramp (checked against a
+// numeric one), 0 before the ramp, and its slope (the haze's growth per
+// metre) has no step at either end of the ramp: no ring on flat ground.
+TEST(FarHaze, RampsInWithoutAKink) {
+    const glm::vec2 ramp = w::haze_ramp(w::k_near_layer);
+    const float k = 0.004F;
+    EXPECT_EQ(w::haze_optical_depth(ramp.x * 0.5F, k, ramp.x, ramp.y), 0.0F);
+    for (float d : {ramp.x + 0.5F, 0.5F * (ramp.x + ramp.y), ramp.y - 0.1F, ramp.y + 3.0F, 200.0F}) {
+        EXPECT_NEAR(w::haze_optical_depth(d, k, ramp.x, ramp.y), haze_numeric(d, k, ramp.x, ramp.y), 1e-5F) << d;
+    }
+    const float e = 1e-2F;
+    for (float edge : {ramp.x, ramp.y}) {
+        const float before = (w::haze_optical_depth(edge - e, k, ramp.x, ramp.y) -
+                              w::haze_optical_depth(edge - 2.0F * e, k, ramp.x, ramp.y)) / e;
+        const float after = (w::haze_optical_depth(edge + 2.0F * e, k, ramp.x, ramp.y) -
+                             w::haze_optical_depth(edge + e, k, ramp.x, ramp.y)) / e;
+        EXPECT_NEAR(before, after, k * 0.02F) << "slope step at " << edge << " m";
+    }
+}
+
+// The ramp spans the near layer's fade band in every view direction: the
+// haze takes over where the particles fade, whichever way the camera looks.
+TEST(FarHaze, RampSpansTheNearFadeInEveryDirection) {
+    const Rig r;
+    const glm::vec2 ramp = w::haze_ramp(w::k_near_layer);
+    for (int a = 0; a < 64; ++a) {
+        const float ang = static_cast<float>(a) * 6.2831853F / 64.0F;
+        const glm::vec3 dir(std::cos(ang), 0.0F, std::sin(ang));
+        float first = -1.0F;
+        float last = -1.0F;
+        for (float t = 0.0F; t < 30.0F; t += 0.01F) {
+            const float n = w::particle_layer_fade(0, r.camera + dir * t, r.c0, r.h0, r.c1, r.h1);
+            if (n < 1.0F && first < 0.0F) first = t;
+            if (n > 0.0F) last = t;
+        }
+        EXPECT_GE(first, ramp.x - 0.02F) << ang;
+        EXPECT_LE(last, ramp.y + 0.02F) << ang;
+    }
 }
 
 } // namespace

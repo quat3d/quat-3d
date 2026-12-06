@@ -47,6 +47,7 @@ struct PhysicalCamera;
 struct RenderSettings;
 }
 namespace engine::scene {
+class EditHistory;
 class Scene;
 struct DebugOverlays;
 }
@@ -121,6 +122,9 @@ struct EditorContext {
     script::ScriptRuntime* scripts = nullptr;
     // Scene access for the hierarchy/inspector panels (may be null).
     scene::Scene* scene = nullptr;
+    // The undo history shared with the remote endpoint (E1); the application
+    // owns it and begins its frame. Null: the shell keeps a history of its own.
+    scene::EditHistory* history = nullptr;
     // The frame profiler the Profiler panel shows and resets (R4; may be null).
     core::FrameProfiler* profiler = nullptr;
     // Renderer settings the Renderer panel edits (owned by the frame
@@ -147,6 +151,9 @@ struct EditorContext {
     std::string* instantiate_request = nullptr;
     // Out: scene file paths from the File menu; consumed by the frame loop.
     std::string* save_request = nullptr;
+    // In/out: the frame loop sets it when the requested save was written; the
+    // shell then marks the undo history clean (a failed write leaves it dirty).
+    bool*        save_done = nullptr;
     std::string* load_request = nullptr;
     // In/out play-mode flag (the menu-bar Play/Stop button toggles it; the
     // frame loop snapshots/restores the scene on the transition). Null hides
@@ -253,9 +260,6 @@ public:
     // "dark" (default) or "light"; applied from the next frame. Wins over the
     // theme saved in .quat/editor.ini (QUAT_EDITOR_THEME sets it at startup).
     void set_theme(std::string_view name);
-    // True once after begin_frame() rebuilt the font atlas for a new display
-    // scale: the renderer must re-upload it before drawing this frame's UI.
-    [[nodiscard]] bool take_font_atlas_changed();
 
     // The Viewport panel's content size in framebuffer pixels (its point size
     // x ImGui's DisplayFramebufferScale: twice the point size on a Retina
@@ -302,7 +306,6 @@ private:
     void destroy() noexcept;
 
     bool initialized_ = false;
-    bool font_atlas_changed_ = false;
     int  mouse_look_saved_flags_ = 0; // ImGui config flags before the look
     std::unique_ptr<LookInputFilter> look_filter_; // set_mouse_look, process_event
     bool frame_open_ = false; // begin_frame() ran, end_frame() / abandon_frame() not yet

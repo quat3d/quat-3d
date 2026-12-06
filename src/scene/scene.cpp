@@ -109,6 +109,10 @@ void Scene::tick(float dt, const FootGroundProbe& ground, const SceneTickHooks& 
         QUAT_ZONE_C("transform_system", core::ProfileCategory::system);
         transform_system(registry_);
     }
+    {
+        QUAT_ZONE_C("visibility_system", core::ProfileCategory::system);
+        visibility_system(registry_);
+    }
     if (hooks.post_transform) hooks.post_transform(dt);
     {
         QUAT_ZONE_C("skin_animation_system", core::ProfileCategory::system);
@@ -184,7 +188,8 @@ void transform_system(entt::registry& registry) {
 void render_collect_system(const entt::registry& registry,
                            std::vector<renderer::DrawItem>& out) {
     out.clear();
-    for (auto [e, t, mr] : registry.view<const Transform, const MeshRenderer>().each()) {
+    for (auto [e, t, mr] :
+         registry.view<const Transform, const MeshRenderer>(entt::exclude<Hidden>).each()) {
         renderer::DrawItem item;
         item.model = t.world;
         item.mesh = mr.mesh.valid() ? &*mr.mesh : nullptr;

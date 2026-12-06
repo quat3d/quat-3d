@@ -18,6 +18,7 @@
 #include <string_view>
 
 #include "engine/renderer/atmosphere_settings.hpp"
+#include "engine/renderer/biome_settings.hpp"
 #include "engine/renderer/cloud_settings.hpp"
 #include "engine/renderer/fog_settings.hpp"
 #include "engine/renderer/gi_settings.hpp"
@@ -121,6 +122,7 @@ struct RenderSettings {
     PrecipitationSettings precipitation; // R13.2: rain, snow, splashes, lightning
     OceanSettings      ocean;        // R16.1: how the scene's ocean is drawn
     FoliageWindTuning  foliage;      // R14.2: foliage wind (foliage_wind.hpp)
+    BiomeSettings      biome;        // R14.4: GPU biome placement (biome_settings.hpp)
     // R20: the cinematic post stack (post_settings.hpp).
     DofSettings        dof;
     MotionBlurSettings motion_blur;

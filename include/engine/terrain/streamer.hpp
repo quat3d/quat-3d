@@ -101,6 +101,7 @@ private:
     glm::ivec2             job_coord_{0, 0};
     bool                   job_active_ = false;
     bool                   job_external_ = false; // job_ runs on generator_
+    std::uint32_t          job_polls_ = 0;        // core::async_result_ready (CPU jobs)
     TileGenerator*         generator_ = nullptr;
     CancelToken            cancel_; // the running job's (CPU or backend)
 };

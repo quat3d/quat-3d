@@ -17,6 +17,7 @@ add_library(engine_scene STATIC
     components.cpp
     scene.cpp
     scene_changes.cpp
+    visibility_system.cpp
     environment_changes.cpp
     anim_state_machine.cpp
     animation_system.cpp
@@ -45,6 +46,8 @@ add_library(engine_scene STATIC
     particle_json.cpp
     script_component.cpp
     scene_snapshot.cpp
+    entity_edit.cpp
+    edit_history.cpp
     debug_lines.cpp
     component_json_animation.cpp
     material_override.cpp
@@ -58,6 +61,9 @@ add_library(engine_scene STATIC
     primitive_resolve.cpp
     scatter.cpp
     scatter_place.cpp
+    biome_blocks.cpp
+    biome_models.cpp
+    biome_place.cpp
     scatter_curve.cpp
     scatter_surface.cpp
     scatter_mask.cpp
@@ -67,6 +73,7 @@ add_library(engine_scene STATIC
     terrain_edits.cpp
     instanced_mesh.cpp
     instanced_mesh_resolve.cpp
+    model_parts.cpp
     ground_placement.cpp
     camera_framing.cpp
     camera_rig.cpp
@@ -81,7 +88,10 @@ add_library(engine_scene STATIC
     world_clock_json.cpp
     world_clock_api.cpp
     sim_session.cpp # G21.0: the deterministic simulation in a playing scene
-    rts_map_bake.cpp # G21.0b: the RTS map's integer sources from terrain, colliders and the navmesh
+    rts_map_gather.cpp # G21.0b: the RTS map's integer sources from terrain, colliders and the navmesh, in steps
+    rts_map_bake.cpp
+    rts_map_api.cpp # G21.0b.2: rts.map.bake / rts.map.status
+    rts_map_job.cpp # G21.0b.3: bake jobs that do not block the frame
     sim_api.cpp
     sim_units_api.cpp
     world_clock_view.cpp

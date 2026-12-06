@@ -21,6 +21,7 @@
     {"name": "tree_2_trunk", "parent": -1, "transform": {"position": [-4.0, 1.6, -20.0], "scale": [0.35, 3.2, 0.35]}, "primitive": {"shape": "cube", "color": "#4b3826", "roughness": 0.9}},
     {"name": "tree_2_canopy", "parent": -1, "transform": {"position": [-4.0, 4.0, -20.0], "scale": [3.2, 2.6, 3.2]}, "primitive": {"shape": "sphere", "color": "#2f4a22", "roughness": 0.9}},
     {"name": "camera", "parent": -1, "transform": {"position": [-1.8, 3.1, 6.6], "look_at": [1.6, 1.0, -1.6]}, "camera": {"fov_deg": 60, "near": 0.1, "far": 2000, "active": true}},
+    {"name": "camera_down", "parent": -1, "transform": {"position": [-1.6, 8.5, 8.0], "look_at": [0.8, 0.0, -1.0]}, "camera": {"fov_deg": 60, "near": 0.1, "far": 2000, "active": false}},
     {"name": "weather", "parent": -1, "weather": {"precipitation": 0.8, "precipitation_type": "rain", "temperature_c": 11, "wetness": 0.9, "snow": 0, "cloud_cover": 0.92, "wind_speed": 5, "wind_dir_deg": 20, "gustiness": 0.4, "turbulence": 0.3, "accumulate": false}}
   ]
 }

@@ -32,7 +32,8 @@ struct GrassDrawPush {
     // always use firstInstance = 0 (drawIndirectFirstInstance is not
     // required), so the region base travels here instead.
     std::uint32_t base = 0;
-    std::uint32_t pad[2]{};
+    std::uint32_t receive_decals = 1; // R24.3: 0 sets the shading byte's no-decals bit
+    std::uint32_t pad = 0;
 };
 static_assert(sizeof(GrassDrawPush) == 16, "must match grass.slang PushConstants");
 
@@ -562,7 +563,8 @@ void GrassPass::add_draw(rhi::RenderGraph& graph, Slot& slot, const GBufferTarge
         .writes(t.velocity, rhi::ResourceUsage::color_attachment)
         .writes(t.depth, rhi::ResourceUsage::depth_attachment)
         .execute([state = &s, set = &slot.draw_set, t, args, extent, wind, wind_prev,
-                  far_base = out.capacity.near](rhi::PassContext& ctx) {
+                  far_base = out.capacity.near,
+                  frame_receive_decals = frame.settings.receive_decals](rhi::PassContext& ctx) {
             const VkCommandBuffer cmd = ctx.cmd();
             if (wind.valid()) { // the transient views exist once the graph compiled
                 const auto& sl = state->draw_slots;
@@ -619,6 +621,7 @@ void GrassPass::add_draw(rhi::RenderGraph& graph, Slot& slot, const GBufferTarge
             GrassDrawPush push{};
             push.segments = grass_near_segments;
             push.base = 0;
+            push.receive_decals = frame_receive_decals ? 1U : 0U;
             vkCmdPushConstants(cmd, state->draw.layout(), VK_SHADER_STAGE_VERTEX_BIT, 0,
                                sizeof(push), &push);
             vkCmdDrawIndexedIndirect(cmd, args_buffer, offsetof(GrassArgsGpu, near), 1, stride);

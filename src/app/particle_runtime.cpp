@@ -8,6 +8,7 @@
 
 #include <entt/entity/registry.hpp>
 
+#include "engine/core/async_lockstep.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/core/confined_file.hpp"
@@ -103,6 +104,7 @@ bool ParticleRuntime::ensure_pass() {
 void ParticleRuntime::start_load(const std::string& path, Flipbook& book) {
     book.failed = false;
     book.stamp = stamp_of(project_root_ / engine::core::path_from_utf8(path));
+    book.pending_polls = 0;
     book.pending = std::async(std::launch::async, [root = project_root_, path]() -> Decoded {
         QUAT_THREAD_NAME("asset load");
         QUAT_ZONE_N("decode_flipbook");
@@ -126,7 +128,7 @@ VkImageView ParticleRuntime::flipbook(const std::string& path, Clock::time_point
     }
     if (book.ready) return book.texture.view.handle();
     if (book.pending.valid()) {
-        if (book.pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+        if (!engine::core::async_result_ready(book.pending, book.pending_polls)) {
             return VK_NULL_HANDLE; // the disc until it is decoded
         }
         QUAT_ZONE_N("particle_flipbook_upload");
@@ -164,8 +166,8 @@ void ParticleRuntime::add_to_graph(engine::rhi::RenderGraph& graph, const entt::
     // CPU side of the particle simulation: emitter bookkeeping (spawn
     // budget, pool ranges, flipbooks) before the GPU passes simulate.
     QUAT_ZONE_C("particle_emitters", engine::core::ProfileCategory::system);
-    const auto view =
-        registry.view<const engine::scene::Transform, const engine::scene::ParticleEmitter>();
+    // Hidden emitters (E8.4b) leave the table like deleted ones: no spawns, no draw.
+    const auto view = engine::scene::visible_particle_emitters(registry);
     if (table_.size() == 0 && view.begin() == view.end()) return;
     if (in.gbuffer == nullptr || in.camera == nullptr || !ensure_pass()) return;
 

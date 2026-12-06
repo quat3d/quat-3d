@@ -16,6 +16,7 @@ namespace {
 using mesh_pass_detail::k_draw_push_begin;
 using mesh_pass_detail::k_draw_push_end;
 using mesh_pass_detail::k_push_stages;
+using mesh_pass_detail::k_wind_push_bytes;
 using mesh_pass_detail::k_wind_push_offset;
 
 [[nodiscard]] VkRenderingAttachmentInfo load_attachment(VkImageView view, VkImageLayout layout) {
@@ -65,6 +66,7 @@ std::expected<void, core::Error> MeshPass::add_pick_to_graph(rhi::RenderGraph& g
     culler_.declare_reads(pass);
     // R14.2: bending draws are picked where the GBuffer drew them.
     if (frame_wind_.active()) pass.reads(frame_wind_.buffer, rhi::ResourceUsage::buffer_read_vertex);
+    if (frame_gpu_wind_.valid()) pass.reads(frame_gpu_wind_, rhi::ResourceUsage::buffer_read_vertex);
     pass.writes(t.id, rhi::ResourceUsage::color_attachment)
         .writes(t.normal, rhi::ResourceUsage::color_attachment)
         .writes(t.depth, rhi::ResourceUsage::depth_attachment)
@@ -99,11 +101,8 @@ std::expected<void, core::Error> MeshPass::add_pick_to_graph(rhi::RenderGraph& g
             std::uint32_t bound_descriptor = std::numeric_limits<std::uint32_t>::max();
             const auto record = [&](const FrameDraw& fd, const rhi::ManagedPipeline* pipeline,
                                     CullHalf half) {
-                const bool draw_push_changed = fd.prev_positions != push.prev_positions;
-                const bool wind_push_changed = fd.wind_draw != push.wind_draw;
-                push.prev_positions = fd.prev_positions;
-                push.has_prev_positions = fd.prev_positions != 0 ? 1U : 0U;
-                push.wind_draw = fd.wind_draw;
+                const bool draw_push_changed = mesh_pass_detail::set_draw_push(push, fd);
+                const bool wind_push_changed = mesh_pass_detail::set_wind_push(push, fd);
                 const bool program_changed = pipeline != bound;
                 if (program_changed) {
                     bound = pipeline;
@@ -119,7 +118,7 @@ std::expected<void, core::Error> MeshPass::add_pick_to_graph(rhi::RenderGraph& g
                 }
                 if (!program_changed && wind_push_changed) {
                     vkCmdPushConstants(cmd, bound->layout(), k_push_stages, k_wind_push_offset,
-                                       sizeof(push.wind_draw), &push.wind_draw);
+                                       k_wind_push_bytes, &push.wind);
                 }
                 if (fd.descriptor_index != bound_descriptor) {
                     frame_descriptors_[fd.descriptor_index].bind(

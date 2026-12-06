@@ -326,7 +326,8 @@ void ScriptRuntime::Impl::sync_instances() {
     std::vector<entt::entity> stale;
     for (detail::Instance& inst : s.instances) {
         const auto* sc = r.valid(inst.entity) ? r.try_get<scene::Script>(inst.entity) : nullptr;
-        if (sc == nullptr || !sc->enabled || sc->path != inst.path) {
+        // A disabled entity (E8.4b) ends its instance (on_destroy); enabling it starts a new one.
+        if (sc == nullptr || !sc->enabled || sc->path != inst.path || r.all_of<scene::Disabled>(inst.entity)) {
             stale.push_back(inst.entity);
         } else if (sc->revision != inst.revision && !inst.failed) {
             apply_overrides(inst, *sc);
@@ -338,7 +339,9 @@ void ScriptRuntime::Impl::sync_instances() {
     // code, which may spawn scripted entities into the view.
     std::vector<entt::entity> fresh;
     for (const auto [e, sc] : r.view<scene::Script>().each()) {
-        if (sc.enabled && !sc.path.empty() && s.find(e) == nullptr) fresh.push_back(e);
+        if (sc.enabled && !sc.path.empty() && !r.all_of<scene::Disabled>(e) && s.find(e) == nullptr) {
+            fresh.push_back(e);
+        }
     }
     for (const entt::entity e : fresh) {
         const auto* sc = r.valid(e) ? r.try_get<scene::Script>(e) : nullptr;

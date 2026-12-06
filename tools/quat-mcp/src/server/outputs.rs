@@ -347,6 +347,104 @@ pub struct ScatterInfo {
     pub warning: Option<String>,
 }
 
+/// One recipe's counts in [`BiomePreview`].
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BiomeRecipeCount {
+    /// Index into the biome's `recipes`.
+    pub index: u32,
+    /// The recipe's name.
+    pub name: String,
+    /// Whether the recipe is enabled (a disabled one places nothing).
+    pub enabled: bool,
+    /// Lattice cells whose candidate fell in the tiles / region.
+    pub candidates: u64,
+    /// Candidates placed.
+    pub kept: u64,
+    /// Kept by their own rules, cleared by a higher-priority recipe.
+    pub suppressed: u64,
+    /// Waiting for a competitor's tile to stream in.
+    pub pending: u64,
+    /// Kept per hectare of the area covered.
+    pub per_hectare: f64,
+}
+
+/// One placement in [`BiomePreview`].
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BiomeSample {
+    /// Index of the recipe that placed it.
+    pub recipe: u32,
+    /// World position [x, y, z] (metres).
+    pub position: [f64; 3],
+    /// Rotation quaternion [x, y, z, w].
+    pub rotation: [f64; 4],
+    /// Uniform scale.
+    pub scale: f64,
+}
+
+/// `biome_preview`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BiomePreview {
+    /// The biome entity's id.
+    pub entity: u64,
+    /// The biome's seed.
+    pub seed: u32,
+    /// Resident terrain tiles evaluated.
+    pub tiles: u64,
+    /// Ground area covered (square metres).
+    pub area_m2: f64,
+    /// Placements kept, all recipes.
+    pub kept: u64,
+    /// Per-recipe counts.
+    pub recipes: Vec<BiomeRecipeCount>,
+    /// An even spread of the placements.
+    pub samples: Vec<BiomeSample>,
+    /// Why nothing could be placed.
+    #[serde(default)]
+    pub warning: Option<String>,
+}
+
+/// `biome_status`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BiomeStatus {
+    /// Whether a biome is being placed around the camera.
+    pub active: bool,
+    /// Resident (block, recipe) jobs.
+    pub jobs: u64,
+    /// Jobs whose instances are written.
+    pub placed: u64,
+    /// Jobs dropped by the instance or arena budget (the farthest, lowest priority).
+    pub dropped: u64,
+    /// Instances in the pool.
+    pub instances: u64,
+    /// Chunks taken.
+    pub chunks: u64,
+    /// The pool's size in chunks.
+    pub budget_chunks: u64,
+    /// Instances per chunk.
+    pub chunk_instances: u64,
+    /// Jobs counted this frame.
+    pub counting: u64,
+    /// Jobs written this frame.
+    pub writing: u64,
+    /// Draw records (placements times model parts) the arena has room for.
+    pub arena_capacity: u64,
+    /// The most the device allows: `biome.arena_instances` is clamped to it.
+    pub arena_limit: u64,
+    /// Why the arena could not be allocated (capacity 0 until a retry succeeds).
+    #[serde(default)]
+    pub arena_error: Option<String>,
+    /// Draw records it holds.
+    pub arena_used: u64,
+    /// Placed jobs and parts waiting for free arena chunks.
+    pub arena_waiting: u64,
+    /// Enabled recipes whose model has no drawable parts.
+    pub unresolved: u64,
+    /// Bending records whose wind was evaluated this frame.
+    pub wind_records: u64,
+    /// Bending recipe parts left still because the per-frame wind budget was full.
+    pub wind_dropped: u64,
+}
+
 /// A stable tool's output contract: its `outputSchema` and the check that
 /// a reply honours it. Built with [`contract`] in the tool's policy row.
 #[derive(Clone, Copy)]

@@ -15,18 +15,15 @@ class ScriptRuntime;
 
 namespace engine::editor {
 
-// Path (typed or picked from assets/scripts/), enabled, the runtime status
-// of the file, and the script's declared properties with their overrides.
-// `scripts` may be null (no runtime: only path / enabled / overrides).
-// Returns false when the user removed the component.
-bool draw_script_component(entt::registry& registry, entt::entity entity, scene::Script& script,
-                           script::ScriptRuntime* scripts);
-
-// One row per script file the runtime knows: state, instances, reloads and
-// the last error (failed scripts open by default, like shaders).
-// The Script component's fields without a section header (the inspector
-// draws the header).
+// The Script component's fields as property-grid rows (the inspector draws the
+// section header and opens the grid): the file (typed or picked from
+// assets/scripts/), enabled, the runtime status of the file, and the script's
+// declared properties with their overrides. `scripts` may be null (no
+// runtime: only path / enabled / overrides).
 void draw_script_fields(scene::Script& script, script::ScriptRuntime* scripts);
+// The Stats panel's "Scripts" section: one row per script file the runtime
+// knows: state, instances, reloads and the last error (failed scripts open by
+// default, like shaders).
 void draw_script_status(const script::ScriptRuntime* scripts);
 
 } // namespace engine::editor

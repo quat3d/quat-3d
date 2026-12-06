@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <string>
 #include <cstring>
 #include <expected>
 #include <span>
@@ -372,9 +373,8 @@ TEST(GpuGiMediaLookup, ShaderMatchesItsCpuMirrorOnANonUniformCache) {
     ASSERT_GT(largest_move, 0.1F) << "relocation moved the walled probes off their floor";
     auto gpu = gpu_media(*g, *probes, c, points);
     ASSERT_OK(gpu);
-    std::printf("[ GI ] atlas %d x %d, interior %d, base %d %d %d\n", images->atlas.x,
-                images->atlas.y, c.atlas.y, c.levels[0].base.x, c.levels[0].base.y,
-                c.levels[0].base.z);
+    SCOPED_TRACE("atlas " + std::to_string(images->atlas.x) + " x " + std::to_string(images->atlas.y) +
+                 ", interior " + std::to_string(c.atlas.y));
     const r::ProbeMediaImages media = images->media();
     int compared = 0;
     int on_a_step = 0; // not compared: within k_step_margin_m of a visibility step
@@ -402,9 +402,10 @@ TEST(GpuGiMediaLookup, ShaderMatchesItsCpuMirrorOnANonUniformCache) {
             ++rejected;
         }
     }
-    std::printf("[ GI ] compared %d points, %d on a visibility step\n", compared, on_a_step);
     EXPECT_EQ(compared + on_a_step, static_cast<int>(points.size()));
-    EXPECT_LT(on_a_step, static_cast<int>(points.size()) / 10) << "most points are compared";
+    EXPECT_LT(on_a_step, static_cast<int>(points.size()) / 10)
+        << "most points are compared: " << compared << " compared, " << on_a_step
+        << " on a visibility step";
     // The test reaches the cases it is for.
     EXPECT_GT(rejected, 10) << "points beside the walled plane that its probes do not light";
     const glm::ivec2 t = r::probe_tile(grid.counts, r::probe_storage(grid, buried - grid.base), 0);
@@ -481,10 +482,25 @@ TEST(GpuGiMediaLookup, InactiveProbesMomentsFollowTheirFixedRays) {
 // see the roof's top 0.6 m below them, nearer than the point, and their
 // Chebyshev visibility rejects them. (Before the #486 review the lookup
 // weighted them by trilinear weight alone: 35 to 45 % of the sky's light
-// here.) What remains is the tracer's own leak: the roof is thinner than a
-// voxel (0.67 m at this spacing), and one probe's rays toward the point at
-// y 2.9 pass it (mean hit 2.2 m where the roof is 1.3 m away), which reads
-// 6 % of the sky there; the surfaces' lookup sees the same moments.
+// here.) What remains is not the tracer (gi_thin_slab_test: no ray passes the
+// roof) but the moments' filtering (#504, from this test's dump): the point
+// at y 2.9 sees one probe above the roof, 1.1 m up and 2 m to the side (62
+// degrees from vertical, 2.33 m away), whose moments toward it read mean hit
+// 2.16 m (mean^2 6.46, sigma 1.33 m) where the roof's top is 1.28 m along
+// that direction. A distance lobe (cos^50, texels about 13 degrees apart)
+// laid across a plane seen that obliquely averages hits from about 1.0 to
+// 2.7 m, so the mean is pulled past the point (2.33 m), Chebyshev's bound
+// reads about 0.985 (the measured weight is 0.955, cubed) and the probe,
+// which sees the sky, takes nearly the whole weight of the upper pair: 5.8 %
+// of the sky. The surfaces' lookup reads the same moments. Points 0.2 and
+// 0.1 m lower (y 2.8, 2.7) read 0.2 %. Fix: hit distances clamp at one cell
+// diagonal (gi_probe_blend.slang) and the Chebyshev variance is capped at
+// 0.3 of the mean and its bound remapped by Lauritzen's light-bleeding
+// reduction (probe_chebyshev). The 2 % bound is a margin over the arithmetic
+// from the moments (about 0.8 % at y 2.9); the measured share of each point
+// is recorded as the test property roof_medium_share_<i> (CI results, and the
+// PR body); tests/renderer/probe_ambient_test.cpp
+// guards the other side (a visible point keeps its probe).
 TEST(GpuGiMediaLookup, AClosedRoomsMediumSeesNoSkyThroughTheRoof) {
     QUAT_REQUIRE_GPU(g);
     namespace gi = quat::test::gi;
@@ -514,17 +530,66 @@ TEST(GpuGiMediaLookup, AClosedRoomsMediumSeesNoSkyThroughTheRoof) {
     ASSERT_GT(sky, 0.3F) << "above the roof the medium sees the sky";
     for (std::size_t i = 0; i < 3; ++i) {
         const float under = gi::luminance(glm::vec3(got->out[i]));
-        std::printf("[ GI ] medium under the roof at y %.1f: %.4f (above: %.4f)\n", points[i].y,
-                    under, sky);
         // What each of the finest level's eight probes read toward the point
         // (#504): the weight, the distance to it, the moments' mean and mean^2.
+        // Kept for the failure message only.
+        std::string dump = "medium under the roof at y " + std::to_string(points[i].y) + ": " +
+                           std::to_string(under) + " (above: " + std::to_string(sky) + ")\n";
         for (std::size_t k = 0; k < 8; ++k) {
             const glm::vec4 w = got->debug[16 * i + 2 * k];
             const glm::vec4 d = got->debug[16 * i + 2 * k + 1];
-            std::printf("[ ROOF ]   k%zu w %.5f dist %.3f mean %.3f mean^2 %.3f  offset (%.2f %.2f %.2f) open %.2f\n",
-                        k, w.x, w.y, w.z, w.w, d.x, d.y, d.z, d.w);
+            char line[160];
+            std::snprintf(line, sizeof line,
+                          "  k%zu w %.5f dist %.3f mean %.3f mean^2 %.3f  offset (%.2f %.2f %.2f) open %.2f\n",
+                          k, w.x, w.y, w.z, w.w, d.x, d.y, d.z, d.w);
+            dump += line;
         }
-        EXPECT_LT(under, 0.1F * sky) << "point " << i;
+        RecordProperty("roof_medium_share_" + std::to_string(i), std::to_string(under / sky));
+        EXPECT_LT(under, 0.02F * sky) << "point " << i << "\n" << dump;
+    }
+}
+
+// Particles and froxel fog read the cache through the media lookup, which
+// counts the inactive probes' ambient (an inactive probe keeps the sky's
+// ambient and its moments, only its irradiance is not traced). In open air
+// above a floor, where every probe above the first rows is inactive, the
+// medium must read the sky's light, not black (#598). The same room, with its
+// roof, is the closed-room test above; here there is nothing above the floor.
+TEST(GpuGiMediaLookup, TheMediumInOpenAirAboveAFloorReadsTheSky) {
+    QUAT_REQUIRE_GPU(g);
+    namespace gi = quat::test::gi;
+    const quat::test::occlusion::Camera cam =
+        quat::test::occlusion::look_at({0.0F, 2.0F, 0.0F}, {0.0F, 1.0F, -3.0F});
+    const std::vector<gi::Box> floor{{{-40.0F, -0.5F, -40.0F}, {40.0F, 0.0F, 40.0F}, 0}};
+    auto scene = gi::make_scene(*g, floor, {glm::vec3(0.7F)}, cam);
+    ASSERT_OK(scene);
+    auto passes = gi::make_passes(*g);
+    ASSERT_OK(passes);
+    r::GiSettings s = gi::test_gi();
+    s.cascades = 1;
+    s.probe_spacing_m = 2.0F;
+    r::DirectionalLightParams light;
+    light.direction = {0.3F, 1.0F, 0.2F, 0.0F};
+    light.color = {1.0F, 1.0F, 1.0F, 3.0F};
+    light.ambient = {0.5F, 0.5F, 0.5F, 0.0F};
+    ASSERT_OK(gi::render(*g, *passes, *scene, light, s, 12));
+    const r::ProbeCascade& cascade = passes->probes.cascade();
+    const r::GpuProbeVolume c = r::make_gpu_probe_volume(cascade, cascade, false, s, 11,
+                                                         passes->tracer->hit_distance_error());
+    // 4 to 5 m above the floor: beyond every probe the floor keeps active.
+    const std::vector<glm::vec3> points{{0.3F, 4.6F, -0.2F}, {-0.6F, 5.0F, 0.5F}, {0.4F, 4.4F, 0.9F}};
+    auto got = gpu_media(*g, passes->probes, c, points);
+    ASSERT_OK(got);
+    std::string dump;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const glm::vec4 m = got->out[i];
+        dump += "y " + std::to_string(points[i].y) + ": " + std::to_string(gi::luminance(glm::vec3(m))) +
+                " (alpha " + std::to_string(m.a) + ")\n";
+    }
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        // The sky and the sun's ambient together read about 0.7 above the
+        // closed-room test's roof; half of that rules out black.
+        EXPECT_GT(gi::luminance(glm::vec3(got->out[i])), 0.3F) << "point " << i << "\n" << dump;
     }
 }
 

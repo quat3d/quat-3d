@@ -68,6 +68,10 @@ inline constexpr float k_foliage_max_wind_factor = 3.0F;
 // keep float precision however long the wind has blown.
 inline constexpr double k_foliage_wind_period_s = 4096.0;
 
+// The draw index a pass pushes for a draw that does not bend (mirrors
+// FOLIAGE_WIND_NONE in lib/foliage_wind.slang).
+inline constexpr std::uint32_t foliage_wind_none = 0xFFFFFFFFU;
+
 // How a model moves in the wind, as authored (the glTF material extras
 // `quat_foliage.wind` block, material_foliage.hpp, and per-entity scales).
 struct FoliageWindSettings {

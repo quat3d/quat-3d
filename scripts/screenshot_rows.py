@@ -42,7 +42,8 @@ name, which the published renders and look targets key on):
   shard    int >= 1: CI shard K < N that renders the row (SHARD=K/N; N is the
            largest shard named plus one, and must equal ci.yml's shard
            matrix, which screenshot_rows_test.py checks). Rows without one go
-           to the last.
+           to the last. Set by scripts/screenshot_shards.py apply (#606), which
+           balances the shards by measured scene time; do not edit by hand.
   hdris    list of "<id> <resolution>" for scripts/fetch-hdri.sh.
   notes    list of strings: why the row exists and how it was tuned.
 

@@ -107,6 +107,27 @@ TEST_F(AudioSystemTest, PlayOnStartPlaysInPlayModeOnly) {
     EXPECT_EQ(r.get<s::AudioSource>(e).state, a::Playback::stopped);
 }
 
+// E8.4b: a Disabled source (own or inherited) is silent, and once it is
+// enabled again play_on_start plays it afresh.
+TEST_F(AudioSystemTest, ADisabledSourceIsSilentAndRestartsWhenEnabled) {
+    const entt::entity e = make_source();
+    tick(/*simulate=*/true);
+    ASSERT_EQ(r.get<s::AudioSource>(e).state, a::Playback::playing);
+
+    r.emplace<s::Disabled>(e);
+    tick(/*simulate=*/true);
+    EXPECT_EQ(r.get<s::AudioSource>(e).state, a::Playback::stopped);
+    EXPECT_FALSE(r.get<s::AudioSource>(e).started);
+    r.get<s::AudioSource>(e).command = s::AudioCommand::play;
+    tick(/*simulate=*/true);
+    EXPECT_EQ(r.get<s::AudioSource>(e).state, a::Playback::stopped) << "commands are ignored while disabled";
+    EXPECT_EQ(r.get<s::AudioSource>(e).command, s::AudioCommand::none);
+
+    r.remove<s::Disabled>(e);
+    tick(/*simulate=*/true);
+    EXPECT_EQ(r.get<s::AudioSource>(e).state, a::Playback::playing) << "play_on_start again";
+}
+
 TEST_F(AudioSystemTest, SourcesWithoutPlayOnStartWaitForACommand) {
     const entt::entity e = make_source();
     r.get<s::AudioSource>(e).play_on_start = false;

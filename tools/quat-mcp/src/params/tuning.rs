@@ -133,6 +133,14 @@ pub struct FoliageRenderParams {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct BiomeRenderParams {
+    /// Placements times model parts the GPU biome can draw at once, 0..4194304 (default 524288: 56 MiB).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arena_instances: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct OceanRenderParams {
     /// Draw the scene's ocean (default true).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -480,6 +488,9 @@ pub struct RenderSettingsSetParams {
     /// Foliage bending in the weather's wind (the models' own motion is their foliage materials').
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub foliage: Option<FoliageRenderParams>,
+    /// The GPU biome placement's draw arena (`biome_status` reports its use).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub biome: Option<BiomeRenderParams>,
     /// Stars of the world clock's night sky.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub night_sky: Option<NightSkyParams>,
@@ -523,6 +534,7 @@ impl RenderSettingsSetParams {
             && self.precipitation.is_none()
             && self.ocean.is_none()
             && self.foliage.is_none()
+            && self.biome.is_none()
             && self.night_sky.is_none()
             && self.dof.is_none()
             && self.motion_blur.is_none()
@@ -640,6 +652,9 @@ pub struct MaterialValues {
     /// Foliage: natural sway frequency in Hz, 0.05..5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wind_frequency: Option<f64>,
+    /// 1 (default): decals paint the surface; 0: they skip it (characters, foliage).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decal_receiver: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -766,6 +781,18 @@ mod tests {
         );
         let empty: MaterialSetParams = serde_json::from_value(json!({"entity": 3})).unwrap();
         assert_eq!(empty.to_engine(), None);
+    }
+
+    #[test]
+    fn material_set_carries_the_decal_receiver_flag() {
+        let p: MaterialSetParams = serde_json::from_value(json!({
+            "entity": "hero", "material": {"decal_receiver": 0}
+        }))
+        .unwrap();
+        assert_eq!(
+            p.to_engine(),
+            Some(json!({"entity": "hero", "material": {"decal_receiver": 0.0}}))
+        );
     }
 
     #[test]

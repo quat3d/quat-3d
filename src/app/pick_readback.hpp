@@ -13,6 +13,7 @@
 #include <glm/glm.hpp>
 #include <vulkan/vulkan.h>
 
+#include "app/gpu_pick.hpp"
 #include "engine/renderer/draw_batching.hpp"
 #include "engine/renderer/pick.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
@@ -41,6 +42,7 @@ struct PickAnswer {
     std::uint64_t                               ticket = 0;
     std::optional<engine::renderer::PickHit>    hit;   // nullopt: nothing (sky)
     engine::renderer::PickOwner                 owner; // the instance's (meshes)
+    std::optional<BiomePickHit>                 biome; // a GPU-placed biome instance (owner.object: the biome)
     bool                                        terrain = false;
     bool                                        failed = false; // the pass could not run
 };
@@ -49,16 +51,17 @@ class PickReadback {
 public:
     // Records the pick of `query` into `graph` after the frame's GBuffer
     // (mesh and terrain passes declared): `view_proj` is the camera's
-    // unjittered view-projection, `opaque` the list the GBuffer drew. False
-    // when the readback buffer could not be allocated (the query is then
-    // answered as failed by the caller).
+    // unjittered view-projection, `opaque` the list the GBuffer drew and
+    // `gpu` what its GPU-sourced draws' records were. False when the
+    // readback buffer could not be allocated (the query is then answered as
+    // failed by the caller).
     [[nodiscard]] bool add_to_graph(engine::rhi::RenderGraph& graph,
                                     engine::rhi::GpuAllocator& allocator, const PickQuery& query,
                                     VkExtent2D render_extent, const glm::mat4& view_proj,
                                     const glm::vec3& eye,
                                     const engine::renderer::InstancedDrawList& opaque,
                                     engine::renderer::MeshPass& mesh,
-                                    engine::renderer::TerrainPass* terrain);
+                                    engine::renderer::TerrainPass* terrain, GpuPickTable gpu = {});
 
     // After the slot's fence wait: the answer of the pick this slot carried.
     [[nodiscard]] std::optional<PickAnswer> take();
@@ -69,6 +72,7 @@ private:
     glm::mat4                                pick_vp_{1.0F};
     glm::vec3                                eye_{0.0F};
     std::vector<engine::renderer::PickOwner> owners_;
+    GpuPickTable                             gpu_;
     std::optional<std::uint64_t>             ticket_;
 };
 

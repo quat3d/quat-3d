@@ -11,6 +11,7 @@
 #include <imgui_stdlib.h>
 
 #include "engine/scene/components.hpp"
+#include "engine/scene/edit_history.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/scene/scene_snapshot.hpp"
 #include "engine/scene/world_clock.hpp"
@@ -43,7 +44,8 @@ constexpr const char* k_entity_payload = "QUAT_ENTITY";
 
 // Context-menu "Create" entries, grouped like the main menu's Create menu.
 // Returns the created entity (entt::null if none).
-entt::entity create_menu(scene::Scene& scene, entt::entity parent, const glm::vec3& at) {
+entt::entity create_menu(scene::Scene& scene, entt::entity parent, const glm::vec3& at,
+                         scene::EditHistory* undo) {
     entt::entity created = entt::null;
     std::string_view group = "\x01";
     for (const shell::CreateKind& k : shell::create_kinds()) {
@@ -52,7 +54,7 @@ entt::entity create_menu(scene::Scene& scene, entt::entity parent, const glm::ve
             group = k.group;
         }
         if (ImGui::MenuItem(ui::label(k.icon, k.label).c_str())) {
-            created = shell::create_entity_of(scene, k, parent, at);
+            created = shell::create_entity_of(scene, k, parent, at, undo);
         }
     }
     return created;
@@ -60,8 +62,9 @@ entt::entity create_menu(scene::Scene& scene, entt::entity parent, const glm::ve
 
 // Re-parents keeping the world pose; tells the user when a zero-scaled
 // parent cannot hold it (the drop is refused).
-void reparent(scene::Scene& scene, entt::entity child, entt::entity parent) {
-    if (shell::reparent_keep_world(scene, child, parent) ==
+void reparent(scene::Scene& scene, entt::entity child, entt::entity parent,
+              scene::EditHistory* undo) {
+    if (shell::reparent_keep_world(scene, child, parent, undo) ==
         shell::ReparentResult::singular_parent) {
         ui::notify(ui::ToastKind::warning,
                    "Cannot move \"" + entity_label(scene.registry(), child) + "\" under \"" +
@@ -91,7 +94,13 @@ void rename_field(RowContext& ctx, entt::entity e) {
                                             ImGuiInputTextFlags_AutoSelectAll);
     if (!enter && !ImGui::IsItemDeactivated()) return;
     if (enter || !ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        const entt::registry& r = ctx.scene.registry();
+        const std::string old_name = r.valid(e) && r.all_of<scene::Name>(e) ? r.get<scene::Name>(e).value
+                                                                              : std::string();
         commit_rename(ctx.scene.registry(), e, ctx.state.rename_text);
+        if (ctx.state.undo != nullptr) {
+            ctx.state.undo->record_rename(ctx.scene, e, old_name, ctx.state.rename_text);
+        }
     }
     ctx.state.renaming = entt::null;
 }
@@ -102,7 +111,7 @@ void row_context_menu(RowContext& ctx, entt::entity e) {
     if (ImGui::BeginMenu(ui::label(icon::plus, "Create Child").c_str())) {
         const auto* t = ctx.scene.registry().try_get<scene::Transform>(e);
         const glm::vec3 at = t != nullptr ? glm::vec3(t->world[3]) : ctx.spawn_at;
-        if (const entt::entity c = create_menu(ctx.scene, e, at); c != entt::null) {
+        if (const entt::entity c = create_menu(ctx.scene, e, at, ctx.state.undo); c != entt::null) {
             ctx.selected = c;
             ctx.mutated = true;
         }
@@ -113,20 +122,31 @@ void row_context_menu(RowContext& ctx, entt::entity e) {
         begin_rename(ctx.state, ctx.scene, e);
     }
     if (ImGui::MenuItem(ui::label(icon::copy, "Duplicate").c_str(), "Ctrl+D")) {
-        if (const entt::entity c = scene::duplicate_entity(ctx.scene, e); c != entt::null) {
+        if (const entt::entity c = shell::duplicate_entity_of(ctx.scene, e, ctx.state.undo); c != entt::null) {
             ctx.selected = c;
         }
         ctx.mutated = true;
     }
+    {
+        const auto* vis = ctx.scene.registry().try_get<scene::Visibility>(e);
+        const bool visible = vis == nullptr || vis->visible;
+        const bool enabled = vis == nullptr || vis->enabled;
+        if (ImGui::MenuItem(ui::label(visible ? icon::eye_off : icon::eye, visible ? "Hide" : "Show").c_str())) {
+            shell::set_entity_visible(ctx.scene, e, !visible, ctx.state.undo);
+        }
+        if (ImGui::MenuItem(enabled ? "Disable" : "Enable")) {
+            shell::set_entity_enabled(ctx.scene, e, !enabled, ctx.state.undo);
+        }
+    }
     if (ctx.scene.registry().all_of<scene::Parent>(e) &&
         ImGui::MenuItem(ui::label(icon::arrow_up, "Unparent").c_str())) {
-        reparent(ctx.scene, e, entt::null);
+        reparent(ctx.scene, e, entt::null, ctx.state.undo);
         ctx.mutated = true;
     }
     ImGui::Separator();
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(ui::tokens().error));
     if (ImGui::MenuItem(ui::label(icon::trash_2, "Delete").c_str(), "Delete")) {
-        shell::delete_entity_tree(ctx.scene, e, ctx.selected);
+        shell::delete_entity_tree(ctx.scene, e, ctx.selected, ctx.state.undo);
         ctx.mutated = true;
     }
     ImGui::PopStyleColor();
@@ -148,11 +168,28 @@ void drag_and_drop(RowContext& ctx, entt::entity e, const std::string& label) {
             std::memcpy(&id, p->Data, sizeof(id));
             const auto dragged = static_cast<entt::entity>(id);
             if (ctx.scene.registry().valid(dragged) && dragged != e) {
-                reparent(ctx.scene, dragged, e);
+                reparent(ctx.scene, dragged, e, ctx.state.undo);
                 ctx.mutated = true;
             }
         }
         ImGui::EndDragDropTarget();
+    }
+}
+
+// The eye at the row's right edge: shown while the row is hovered or selected
+// and always when the entity is hidden, so a hidden entity is easy to find.
+// It shows the entity's own flag; a row hidden only by an ancestor shows a
+// dim open eye (clicking it hides the entity itself).
+void visibility_toggle(RowContext& ctx, entt::entity e, bool row_hovered, bool hidden) {
+    const entt::registry& r = ctx.scene.registry();
+    const auto* vis = r.try_get<scene::Visibility>(e);
+    const bool own_visible = vis == nullptr || vis->visible;
+    if (own_visible && !hidden && !row_hovered && e != ctx.selected) return;
+    const float w = ImGui::GetFrameHeight();
+    ImGui::SameLine(ImGui::GetContentRegionMax().x - w);
+    const char* tip = own_visible ? "Hide (not drawn, children too)" : "Show";
+    if (ui::icon_button("vis", own_visible ? icon::eye : icon::eye_off, tip)) {
+        shell::set_entity_visible(ctx.scene, e, !own_visible, ctx.state.undo);
     }
 }
 
@@ -165,7 +202,7 @@ void draw_row(RowContext& ctx, entt::entity e, bool flat) {
     ImGui::PushID(static_cast<int>(static_cast<std::uint32_t>(e)));
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick |
                                ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_DefaultOpen |
-                               ImGuiTreeNodeFlags_FramePadding;
+                               ImGuiTreeNodeFlags_FramePadding | ImGuiTreeNodeFlags_AllowOverlap;
     if (leaf) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
     if (e == ctx.selected) flags |= ImGuiTreeNodeFlags_Selected;
     const bool renaming = ctx.state.renaming == e;
@@ -174,6 +211,10 @@ void draw_row(RowContext& ctx, entt::entity e, bool flat) {
     // it so the icon can carry its own tint.
     const bool open = ImGui::TreeNodeEx("##node", flags);
     const bool toggled = ImGui::IsItemToggledOpen();
+    // The row's rectangle rather than the item's hover state: the eye overlaps
+    // the node (AllowOverlap) and takes the hover while the pointer is on it.
+    const bool row_hovered = ImGui::IsWindowHovered() &&
+                             ImGui::IsMouseHoveringRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
     if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !toggled) ctx.selected = e;
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && leaf) {
         begin_rename(ctx.state, ctx.scene, e);
@@ -187,11 +228,19 @@ void draw_row(RowContext& ctx, entt::entity e, bool flat) {
         ui::text_colored(icon_tint(r, e), glyph);
         ImGui::SameLine(0.0F, ui::scaled(ui::Spacing::xs));
     }
+    const bool hidden = r.all_of<scene::Hidden>(e);
+    const bool disabled = r.all_of<scene::Disabled>(e);
     if (renaming && !ctx.mutated) {
         rename_field(ctx, e);
+    } else if (hidden || disabled) {
+        // Hidden / disabled (own or inherited): a dimmed name.
+        ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(ui::tokens().text_secondary));
+        ImGui::TextUnformatted(label.c_str());
+        ImGui::PopStyleColor();
     } else {
         ImGui::TextUnformatted(label.c_str());
     }
+    visibility_toggle(ctx, e, row_hovered, hidden);
 
     if (open && !leaf) {
         if (!ctx.mutated) {
@@ -280,7 +329,7 @@ void draw_scene_hierarchy(scene::Scene& scene, entt::entity& selected, Hierarchy
     ImGui::SameLine();
     if (ui::icon_button("add", icon::plus, "Create an entity")) ImGui::OpenPopup("##create");
     if (ImGui::BeginPopup("##create")) {
-        if (const entt::entity c = create_menu(scene, entt::null, spawn_at); c != entt::null) {
+        if (const entt::entity c = create_menu(scene, entt::null, spawn_at, state.undo); c != entt::null) {
             selected = c;
         }
         ImGui::EndPopup();
@@ -307,7 +356,7 @@ void draw_scene_hierarchy(scene::Scene& scene, entt::entity& selected, Hierarchy
                             "Create an entity, or drag a glTF model from Assets into the viewport.",
                             "Create Entity")) {
             const entt::entity c = shell::create_entity_of(scene, shell::create_kinds()[0],
-                                                           entt::null, spawn_at);
+                                                           entt::null, spawn_at, state.undo);
             if (c != entt::null) selected = c;
         }
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0F, 0.0F));
@@ -344,12 +393,13 @@ void draw_scene_hierarchy(scene::Scene& scene, entt::entity& selected, Hierarchy
                 std::uint32_t id = 0;
                 std::memcpy(&id, p->Data, sizeof(id));
                 const auto dragged = static_cast<entt::entity>(id);
-                if (r.valid(dragged)) reparent(scene, dragged, entt::null);
+                if (r.valid(dragged)) reparent(scene, dragged, entt::null, state.undo);
             }
             ImGui::EndDragDropTarget();
         }
         if (ImGui::BeginPopupContextItem("##blank_menu")) {
-            if (const entt::entity c = create_menu(scene, entt::null, spawn_at); c != entt::null) {
+            if (const entt::entity c = create_menu(scene, entt::null, spawn_at, state.undo);
+                c != entt::null) {
                 selected = c;
             }
             ImGui::EndPopup();

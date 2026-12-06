@@ -43,7 +43,7 @@ if(ENGINE_VALIDATE_SHADERS)
 endif()
 
 project(quat_3d
-    VERSION 0.3.0
+    VERSION 0.4.0
     DESCRIPTION "Modular data-driven C++23 game engine"
     LANGUAGES CXX)
 
@@ -165,6 +165,21 @@ if(ENGINE_WERROR)
     # consumers (their code is not ours to fail on warnings).
     target_compile_options(engine_flags INTERFACE
         $<BUILD_INTERFACE:$<IF:$<CXX_COMPILER_ID:MSVC>,/WX,-Werror>>)
+endif()
+
+# entt's asserts (#629): release builds compile them out (entt uses <cassert>,
+# which NDEBUG disables), so misuse such as emplacing a component the entity
+# already has silently corrupts a pool: #620 was an intermittent Windows crash
+# from exactly that. With ENGINE_ENTT_ASSERTS=ON every first-party translation
+# unit force-includes include/engine/core/entt_assert.hpp, which defines
+# ENTT_ASSERT to print the failed condition and abort, in any build type.
+# CI's test builds turn it on (every OS); shipping builds leave it off (the
+# checks sit on the ECS hot paths).
+option(ENGINE_ENTT_ASSERTS "Keep entt's asserts active (abort with a message) in every build type" OFF)
+if(ENGINE_ENTT_ASSERTS)
+    target_compile_definitions(engine_flags INTERFACE ENGINE_ENTT_ASSERTS=1)
+    target_compile_options(engine_flags INTERFACE
+        $<BUILD_INTERFACE:$<$<COMPILE_LANGUAGE:CXX>:$<IF:$<CXX_COMPILER_ID:MSVC>,/FI${CMAKE_CURRENT_SOURCE_DIR}/include/engine/core/entt_assert.hpp,SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/include/engine/core/entt_assert.hpp>>>)
 endif()
 
 # Third-party implementation TUs (VMA, stb, miniaudio, vendored backends) are

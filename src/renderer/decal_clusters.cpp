@@ -152,6 +152,10 @@ bool apply_forward_decal(ForwardDecalSurface& s, const DecalGpu& d, float opacit
         s.transmission *= 1.0F - a;
         changed = true;
     }
+    if ((channels & decal_channel_emissive) != 0U) {
+        s.emission += glm::vec3(d.emissive) * glm::vec3(samples.albedo) * a;
+        changed = true;
+    }
     if ((channels & decal_channel_roughness) != 0U) {
         s.roughness = glm::mix(s.roughness, d.surface.x * samples.orm.g, a);
         changed = true;

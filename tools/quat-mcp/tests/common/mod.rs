@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use socket2::{Domain, Protocol, Socket, Type};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, watch};
@@ -24,10 +25,44 @@ const CLOSED_PORTS: std::ops::Range<u16> = 10_000..30_000;
 static HELD_PORTS: Mutex<Vec<u16>> = Mutex::new(Vec::new());
 
 /// A loopback port that stays reserved for as long as this guard lives (see
-/// [`closed_port`]); dropping it frees the port for the test to bring an
-/// engine up there.
+/// [`closed_port`]). To bring an engine "up" there, call
+/// [`ClosedPort::start_engine`]: the port is never released in between.
 pub struct ClosedPort {
     port: u16,
+    /// The reservation: a socket bound to the port, not listening. A connect
+    /// to it is refused (Linux, Windows), and nobody else can bind the port
+    /// while it lives, not even across the engine coming up (#634: a probe
+    /// socket dropped before the engine bound the port again let another
+    /// process take it, and the bind failed with `AddrInUse` on Windows).
+    /// `None` on macOS, which drops the SYN of a connect to such a socket.
+    socket: Option<Socket>,
+}
+
+impl ClosedPort {
+    /// Bring an engine up on this port: the reserved socket starts listening,
+    /// so the port is held from the first probe to the engine's accept loop.
+    pub async fn start_engine(
+        mut self,
+        token: Option<&str>,
+        handler: impl Fn(&str, &Value) -> Action + Send + Sync + 'static,
+    ) -> MockEngine {
+        let listener = match self.socket.take() {
+            Some(socket) => {
+                socket.listen(1024).expect("listen on the held port");
+                socket
+                    .set_nonblocking(true)
+                    .expect("nonblocking held socket");
+                TcpListener::from_std(socket.into()).expect("held socket to tokio")
+            }
+            // macOS holds no socket (see above); `self` still keeps the port
+            // out of this process's other `closed_port` calls until it drops,
+            // after the bind.
+            None => TcpListener::bind(("127.0.0.1", self.port))
+                .await
+                .expect("bind mock engine"),
+        };
+        MockEngine::start_with_listener(listener, token, handler)
+    }
 }
 
 impl Drop for ClosedPort {
@@ -44,13 +79,15 @@ impl Drop for ClosedPort {
 /// a bound-then-dropped port 0 probe was given to a concurrent test's
 /// `MockEngine::start`, and the "unreachable" engine answered).
 ///
-/// The port is not held by a socket: macOS drops, instead of resetting, a
-/// SYN sent to a port some socket is bound to but not listening on, so a
-/// held socket made every connect hang for 75 s there. Instead the port comes
-/// from `CLOSED_PORTS`, outside every OS's ephemeral range, and this process
-/// never hands one out twice. Test binaries run in parallel processes: each
-/// starts its search at a different point (by process id), and a port that
-/// can currently be bound is the only candidate, so two processes meet only
+/// The port comes from `CLOSED_PORTS`, outside every OS's ephemeral range, and
+/// this process never hands one out twice. Test binaries run in parallel
+/// processes: each starts its search at a different point (by process id).
+/// Where a socket can hold the port without hanging connects (everywhere but
+/// macOS, see [`ClosedPort`]) it is bound and kept, so no other process can
+/// take the port either, and [`ClosedPort::start_engine`] hands the very same
+/// socket to the engine that comes up there. On macOS a held non-listening
+/// socket made every connect hang for 75 s, so the port is only probed (bound
+/// and released) and reserved in this process: another process meets it only
 /// by an unlikely coincidence.
 pub fn closed_port() -> (ClosedPort, SocketAddr) {
     let span = u32::from(CLOSED_PORTS.end - CLOSED_PORTS.start);
@@ -63,10 +100,14 @@ pub fn closed_port() -> (ClosedPort, SocketAddr) {
             continue;
         }
         let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        let Ok(socket) = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP)) else {
+            continue;
+        };
         // Free right now: bindable (nothing else listens or is bound there).
-        if std::net::TcpListener::bind(addr).is_ok() {
+        if socket.bind(&addr.into()).is_ok() {
             held.push(port);
-            return (ClosedPort { port }, addr);
+            let socket = (!cfg!(target_os = "macos")).then_some(socket);
+            return (ClosedPort { port, socket }, addr);
         }
     }
     panic!("no free loopback port in {CLOSED_PORTS:?}");
@@ -95,7 +136,9 @@ pub type Handler = dyn Fn(&str, &Value) -> Action + Send + Sync;
 pub struct MockEngine {
     pub addr: SocketAddr,
     state: Arc<State>,
-    accept: JoinHandle<()>,
+    /// The accept loop; ends with the listener when `stop` fires.
+    accept: JoinHandle<TcpListener>,
+    stop: watch::Sender<bool>,
 }
 
 struct State {
@@ -108,6 +151,55 @@ struct State {
     kill: watch::Sender<u64>,
 }
 
+/// An engine that quit while its port stayed bound and listening: a client
+/// that connects meanwhile is accepted and dropped at once (it sees a
+/// disconnect), and [`Down::start`] brings an engine up on the very same
+/// socket, so the port is never released between quitting and coming back
+/// (#634).
+pub struct Down {
+    addr: SocketAddr,
+    accept: JoinHandle<TcpListener>,
+    stop: watch::Sender<bool>,
+}
+
+impl Down {
+    pub fn addr_string(&self) -> String {
+        self.addr.to_string()
+    }
+
+    /// Bring an engine back up on this port.
+    pub async fn start(
+        self,
+        token: Option<&str>,
+        handler: impl Fn(&str, &Value) -> Action + Send + Sync + 'static,
+    ) -> MockEngine {
+        let _ = self.stop.send(true);
+        let listener = self.accept.await.expect("the refusing loop ends cleanly");
+        MockEngine::start_with_listener(listener, token, handler)
+    }
+}
+
+/// Accept connections on `listener` and hand each to `serve` until `stop`
+/// fires; the task then returns the listener, still bound.
+fn accept_until(
+    listener: TcpListener,
+    mut stop: watch::Receiver<bool>,
+    serve: impl Fn(TcpStream) + Send + 'static,
+) -> JoinHandle<TcpListener> {
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = stop.changed() => break,
+                accepted = listener.accept() => match accepted {
+                    Ok((sock, _)) => serve(sock),
+                    Err(_) => break,
+                },
+            }
+        }
+        listener
+    })
+}
+
 impl MockEngine {
     /// Start on an ephemeral port.
     pub async fn start(
@@ -117,13 +209,26 @@ impl MockEngine {
         Self::start_on("127.0.0.1:0", token, handler).await
     }
 
-    /// Start on a specific address (e.g. to bring an engine "back up").
+    /// Start on a specific address. The port must be one this test owns (an
+    /// ephemeral one it was just given, say): a port released earlier can be
+    /// taken by another process meanwhile (#634), so to bring an engine "back
+    /// up" use [`ClosedPort::start_engine`] or [`MockEngine::quit`] and
+    /// [`Down::start`], which keep the port bound throughout.
     pub async fn start_on(
         addr: &str,
         token: Option<&str>,
         handler: impl Fn(&str, &Value) -> Action + Send + Sync + 'static,
     ) -> Self {
         let listener = TcpListener::bind(addr).await.expect("bind mock engine");
+        Self::start_with_listener(listener, token, handler)
+    }
+
+    /// Start serving on a listener that is already bound.
+    pub fn start_with_listener(
+        listener: TcpListener,
+        token: Option<&str>,
+        handler: impl Fn(&str, &Value) -> Action + Send + Sync + 'static,
+    ) -> Self {
         let addr = listener.local_addr().unwrap();
         let (kill, _) = watch::channel(0);
         let state = Arc::new(State {
@@ -134,16 +239,16 @@ impl MockEngine {
             kill,
         });
         let st = Arc::clone(&state);
-        let accept = tokio::spawn(async move {
-            while let Ok((sock, _)) = listener.accept().await {
-                st.connections.fetch_add(1, Ordering::SeqCst);
-                tokio::spawn(serve_connection(sock, Arc::clone(&st)));
-            }
+        let (stop, stopped) = watch::channel(false);
+        let accept = accept_until(listener, stopped, move |sock| {
+            st.connections.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(serve_connection(sock, Arc::clone(&st)));
         });
         Self {
             addr,
             state,
             accept,
+            stop,
         }
     }
 
@@ -183,10 +288,27 @@ impl MockEngine {
         self.state.kill.send_modify(|g| *g += 1);
     }
 
-    /// Stop accepting and close every connection ("engine quit").
+    /// Stop accepting and close every connection ("engine quit"); the port
+    /// is released.
     pub fn shutdown(self) {
         self.accept.abort();
         self.drop_connections();
+    }
+
+    /// The engine quits but its port stays bound: connections close, and a
+    /// client that connects meanwhile is accepted and dropped. Bring an engine
+    /// back with [`Down::start`].
+    pub async fn quit(self) -> Down {
+        let _ = self.stop.send(true);
+        self.drop_connections();
+        let addr = self.addr;
+        let listener = self.accept.await.expect("the accept loop ends cleanly");
+        let (stop, stopped) = watch::channel(false);
+        Down {
+            addr,
+            accept: accept_until(listener, stopped, drop),
+            stop,
+        }
     }
 }
 

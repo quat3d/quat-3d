@@ -41,6 +41,10 @@ enum MaterialTextureFlags : std::uint32_t {
     // foliage shading model (thin-translucency back lighting with the lobe
     // in `foliage`), and the wind bending of the model it is part of.
     material_foliage                = 1u << 12,
+    // Decals (R24.3) do not paint surfaces with this material: characters,
+    // foliage. The deferred GBuffer marks them in the albedo's alpha
+    // (the no-decals bit of the shading-model byte), the forward passes test the flag.
+    material_no_decals              = 1u << 13,
 };
 
 // Texture slot indices for the per-slot KHR_texture_transform arrays below.

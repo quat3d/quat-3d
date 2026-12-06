@@ -32,6 +32,7 @@
 //   net_replicated
 //   audio_source     clip / bus / volume / pitch / loop / 3D falloff (+ write-only command)
 //   audio_listener
+//   visibility       visible / enabled: hides (and disables) the entity and its children
 //   animator         edit-only (needs a clip from a glTF; cannot be added):
 //                    clip (by name, switches with blend / blend_time), time, speed, looping
 //   foot_ik          foot placement (joint names, probe lengths, limits, smoothing)

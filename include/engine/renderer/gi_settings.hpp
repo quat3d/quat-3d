@@ -18,14 +18,16 @@ struct GiSettings {
     // should run in a few milliseconds but which takes most of a frame on a
     // software rasteriser; scenes that want bounced light turn it on.
     bool  enabled = false;
-    // Distance between neighbouring probes. A per-scene setting (#442): keep
-    // at least four probe rows between floor and ceiling, i.e. a spacing of
-    // at most a quarter of the free height (a 4 m room wants 1 m or less;
-    // assets/scenes/gi_room.json uses 0.75 m with 32 x 16 x 32 probes and 256
-    // rays, about 2.8 times the default settings' GI cost on lavapipe). Coarser
-    // probes read up to 1.2 to 1.9 times too bright between them in small
-    // rooms; gi_spacing_advice.hpp warns once when a scene breaks the rule.
-    float probe_spacing_m = 1.5F;
+    // Distance between neighbouring probes. 0 (the default) is auto (#442):
+    // the engine picks it from the free height around the camera, one of
+    // 0.5, 0.75, 1.0 and 1.5 m (gi_auto_spacing.hpp), so a 4 m room gets
+    // 0.75 m (five probe rows between floor and ceiling) and open air 1.5 m.
+    // Any other value is a manual override, used as is; keep at least four
+    // rows between floor and ceiling, or coarser probes read up to 1.2 to 1.9
+    // times too bright between them in small rooms (gi_spacing_advice.hpp
+    // warns once when a manual spacing breaks the rule). Code that builds
+    // probe volumes without the frame renderer (tests) reads spacing_m().
+    float probe_spacing_m = 0.0F;
     int   probes_xz = 16;         // probes along x and z (the volume follows the camera)
     int   probes_y = 8;           // probes along y
     int   rays_per_probe = 128;   // rays traced from every probe each frame
@@ -57,6 +59,9 @@ struct GiSettings {
     bool  classification = true;
 
     static constexpr FloatRange k_spacing_m{0.25F, 8.0F};
+    // Where nothing says better (open air, no frame renderer): the coarsest
+    // auto rung, what the spacing was before auto.
+    static constexpr float k_default_spacing_m = 1.5F;
     static constexpr IntRange   k_probes_xz{4, 32};
     static constexpr IntRange   k_probes_y{2, 16};
     static constexpr IntRange   k_rays{32, 256};
@@ -66,9 +71,17 @@ struct GiSettings {
     static constexpr FloatRange k_intensity{0.0F, 4.0F};
     static constexpr FloatRange k_bias{0.0F, 1.0F};
 
+    [[nodiscard]] constexpr bool auto_spacing() const { return !(probe_spacing_m > 0.0F); }
+    // The spacing a cache built straight from these settings uses: the
+    // manual value in range, else the default (the frame renderer resolves
+    // auto before it gets here).
+    [[nodiscard]] constexpr float spacing_m() const {
+        return auto_spacing() ? k_default_spacing_m : k_spacing_m.clamp(probe_spacing_m);
+    }
+
     [[nodiscard]] constexpr GiSettings sanitized() const {
         GiSettings s = *this;
-        s.probe_spacing_m = k_spacing_m.clamp(probe_spacing_m);
+        s.probe_spacing_m = auto_spacing() ? 0.0F : k_spacing_m.clamp(probe_spacing_m);
         s.probes_xz = k_probes_xz.clamp(probes_xz);
         s.probes_y = k_probes_y.clamp(probes_y);
         s.rays_per_probe = k_rays.clamp(rays_per_probe);

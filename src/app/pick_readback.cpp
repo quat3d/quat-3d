@@ -18,7 +18,7 @@ bool PickReadback::add_to_graph(engine::rhi::RenderGraph& graph,
                                 engine::rhi::GpuAllocator& allocator, const PickQuery& query,
                                 VkExtent2D render_extent, const glm::mat4& view_proj,
                                 const glm::vec3& eye, const r::InstancedDrawList& opaque,
-                                r::MeshPass& mesh, r::TerrainPass* terrain) {
+                                r::MeshPass& mesh, r::TerrainPass* terrain, GpuPickTable gpu) {
     ticket_.reset();
     // A point pick: the view's pixel under (u, v), as a 1x1 region. A
     // rectangle (G21.1 box selection) is the same passes with a larger
@@ -46,6 +46,7 @@ bool PickReadback::add_to_graph(engine::rhi::RenderGraph& graph,
     owners_ = opaque.owners.size() == opaque.instances.size()
                   ? opaque.owners
                   : std::vector<r::PickOwner>(opaque.instances.size());
+    gpu_ = std::move(gpu);
     const r::PickTargets targets = r::add_pick_targets(graph, extent_);
     // Prepared above: these cannot fail now.
     (void)mesh.add_pick_to_graph(graph, targets, pick_vp_);
@@ -71,6 +72,9 @@ std::optional<PickAnswer> PickReadback::take() {
             answer.terrain = true;
         } else if (texel.id - 1U < owners_.size()) {
             answer.owner = owners_[texel.id - 1U];
+        } else if (auto biome = resolve_gpu_pick(texel.id, owners_.size(), gpu_)) {
+            answer.owner.object = gpu_.object;
+            answer.biome = std::move(biome);
         }
     }
     return answer;

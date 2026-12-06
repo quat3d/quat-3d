@@ -2,44 +2,45 @@
   "scene": "clouds-clear",
   "note": "Clear sky with fair-weather cumuli: deep blue zenith brightening to the horizon over yellow-green land.",
   "reference": {
-    "run": "runs/pr-553/764327ed",
-    "sha256": "4c4e54d607ea76cc7ba58655f1f2e81c3b48ac63b4cc4a65b26483d0f9424860",
+    "run": "runs/pr-636/0b83a673",
+    "sha256": "e9135aa23f51064d3c9c6eb1b625ec0825cc3dfdd55ece9e8cef6b90840ce881",
     "flip_mean": {"max": 0.015},
     "flip_p99": {"max": 0.12}
   },
   "global": {
-    "mean_luma": {"value": 107.3, "tol": 4.13},
-    "median_luma": {"value": 105.18, "tol": 4.24},
-    "p5_luma": {"value": 60.32, "tol": 2.54},
-    "p95_luma": {"value": 178.41, "tol": 5.73},
+    "mean_luma": {"value": 138.9, "tol": 4.13},
+    "median_luma": {"value": 140.63, "tol": 4.24},
+    "p5_luma": {"value": 84.47, "tol": 2.54},
+    "p95_luma": {"value": 204.9, "tol": 5.73},
     "clipped": {"value": 0.0, "tol": 0.006},
     "crushed": {"value": 0.0, "tol": 0.006},
-    "contrast": {"value": 0.1478, "tol": 0.0081},
-    "chroma": {"value": 27.41, "tol": 1.71},
-    "noise": {"value": 2.5495, "tol": 0.415}
+    "contrast": {"value": 0.144, "tol": 0.0081},
+    "chroma": {"value": 27.58, "tol": 1.71},
+    "noise": {"value": 2.3712, "tol": 0.415}
   },
   "regions": {
     "zenith": {
       "rect": [0, 0, 1, 0.25],
-      "mean_luma": {"value": 73.22, "tol": 4.13},
-      "chroma": {"value": 31.06, "tol": 3.43},
-      "colour": {"lab": [32.74, 2.42, -30.96], "max_delta_e": 3.0},
+      "mean_luma": {"value": 102.54, "tol": 4.13},
+      "chroma": {"value": 34.31, "tol": 3.43},
+      "colour": {"lab": [44.78, 2.42, -34.14], "max_delta_e": 3.0},
       "hue": {"min": 260, "max": 290}
     },
     "horizon": {
       "rect": [0, 0.5, 0.2, 0.56],
+      "mean_luma": {"value": 184.11, "tol": 7.38},
+      "chroma": {"value": 17.55, "tol": 1.75},
+      "colour": {"lab": [75.22, -7.53, -15.82], "max_delta_e": 3.0},
       "note": "#367: PBR Neutral keeps the sky's chroma, so the horizon blue reads 0.8 deg past the old 260 hue max (ACES desaturated it); max widened to 270 (owner approved the look, d157c16b sheet); it still rejects a violet or cyan sky",
-      "mean_luma": {"value": 149.29, "tol": 7.38},
-      "chroma": {"value": 25.25, "tol": 1.75},
-      "colour": {"lab": [62.54, -4.04, -24.9], "max_delta_e": 3.0},
       "hue": {"min": 230, "max": 270}
     },
     "ground": {
       "rect": [0, 0.8, 1, 1],
-      "mean_luma": {"value": 122.64, "tol": 6.41},
-      "chroma": {"value": 35.96, "tol": 3.88},
-      "colour": {"lab": [51.99, -9.03, 34.73], "max_delta_e": 3.0},
-      "hue": {"min": 95, "max": 115}
+      "mean_luma": {"value": 155.49, "tol": 6.41},
+      "chroma": {"value": 37.12, "tol": 3.88},
+      "colour": {"lab": [64.67, -18.61, 31.98], "max_delta_e": 3.0},
+      "hue": {"min": 100, "max": 140},
+      "note": "hue: the calibrated meadow matches the grass blades (h_ab 114 deg tip to 126 deg base, #636 / #192); same green band as cinematic's foreground. Was 95-115 around the old yellow-olive meadow."
     }
   },
   "relations": [

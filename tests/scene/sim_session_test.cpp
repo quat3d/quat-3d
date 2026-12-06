@@ -94,6 +94,15 @@ TEST(SimSession, CodecRoundTripsAndAllowsOnePerScene) {
     const auto bad_rate = codec->apply(r, a, json{{"tick_hz", 0}}, true);
     ASSERT_FALSE(bad_rate);
     EXPECT_NE(bad_rate.error().message.find("sim_world.tick_hz"), std::string::npos) << bad_rate.error().message;
+    // The map path (G21.0b): round-trips, is left out when empty, and must be a .rtsmap.
+    ASSERT_TRUE(codec->apply(r, a, json{{"map", "maps/skirmish.rtsmap"}}, true));
+    EXPECT_EQ(r.get<s::SimWorldSettings>(a).map, "maps/skirmish.rtsmap");
+    EXPECT_EQ(codec->encode(r, a, {})["map"], "maps/skirmish.rtsmap");
+    const auto bad_map = codec->apply(r, a, json{{"map", "maps/skirmish.json"}}, true);
+    ASSERT_FALSE(bad_map);
+    EXPECT_NE(bad_map.error().message.find("sim_world.map"), std::string::npos) << bad_map.error().message;
+    ASSERT_TRUE(codec->apply(r, a, json{{"map", ""}}, true));
+    EXPECT_FALSE(codec->encode(r, a, {}).contains("map"));
     const entt::entity b = scene.create_entity("b");
     const auto second = codec->apply(r, b, json::object(), true);
     ASSERT_FALSE(second);

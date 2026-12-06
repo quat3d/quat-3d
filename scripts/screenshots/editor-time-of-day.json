@@ -10,6 +10,6 @@
     "QUAT_TIME_SCALE": "0"
   },
   "caption": "Editor: the world clock in the Inspector at sunset",
-  "editor": true,
-  "shard": 1
+  "shard": 2,
+  "editor": true
 }
