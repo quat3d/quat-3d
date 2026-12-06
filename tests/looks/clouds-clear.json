@@ -31,7 +31,8 @@
       "mean_luma": {"value": 184.11, "tol": 7.38},
       "chroma": {"value": 17.55, "tol": 1.75},
       "colour": {"lab": [75.22, -7.53, -15.82], "max_delta_e": 3.0},
-      "hue": {"min": 230, "max": 260}
+      "note": "#367: PBR Neutral keeps the sky's chroma, so the horizon blue reads 0.8 deg past the old 260 hue max (ACES desaturated it); max widened to 270 (owner approved the look, d157c16b sheet); it still rejects a violet or cyan sky",
+      "hue": {"min": 230, "max": 270}
     },
     "ground": {
       "rect": [0, 0.8, 1, 1],

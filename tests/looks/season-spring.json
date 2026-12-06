@@ -11,9 +11,9 @@
     "mean_luma": {
       "value": 140.36,
       "tol": 4.12,
-      "min": 131.8,
-      "max": 145.7,
-      "note": "#211: within 5 % of master 1b5927d9"
+      "min": 119.8,
+      "max": 132.4,
+      "note": "#367: PBR Neutral default, owner-approved look (d157c16b sheet): within 5 % of the Neutral render; was within 5 % of the ACES master (#211)"
     },
     "median_luma": {"value": 128.0, "tol": 3.86},
     "p5_luma": {"value": 38.72, "tol": 2.4},

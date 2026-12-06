@@ -137,8 +137,8 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   surface and swapchain; the log's `[rhi]` lines name the display and scale
 - Cinematic camera and post: a physical lens on every camera (aperture,
   shutter, ISO, focal length, focus distance) driving exposure (EV100),
-  bokeh depth of field and motion blur (both off by default); AgX, ACES and
-  Khronos PBR Neutral tonemapping; colour grading (white balance, contrast,
+  bokeh depth of field and motion blur (both off by default); Khronos PBR Neutral
+  (the default), ACES and AgX tonemapping; colour grading (white balance, contrast,
   lift / gamma / gain) with `.cube` look LUTs; lens vignetting, film grain
   and chromatic aberration
 - Bloom and auto-exposure
@@ -580,7 +580,7 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_FIXED_DT=<seconds>` | Advance every frame by this fixed time instead of the measured one (`0`: measured, also in `QUAT_MAX_FRAMES` runs). CI's captures use 1/15 s |
 | `QUAT_SETTLE_TIMEOUT_S=<s>` | Longest wall-clock wait, in a `QUAT_MAX_FRAMES` + `QUAT_SCREENSHOT` run, for asynchronous work (terrain tiles, vista, texture sets, flipbooks) before the captured frame; the world is frozen while it waits (default 120, 0: no wait; writes `<screenshot>.settle.tsv`) |
 | `QUAT_SETTLE_EXPOSURE=0\|1` | Auto exposure takes each frame's metered value at once instead of adapting over time (default: on in `QUAT_MAX_FRAMES` runs, so a short capture shows the settled exposure) |
-| `QUAT_TONEMAP=aces\|agx\|neutral` | Forces the tonemap operator for the whole run, over the scene's own `render_settings.tonemap.op` (comparison captures, #367) |
+| `QUAT_TONEMAP=aces\|agx\|neutral` | Forces the tonemap operator for the whole run, over the scene's own `render_settings.tonemap.operator`; without it a scene that sets none gets `pbr_neutral`, the default (#367) |
 | `QUAT_GPU_TIMEOUT_MS=<ms>` | How long a frame may run on the GPU before it counts as a GPU hang (default 10000, range 100 to 3600000) |
 | `QUAT_PIPELINE_CACHE=0` | Don't keep compiled pipelines between runs. By default the driver's pipeline cache is saved per GPU and driver (`$XDG_CACHE_HOME/quat-3d/pipeline-cache/`, by default `~/.cache/quat-3d/pipeline-cache/`, on Linux, `~/Library/Caches/quat-3d/pipeline-cache/` on macOS, `%LOCALAPPDATA%\quat-3d\pipeline-cache\` on Windows) at exit and every minute while new pipelines appear, so later launches start faster. A file from another GPU, driver or build, or a damaged one (its contents are checksummed), is ignored rather than handed to the driver |
 | `QUAT_PIPELINE_CACHE_DIR=<dir>` | Keep the pipeline cache in this directory instead (an absolute path; a relative one is refused and the cache is not kept that run) |

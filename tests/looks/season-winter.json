@@ -11,9 +11,9 @@
     "mean_luma": {
       "value": 138.58,
       "tol": 4.13,
-      "min": 130.3,
-      "max": 144.0,
-      "note": "#211 / #169: within 5 % of master"
+      "min": 98.4,
+      "max": 108.8,
+      "note": "#367: PBR Neutral default, owner-approved look (d157c16b sheet): within 5 % of the Neutral render; was within 5 % of the ACES master (#211)"
     },
     "median_luma": {"value": 140.05, "tol": 3.96},
     "p5_luma": {"value": 104.48, "tol": 2.84},
@@ -45,8 +45,8 @@
       "mean_luma": {
         "value": 111.11,
         "tol": 5.11,
-        "min": 100,
-        "note": "lying snow keeps the ground bright (127.7 on master; summer's grass 70)"
+        "min": 72,
+        "note": "lying snow keeps the ground brighter than summer's grass (64.3). #367: PBR Neutral default, owner-approved look; re-derived from min 100 (ACES: 127.7 on master vs grass 70)"
       },
       "colour": {"lab": [46.88, 2.64, 5.95], "max_delta_e": 3.0},
       "chroma": {"max": 12, "note": "near-neutral snow (snowfall 2.8, winter ground 8.3 on master)"}

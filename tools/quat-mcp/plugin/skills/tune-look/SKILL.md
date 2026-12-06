@@ -34,10 +34,12 @@ makes every other judgement misleading, so it always comes first.
    reads; set it closer to 0 for a
    brighter sunset, lower for a moodier one. Turn `auto` off for a fixed, repeatable
    exposure (exposure = 2^`compensation_ev`).
-5. **Then tonemap and highlights.** Pick the `tonemap` `operator`: `aces`
-   (contrasty, saturated), `agx` (natural roll-off of bright colours toward
-   white, the cinematic choice) or `pbr_neutral` (true base colours, for
-   product shots); highlight roll-off then follows from exposure. Tune
+5. **Then tonemap and highlights.** Pick the `tonemap` `operator`: `pbr_neutral`
+   (the default: true base colours and hue, a soft shoulder only near white),
+   `aces` (contrasty, saturated, shifts bright hues toward yellow) or `agx`
+   (natural roll-off of bright colours toward white, the cinematic choice);
+   highlight roll-off then follows from exposure. Neutral has no filmic toe,
+   so very dark scenes need more exposure than under ACES. Tune
    `bloom` (`threshold`, `intensity`, `radius`) until highlights glow
    without a haze over the image.
 6. **Then shadows and ambient light.**

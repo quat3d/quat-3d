@@ -48,8 +48,8 @@
       "b": "porch_floor",
       "metric": "lab_l",
       "op": ">=",
-      "by": 40,
-      "note": "no snow under the porch roof (57 L* on master)"
+      "by": 25,
+      "note": "no snow under the porch roof (57 L* on master). #367: PBR Neutral default, owner-approved look (d157c16b sheet): the gap measures 31.8 (was >= 40 under ACES); 25 still fails snow lying under the roof"
     }
   ]
 }

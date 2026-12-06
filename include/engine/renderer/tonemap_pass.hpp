@@ -34,10 +34,10 @@ namespace engine::renderer {
 
 class ColorLutTexture;
 
-// Everything after exposure (R20). The defaults reproduce the original pass:
-// ACES, no grading, no LUT, no lens or film effects.
+// Everything after exposure (R20). The defaults: the default operator (PBR
+// Neutral), no grading, no LUT, no lens or film effects.
 struct TonemapLook {
-    TonemapOperator op = TonemapOperator::aces;
+    TonemapOperator op = k_default_tonemap_operator;
     GradingSettings grading{};
     FilmSettings    film{};
     // The look LUT (null or grading.lut_contribution 0: none). Must stay

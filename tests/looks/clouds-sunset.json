@@ -55,8 +55,8 @@
       "b": "ground",
       "metric": "mean_luma",
       "op": ">=",
-      "by": 30,
-      "note": "The ground lies in the clouds' shadow (2.5 deg sun: CPU shadow transmittance 0.0000) and is lit by the sky plus the sun-lit clouds' fill through the IBL (~2x the sky's irradiance, #316), so it is darker than the sky but not dark. Tighten once #368 confirms the fill."
+      "by": 15,
+      "note": "#367: PBR Neutral default, owner-approved look: the gap measures 20.9 (was >= 30 under ACES); 15 still fails a ground as bright as the sky. The ground lies in the clouds' shadow (2.5 deg sun: CPU shadow transmittance 0.0000) and is lit by the sky plus the sun-lit clouds' fill through the IBL (~2x the sky's irradiance, #316), so it is darker than the sky but not dark. Tighten once #368 confirms the fill."
     }
   ]
 }
