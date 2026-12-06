@@ -13,12 +13,13 @@ use rmcp::service::RunningService;
 use rmcp::{RoleClient, ServiceExt};
 use serde_json::{Value, json};
 
-const TUNING_TOOLS: [&str; 7] = [
+const TUNING_TOOLS: [&str; 8] = [
     "render_settings_get",
     "render_settings_set",
     "render_settings_reset",
     "render_settings_schema",
     "render_gi_status",
+    "render_gi_presets",
     "material_get",
     "material_set",
 ];
@@ -51,6 +52,10 @@ fn tuning_handler(method: &str, params: &Value) -> Action {
                         "fields": [{"name": "compensation_ev", "type": "number", "min": -10,
                                     "max": 10, "default": 0, "unit": "EV", "hint": "h"}]}],
             "material": [{"name": "roughness", "kind": "scalar", "min": 0, "max": 1}]
+        })),
+        "render.gi.presets" => Action::Reply(json!({
+            "current": "apple", "current_relative_cost": 0.09375,
+            "presets": [{"name": "apple", "relative_cost": 0.09375}],
         })),
         "render.gi.status" => Action::Reply(json!({
             "enabled": true, "probe_spacing": "auto", "spacing_m": 0.75, "free_height_m": 4.0,
@@ -252,6 +257,39 @@ async fn gi_probe_spacing_is_auto_or_metres_and_the_status_reports_the_pick() {
         "{}",
         text(&r)
     );
+    client.cancel().await.unwrap();
+}
+
+/// `gi.quality` is a preset name (a typed enum, so a wrong one is refused
+/// before the engine) and `render_gi_presets` lists them (#670).
+#[tokio::test]
+async fn gi_quality_is_a_preset_name_and_the_presets_are_listed() {
+    let engine = MockEngine::start(None, tuning_handler).await;
+    let client = connect(&engine.addr_string()).await;
+
+    let r = call(
+        &client,
+        "render_settings_set",
+        json!({"gi": {"quality": "apple"}}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(
+        engine.last_params("render.settings.set"),
+        Some(json!({"gi": {"quality": "apple"}}))
+    );
+    assert!(
+        rejected(
+            &client,
+            "render_settings_set",
+            json!({"gi": {"quality": "ultra"}})
+        )
+        .await
+    );
+
+    let r = call(&client, "render_gi_presets", json!({})).await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert!(text(&r).contains(r#""current":"apple""#), "{}", text(&r));
     client.cancel().await.unwrap();
 }
 

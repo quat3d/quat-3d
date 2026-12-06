@@ -1104,6 +1104,7 @@ one descriptor table each (`engine/renderer/render_settings.hpp`,
 | `render.settings.set` | `{<group>: {<field>: value}, ...}` | every group's new values |
 | `render.settings.reset` | `{group?}` (every group when omitted) | every group's values |
 | `render.gi.status` | — | `{enabled, probe_spacing: "auto" \| "manual", spacing_m, free_height_m \| null, frozen, spacing_limited, wanted_spacing_m, probes_per_cascade, rays_per_frame, probes_xz, probes_y, cascades}`: the diffuse GI's probe spacing the cache runs with and how it was chosen (`free_height_m`: the room height behind an auto pick, null when nothing was measured or the spacing is manual; `frozen`: a reproducible run chose it once; `spacing_limited`: the probe budget made `spacing_m` coarser than the room's own pick `wanted_spacing_m`; `probes_per_cascade` and `rays_per_frame` are the cost of what runs). MCP: `render_gi_status` (#442) |
+| `render.gi.presets` | — | `{current, current_rays_per_frame, current_relative_cost, presets:[{name, probes_xz, probes_y, rays_per_probe, cascades, update_period, probes_per_cascade, rays_per_frame, relative_cost}]}`: the GI quality presets with what each fixes and its rays per frame relative to `high`, and the one in use; choose with `render.settings.set {gi:{quality}}`, see "GI quality presets". MCP: `render_gi_presets` (#670) |
 | `render.settings.schema` | — | `{groups: [{name, label, hint, fields: [{name, label, type, min?, max?, enum?, default, unit?, hint}], deprecated?: [{name, note}]}], material: [{name, label, kind, min, max, hint, primitive_field}]}` |
 | `material.get` | `{entity}` | `{id, name, source: "primitive"\|"mesh", material: {...}, overridden: [fields], textures: [slots], transparent, shared_by?}` |
 | `material.set` | `{entity, material: {<field>: value \| null}}` | `material.get` result |
@@ -1133,6 +1134,25 @@ Settings groups (the renderer implements exactly these):
 | `tonemap` | `operator` `"aces"` \| `"agx"` \| `"pbr_neutral"` |
 | `grading` | `temperature_k` [1500, 15000] K and `tint` [-1, 1] (white balance; 6500 / 0 neutral), `contrast` [0, 2], `saturation` [0, 2], `lift_r/g/b` [-0.5, 0.5], `gamma_r/g/b` [0.2, 5], `gain_r/g/b` [0, 4] (in ACEScct), `lut` (project-relative `.cube` path, `""` = none; checked on set — a missing or malformed file is rejected with the parser's error), `lut_contribution` [0, 1] |
 | `film` | `vignette_natural` [0, 1] (cos⁴ falloff of the camera's field of view), `vignette_intensity` [0, 1], `vignette_smoothness` [0.05, 1], `grain_intensity` [0, 1], `grain_size_px` [0.5, 4], `chromatic_aberration` [0, 1] |
+
+**GI quality presets (`gi.quality`, #670).** `custom` (the default) uses the
+other `gi` fields as set. `low`, `medium`, `high` and `apple` fix the five
+fields that set the cache's cost, whatever those hold (they stay stored, and
+come back with `custom`); `intensity`, the biases, `hysteresis`,
+`probe_spacing_m`, `relocation` and `classification` are never touched:
+
+| preset | probes (x z, y) per cascade | rays per probe | cascades | update period | rays per frame | vs `high` |
+|---|---|---|---|---|---|---|
+| `low` | 10 x 6 x 10 = 600 | 48 | 1 | 8 | 3600 | 1.8% |
+| `medium` | 16 x 8 x 16 = 2048 | 96 | 2 | 6 | 65536 | 33% |
+| `high` | 16 x 8 x 16 = 2048 | 128 | 3 | 4 | 196608 | 100% (the engine's defaults) |
+| `apple` | 12 x 6 x 12 = 864 | 64 | 2 | 6 | 18432 | 9.4% (aimed at Apple silicon laptops, #670) |
+
+Under a preset an auto probe spacing does not widen the lattice for a small
+room (a finer spacing covers a smaller volume instead of costing more). In
+scene files: `"gi": {"quality": "apple"}`; the editor's Renderer panel lists
+it as the first GI row; Lua has no access to render settings. The Apple
+silicon figures are a model, not an M2 measurement.
 
 The renderer has no fog or debug views, so neither is listed. The sun is
 scene data: `environment.*`. Field types in the schema: `boolean`, `number`,
