@@ -103,6 +103,24 @@ TEST_F(DecalCommands, PlaceReportsTheDecalAndItsPlacement) {
     EXPECT_EQ(ok("scene.get", {{"entity", "crack"}})["components"]["decal"]["sort_order"], 2);
 }
 
+// R24.3: the emissive channel and its luminance go through decal.place /
+// decal.edit, and a bad luminance names its field.
+TEST_F(DecalCommands, EmissiveChannelAndLuminance) {
+    const Json d = ok("decal.place", {{"position", {0.0, 0.0, 0.0}},
+                                      {"name", "sign"},
+                                      {"channels", {"emissive"}},
+                                      {"emissive_nits", {800.0, 400.0, 0.0}}});
+    EXPECT_EQ(d["decal"]["channels"], Json({"emissive"}));
+    EXPECT_EQ(d["decal"]["emissive_nits"], Json({800.0, 400.0, 0.0}));
+    const auto e = static_cast<entt::entity>(d["entity"].get<std::uint32_t>());
+    EXPECT_EQ(scene.registry().get<s::Decal>(e).emissive_nits, glm::vec3(800.0F, 400.0F, 0.0F));
+    EXPECT_NEAR(ok("decal.edit", {{"entity", "sign"}, {"emissive_nits", {1.0, 2.0, 3.0}}})["decal"]
+                                ["emissive_nits"][2].get<double>(), 3.0, 1e-6);
+    EXPECT_TRUE(contains(err("decal.edit", {{"entity", "sign"}, {"emissive_nits", {-1.0, 0.0, 0.0}}},
+                             code::invalid_params),
+                         "emissive_nits"));
+}
+
 TEST_F(DecalCommands, EditIsAllOrNothingAndNamesTheField) {
     (void)ok("decal.place", {{"position", {0.0, 0.0, 0.0}}, {"name", "mark"}});
     const Json moved = ok("decal.edit", {{"entity", "mark"}, {"position", {4.0, 0.0, 0.0}},

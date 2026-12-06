@@ -25,7 +25,8 @@ namespace rhi = engine::rhi;
 using engine::core::Error;
 using quat::test::HostImage;
 
-std::expected<HostImage, Error> render_tile(quat::test::GpuContext& g) {
+// `shading`: the shading-model target (lib/shading_model.slang) instead of the albedo.
+std::expected<HostImage, Error> render_tile(quat::test::GpuContext& g, bool shading = false) {
     auto mesh_pass = r::MeshPass::create(g.device, g.allocator, g.cache, g.transfer, g.shader_dir);
     if (!mesh_pass) return std::unexpected(mesh_pass.error());
     auto pass = r::TerrainPass::create(g.device, g.allocator, g.cache, g.transfer, g.shader_dir);
@@ -57,7 +58,8 @@ std::expected<HostImage, Error> render_tile(quat::test::GpuContext& g) {
     if (!targets) return std::unexpected(targets.error());
     pass->add_to_graph(graph, *targets, extent, vp, eye, glm::vec3(128.0F, 0.0F, 128.0F),
                        /*snowline_m=*/1000.0F);
-    return quat::test::render_to_host(g, graph, targets->albedo, extent, 4);
+    return quat::test::render_to_host(g, graph, shading ? targets->clearcoat : targets->albedo,
+                                      extent, 4);
 }
 
 const std::expected<HostImage, Error>& tile_albedo(quat::test::GpuContext& g) {
@@ -76,6 +78,16 @@ TEST(GpuTerrainPass, RasterisesTheTileUnderTheCamera) {
     const glm::uvec2 c = albedo->centre();
     EXPECT_EQ(albedo->rgba8(c.x, c.y).a, 255) << "no terrain rasterised at the centre, or not "
                                                  "marked as without relief";
+}
+
+// R24.3: terrain is the standard shading model and takes decals: the alpha
+// byte of the shading-model target is 0 (model bits 0, no-decals bit clear).
+TEST(GpuTerrainPass, WritesTheStandardModelThatTakesDecals) {
+    QUAT_REQUIRE_GPU(g);
+    auto shading = render_tile(*g, true);
+    ASSERT_OK(shading);
+    const glm::uvec2 c = shading->centre();
+    EXPECT_EQ(shading->rgba8(c.x, c.y).a, 0);
 }
 
 // A green-leaning ground colour (snow is disabled by the high snowline).

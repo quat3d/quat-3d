@@ -56,6 +56,7 @@ TEST(MaterialContract, FlagBitsMatchTheCppEnum) {
         {"SEASONAL", a::material_seasonal},
         {"HAS_HEIGHT", a::material_has_height},
         {"FOLIAGE", a::material_foliage},
+        {"NO_DECALS", a::material_no_decals},
     };
     EXPECT_EQ(shader, cpp);
 }

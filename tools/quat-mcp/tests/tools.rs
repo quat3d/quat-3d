@@ -78,6 +78,7 @@ async fn lists_tools_prompts_and_resources() {
         "view_record_cancel",
         "asset_list",
         "asset_list_models",
+        "asset_missing",
         "asset_spawn_model",
         "sim_play",
         "sim_stop",

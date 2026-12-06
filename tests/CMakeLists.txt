@@ -110,7 +110,8 @@ set(ENGINE_GPU_SMOKE_SUITES
     GpuRenderGraph GpuTransientPool
     GpuSkinning GpuCsm GpuGBuffer GpuGBufferVaryings GpuImageViewUsage GpuLighting GpuAtmosphere GpuParticleDraw
     GpuBloom GpuTonemap GpuImGuiPass GpuTerrainPass GpuInstanceCull
-    GpuMaterialShader GpuRenderScene GpuWetGBuffer)
+    GpuMaterialShader GpuRenderScene GpuWetGBuffer
+    GpuSceneIoManifest) # load_scene's asset-manifest wiring (#667); cheap, so PR CI runs it
 if(NOT ENGINE_EDITOR)
     list(REMOVE_ITEM ENGINE_GPU_SMOKE_SUITES GpuImGuiPass) # the ImGui pass is editor-only
 endif()

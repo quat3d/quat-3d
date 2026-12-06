@@ -21,11 +21,12 @@ struct ChannelToggle {
     std::uint32_t bit;
     const char*   tooltip;
 };
-constexpr std::array<ChannelToggle, 4> k_channels{{
+constexpr std::array<ChannelToggle, 5> k_channels{{
     {"Writes albedo", scene::decal_albedo, "Blend the tinted albedo over the surface's colour"},
     {"Writes normal", scene::decal_normal, "Bend the surface's normal with the normal map"},
     {"Writes roughness", scene::decal_roughness, "Blend the decal's roughness over the surface's"},
     {"Writes metallic", scene::decal_metallic, "Blend the decal's metalness over the surface's"},
+    {"Emits light", scene::decal_emissive, "Add the decal's emissive radiance (texture-coloured) to the surface"},
 }};
 
 } // namespace
@@ -62,6 +63,10 @@ struct ComponentInspector<scene::Decal> {
         (void)ui::prop_float("Normal strength", d.normal_strength,
                              {.speed = 0.01F, .min = 0.0F, .max = 4.0F},
                              {.reset = defaults.normal_strength});
+        (void)ui::prop_color3("Emissive (cd/m²)", d.emissive_nits,
+                              {.reset = defaults.emissive_nits,
+                               .tooltip = "Radiance of the emissive channel, shaped by the albedo's colour"},
+                              /*hdr=*/true);
         ui::prop_separator("Channels");
         for (const ChannelToggle& c : k_channels) {
             bool on = (d.channels & c.bit) != 0U;

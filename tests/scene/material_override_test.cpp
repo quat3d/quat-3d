@@ -185,6 +185,26 @@ TEST(MaterialOverride, MeshMaterialsAreOverriddenPerEntity) {
 
 namespace {
 
+// R24.3: whether decals paint the material is a field backed by the
+// no_decals flag (scene JSON, remote, MCP, the editor's table).
+TEST(MaterialOverride, DecalReceiverFieldIsTheNoDecalsFlag) {
+    const s::MaterialFieldInfo& f = field("decal_receiver");
+    asset::PbrMaterialParams base;
+    EXPECT_EQ(s::material_field_value(base, f).x, 1.0F) << "receives by default";
+    s::MaterialOverride o;
+    ASSERT_OK(s::decode_material_override(json{{"decal_receiver", 0}}, o, true));
+    EXPECT_EQ(o.mask, f.bit);
+    asset::PbrMaterialParams p = s::apply_material_override(base, o);
+    EXPECT_NE(p.flags & asset::material_no_decals, 0U);
+    EXPECT_EQ(s::material_field_value(p, f).x, 0.0F);
+    EXPECT_EQ(s::encode_material_override(o)["decal_receiver"], json(0.0F));
+    // Back on: the flag clears, and no other flag moves.
+    p.flags |= asset::material_double_sided;
+    s::set_material_field_value(p, f, glm::vec4(1.0F, 0.0F, 0.0F, 0.0F));
+    EXPECT_EQ(p.flags, asset::material_double_sided);
+    EXPECT_FALSE(s::decode_material_override(json{{"decal_receiver", 2}}, o, true));
+}
+
 // R28: parallax occlusion's height scale and reference plane are material
 // fields like the others (scene JSON, remote, MCP, the editor's table).
 TEST(MaterialOverride, ParallaxFieldsDecodeClampAndApply) {

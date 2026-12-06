@@ -56,10 +56,12 @@ constexpr std::array<rhi::BindingRequest, 4> k_blend_visibility{{
     {"g_visibility", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
 }};
 // blend_ambient: each probe's mean radiance (R15.2, the media's L0).
-enum AmbientSlot : std::uint8_t { m_volume, m_rays, m_ambient };
-constexpr std::array<rhi::BindingRequest, 3> k_blend_ambient{{
+// g_probe_data: this frame's states, which mark a probe whose history starts.
+enum AmbientSlot : std::uint8_t { m_volume, m_rays, m_data, m_ambient };
+constexpr std::array<rhi::BindingRequest, 4> k_blend_ambient{{
     {"g_volume", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
     {"g_rays", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_probe_data", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_ambient", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
 }};
 
@@ -355,11 +357,13 @@ ProbeVolume::update(rhi::RenderGraph& graph, std::uint32_t slot_index, const GiS
     blend("gi_probe_blend_visibility", &Impl::blend_visibility, &FrameSlot::blend_visibility, vis);
     graph.add_pass("gi_probe_blend_ambient", rhi::PassType::compute)
         .reads(rays, rhi::ResourceUsage::sampled_compute)
+        .reads(data, rhi::ResourceUsage::sampled_compute)
         .writes(amb, rhi::ResourceUsage::storage_read_write)
-        .execute([impl, fs, rays, amb, probes](rhi::PassContext& ctx) {
+        .execute([impl, fs, rays, data, amb, probes](rhi::PassContext& ctx) {
             const auto& k = impl->blend_ambient.slots;
             rhi::DescriptorBuffer& d = fs->blend_ambient;
             d.write_sampled_image(k[m_rays], ctx.resolve(rays).view, k_ro);
+            d.write_sampled_image(k[m_data], ctx.resolve(data).view, k_ro);
             d.write_storage_image(k[m_ambient], ctx.resolve(amb).view, k_general);
             impl->blend_ambient.dispatch(ctx.cmd(), d, nullptr, groups_of(probes, 64), 1, 1);
         });

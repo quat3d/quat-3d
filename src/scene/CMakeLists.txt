@@ -4,6 +4,7 @@
 # fastgltf is an implementation detail of the loader (PRIVATE).
 # ---------------------------------------------------------------------------
 add_library(engine_scene STATIC
+    asset_manifest.cpp
     gltf/mesh.cpp
     gltf/morph.cpp
     gltf/mesh_lod.cpp
