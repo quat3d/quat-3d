@@ -1508,7 +1508,8 @@ the engine.
   - [ ] **E8.4 Feature panels and follow-ups**: migrate the panels still on
     plain ImGui (Physics, Animation preview, the behaviour editor's toolbar
     and nodes, the Grass and Audio inspector sections) and those of later
-    PRs (upscaler, particles, scripts) to the kit; hierarchy visibility
+    PRs (particles, scripts) to the kit (the upscaler settings were already
+    on it, as part of the Renderer panel); hierarchy visibility
     toggle and an entity enable toggle (need an engine-side visible /
     enabled concept honoured by every draw path, not editor state in the
     ECS); wire Undo / Redo to E1's command stack; ImGui 1.92 dynamic font

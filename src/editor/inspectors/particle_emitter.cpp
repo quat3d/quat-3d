@@ -6,13 +6,13 @@
 
 namespace engine::editor {
 
-// GPU particles (R10.3): the emitter's own editor (plain ImGui widgets, no
-// property grid).
+// GPU particles (R10.3): the emitter's own editor, as property-grid rows.
 template <>
 struct ComponentInspector<scene::ParticleEmitter> {
     static constexpr const char* title = "Particle Emitter";
     static constexpr const char* codec = "particle_emitter";
     static constexpr const char* icon = icon::sparkles;
+    static constexpr bool property_grid = true;
     static void draw(entt::registry&, entt::entity, scene::ParticleEmitter& emitter) {
         draw_particle_emitter(emitter);
     }
