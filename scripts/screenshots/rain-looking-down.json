@@ -1,0 +1,18 @@
+{
+  "order": 2805,
+  "frames": 30,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_PLAY": "1",
+    "QUAT_GAME_CAMERA": "1",
+    "QUAT_SCENE": "assets/scenes/rain_porch.json",
+    "QUAT_CAMERA": "camera_down"
+  },
+  "caption": "Rain looking down (#668): the streaks, distant sheets, haze and splashes thin out with distance; no ring where the particle volume ends",
+  "shard": 2,
+  "notes": [
+    "The rain-third-person scene through its camera_down, pitched down at the ground.",
+    "The far sheets take over where the particles fade (far_sheet_weight) and the",
+    "splash field thins radially, so no circle shows on the ground."
+  ]
+}
