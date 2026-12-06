@@ -355,8 +355,8 @@ DynamicIbl::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     return out;
 }
 
-std::expected<void, core::Error> DynamicIbl::bake_blocking(const IblCycleParams& params,
-                                                           std::uint32_t back) {
+std::expected<std::vector<rhi::DescriptorBuffer>, core::Error>
+DynamicIbl::make_whole_bake_dbs(const IblCycleParams& params, std::uint32_t back) {
     std::vector<rhi::DescriptorBuffer> dbs;
     dbs.reserve(steps_in_cycle());
     for (std::uint32_t step = 0; step < steps_in_cycle(); ++step) {
@@ -364,27 +364,37 @@ std::expected<void, core::Error> DynamicIbl::bake_blocking(const IblCycleParams&
         if (!db) return std::unexpected(db.error());
         dbs.push_back(std::move(*db));
     }
-    const bool close_irr = irr_open_;
-    const bool close_pre = pre_open_;
-    irr_open_ = false;
-    pre_open_ = false;
+    return dbs;
+}
+
+void DynamicIbl::record_whole_bake(VkCommandBuffer cmd, std::uint32_t back,
+                                   const IblCycleParams& params,
+                                   std::vector<rhi::DescriptorBuffer>& dbs) {
+    constexpr auto cs = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    constexpr auto w = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    constexpr auto r = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+    // A cycle abandoned mid-way left its back maps open (GENERAL): put them
+    // back to the layout the full bake starts from.
+    if (irr_open_) {
+        transition(cmd, sets_[back].irradiance.handle(), kGen, kRo, cs, w, kSampleStages, r, 1, 6);
+        irr_open_ = false;
+    }
+    if (pre_open_) {
+        transition(cmd, sets_[back].prefiltered.handle(), kGen, kRo, cs, w, kSampleStages, r,
+                   prefilter_mip_count, 6);
+        pre_open_ = false;
+    }
+    for (std::uint32_t step = 0; step < steps_in_cycle(); ++step) {
+        record_step(cmd, step, back, params, dbs[step]);
+    }
+}
+
+std::expected<void, core::Error> DynamicIbl::bake_blocking(const IblCycleParams& params,
+                                                           std::uint32_t back) {
+    auto dbs = make_whole_bake_dbs(params, back);
+    if (!dbs) return std::unexpected(dbs.error());
     return submit_blocking(*device_, [&](VkCommandBuffer cmd) {
-        constexpr auto cs = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-        constexpr auto w = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-        constexpr auto r = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
-        // A cycle abandoned mid-way left its back maps open (GENERAL): put them
-        // back to the layout the full bake starts from.
-        if (close_irr) {
-            transition(cmd, sets_[back].irradiance.handle(), kGen, kRo, cs, w, kSampleStages, r, 1,
-                       6);
-        }
-        if (close_pre) {
-            transition(cmd, sets_[back].prefiltered.handle(), kGen, kRo, cs, w, kSampleStages, r,
-                       prefilter_mip_count, 6);
-        }
-        for (std::uint32_t step = 0; step < steps_in_cycle(); ++step) {
-            record_step(cmd, step, back, params, dbs[step]);
-        }
+        record_whole_bake(cmd, back, params, *dbs);
     });
 }
 
@@ -559,7 +569,7 @@ std::expected<void, core::Error> DynamicIbl::add_step_to_graph(rhi::RenderGraph&
     // A sky that jumped (a weather or season set at load or snapped, clouds
     // toggled, the LUTs replaced): bake the whole cycle now, whatever cycle is
     // under way, so this frame's lookups light with the new sky (#673).
-    const bool jumped = has_prev_frame_ && ibl_sky_jumped(prev_frame_params_, params);
+    const bool jumped = (has_prev_frame_ && ibl_sky_jumped(prev_frame_params_, params));
     prev_frame_params_ = params;
     has_prev_frame_ = true;
     if (jumped) {
@@ -568,7 +578,17 @@ std::expected<void, core::Error> DynamicIbl::add_step_to_graph(rhi::RenderGraph&
         cycle_params_ = params;
         last_cycle_start_s_ = params.clouds.time_s;
         const std::uint32_t back = front_ ^ 1U;
-        if (auto baked = bake_blocking(params, back); !baked) return std::unexpected(baked.error());
+        // Recorded into this frame's graph, not submitted on the spot: the sky
+        // LUTs this reads are rendered by passes declared earlier in the same
+        // graph (on the first frame after a load they are not yet drawn).
+        auto dbs = make_whole_bake_dbs(params, back);
+        if (!dbs) return std::unexpected(dbs.error());
+        jump_ring_ = (jump_ring_ + 1) % jump_dbs_.size();
+        jump_dbs_[jump_ring_] = std::move(*dbs);
+        auto pass = graph.add_pass("ibl_bake_whole", rhi::PassType::compute);
+        pass.execute([this, back, slot = jump_ring_, p = params](rhi::PassContext& ctx) {
+            record_whole_bake(ctx.cmd(), back, p, jump_dbs_[slot]);
+        });
         front_ = back; // this frame's consumers pick up the freshly baked set
         step_ = 0;
         return {};

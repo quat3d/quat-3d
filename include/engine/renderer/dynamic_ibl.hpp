@@ -142,8 +142,13 @@ private:
     make_step_db(std::uint32_t step, std::uint32_t back, const IblCycleParams& params);
     // The cycle's cloud layer into layer_buffers_[cycle_ % 2].
     [[nodiscard]] std::expected<void, core::Error> write_layer(const IblCycleParams& params);
-    // Bakes the whole cycle for `params` into probe set `back` in one blocking
-    // submission (creation, and a sky that jumped: ibl_sky_jumped).
+    // The whole cycle for `params` into probe set `back`: its descriptor sets, the
+    // recording (shared by the blocking bake at creation and the in-graph bake of a sky
+    // that jumped, ibl_sky_jumped), and the blocking submission.
+    [[nodiscard]] std::expected<std::vector<rhi::DescriptorBuffer>, core::Error>
+    make_whole_bake_dbs(const IblCycleParams& params, std::uint32_t back);
+    void record_whole_bake(VkCommandBuffer cmd, std::uint32_t back, const IblCycleParams& params,
+                           std::vector<rhi::DescriptorBuffer>& dbs);
     [[nodiscard]] std::expected<void, core::Error> bake_blocking(const IblCycleParams& params,
                                                                  std::uint32_t back);
     // Barriers + bind + dispatch for `step`, writing probe set `back`. The
@@ -191,6 +196,10 @@ private:
 
     // Per-frame step descriptors, ring-buffered past frames-in-flight (2).
     std::array<rhi::DescriptorBuffer, 3> db_ring_;
+    // Descriptor buffers of the whole-cycle bakes recorded into the graph (a jump); a ring
+    // so one still in flight is not replaced by the next frame's.
+    std::array<std::vector<rhi::DescriptorBuffer>, 3> jump_dbs_;
+    std::size_t jump_ring_ = 0;
     std::size_t                          ring_ = 0;
 };
 
