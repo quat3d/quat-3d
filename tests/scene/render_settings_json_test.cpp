@@ -242,6 +242,30 @@ TEST(RenderSettingsJson, SchemaMirrorsTheTable) {
     EXPECT_EQ(schema["groups"][0]["fields"][1]["unit"], "EV"); // exposure.compensation_ev
 }
 
+// #670: gi.quality travels by preset name in scene files and settings
+// patches; a wrong name is refused with the list and changes nothing. A scene
+// that omits it keeps `custom`, so existing scenes render as before.
+TEST(RenderSettingsJson, GiQualityTravelsByPresetName) {
+    r::RenderSettings settings;
+    EXPECT_EQ(settings.gi.quality, static_cast<int>(r::GiQuality::custom));
+    ASSERT_OK(s::apply_render_settings_json(settings, json{{"gi", {{"quality", "apple"}}}}, true));
+    EXPECT_EQ(settings.gi.quality, static_cast<int>(r::GiQuality::apple));
+    EXPECT_EQ(s::encode_render_settings(settings, "gi")["gi"]["quality"], "apple");
+    // A scene with a gi group and no quality keeps custom.
+    r::RenderSettings plain;
+    ASSERT_OK(s::apply_render_settings_json(plain, json{{"gi", {{"enabled", true}}}}, true));
+    EXPECT_EQ(plain.gi.quality, static_cast<int>(r::GiQuality::custom));
+
+    for (const json& bad : {json("ultra"), json(2), json(true)}) {
+        r::RenderSettings untouched = settings;
+        auto result = s::apply_render_settings_json(untouched, json{{"gi", {{"quality", bad}}}}, true);
+        ASSERT_FALSE(result.has_value()) << bad.dump();
+        EXPECT_TRUE(contains(result.error().message, "gi.quality")) << result.error().message;
+        EXPECT_TRUE(contains(result.error().message, "\"apple\"")) << result.error().message;
+        EXPECT_EQ(untouched.gi.quality, settings.gi.quality);
+    }
+}
+
 // R11: the upscaler's enums travel by name; anything else is rejected
 // strictly, with the list of names, and leaves the settings untouched.
 TEST(RenderSettingsJson, ChoiceFieldsUseNames) {

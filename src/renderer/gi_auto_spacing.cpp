@@ -105,7 +105,9 @@ int pick_gi_spacing_rung(float free_height_m, int current) {
 GiSettings gi_settings_with_spacing(const GiSettings& settings, float spacing_m) {
     GiSettings s = settings;
     s.probe_spacing_m = spacing_m;
-    if (spacing_m < GiSettings::k_default_spacing_m) {
+    // A quality preset fixes the counts (sanitized() would restore them): a
+    // finer spacing then covers a smaller volume instead of costing more.
+    if (spacing_m < GiSettings::k_default_spacing_m && s.quality == static_cast<int>(GiQuality::custom)) {
         const int wanted = static_cast<int>(std::ceil(k_gi_auto_extent_m / spacing_m));
         s.probes_xz = std::min(std::max(s.probes_xz, wanted), GiSettings::k_probes_xz.max);
         const int tall = static_cast<int>(std::ceil(k_gi_auto_height_m / spacing_m));
