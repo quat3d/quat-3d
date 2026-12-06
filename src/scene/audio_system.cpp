@@ -102,6 +102,19 @@ void audio_system(entt::registry& registry, audio::AudioEngine& engine, float dt
             src.resolved = 0;
         }
 
+        // A disabled source (E8.4b) is silent and counts as not started, so
+        // play_on_start plays it again once it is enabled.
+        if (registry.all_of<Disabled>(e)) {
+            if (src.sound != audio::invalid_sound) {
+                engine.stop(src.sound);
+                src.state = engine.state(src.sound);
+                src.position_s = 0.0F;
+            }
+            src.command = AudioCommand::none;
+            src.started = false;
+            continue;
+        }
+
         const glm::vec3 position = [&] {
             const auto* t = registry.try_get<Transform>(e);
             return t != nullptr ? glm::vec3(t->world[3]) : glm::vec3(0.0F);
