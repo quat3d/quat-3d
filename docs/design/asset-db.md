@@ -1,6 +1,6 @@
 # Project + asset database (E2) — design
 
-Status: **design, for the owner's review** (2026-12-05). Scope of record:
+Status: **accepted** (design 2026-12-05; the owner answered §12 on 2026-12-06). Scope of record:
 ROADMAP **E2** (stable asset GUIDs instead of paths, import settings, the
 project file), the base of **E3** (prefabs) and the asset half of **E1**
 (undo). Nothing here is built yet. Where this doc and the ROADMAP disagree,
@@ -281,17 +281,38 @@ paths, and a golden hash of an index built from a fixed tree.
 - **Scale**: 100k assets. The cache and the snapshot index are for that; E2.1
   measures before E2.2 depends on it.
 
-## 12. Questions for the owner
+## 12. Owner decisions (2026-12-06)
 
-1. **Visible `.meta` files next to every asset** (recommended) or a hidden
-   `.quat/` tree mirroring the asset folders (cleaner file listings, but not
-   moved by tools that only move files)?
-2. **Folders as assets:** only those a feature references (terrain texture
-   sets), as drafted, or every folder?
-3. **Scene format bump to 3 with `AssetRef` objects** (recommended) or keep
-   bare strings and store GUIDs in a side table per scene?
-4. **Built-in assets:** committed `.meta` files with fixed GUIDs in the engine
-   repo (recommended), or generated at build time?
+The owner chose the recommended answer to each question:
+
+1. **Visible `.meta` files next to every asset** (not a hidden `.quat/` tree):
+   they move, copy and zip with the file, so mods shipped as folders keep
+   their identities.
+2. **Folders as assets only where a feature references them** (terrain
+   texture sets today). A folder becomes an asset by gaining a `.meta` when a
+   feature needs it; RTS faction, map-pack and mod folders are declared that
+   way when those features land.
+3. **Scene format 3 with inline `AssetRef {guid, path}` objects** (not bare
+   strings plus a side table). If very large maps ever need it, a per-scene
+   asset list referenced by index (as glTF does) can be added later without
+   breaking this format.
+4. **Committed `.meta` files with fixed GUIDs for built-in assets** (not
+   generated at build time), so replays, saves and mods that name built-ins
+   survive engine upgrades.
+
+### RTS notes for later stages (not yet scheduled)
+
+RTS games are the engine's edge (owner, 2026-12-01, reaffirmed 2026-12-06).
+Points for the stages that touch them; each becomes a ROADMAP item before it
+is built:
+
+- **Mods as asset roots.** A mod is a root that can override base assets by
+  GUID; D5's shadowing rule extends to a mod load order.
+- **Lockstep data check.** `assets.index` carries an import hash per asset; a
+  lobby can compare one hash of it so every player in a deterministic match
+  runs identical unit data, or is told which file differs.
+- **Data assets are first-class.** Unit, building and tech-tree JSON get GUIDs
+  and import validation like meshes; E3 unit prefabs reference them by GUID.
 
 ## References
 
