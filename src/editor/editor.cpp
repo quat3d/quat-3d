@@ -73,7 +73,6 @@ EditorLayer& EditorLayer::operator=(EditorLayer&& other) noexcept {
     if (this != &other) {
         destroy();
         initialized_ = std::exchange(other.initialized_, false);
-        font_atlas_changed_ = other.font_atlas_changed_;
         mouse_look_saved_flags_ = other.mouse_look_saved_flags_;
         look_filter_ = std::move(other.look_filter_);
         frame_open_ = std::exchange(other.frame_open_, false);
@@ -127,10 +126,6 @@ void EditorLayer::set_theme(std::string_view name) {
     shell_->force_theme(name == "light" ? ui::ThemeId::light : ui::ThemeId::dark);
 }
 
-bool EditorLayer::take_font_atlas_changed() {
-    return std::exchange(font_atlas_changed_, false);
-}
-
 bool EditorLayer::wants_mouse() const {
     return initialized_ && ImGui::GetIO().WantCaptureMouse;
 }
@@ -180,7 +175,9 @@ void EditorLayer::set_capture_mode(const std::string& asset_root) {
 void EditorLayer::begin_frame() {
     if (!initialized_) return;
     // Theme and display-scale changes apply before the frame starts.
-    if (shell_->before_new_frame()) font_atlas_changed_ = true;
+    // (a display-scale change rebuilds the fonts here; the renderer follows
+    // ImGui's texture requests, so there is nothing to tell it)
+    (void)shell_->before_new_frame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
     ImGuizmo::BeginFrame();

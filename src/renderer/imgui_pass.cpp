@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -42,8 +43,8 @@ static_assert(sizeof(UiPushConstants) == 16, "must match imgui.slang PushConstan
 
 std::expected<ImGuiPass, core::Error>
 ImGuiPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
-                  rhi::PipelineCache& cache, const rhi::TransferContext& transfer,
-                  const std::string& cooked_shader_dir, VkFormat output_format) {
+                  rhi::PipelineCache& cache, const std::string& cooked_shader_dir,
+                  VkFormat output_format, std::shared_ptr<ImGuiTextures> textures) {
     if (ImGui::GetCurrentContext() == nullptr) {
         return fail("imgui pass: no ImGui context — create the EditorLayer first");
     }
@@ -51,6 +52,10 @@ ImGuiPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     // list past 65535 vertices into offset commands instead of overflowing
     // the 16-bit indices (it asserts / wraps without this flag).
     ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
+    // Dear ImGui 1.92 dynamic textures (E8.4c): the font atlas is built on
+    // demand and grows as glyphs are used; add_to_graph follows each
+    // ImTextureData's requests through ImGuiTextures.
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
 
     ImGuiPass out;
     out.device_ = &device;
@@ -60,20 +65,29 @@ ImGuiPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     // as they are: an sRGB target is drawn through its UNORM twin.
     out.pipeline_format_ = rhi::storage_unorm(output_format);
 
-    out.db_fns_ = rhi::DescriptorBufferFunctions::load(device.handle());
-    if (!out.db_fns_.valid()) {
-        return fail("imgui pass: descriptor buffer functions unavailable");
-    }
-
     auto shader = cache.load(cooked_shader_dir + "/imgui.spv");
     if (!shader) return std::unexpected(shader.error());
-    auto bindings = rhi::reflected_bindings((*shader)->reflection, kUiResources,
-                                            VK_SHADER_STAGE_FRAGMENT_BIT);
-    if (!bindings) return fail("imgui pass: " + bindings.error().message);
-    for (std::size_t i = 0; i < u_count; ++i) out.slots_[i] = (*bindings)[i].binding;
-    auto layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, *bindings);
-    if (!layout) return std::unexpected(layout.error());
-    out.layout_ = std::move(*layout);
+    if (textures == nullptr) {
+        // The first pass of a renderer: the descriptor layout (set 0: the
+        // bound texture, then its sampler, bound by name from reflection)
+        // and the sampler every UI texture is read with.
+        const rhi::DescriptorBufferFunctions fns = rhi::DescriptorBufferFunctions::load(device.handle());
+        if (!fns.valid()) return fail("imgui pass: descriptor buffer functions unavailable");
+        auto bindings = rhi::reflected_bindings((*shader)->reflection, kUiResources,
+                                                VK_SHADER_STAGE_FRAGMENT_BIT);
+        if (!bindings) return fail("imgui pass: " + bindings.error().message);
+        std::array<std::uint32_t, 2> slots{};
+        for (std::size_t i = 0; i < u_count; ++i) slots[i] = (*bindings)[i].binding;
+        auto layout = rhi::DescriptorSetLayout::create(device, fns, *bindings);
+        if (!layout) return std::unexpected(layout.error());
+        auto sampler = rhi::create_sampler(device.handle(), rhi::SamplerAddress::clamp_to_edge);
+        if (!sampler) return std::unexpected(sampler.error());
+        auto created = ImGuiTextures::create(device, allocator, fns, std::move(*layout), slots,
+                                             std::move(*sampler));
+        if (!created) return std::unexpected(created.error());
+        textures = std::move(*created);
+    }
+    out.textures_ = std::move(textures);
 
     // Vertex input mirrors ImDrawVert (pos2 float, uv2 float, RGBA8 colour).
     const VkVertexInputBindingDescription vbind{0, sizeof(ImDrawVert),
@@ -84,7 +98,7 @@ ImGuiPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
         {2, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(ImDrawVert, col)},
     }};
     const VkPushConstantRange pc{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(UiPushConstants)};
-    const VkDescriptorSetLayout set_layout = out.layout_.handle();
+    const VkDescriptorSetLayout set_layout = out.textures_->layout_handle();
 
     rhi::GraphicsPipeline::CreateInfo info{};
     info.vertex = *shader;
@@ -100,48 +114,7 @@ ImGuiPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     auto pipeline = cache.create_graphics_pipeline(info);
     if (!pipeline) return std::unexpected(pipeline.error());
     out.pipeline_ = std::move(*pipeline);
-
-    if (auto r = out.upload_font_atlas(transfer); !r) return std::unexpected(r.error());
-
-    auto sampler = rhi::create_sampler(device.handle(), rhi::SamplerAddress::clamp_to_edge);
-    if (!sampler) return std::unexpected(sampler.error());
-    out.font_sampler_ = std::move(*sampler);
-
-    // The font DescriptorBuffer is built lazily on first add_to_graph: a
-    // DescriptorBuffer keeps pointers to the functions/layout it was created
-    // with, and `out` is still going to move — creating it here would dangle.
     return out;
-}
-
-std::expected<void, core::Error>
-ImGuiPass::upload_font_atlas(const rhi::TransferContext& transfer) {
-    // The pre-1.92 "legacy" path: the engine renderer does not advertise
-    // ImGuiBackendFlags_RendererHasTextures, so ImGui keeps the atlas static
-    // between uploads; the editor rebuilds it (DPI change) and calls this.
-    ImGuiIO& io = ImGui::GetIO();
-    unsigned char* pixels = nullptr;
-    int width = 0;
-    int height = 0;
-    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
-    if (pixels == nullptr || width <= 0 || height <= 0) {
-        return fail("imgui pass: font atlas build failed");
-    }
-    io.Fonts->SetTexID(static_cast<ImTextureID>(font_texture_id));
-
-    const VkExtent2D font_extent{static_cast<std::uint32_t>(width),
-                                 static_cast<std::uint32_t>(height)};
-    const VkDeviceSize font_bytes =
-        static_cast<VkDeviceSize>(width) * static_cast<VkDeviceSize>(height) * 4;
-    auto image = rhi::upload_device_image(*allocator_, transfer, pixels, font_bytes, font_extent,
-                                          VK_FORMAT_R8G8B8A8_UNORM);
-    if (!image) return std::unexpected(image.error());
-    auto view = rhi::create_image_view(device_->handle(), image->handle(),
-                                       VK_FORMAT_R8G8B8A8_UNORM);
-    if (!view) return std::unexpected(view.error());
-    font_view_ = std::move(*view); // the old view goes before the old image
-    font_image_ = std::move(*image);
-    font_descriptor_ready_ = false; // rewritten with the new view on next use
-    return {};
 }
 
 std::expected<void, core::Error> ImGuiPass::ensure_buffers(VkDeviceSize vertex_bytes,
@@ -177,19 +150,15 @@ std::expected<void, core::Error> ImGuiPass::add_to_graph(rhi::RenderGraph& graph
     }
     static_assert(sizeof(ImDrawIdx) == 2, "pipeline binds VK_INDEX_TYPE_UINT16");
 
+    // Follow ImGui's texture requests (create / grow / destroy) before the
+    // draw commands' texture ids are read: a texture created now has its id
+    // from here on. The copies queue up in the cache and are recorded below.
+    if (auto r = textures_->sync(draw_data); !r) return r;
+
     // Deferred from create(): now `this` is at its final address, so the
-    // descriptor buffer's internal references to db_fns_/layout_ stay valid.
-    if (!font_descriptor_ready_) {
-        auto db = rhi::DescriptorBuffer::create(*device_, *allocator_, db_fns_, layout_);
-        if (!db) return std::unexpected(db.error());
-        font_descriptor_ = std::move(*db);
-        font_descriptor_.write_sampled_image(slots_[u_texture], font_view_.handle(),
-                                             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        font_descriptor_.write_sampler(slots_[u_sampler], font_sampler_.handle());
-        font_descriptor_ready_ = true;
-    }
+    // descriptor buffer's internal references to the shared layout stay valid.
     if (viewport.valid() && !viewport_descriptor_ready_) {
-        auto db = rhi::DescriptorBuffer::create(*device_, *allocator_, db_fns_, layout_);
+        auto db = textures_->new_descriptor();
         if (!db) return std::unexpected(db.error());
         viewport_descriptor_ = std::move(*db);
         viewport_descriptor_ready_ = true;
@@ -303,22 +272,27 @@ std::expected<void, core::Error> ImGuiPass::add_to_graph(rhi::RenderGraph& graph
     frame_translate_[0] = -1.0F - draw_data->DisplayPos.x * frame_scale_[0];
     frame_translate_[1] = -1.0F - draw_data->DisplayPos.y * frame_scale_[1];
 
+    // The texture copies ImGui asked for since the last drawn frame go into
+    // this frame's command buffer, before the UI samples them.
+    auto uploads = std::make_shared<std::vector<ImGuiTextures::Upload>>(textures_->take_uploads());
+
     auto pass = graph.add_pass("imgui", rhi::PassType::graphics);
     pass.writes(ui, rhi::ResourceUsage::color_attachment);
     if (viewport.valid()) {
         pass.reads(viewport, rhi::ResourceUsage::sampled);
     }
-    pass.execute([this, ui, extent, viewport, clear](rhi::PassContext& ctx) {
+    pass.execute([this, ui, extent, viewport, clear, uploads](rhi::PassContext& ctx) {
             const VkCommandBuffer cmd = ctx.cmd();
+            ImGuiTextures::record(cmd, *uploads); // outside the rendering scope below
             const rhi::ResourceBinding t = ctx.resolve(ui);
 
             // The viewport panel's scene image: rebind every frame, the view
             // changes when the panel is resized.
             if (viewport.valid()) {
                 viewport_descriptor_.write_sampled_image(
-                    slots_[u_texture], ctx.resolve(viewport).unorm_view,
+                    textures_->texture_slot(), ctx.resolve(viewport).unorm_view,
                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-                viewport_descriptor_.write_sampler(slots_[u_sampler], font_sampler_.handle());
+                viewport_descriptor_.write_sampler(textures_->sampler_slot(), textures_->sampler());
             }
 
             VkRenderingAttachmentInfo color{};
@@ -363,14 +337,15 @@ std::expected<void, core::Error> ImGuiPass::add_to_graph(rhi::RenderGraph& graph
             vkCmdBindVertexBuffers(cmd, 0, 1, &vb, &zero);
             vkCmdBindIndexBuffer(cmd, index_buffer_.handle(), 0, VK_INDEX_TYPE_UINT16);
 
-            std::uint64_t bound = 0;
+            const rhi::DescriptorBuffer* bound = nullptr;
             for (const UiDrawCmd& dc : frame_cmds_) {
-                const bool use_viewport =
-                    dc.texture == viewport_texture_id && viewport.valid();
-                const std::uint64_t want = use_viewport ? viewport_texture_id : font_texture_id;
+                const rhi::DescriptorBuffer* want =
+                    dc.texture == viewport_texture_id
+                        ? (viewport.valid() ? &viewport_descriptor_ : nullptr)
+                        : textures_->descriptor(dc.texture);
+                if (want == nullptr) continue; // a texture this renderer does not know
                 if (want != bound) {
-                    (use_viewport ? viewport_descriptor_ : font_descriptor_)
-                        .bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_.layout(), 0);
+                    want->bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_.layout(), 0);
                     bound = want;
                 }
                 vkCmdSetScissor(cmd, 0, 1, &dc.scissor);

@@ -1,13 +1,17 @@
 // The ImGui overlay pass (editor builds): a borderless solid-red window
 // covering the upper-left quadrant is rasterised over a cleared target, and
 // pixels outside it are left untouched; a draw list past 65535 vertices is
-// split with VtxOffset and drawn in place (#10). The tests drive a private
-// ImGui context so they never disturb the editor's.
+// split with VtxOffset and drawn in place (#10); the font atlas follows ImGui
+// 1.92's texture requests (E8.4c): glyphs baked on demand, other font sizes
+// and a recreated pass need no atlas rebuild by the caller. The tests drive a
+// private ImGui context so they never disturb the editor's.
 
 #ifdef ENGINE_EDITOR
 
 #include <algorithm>
 #include <expected>
+#include <functional>
+#include <memory>
 #include <utility>
 
 #include <glm/glm.hpp>
@@ -51,8 +55,7 @@ private:
 
 std::expected<HostImage, Error> render_red_window(quat::test::GpuContext& g) {
     const ScopedImGuiContext scoped;
-    auto pass = r::ImGuiPass::create(g.device, g.allocator, g.cache, g.transfer, g.shader_dir,
-                                     k_format);
+    auto pass = r::ImGuiPass::create(g.device, g.allocator, g.cache, g.shader_dir, k_format);
     if (!pass) return std::unexpected(pass.error());
 
     ImGuiIO& io = ImGui::GetIO();
@@ -122,8 +125,7 @@ struct BigListFrame {
 
 std::expected<BigListFrame, Error> render_big_draw_list(quat::test::GpuContext& g) {
     const ScopedImGuiContext scoped;
-    auto pass = r::ImGuiPass::create(g.device, g.allocator, g.cache, g.transfer, g.shader_dir,
-                                     k_format);
+    auto pass = r::ImGuiPass::create(g.device, g.allocator, g.cache, g.shader_dir, k_format);
     if (!pass) return std::unexpected(pass.error());
 
     ImGuiIO& io = ImGui::GetIO();
@@ -177,7 +179,133 @@ const std::expected<BigListFrame, Error>& big_list_frame(quat::test::GpuContext&
     return frame;
 }
 
+
+// ---- Dynamic textures (E8.4c) -------------------------------------------------
+
+// A private ImGui context with a pass created on it; the pass goes before the
+// context (member order), as the editor tears them down.
+struct Rig {
+    ScopedImGuiContext scoped;
+    r::ImGuiPass       pass;
+};
+
+std::expected<std::unique_ptr<Rig>, Error> make_rig(quat::test::GpuContext& g) {
+    auto rig = std::make_unique<Rig>();
+    auto pass = r::ImGuiPass::create(g.device, g.allocator, g.cache, g.shader_dir, k_format);
+    if (!pass) return std::unexpected(pass.error());
+    rig->pass = std::move(*pass);
+    return rig;
+}
+
+// One frame of `ui` (ImGui calls between NewFrame and Render) over a cleared
+// target, read back.
+std::expected<HostImage, Error> draw_frame(quat::test::GpuContext& g, Rig& rig,
+                                           const std::function<void()>& ui) {
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(static_cast<float>(k_extent.width), static_cast<float>(k_extent.height));
+    ImGui::NewFrame();
+    ui();
+    ImGui::Render();
+
+    rhi::TransientImagePool pool(g.device, g.allocator);
+    rhi::RenderGraph graph(pool);
+    const rhi::ResourceHandle target = graph.create_transient_image(
+        "ui_target", k_format, k_extent,
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+    if (auto added = rig.pass.add_to_graph(graph, target, k_extent, ImGui::GetDrawData(), {},
+                                           /*clear=*/true);
+        !added) {
+        return std::unexpected(added.error());
+    }
+    return quat::test::render_to_host(g, graph, target, k_extent, 4);
+}
+
+// Lit (text) pixels: the clear colour is black and the text white.
+int lit_pixels(const HostImage& image) {
+    int n = 0;
+    for (std::uint32_t y = 0; y < k_extent.height; ++y) {
+        for (std::uint32_t x = 0; x < k_extent.width; ++x) {
+            if (image.rgba8(static_cast<int>(x), static_cast<int>(y)).r > 64) ++n;
+        }
+    }
+    return n;
+}
+
+void text_at(float size, const char* text) {
+    ImGui::GetForegroundDrawList()->AddText(nullptr, size, ImVec2(2.0F, 2.0F),
+                                            IM_COL32(255, 255, 255, 255), text);
+}
+
 } // namespace
+
+TEST(GpuImGuiPass, TheFontAtlasIsUploadedWhenImGuiAsksForIt) {
+    QUAT_REQUIRE_GPU(g);
+    auto rig = make_rig(*g);
+    ASSERT_OK(rig);
+    EXPECT_NE(ImGui::GetIO().BackendFlags & ImGuiBackendFlags_RendererHasTextures, 0)
+        << "the pass advertises that it follows texture requests";
+    EXPECT_EQ((*rig)->pass.textures()->texture_count(), 0U) << "nothing is built before a frame";
+    auto frame = draw_frame(*g, **rig, [] { text_at(13.0F, "Hello"); });
+    ASSERT_OK(frame);
+    EXPECT_EQ((*rig)->pass.textures()->texture_count(), 1U) << "the atlas page";
+    EXPECT_GT(lit_pixels(*frame), 10) << "the text is drawn from the uploaded atlas";
+}
+
+TEST(GpuImGuiPass, GlyphsBakedLaterReachTheAtlasWithoutARebuild) {
+    QUAT_REQUIRE_GPU(g);
+    auto rig = make_rig(*g);
+    ASSERT_OK(rig);
+    ASSERT_OK(draw_frame(*g, **rig, [] { text_at(13.0F, "A"); }));
+    // Glyphs the atlas has not seen: ImGui bakes them on first use and asks
+    // for a partial update of the existing page.
+    auto later = draw_frame(*g, **rig, [] { text_at(13.0F, "Zq%#&@"); });
+    ASSERT_OK(later);
+    EXPECT_EQ((*rig)->pass.textures()->texture_count(), 1U) << "the same page, updated";
+    EXPECT_GT(lit_pixels(*later), 40) << "six new glyphs are visible";
+}
+
+TEST(GpuImGuiPass, AnotherFontSizeNeedsNoRebuild) {
+    QUAT_REQUIRE_GPU(g);
+    auto rig = make_rig(*g);
+    ASSERT_OK(rig);
+    auto small = draw_frame(*g, **rig, [] { text_at(13.0F, "Size"); });
+    ASSERT_OK(small);
+    auto large = draw_frame(*g, **rig, [] { text_at(30.0F, "Size"); });
+    ASSERT_OK(large);
+    EXPECT_GT(lit_pixels(*large), 2 * lit_pixels(*small))
+        << "30 px text is rasterised on demand, not scaled from the 13 px bitmap";
+}
+
+TEST(GpuImGuiPass, AReplacedPassUploadsTheAtlasAgain) {
+    QUAT_REQUIRE_GPU(g);
+    auto rig = make_rig(*g);
+    ASSERT_OK(rig);
+    ASSERT_OK(draw_frame(*g, **rig, [] { text_at(13.0F, "Atlas"); }));
+    // A swapchain rebuild replaces the passes (and their texture cache): the
+    // atlas ImGui still holds must be uploaded to the new one.
+    auto fresh = r::ImGuiPass::create(g->device, g->allocator, g->cache, g->shader_dir, k_format);
+    ASSERT_OK(fresh);
+    (*rig)->pass = std::move(*fresh);
+    EXPECT_EQ((*rig)->pass.textures()->texture_count(), 0U);
+    auto frame = draw_frame(*g, **rig, [] { text_at(13.0F, "Atlas"); });
+    ASSERT_OK(frame);
+    EXPECT_EQ((*rig)->pass.textures()->texture_count(), 1U);
+    EXPECT_GT(lit_pixels(*frame), 10);
+}
+
+TEST(GpuImGuiPass, FrameSlotsShareOneTextureCache) {
+    QUAT_REQUIRE_GPU(g);
+    auto rig = make_rig(*g);
+    ASSERT_OK(rig);
+    auto second = r::ImGuiPass::create(g->device, g->allocator, g->cache, g->shader_dir, k_format,
+                                       (*rig)->pass.textures());
+    ASSERT_OK(second);
+    EXPECT_EQ(second->textures(), (*rig)->pass.textures());
+    // The atlas is uploaded once, by whichever slot draws first.
+    auto frame = draw_frame(*g, **rig, [] { text_at(13.0F, "Shared"); });
+    ASSERT_OK(frame);
+    EXPECT_EQ(second->textures()->texture_count(), 1U);
+}
 
 TEST(GpuImGuiPass, WindowPixelIsTheRedBackground) {
     QUAT_REQUIRE_GPU(g);
