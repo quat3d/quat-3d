@@ -142,7 +142,13 @@ TEST_F(EditorPanelSweep, RealPanelsHaveNoDuplicateIds) {
     const entt::entity lamp = p.scene.create_entity("Lamp");
     ASSERT_TRUE(p.scene.set_parent(lamp, group));
     ASSERT_OK(s::apply_component(r, lamp, "point_light", json::object(), false));
-    (void)p.scene.create_entity("Crate");
+    const entt::entity crate = p.scene.create_entity("Crate");
+    // A hidden entity (always shows its eye) and a disabled child (dimmed row).
+    r.emplace<s::Visibility>(crate, s::Visibility{.visible = false});
+    const entt::entity off = p.scene.create_entity("Off");
+    ASSERT_TRUE(p.scene.set_parent(off, group));
+    r.emplace<s::Visibility>(off, s::Visibility{.enabled = false});
+    s::visibility_system(r);
     // The inspected entity: one section per kind of editor.
     const entt::entity e = p.scene.create_entity("Everything");
     for (const char* c : {"primitive", "point_light", "camera", "collider", "rigidbody",
@@ -172,6 +178,8 @@ TEST_F(EditorPanelSweep, RealPanelsHaveNoDuplicateIds) {
         EXPECT_EQ(g_errors, 0) << theme->name << ": " << g_last_error;
     }
     EXPECT_EQ(p.selected, e) << "hovering never changes the selection";
+    EXPECT_FALSE(r.get<s::Visibility>(crate).visible) << "hovering never toggles an eye";
+    EXPECT_FALSE(r.get<s::Visibility>(off).enabled);
     EXPECT_FALSE(p.navmesh_request) << "hovering never presses Build navmesh";
     EXPECT_FALSE(p.overlays.colliders) << "hovering never toggles an overlay";
     EXPECT_FALSE(p.overlays.joints) << "hovering never flips the joints overlay";
