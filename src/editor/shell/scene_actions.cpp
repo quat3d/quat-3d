@@ -11,7 +11,7 @@
 #include <nlohmann/json.hpp>
 
 #include "../ui/icons.hpp"
-#include "editor_undo.hpp"
+#include "engine/scene/edit_history.hpp"
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
@@ -62,9 +62,9 @@ void collect_subtree(const entt::registry& r, entt::entity root, std::vector<ent
 std::span<const CreateKind> create_kinds() { return k_kinds; }
 
 entt::entity create_entity_of(scene::Scene& scene, const CreateKind& kind, entt::entity parent,
-                              const glm::vec3& at, EditorUndo* undo) {
+                              const glm::vec3& at, scene::EditHistory* undo) {
     entt::registry& r = scene.registry();
-    PendingSceneEdit pending;
+    scene::PendingSceneEdit pending;
     if (undo != nullptr) pending = undo->begin_scene_edit(scene);
     const entt::entity e = scene.create_entity(std::string(kind.name));
     if (!kind.component.empty()) {
@@ -103,10 +103,10 @@ namespace {
 } // namespace
 
 void delete_entity_tree(scene::Scene& scene, entt::entity root, entt::entity& selected,
-                        EditorUndo* undo) {
+                        scene::EditHistory* undo) {
     entt::registry& r = scene.registry();
     if (!r.valid(root)) return;
-    PendingSceneEdit pending;
+    scene::PendingSceneEdit pending;
     if (undo != nullptr) pending = undo->begin_scene_edit(scene);
     const std::string label = "Delete " + name_of(r, root);
     // Unlink from the parent first so its Children list stays sane.
@@ -120,9 +120,9 @@ void delete_entity_tree(scene::Scene& scene, entt::entity root, entt::entity& se
     if (undo != nullptr) undo->end_scene_edit(pending, label);
 }
 
-entt::entity duplicate_entity_of(scene::Scene& scene, entt::entity source, EditorUndo* undo) {
+entt::entity duplicate_entity_of(scene::Scene& scene, entt::entity source, scene::EditHistory* undo) {
     if (!scene.registry().valid(source)) return entt::null;
-    PendingSceneEdit pending;
+    scene::PendingSceneEdit pending;
     if (undo != nullptr) pending = undo->begin_scene_edit(scene);
     const std::string label = "Duplicate " + name_of(scene.registry(), source);
     const entt::entity copy = scene::duplicate_entity(scene, source);
@@ -206,10 +206,10 @@ ReparentResult reparent_keep_world_impl(scene::Scene& scene, entt::entity child,
 } // namespace
 
 ReparentResult reparent_keep_world(scene::Scene& scene, entt::entity child, entt::entity parent,
-                                   EditorUndo* undo) {
+                                   scene::EditHistory* undo) {
     const entt::registry& r = scene.registry();
     if (undo == nullptr || !r.valid(child)) return reparent_keep_world_impl(scene, child, parent);
-    PendingSceneEdit pending = undo->begin_scene_edit(scene);
+    scene::PendingSceneEdit pending = undo->begin_scene_edit(scene);
     const std::string label = "Reparent " + name_of(r, child);
     const ReparentResult result = reparent_keep_world_impl(scene, child, parent);
     undo->end_scene_edit(pending, label, result == ReparentResult::done);

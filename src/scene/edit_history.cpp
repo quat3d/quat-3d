@@ -1,4 +1,4 @@
-#include "editor_undo.hpp"
+#include "engine/scene/edit_history.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -8,7 +8,7 @@
 #include "engine/scene/scene.hpp"
 #include "engine/scene/scene_changes.hpp"
 
-namespace engine::editor::shell {
+namespace engine::scene {
 
 namespace {
 
@@ -28,16 +28,31 @@ std::string friendly(std::string_view codec_name) {
     return out;
 }
 
-[[nodiscard]] std::uint64_t scene_loads(scene::Scene& scene) {
-    const scene::SceneChangeLog* log = scene::change_log(scene.registry());
+[[nodiscard]] std::uint64_t scene_loads(Scene& scene) {
+    const SceneChangeLog* log = change_log(scene.registry());
     return log != nullptr ? log->scene_loads() : 0;
 }
 
 } // namespace
 
-void EditorUndo::sync_loads(scene::Scene& scene) { seen_loads_ = scene_loads(scene); }
+void EditHistory::sync_loads(Scene& scene) { seen_loads_ = scene_loads(scene); }
 
-void EditorUndo::begin_frame(scene::Scene* scene, bool recording, bool scene_swap_expected) {
+// Undo and redo act on entity ids and snapshots of the scene they were
+// recorded in: after a load nobody has told this history about (a remote
+// scene.load earlier in the same frame) they would overwrite the new scene.
+std::expected<void, core::Error> EditHistory::check_scene(Scene& scene) {
+    if (!recording_) {
+        return std::unexpected(core::Error{"undo and redo are unavailable while the scene plays"});
+    }
+    if (synced_ && scene_loads(scene) != seen_loads_) {
+        (void)stack.clear();
+        seen_loads_ = scene_loads(scene);
+        return std::unexpected(core::Error{"the scene was replaced: the undo history was cleared"});
+    }
+    return {};
+}
+
+void EditHistory::begin_frame(Scene* scene, bool recording, bool scene_swap_expected) {
     recording_ = recording && scene != nullptr;
     structural_this_frame_ = false;
     if (scene == nullptr) {
@@ -66,87 +81,89 @@ void EditorUndo::begin_frame(scene::Scene* scene, bool recording, bool scene_swa
     }
 }
 
-void EditorUndo::reset() {
+void EditHistory::reset() {
     (void)stack.clear();
     // The scene is being replaced: the next frame re-reads the load counter.
     synced_ = false;
 }
 
-PendingPropertyEdit EditorUndo::begin_property_edit(scene::Scene& scene, entt::entity entity,
+PendingPropertyEdit EditHistory::begin_property_edit(Scene& scene, entt::entity entity,
                                                     bool armed) {
     PendingPropertyEdit pending;
-    if (!recording_ || !armed || entity == entt::null || !scene.registry().valid(entity)) {
+    if (!recording() || !armed || entity == entt::null || !scene.registry().valid(entity)) {
         return pending;
     }
     pending.scene = &scene;
     pending.entity = entity;
-    pending.before = scene::capture_entity_values(scene, entity);
+    pending.before = capture_entity_values(scene, entity);
     pending.active = pending.before.exists;
     return pending;
 }
 
-void EditorUndo::end_property_edit(PendingPropertyEdit& pending, std::uint64_t merge_target) {
+void EditHistory::end_property_edit(PendingPropertyEdit& pending, std::uint64_t merge_target) {
     if (!pending.active) return;
     pending.active = false;
-    if (structural_this_frame_ || !recording_) return;
-    scene::EntityValues after = scene::capture_entity_values(*pending.scene, pending.entity);
+    if (structural_this_frame_ || !recording()) return;
+    EntityValues after = capture_entity_values(*pending.scene, pending.entity);
     if (!after.exists || after == pending.before) return;
     std::string label = describe_edit(pending.before, after);
-    (void)stack.record(scene::make_entity_edit(*pending.scene, pending.entity, std::move(label),
+    (void)stack.record(make_entity_edit(*pending.scene, pending.entity, std::move(label),
                                                std::move(pending.before), std::move(after),
                                                merge_target));
 }
 
-PendingSceneEdit EditorUndo::begin_scene_edit(scene::Scene& scene) {
+PendingSceneEdit EditHistory::begin_scene_edit(Scene& scene) {
     PendingSceneEdit pending;
-    if (!recording_) return pending;
+    if (!recording()) return pending;
     pending.scene = &scene;
-    pending.before = scene::capture_scene(scene, scene::SnapshotMode::exact);
+    pending.before = capture_scene(scene, SnapshotMode::exact);
     pending.active = true;
     return pending;
 }
 
-void EditorUndo::end_scene_edit(PendingSceneEdit& pending, std::string label, bool commit) {
+void EditHistory::end_scene_edit(PendingSceneEdit& pending, std::string label, bool commit,
+                                 bool editor_frame) {
     if (!pending.active) return;
     pending.active = false;
-    if (!commit || !recording_) return;
-    structural_this_frame_ = true;
-    scene::SceneSnapshot after = scene::capture_scene(*pending.scene, scene::SnapshotMode::exact);
-    (void)stack.record(scene::make_scene_edit(*pending.scene, std::move(label),
+    if (!commit || !recording()) return;
+    if (editor_frame) structural_this_frame_ = true;
+    SceneSnapshot after = capture_scene(*pending.scene, SnapshotMode::exact);
+    (void)stack.record(make_scene_edit(*pending.scene, std::move(label),
                                               std::move(pending.before), std::move(after)));
     stack.seal();
 }
 
-void EditorUndo::record_rename(scene::Scene& scene, entt::entity entity, std::string_view before,
-                               std::string_view after) {
-    if (!recording_ || before == after) return;
+void EditHistory::record_rename(Scene& scene, entt::entity entity, std::string_view before,
+                                std::string_view after) {
+    if (!recording() || before == after) return;
     structural_this_frame_ = true; // the frame's property scope must not record it again
-    scene::EntityValues now = scene::capture_entity_values(scene, entity);
+    EntityValues now = capture_entity_values(scene, entity);
     if (!now.exists) return;
-    scene::EntityValues was = now;
+    EntityValues was = now;
     was.name = std::string(before);
-    (void)stack.record(scene::make_entity_edit(scene, entity, "Rename", std::move(was),
-                                               std::move(now)));
+    (void)stack.record(make_entity_edit(scene, entity, "Rename", std::move(was), std::move(now)));
     stack.seal();
 }
 
-std::expected<void, core::Error> EditorUndo::undo(scene::Scene& scene) {
+std::expected<void, core::Error> EditHistory::undo(Scene& scene) {
+    if (auto stale = check_scene(scene); !stale) return stale;
     auto r = stack.undo();
     sync_loads(scene);
     return r;
 }
 
-std::expected<void, core::Error> EditorUndo::redo(scene::Scene& scene) {
+std::expected<void, core::Error> EditHistory::redo(Scene& scene) {
+    if (auto stale = check_scene(scene); !stale) return stale;
     auto r = stack.redo();
     sync_loads(scene);
     return r;
 }
 
-std::string EditorUndo::undo_label() const { return std::string(stack.undo_label()); }
-std::string EditorUndo::redo_label() const { return std::string(stack.redo_label()); }
+std::string EditHistory::undo_label() const { return std::string(stack.undo_label()); }
+std::string EditHistory::redo_label() const { return std::string(stack.redo_label()); }
 
-std::string EditorUndo::describe_edit(const scene::EntityValues& before,
-                                      const scene::EntityValues& after) {
+std::string EditHistory::describe_edit(const EntityValues& before,
+                                      const EntityValues& after) {
     std::set<std::string> changed;
     for (auto it = before.components.begin(); it != before.components.end(); ++it) {
         const auto other = after.components.find(it.key());
@@ -165,4 +182,4 @@ std::string EditorUndo::describe_edit(const scene::EntityValues& before,
     return "Edit " + (after.name.empty() ? std::string("entity") : after.name);
 }
 
-} // namespace engine::editor::shell
+} // namespace engine::scene

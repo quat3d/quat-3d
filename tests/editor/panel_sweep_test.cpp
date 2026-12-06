@@ -18,6 +18,7 @@
 #include <imgui_internal.h>
 #include <nlohmann/json.hpp>
 
+#include "editor/animation_preview.hpp"
 #include "editor/asset_browser.hpp"
 #include "editor/inspector.hpp"
 #include "editor/panels/console.hpp"
@@ -56,6 +57,7 @@ struct Panels {
     ed::AssetBrowserState      assets;
     std::string                instantiate;
     std::string                root = QUAT_PROJECT_ROOT;
+    ed::AnimationPreviewState  animation;
     // The Physics panel: overlay toggles, a baked navmesh and a failed bake.
     s::DebugOverlays           overlays;
     bool                       navmesh_request = false;
@@ -63,7 +65,7 @@ struct Panels {
     std::string                nav_status = "bake failed: no geometry";
 };
 
-constexpr int k_columns = 5;
+constexpr int k_columns = 6;
 
 void place(int column) {
     ImGui::SetNextWindowPos(ImVec2(k_panel_w * static_cast<float>(column), 0.0F));
@@ -82,6 +84,8 @@ void draw(Panels& p) {
     ed::draw_asset_browser(p.root, p.instantiate, p.assets, "Assets", nullptr);
     place(4);
     ed::draw_physics_debug(&p.overlays, &p.navmesh_request, &p.nav_edges, &p.nav_status);
+    place(5);
+    ed::draw_animation_preview(p.scene, p.selected, p.animation, &p.overlays);
 }
 
 class EditorPanelSweep : public ::testing::Test {
@@ -153,6 +157,8 @@ TEST_F(EditorPanelSweep, RealPanelsHaveNoDuplicateIds) {
         ASSERT_OK(s::apply_component(r, e, c, json::object(), false)) << c;
     }
     ASSERT_OK(s::apply_component(r, e, "material", json{{"roughness", 0.3}}, false));
+    // The Animation panel scrubs an Animator (no clip: length 0 s).
+    r.emplace<s::Animator>(e);
     p.selected = e;
     // Open every folder level the browser shows first.
     p.assets.dir = "assets";
@@ -176,6 +182,7 @@ TEST_F(EditorPanelSweep, RealPanelsHaveNoDuplicateIds) {
     EXPECT_FALSE(r.get<s::Visibility>(off).enabled);
     EXPECT_FALSE(p.navmesh_request) << "hovering never presses Build navmesh";
     EXPECT_FALSE(p.overlays.colliders) << "hovering never toggles an overlay";
+    EXPECT_FALSE(p.overlays.joints) << "hovering never flips the joints overlay";
 }
 
 } // namespace

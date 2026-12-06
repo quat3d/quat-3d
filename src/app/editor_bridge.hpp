@@ -65,6 +65,9 @@ struct EditorBridgeTargets {
     engine::rhi::GpuAllocator*   allocator = nullptr;
     engine::asset::AssetManager* assets = nullptr;
     engine::scene::Scene*        scene = nullptr;
+    // The undo history the editor and the remote endpoint record into (E1);
+    // owned by the Application, which begins its frame.
+    engine::scene::EditHistory*  history = nullptr;
     WorldRuntime*                world = nullptr;
     FlyCamera*                   camera = nullptr;
     // Play/Stop (shared with the non-editor game; owned by the Application).

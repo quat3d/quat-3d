@@ -7,9 +7,9 @@
 #include <glm/glm.hpp>
 #include <gtest/gtest.h>
 
-#include "editor/shell/editor_undo.hpp"
 #include "editor/shell/scene_actions.hpp"
 #include "engine/scene/components.hpp"
+#include "engine/scene/edit_history.hpp"
 #include "engine/scene/scene.hpp"
 
 namespace {
@@ -19,7 +19,7 @@ namespace sh = engine::editor::shell;
 
 struct Fixture {
     s::Scene       scene;
-    sh::EditorUndo undo;
+    s::EditHistory undo;
     Fixture() { undo.begin_frame(&scene, true, false); }
     [[nodiscard]] entt::registry& reg() { return scene.registry(); }
 };
@@ -161,7 +161,7 @@ TEST(SceneActionsUndo, APropertyEditStaysUndoableAfterAStructuralUndo) {
     Fixture f;
     const entt::entity lamp = f.scene.create_entity("lamp");
     f.reg().emplace<s::PointLight>(lamp).lumens = 100.0F;
-    sh::PendingPropertyEdit pending = f.undo.begin_property_edit(f.scene, lamp, true);
+    s::PendingPropertyEdit pending = f.undo.begin_property_edit(f.scene, lamp, true);
     f.reg().get<s::PointLight>(lamp).lumens = 200.0F;
     f.undo.end_property_edit(pending, 0);
     entt::entity selected = entt::null;

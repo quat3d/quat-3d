@@ -78,6 +78,7 @@ class MaterialShaderRegistry;
 }
 namespace engine::scene {
 class DynamicMeshStore;
+class EditHistory;
 class Scene;
 }
 namespace engine::script {
@@ -356,6 +357,11 @@ struct WorldServices {
     // The renderer's settings (non-owning): render.settings.* and the clouds
     // of environment.* read and write them; the next frame renders with them.
     renderer::RenderSettings* render_settings = nullptr;
+
+    // The undo history (E1.3, non-owning): scene edits made through the
+    // methods record into it, and edit.undo / edit.redo / edit.history drive it.
+    // Null: those methods report themselves unavailable.
+    scene::EditHistory* edit_history = nullptr;
 
     // Runtime-generated meshes (R23.2, non-owning): geometry.* and
     // mesh.dynamic.* submit to it. Null: those methods report it unavailable.
