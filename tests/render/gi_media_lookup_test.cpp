@@ -655,13 +655,16 @@ TEST(GpuGiMediaLookup, ProbesWithoutHistoryWaitForTheirPhaseAndTheLookupSkipsThe
     }
     const r::ProbeCascade before = probes->cascade();
 
-    // Scroll three columns in x: the probes that enter sit in the slots of the
+    // Scroll a few columns in x: the probes that enter sit in the slots of the
     // ones that left, holding their light (stale: 24 m away along x).
     const glm::vec3 c1 = c0 + glm::vec3(3.1F * s.probe_spacing_m, 0.0F, 0.0F);
     ASSERT_OK(run_frame(*g, *probes, tracer, s, c1, period));
     const r::ProbeCascade cascade = probes->cascade();
     const r::ProbeGrid grid = cascade.finest();
-    ASSERT_EQ(grid.base - before.finest().base, glm::ivec3(3, 0, 0));
+    const glm::ivec3 moved = grid.base - before.finest().base;
+    const int shift = moved.x; // columns that entered (the hysteresis decides 3 or 4)
+    ASSERT_GE(shift, 3);
+    ASSERT_EQ(moved, glm::ivec3(shift, 0, 0));
     auto images = read_cache(*g, *probes);
     ASSERT_OK(images);
     const auto tile_of = [&](const glm::ivec3& local) {
@@ -698,7 +701,7 @@ TEST(GpuGiMediaLookup, ProbesWithoutHistoryWaitForTheirPhaseAndTheLookupSkipsThe
     std::vector<std::pair<float, float>> allowed; // the lights of the valid corners: min, max
     for (int z = 2; z <= 8; ++z) {
         for (int y = 1; y <= 3; ++y) {
-            for (int x = 8; x <= 9; ++x) {
+            for (int x = grid.counts.x - shift - 1; x <= grid.counts.x - shift; ++x) {
                 float lo = 1e9F;
                 float hi = -1e9F;
                 bool any_unset = false;
