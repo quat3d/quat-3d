@@ -6,6 +6,7 @@
 
 #include <entt/entity/registry.hpp>
 
+#include "app/frame_views.hpp"
 #include "engine/astro/sky_state.hpp"
 #include "engine/core/profile.hpp"
 #include "engine/renderer/atmosphere_pass.hpp"
@@ -30,8 +31,7 @@ gather_fog_volumes(const entt::registry* registry, const glm::mat4& view_proj,
                    const glm::vec3& camera, float max_distance_m) {
     if (registry == nullptr) return {};
     std::vector<engine::renderer::FogVolumeCandidate> candidates;
-    for (const auto [e, t, v] :
-         registry->view<const engine::scene::Transform, const engine::scene::FogVolume>().each()) {
+    for (const auto [e, t, v] : visible_fog_volumes(*registry).each()) {
         if (!(v.density > 0.0F) || glm::abs(glm::determinant(glm::mat3(t.world))) < 1e-9F) {
             continue;
         }

@@ -4,7 +4,10 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include "app/frame_views.hpp"
+#include "app/grass_runtime.hpp"
 #include "engine/renderer/draw_batching.hpp"
+#include "engine/scene/ocean.hpp"
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
@@ -199,6 +202,43 @@ TEST(Visibility, TheGatherViewsSkipHiddenEntities) {
     scene.tick(0.016F);
     EXPECT_EQ(count(), (std::pair<std::size_t, std::size_t>{0U, 1U}))
         << "the hidden group's lamp and the disabled crate are gone; the free lamp stays";
+}
+
+// E8.4b3: the render-side systems that do not read the draw lists skip Hidden
+// entities too: particle emitters, fog volumes, the grass field, the ocean.
+TEST(Visibility, TheOtherRenderSystemsSkipHiddenEntities) {
+    // (a view's size_hint is its pool size, not the filtered count)
+    const auto count = [](const auto& view) {
+        std::size_t n = 0;
+        for (const entt::entity e : view) { (void)e; ++n; }
+        return n;
+    };
+    s::Scene scene;
+    entt::registry& r = scene.registry();
+    const entt::entity group = scene.create_entity("Group");
+    const entt::entity fx = scene.create_entity("Fx");
+    ASSERT_TRUE(scene.set_parent(fx, group));
+    r.emplace<s::ParticleEmitter>(fx);
+    r.emplace<s::FogVolume>(fx);
+    const entt::entity meadow = scene.create_entity("Meadow");
+    r.emplace<s::Grass>(meadow);
+    const entt::entity sea = scene.create_entity("Sea");
+    r.emplace<s::Ocean>(sea);
+    scene.tick(0.016F);
+    EXPECT_EQ(count(s::visible_particle_emitters(r)), 1U);
+    EXPECT_EQ(count(quat::app::visible_fog_volumes(r)), 1U);
+    EXPECT_TRUE(quat::app::active_grass(r).has_value());
+    EXPECT_TRUE(s::frame_ocean(r).has_value());
+
+    r.emplace<s::Visibility>(group, s::Visibility{.visible = false});
+    r.emplace<s::Visibility>(meadow, s::Visibility{.visible = false});
+    r.emplace<s::Visibility>(sea, s::Visibility{.visible = false});
+    scene.tick(0.016F);
+    EXPECT_EQ(count(s::visible_particle_emitters(r)), 0U) << "hidden through the parent";
+    EXPECT_EQ(count(quat::app::visible_fog_volumes(r)), 0U);
+    EXPECT_FALSE(quat::app::active_grass(r).has_value());
+    EXPECT_FALSE(s::frame_ocean(r).has_value());
+    EXPECT_TRUE(s::find_ocean(r) != entt::null) << "buoyancy still finds the sea";
 }
 
 // A scene file round trip: encode, re-apply strictly to a fresh entity.
