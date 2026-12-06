@@ -120,7 +120,7 @@ glm::vec3 layer_centre(const PrecipitationLayer& layer, const glm::vec3& camera,
     glm::vec2 f(forward.x, forward.z);
     const float len = glm::length(f);
     f = len > 1e-6F ? f / len : glm::vec2(0.0F);
-    const float ahead = layer.half_extents.x / 3.0F;
+    const float ahead = layer.half_extents.x * k_layer_ahead;
     return {camera.x + f.x * ahead, camera.y, camera.z + f.y * ahead};
 }
 
@@ -129,9 +129,10 @@ glm::vec3 wrap_into_volume(const glm::vec3& p, const glm::vec3& centre, const gl
             wrap_axis(p.z, centre.z, half.z)};
 }
 
-float box_edge(const glm::vec3& p, const glm::vec3& centre, const glm::vec3& half) {
-    const glm::vec3 r = glm::abs(p - centre) / half;
-    return std::max(std::max(r.x, r.z), r.y);
+float layer_edge(const glm::vec3& p, const glm::vec3& centre, const glm::vec3& half) {
+    const glm::vec3 d = p - centre;
+    const float radial = std::sqrt(d.x * d.x + d.z * d.z) / half.x;
+    return std::max(radial, std::abs(d.y) / half.y);
 }
 
 namespace {
@@ -139,14 +140,40 @@ namespace {
     const float t = std::clamp((x - e0) / (e1 - e0), 0.0F, 1.0F);
     return t * t * (3.0F - 2.0F * t);
 }
+
+[[nodiscard]] float layer_fade_out(const glm::vec3& p, const glm::vec3& centre, const glm::vec3& half) {
+    return smooth01(k_layer_fade_start, k_layer_fade_end, layer_edge(p, centre, half));
+}
 } // namespace
 
 float particle_layer_fade(std::uint32_t layer, const glm::vec3& p, const glm::vec3& near_centre,
                           const glm::vec3& near_half, const glm::vec3& mid_centre,
                           const glm::vec3& mid_half) {
-    const float in_near = smooth01(0.8F, 1.0F, box_edge(p, near_centre, near_half));
+    const float in_near = layer_fade_out(p, near_centre, near_half);
     if (layer == 0) return 1.0F - in_near;
-    return in_near * (1.0F - smooth01(0.8F, 1.0F, box_edge(p, mid_centre, mid_half)));
+    return in_near * (1.0F - layer_fade_out(p, mid_centre, mid_half));
+}
+
+float far_sheet_weight(const glm::vec3& q, const glm::vec3& near_centre, const glm::vec3& near_half,
+                       const glm::vec3& mid_centre, const glm::vec3& mid_half, float mid_coverage) {
+    const float near_fade = particle_layer_fade(0, q, near_centre, near_half, mid_centre, mid_half);
+    const float mid_fade = particle_layer_fade(1, q, near_centre, near_half, mid_centre, mid_half);
+    return std::clamp(1.0F - near_fade - mid_coverage * mid_fade, 0.0F, 1.0F);
+}
+
+float haze_optical_depth(float d, float extinction, float start, float end) {
+    if (!(d > start)) return 0.0F;
+    const float width = end - start;
+    if (d >= end) return extinction * (0.5F * width + (d - end));
+    // The integral of 3u^2 - 2u^3 over u = 0..t, times the band's width.
+    const float t = (d - start) / width;
+    return extinction * width * t * t * t * (1.0F - 0.5F * t);
+}
+
+glm::vec2 haze_ramp(const PrecipitationLayer& near_layer) {
+    const float ahead = near_layer.half_extents.x * k_layer_ahead;
+    return {std::max(k_layer_fade_start * near_layer.half_extents.x - ahead, 0.0F),
+            k_layer_fade_end * near_layer.half_extents.x + ahead};
 }
 
 glm::vec3 streak_camera_velocity(const glm::vec3* previous, const glm::vec3& current, float dt) {
