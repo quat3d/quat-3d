@@ -35,12 +35,34 @@ impl Serialize for ProbeSpacing {
     }
 }
 
+/// `quality`: a preset for the probe counts, rays, cascades and update period.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum GiQuality {
+    /// Use the individual fields as set (the default).
+    Custom,
+    /// About 2% of high's rays per frame.
+    Low,
+    /// About a third of high's.
+    Medium,
+    /// The engine's defaults.
+    High,
+    /// About a tenth of high's; aimed at Apple silicon laptops.
+    Apple,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GiParams {
     /// Bounced diffuse light from a probe volume that follows the camera (default false).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// Quality preset: custom (default: the fields below as set), low, medium,
+    /// high (the engine's defaults) or apple. Any preset but custom overrides
+    /// `probes_xz`, `probes_y`, `rays_per_probe`, `cascades` and
+    /// `update_period`; `render_gi_presets` lists what each fixes and costs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quality: Option<GiQuality>,
     /// Distance between probes: "auto" (the default: the engine picks it from
     /// the room's free height, 0.75 m in a 4 m room, 1.5 m in the open;
     /// `render_gi_status` shows the pick) or metres, 0.25..8 (smaller =
@@ -102,6 +124,18 @@ mod tests {
         assert_eq!(p.probes_xz, Some(24));
         assert_eq!(p.update_period, Some(2));
         assert!(serde_json::from_str::<GiParams>(r#"{"bounces": 2}"#).is_err());
+    }
+
+    #[test]
+    fn quality_is_a_preset_name_and_refuses_anything_else() {
+        let p: GiParams = serde_json::from_str(r#"{"quality": "apple"}"#).expect("apple");
+        assert_eq!(p.quality, Some(GiQuality::Apple));
+        assert_eq!(
+            serde_json::to_value(&p).expect("serialises"),
+            serde_json::json!({"quality": "apple"})
+        );
+        assert!(serde_json::from_str::<GiParams>(r#"{"quality": "ultra"}"#).is_err());
+        assert!(serde_json::from_str::<GiParams>(r#"{"quality": 2}"#).is_err());
     }
 
     #[test]

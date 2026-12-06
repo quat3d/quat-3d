@@ -120,6 +120,9 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   probes per cascade (about 0.6 million rays a frame at the defaults, 3x the 1.5 m
   lattice), so a closet that wants 0.5 m gets 0.75 m. `render.gi.status` shows the
   pick, what limited it and its cost.
+  `gi.quality` picks a preset for slower machines: `low`, `medium`, `high` (the
+  defaults) or `apple` (about a tenth of high's rays per frame, aimed at Apple
+  silicon laptops); `render.gi.presets` / MCP `render_gi_presets` list them.
   Off by default; turn it on with the `gi` render settings group
 - Temporal anti-aliasing and upscaling (TAAU) with per-object motion vectors for
   moving, skinned, instanced and wind-animated geometry; render scale modes

@@ -8,9 +8,44 @@
 // (render_settings.hpp), whose descriptor table drives the editor panel,
 // render.settings.* and scene files.
 
+#include <array>
+#include <string_view>
+
 #include "engine/renderer/shadow_ao_settings.hpp" // FloatRange, IntRange
 
 namespace engine::renderer {
+
+// Quality presets (#670): one choice that fixes the cost-driving counts of the
+// probe cache for a class of hardware. `custom` (the default) leaves every
+// field as set, so existing scenes and tests are unchanged; any other value
+// overrides the five counts in GiQualityPreset when the settings are used
+// (GiSettings::sanitized), whatever the individual fields hold. Intensity,
+// biases, hysteresis, spacing, relocation and classification stay the
+// caller's. Values and why: docs/remote-control.md ("gi" group).
+enum class GiQuality : int { custom = 0, low, medium, high, apple };
+inline constexpr std::array<std::string_view, 5> gi_quality_names{"custom", "low", "medium", "high",
+                                                                  "apple"};
+
+struct GiQualityPreset {
+    int probes_xz;
+    int probes_y;
+    int rays_per_probe;
+    int cascades;
+    int update_period;
+};
+
+// The preset of `quality` (index into gi_quality_names; `custom` and anything
+// out of range give `high`, the engine's defaults). Rays traced per frame =
+// probes_xz^2 x probes_y x cascades x rays / update_period: high 196608
+// (100%), medium 65536 (33%), apple 18432 (9.4%), low 3600 (1.8%).
+[[nodiscard]] constexpr GiQualityPreset gi_quality_preset(int quality) {
+    switch (quality) {
+    case static_cast<int>(GiQuality::low): return {10, 6, 48, 1, 8};
+    case static_cast<int>(GiQuality::medium): return {16, 8, 96, 2, 6};
+    case static_cast<int>(GiQuality::apple): return {12, 6, 64, 2, 6};
+    default: return {16, 8, 128, 3, 4}; // high
+    }
+}
 
 struct GiSettings {
     // Off by default: one full probe update traces probes x rays voxel
@@ -18,6 +53,10 @@ struct GiSettings {
     // should run in a few milliseconds but which takes most of a frame on a
     // software rasteriser; scenes that want bounced light turn it on.
     bool  enabled = false;
+    // Quality preset, an index into gi_quality_names (GiQuality): `custom`
+    // uses the counts below as set, the others replace probes_xz, probes_y,
+    // rays_per_probe, cascades and update_period (see gi_quality_preset).
+    int   quality = static_cast<int>(GiQuality::custom);
     // Distance between neighbouring probes. 0 (the default) is auto (#442):
     // the engine picks it from the free height around the camera, one of
     // 0.5, 0.75, 1.0 and 1.5 m (gi_auto_spacing.hpp), so a 4 m room gets
@@ -81,13 +120,22 @@ struct GiSettings {
 
     [[nodiscard]] constexpr GiSettings sanitized() const {
         GiSettings s = *this;
+        s.quality = quality < 0 ? 0 : (quality > 4 ? 4 : quality);
+        if (s.quality != static_cast<int>(GiQuality::custom)) {
+            const GiQualityPreset p = gi_quality_preset(s.quality);
+            s.probes_xz = p.probes_xz;
+            s.probes_y = p.probes_y;
+            s.rays_per_probe = p.rays_per_probe;
+            s.cascades = p.cascades;
+            s.update_period = p.update_period;
+        }
         s.probe_spacing_m = auto_spacing() ? 0.0F : k_spacing_m.clamp(probe_spacing_m);
-        s.probes_xz = k_probes_xz.clamp(probes_xz);
-        s.probes_y = k_probes_y.clamp(probes_y);
-        s.rays_per_probe = k_rays.clamp(rays_per_probe);
-        s.cascades = k_cascades.clamp(cascades);
+        s.probes_xz = k_probes_xz.clamp(s.probes_xz);
+        s.probes_y = k_probes_y.clamp(s.probes_y);
+        s.rays_per_probe = k_rays.clamp(s.rays_per_probe);
+        s.cascades = k_cascades.clamp(s.cascades);
         s.hysteresis = k_hysteresis.clamp(hysteresis);
-        s.update_period = k_update_period.clamp(update_period);
+        s.update_period = k_update_period.clamp(s.update_period);
         s.intensity = k_intensity.clamp(intensity);
         s.normal_bias = k_bias.clamp(normal_bias);
         s.view_bias = k_bias.clamp(view_bias);

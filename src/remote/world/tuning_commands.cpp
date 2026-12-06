@@ -1,6 +1,7 @@
 // render.settings.* (the renderer's tunable parameters) and material.* (the
 // PBR factors an entity is drawn with) — ROADMAP A8.
 
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -10,6 +11,7 @@
 
 #include "engine/asset/cube_lut.hpp"
 #include "engine/asset/material_asset.hpp"
+#include "engine/renderer/gi_auto_spacing.hpp"
 #include "engine/renderer/render_settings.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/material_override.hpp"
@@ -88,6 +90,12 @@ RpcResult settings_reset(Context& ctx, const Json& params) {
     return scene::encode_render_settings(**settings);
 }
 
+// The name of a gi.quality index (clamped, as the renderer does).
+[[nodiscard]] std::string_view gi_quality_name(int quality) {
+    const int last = static_cast<int>(renderer::gi_quality_names.size()) - 1;
+    return renderer::gi_quality_names[static_cast<std::size_t>(std::clamp(quality, 0, last))];
+}
+
 // render.gi.status (#442): the probe spacing the GI cache runs with and how it
 // was chosen, so tools see the engine's pick for the scene they are in.
 RpcResult gi_status(Context& ctx, const Json& params) {
@@ -106,7 +114,48 @@ RpcResult gi_status(Context& ctx, const Json& params) {
                 {"rays_per_frame", s.rays_per_frame},
                 {"probes_xz", s.probes_xz},
                 {"probes_y", s.probes_y},
-                {"cascades", s.cascades}};
+                {"cascades", s.cascades},
+                {"quality", [&] {
+                     auto settings = settings_of(ctx);
+                     return settings ? Json(gi_quality_name((*settings)->gi.quality)) : Json(nullptr);
+                 }()}};
+}
+
+// render.gi.presets (#670): the quality presets of the GI cache, what each
+// fixes and costs relative to `high`, and which one the scene uses; the
+// preset is chosen with render.settings.set {"gi": {"quality": "<name>"}}.
+RpcResult gi_presets(Context& ctx, const Json& params) {
+    core::JsonFields f(params, "");
+    if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
+    auto settings = settings_of(ctx);
+    if (!settings) return std::unexpected(settings.error());
+    const renderer::GiSettings& gi = (*settings)->gi;
+    const auto cost = [](int quality) {
+        renderer::GiSettings s;
+        s.quality = quality;
+        return renderer::gi_cost(s);
+    };
+    const double high_rays = static_cast<double>(
+        cost(static_cast<int>(renderer::GiQuality::high)).rays_per_frame);
+    Json presets = Json::array();
+    for (int q = 1; q < static_cast<int>(renderer::gi_quality_names.size()); ++q) {
+        const renderer::GiQualityPreset p = renderer::gi_quality_preset(q);
+        const renderer::GiCost c = cost(q);
+        presets.push_back({{"name", renderer::gi_quality_names[static_cast<std::size_t>(q)]},
+                           {"probes_xz", p.probes_xz},
+                           {"probes_y", p.probes_y},
+                           {"rays_per_probe", p.rays_per_probe},
+                           {"cascades", p.cascades},
+                           {"update_period", p.update_period},
+                           {"probes_per_cascade", c.probes_per_cascade},
+                           {"rays_per_frame", c.rays_per_frame},
+                           {"relative_cost", static_cast<double>(c.rays_per_frame) / high_rays}});
+    }
+    const renderer::GiCost now = renderer::gi_cost(gi);
+    return Json{{"current", gi_quality_name(gi.quality)},
+                {"current_rays_per_frame", now.rays_per_frame},
+                {"current_relative_cost", static_cast<double>(now.rays_per_frame) / high_rays},
+                {"presets", std::move(presets)}};
 }
 
 RpcResult settings_schema(Context& /*ctx*/, const Json& params) {
@@ -263,6 +312,13 @@ void register_tuning_commands(RpcServer& server, const ContextPtr& ctx) {
                       "room height behind the pick; else null), frozen (chosen once for a "
                       "reproducible run), probes_xz, probes_y, cascades}.",
                       [ctx](const Json& p) { return gi_status(*ctx, p); });
+    server.add_method("render.gi.presets",
+                      "The GI quality presets {current, current_rays_per_frame, "
+                      "current_relative_cost, presets:[{name, probes_xz, probes_y, rays_per_probe, "
+                      "cascades, update_period, probes_per_cascade, rays_per_frame, "
+                      "relative_cost}]} (cost relative to high); choose one with "
+                      "render.settings.set {gi:{quality}}.",
+                      [ctx](const Json& p) { return gi_presets(*ctx, p); });
     server.add_method("render.settings.schema",
                       "Descriptor table: {groups:[{name, label, hint, fields:[{name, type, min, "
                       "max, default, unit, hint}]}], material:[{name, kind, min, max, hint}]}.",
