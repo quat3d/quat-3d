@@ -89,11 +89,8 @@ struct VoxelTracer::Impl {
     // are addressed toroidally (voxel_regions.hpp): `volume` is where the
     // level stood at its last voxelisation, so the next one rebuilds only
     // the slabs a scroll brings in and the box around what changed.
-    struct Level {
-        VoxelVolume   volume{};
-        bool          voxelised = false;
-        std::uint64_t signature = 0; // dims, voxel size, terrain albedo (a change rebuilds everything)
-        std::vector<VoxelRegion> last_regions;    // the clip boxes last rebuilt
+    struct Level : VoxelLevelState { // `volume` and `pending` as VoxelLevelState describes them
+        std::vector<VoxelRegion> last_regions; // the clip boxes last rebuilt
     };
     std::array<Level, k_max_cascades> level{};
     detail::SceneChanges changes; // the draws and tiles of the last voxelisation

@@ -462,8 +462,10 @@ TEST(GpuGrass, EditGrassMaskCompoundsWithTheSlopeFade) {
     EXPECT_LT(ramp_ratio, half_ratio); // the slope fade compounds with the mask
 }
 
-TEST(GpuGrass, DrawWritesBladesIntoTheGBuffer) {
-    QUAT_REQUIRE_GPU(g);
+// Draws a field into the GBuffer and checks the blades' shading-model byte:
+// foliage (bits 0..1 = 1), the no-decals bit (bit 2) set exactly when the
+// field does not receive decals (R24.3).
+void check_blades_in_the_gbuffer(quat::test::GpuContext* g, bool receive_decals) {
     auto mesh = r::MeshPass::create(g->device, g->allocator, g->cache, g->transfer, g->shader_dir);
     ASSERT_OK(mesh);
     auto pass = r::GrassPass::create(g->device, g->allocator, g->cache, g->transfer, g->shader_dir, 2);
@@ -473,6 +475,7 @@ TEST(GpuGrass, DrawWritesBladesIntoTheGBuffer) {
     r::GrassFrame frame;
     frame.settings = r::GrassSettings{};
     frame.settings.terrain_only = false;
+    frame.settings.receive_decals = receive_decals;
     frame.camera = glm::vec3(0.0F, 1.2F, 0.0F);
     const glm::mat4 view = glm::lookAt(frame.camera, glm::vec3(10.0F, 0.0F, 0.0F),
                                        glm::vec3(0.0F, 1.0F, 0.0F));
@@ -524,7 +527,7 @@ TEST(GpuGrass, DrawWritesBladesIntoTheGBuffer) {
     std::uint64_t r_sum = 0;
     std::uint64_t g_sum = 0;
     // Blades shade as thin foliage (lib/shading_model.slang): the model
-    // target's a >= 0.5 and no canopy extinction (b = 0).
+    // target's model bits = foliage, the no-decals bit set, and no canopy extinction (b = 0).
     const auto* model = static_cast<const std::uint8_t*>(model_readback->mapped());
     std::size_t thin_foliage = 0;
     for (std::uint32_t y = 0; y < extent.height; ++y) {
@@ -537,7 +540,7 @@ TEST(GpuGrass, DrawWritesBladesIntoTheGBuffer) {
                     ++ground_covered;
                     const std::uint8_t* m =
                         model + (static_cast<std::size_t>(y) * extent.width + x) * 4;
-                    thin_foliage += m[3] >= 128 && m[2] <= 1 ? 1U : 0U;
+                    thin_foliage += (m[3] & 7) == (receive_decals ? 1 : 5) && m[2] <= 1 ? 1U : 0U;
                     r_sum += p[0];
                     g_sum += p[1];
                 }
@@ -550,6 +553,16 @@ TEST(GpuGrass, DrawWritesBladesIntoTheGBuffer) {
     EXPECT_EQ(thin_foliage, ground_covered) << "blades not marked as thin foliage";
     EXPECT_EQ(sky_covered, 0U);
     EXPECT_GT(g_sum, r_sum) << "blades are not green";
+}
+
+TEST(GpuGrass, DrawWritesBladesIntoTheGBuffer) {
+    QUAT_REQUIRE_GPU(g);
+    check_blades_in_the_gbuffer(g, true);
+}
+
+TEST(GpuGrass, BladesOfAFieldWithoutDecalsCarryTheNoDecalsBit) {
+    QUAT_REQUIRE_GPU(g);
+    check_blades_in_the_gbuffer(g, false);
 }
 
 // The terrain pass's tiles through TerrainHeightTile: blades stand on the

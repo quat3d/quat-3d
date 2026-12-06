@@ -41,10 +41,18 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     ProbeRef probe = probe_of_linear(c, index);
     int3 local = probe_local_of_slot(c, probe);
     int2 texel = probe_tile(c, probe);
-    bool restart = probe_restarts(c, probe.level, local);
-    // Probes not traced this frame keep their position and state.
-    if (!probe_updates(c, probe.level, local, restart)) return;
-    float4 data = restart ? float4(0.0, 0.0, 0.0, PROBE_ACTIVE) : g_probe_data[texel];
+    bool entering = probe_restarts(c, probe.level, local);
+    // Probes not traced this frame keep their position and state; one that
+    // has no history yet (its slot holds the probe that left) waits for its
+    // phase UNSET, which lookups skip (#670).
+    if (!probe_updates(c, probe.level, local)) {
+        if (entering) g_probe_data[texel] = float4(0.0, 0.0, 0.0, PROBE_UNSET);
+        return;
+    }
+    float4 stored = entering ? float4(0.0, 0.0, 0.0, PROBE_UNSET) : g_probe_data[texel];
+    // History starts now: from the lattice point, active.
+    bool start = probe_is_unset(stored);
+    float4 data = start ? float4(0.0, 0.0, 0.0, PROBE_ACTIVE) : stored;
     float spacing = c.levels[probe.level].spacing.x;
 
     int backfaces = 0;
@@ -130,5 +138,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     }
     float state = PROBE_ACTIVE;
     if (c.params.w > 0.5 && (inside || (!near_surface && !near_box))) state = PROBE_INACTIVE;
+    // The blend passes of this frame start such a probe's history.
+    if (start) state = state > 0.5 ? PROBE_FRESH_INACTIVE : PROBE_FRESH_ACTIVE;
     g_probe_data[texel] = float4(offset / spacing, state);
 }

@@ -79,15 +79,25 @@ namespace engine::renderer {
 //   - material.a: coverage (0 = background, >= 0.5 = geometry) carrying the
 //     relief self-shadow on codes 128..255 (R28).
 //   - clearcoat (RGBA8, the shading-model target; lib/shading_model.slang):
-//     a = shading model (< 0.5 standard, >= 0.5 foliage, R14.2); standard:
-//     rg = coat strength and roughness; foliage: rg = forward scatter and
-//     wrap, b = sqrt(canopy extinction / 10).
+//     a = a byte of bit fields (shading_alpha_encode / shading_code_decode,
+//     read back exactly): bits 0..1 the shading model (R14.2: 0 standard,
+//     1 foliage), bit 2 no-decals (R24.3). standard: rg = coat strength and
+//     roughness; foliage: rg = forward scatter and wrap, b = sqrt(canopy
+//     extinction / 10).
+//     Writers: gbuffer_pack (mesh pass; relief output passes it through),
+//     terrain.slang (0: standard, receives decals), grass.slang (foliage).
+//     Readers: lighting.slang (model, coat, foliage lobe), decal_apply.slang
+//     (no-decals bit). Encode / decode only through lib/shading_model.slang.
 inline constexpr VkFormat gbuffer_albedo_format    = VK_FORMAT_R8G8B8A8_UNORM;
 inline constexpr VkFormat gbuffer_normal_format    = VK_FORMAT_R16G16_SFLOAT;
 inline constexpr VkFormat gbuffer_material_format  = VK_FORMAT_R8G8B8A8_UNORM;
 // The shading-model target (lib/shading_model.slang): rg clearcoat or the
 // foliage lobe, b foliage canopy extinction, a shading model (R14.2).
 inline constexpr VkFormat gbuffer_clearcoat_format = VK_FORMAT_R8G8B8A8_UNORM;
+// The target's alpha byte (R24.3); mirror SHADING_MODEL_MASK / SHADING_NO_DECALS
+// in lib/shading_model.slang.
+inline constexpr std::uint8_t gbuffer_shading_model_mask = 3;
+inline constexpr std::uint8_t gbuffer_shading_no_decals = 4;
 inline constexpr VkFormat gbuffer_emissive_format  = VK_FORMAT_R16G16B16A16_SFLOAT;
 inline constexpr VkFormat gbuffer_depth_format     = VK_FORMAT_D32_SFLOAT;
 
@@ -358,6 +368,7 @@ private:
     // ground cover (GrassPass) tints the ground's albedo in place.
     VkImageUsageFlags    albedo_storage_ = 0;
     VkImageUsageFlags    material_storage_ = 0; // R14.1: the weather GBuffer pass
+    VkImageUsageFlags    emissive_storage_ = 0; // R24.3: decals add emission in place
 
     rhi::DescriptorBufferFunctions db_fns_{};
     rhi::DescriptorSetLayout       material_layout_;

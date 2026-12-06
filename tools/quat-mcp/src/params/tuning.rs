@@ -652,6 +652,9 @@ pub struct MaterialValues {
     /// Foliage: natural sway frequency in Hz, 0.05..5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wind_frequency: Option<f64>,
+    /// 1 (default): decals paint the surface; 0: they skip it (characters, foliage).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decal_receiver: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -778,6 +781,18 @@ mod tests {
         );
         let empty: MaterialSetParams = serde_json::from_value(json!({"entity": 3})).unwrap();
         assert_eq!(empty.to_engine(), None);
+    }
+
+    #[test]
+    fn material_set_carries_the_decal_receiver_flag() {
+        let p: MaterialSetParams = serde_json::from_value(json!({
+            "entity": "hero", "material": {"decal_receiver": 0}
+        }))
+        .unwrap();
+        assert_eq!(
+            p.to_engine(),
+            Some(json!({"entity": "hero", "material": {"decal_receiver": 0.0}}))
+        );
     }
 
     #[test]

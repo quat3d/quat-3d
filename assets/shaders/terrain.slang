@@ -22,6 +22,7 @@
 // altitude rules read the uncurved H. Writes the same GBuffer layout as
 // gbuffer.slang; the deferred lighting pass shades terrain like any mesh.
 
+import shading_model;
 import velocity;
 import terrain_cdlod;
 import terrain_cdlod_draw;
@@ -217,7 +218,7 @@ GBufferOut fragment_main(VsOut input) {
     o.albedo = float4(surf.albedo, 1.0);
     o.normal = oct_encode(surf.normal);
     o.material = float4(0.0, surf.roughness, surf.occlusion, 1.0);
-    o.clearcoat = float4(0.0, 0.0, 0.0, 0.0);
+    o.clearcoat = shading_standard(0.0, 0.0); // standard model, takes decals
     o.emissive = float4(0.0, 0.0, 0.0, 0.0);
     o.velocity = surface_velocity(input.cur_clip, input.prev_clip, pc.motion.xy);
     return o;

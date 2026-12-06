@@ -79,7 +79,9 @@ struct GiSettings {
     // Amortised updates: each frame traces and blends 1 / update_period of
     // the probes (interleaved, round robin), so every probe updates once
     // every update_period frames; probes without history (scrolled in, a
-    // restart) update at once. The per-update hysteresis is
+    // restart) wait for their turn too, skipped by lookups until then (#670),
+    // so no frame traces more than 1 / update_period of the probes. The
+    // per-update hysteresis is
     // hysteresis^update_period, so the light follows changes as fast (in
     // frames) as with every probe updating, with fewer rays averaged.
     int   update_period = 4;

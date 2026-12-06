@@ -57,6 +57,7 @@ enum Field : std::uint32_t {
     f_wind_branch,
     f_wind_sway,
     f_wind_frequency,
+    f_decal_receiver,
 };
 
 constexpr std::uint32_t bit(Field f) { return 1U << f; }
@@ -136,6 +137,9 @@ constexpr std::array k_fields = {
                       false, true},
     MaterialFieldInfo{"wind_frequency", "sway frequency", K::scalar, 0.05F, 5.0F,
                       "Foliage: natural sway frequency (Hz)", bit(f_wind_frequency), false, true},
+    MaterialFieldInfo{"decal_receiver", "decal receiver", K::scalar, 0.0F, 1.0F,
+                      "1: decals paint this surface; 0: they skip it (characters, foliage)",
+                      bit(f_decal_receiver), false},
 };
 
 [[nodiscard]] Field field_index(const MaterialFieldInfo& field) {
@@ -230,6 +234,8 @@ glm::vec4 material_field_value(const asset::PbrMaterialParams& p, const Material
     case f_wind_branch: return {p.foliage_wind.y, 0.0F, 0.0F, 0.0F};
     case f_wind_sway: return {p.foliage_wind.z, 0.0F, 0.0F, 0.0F};
     case f_wind_frequency: return {p.foliage_wind.w, 0.0F, 0.0F, 0.0F};
+    case f_decal_receiver:
+        return {(p.flags & asset::material_no_decals) != 0 ? 0.0F : 1.0F, 0.0F, 0.0F, 0.0F};
     }
     return glm::vec4(0.0F);
 }
@@ -281,6 +287,13 @@ void set_material_field_value(asset::PbrMaterialParams& p, const MaterialFieldIn
     case f_wind_branch: p.foliage_wind.y = v.x; break;
     case f_wind_sway: p.foliage_wind.z = v.x; break;
     case f_wind_frequency: p.foliage_wind.w = v.x; break;
+    case f_decal_receiver:
+        if (v.x < 0.5F) {
+            p.flags |= asset::material_no_decals;
+        } else {
+            p.flags &= ~static_cast<std::uint32_t>(asset::material_no_decals);
+        }
+        break;
     }
 }
 

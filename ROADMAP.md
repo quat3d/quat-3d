@@ -922,9 +922,17 @@ JSON-RPC over loopback TCP to the engine.
     transmitting; texture footprints from the surface's derivatives).
     Devices without non-uniform texture-array indexing draw transparents
     without decals. *(needs R24.1, R10.1)*
-  - [ ] **R24.3 Decal receivers and emissive decals.** A receiver mask
-    (GBuffer bit or stencil) so characters and dynamic objects passing
-    through a decal box are not painted; an emissive channel. *(needs R24.1)*
+  - [x] **R24.3 Decal receivers and emissive decals.** A receiver mask so
+    characters and dynamic objects passing through a decal box are not
+    painted: a no-decals bit (`SHADING_NO_DECALS`) in the alpha byte of the
+    GBuffer's shading-model target (`lib/shading_model.slang`: model in the
+    low bits, exact byte decode), written for materials flagged `no_decals` and set per material or per entity
+    through the `decal_receiver` material field (scene JSON, remote, MCP,
+    editor); forward-shaded transparents and glass honour the flag. An
+    `emissive` decal channel (`emissive_nits`, shaped by the albedo texture)
+    adds light to the GBuffer's emissive target (deferred) and to the
+    forward surface's own emission (clustered forward and glass), with
+    `DecalGpu` grown to 176 bytes. *(needs R24.1)*
 - [ ] **R25 — Seasons** (design:
   [`docs/design/cozy-builder.md` §4.14](docs/design/cozy-builder.md#414-seasons-r25)).
   Generic season machinery; games supply per-asset content.
@@ -1477,7 +1485,20 @@ the engine.
     `edit.redo`, `edit.history` and the quat-mcp tools `edit_undo`,
     `edit_redo`, `edit_history`.
 - [ ] **E2 — Project + asset database.** Project file, stable asset GUIDs
-  instead of paths, import settings.
+  instead of paths, import settings. Design and staging:
+  `docs/design/asset-db.md` (owner decisions in its §12).
+  - [x] **E2.0 Design** (#646).
+  - [ ] **E2.1 Asset database core**: `.meta` format, GUIDs, scan + index +
+    cache, duplicate handling, `core::rename_confined`; `asset.info`,
+    `asset.resolve`, `guid` on `asset.list`.
+  - [ ] **E2.2 GUID-keyed `AssetId`**: manager invalidation by GUID, built-in
+    data-root metas with fixed GUIDs, hot reload through the index.
+  - [ ] **E2.3 `AssetRef` in scenes**: scene format 3, reference scanner,
+    `quat-pack` index, `asset.migrate` / `quat-assets`, `asset.references`.
+  - [ ] **E2.4 Import settings**: per-kind schemas, the cooker reads them,
+    cook stamp, `asset.set_import`.
+  - [ ] **E2.5 Editor**: browser rename / move / delete / duplicate, Import
+    inspector, Relink; `asset.move`, `asset.delete`.
 - [ ] **E3 — Prefabs.**
 - [ ] **E4 — Workflow.** Multi-select, copy/paste, snapping, focus, search.
 - [ ] **E5 — Preferences + layouts.** Persisted settings, key bindings.
@@ -1505,7 +1526,7 @@ the engine.
     searchable Add Component), Asset browser (breadcrumbs, grid/list, search,
     type icons), Console (A5 log ring, filters). The hierarchy visibility
     toggle moved to E8.4: the engine has no per-entity visibility yet.
-  - [ ] **E8.4 Feature panels and follow-ups**: migrate the panels still on
+  - [x] **E8.4 Feature panels and follow-ups**: migrate the panels still on
     plain ImGui (Physics, Animation preview, the behaviour editor's toolbar
     and nodes, the Grass and Audio inspector sections) and those of later
     PRs (particles, scripts) to the kit (the upscaler settings were already
@@ -1519,10 +1540,12 @@ the engine.
     shadows, GI voxelisation and rain occlusion through the shared draw
     lists, picking, point lights, the sun, instanced draws, decals, biome
     foliage) and the Hierarchy's eye toggle and Enable / Disable context
-    entries (b4, which write the component) are in. Next (b3): particles,
-    grass, terrain, ocean and other GPU systems that do not read the draw
-    lists, `enabled == false` simulation (scripts, behaviours, physics
-    bodies).
+    entries (b4, which write the component) are in; b3 (#660, #661) takes
+    hidden entities out of particles, fog, grass, ocean and terrain draws and
+    disabled ones out of physics, characters, joints, scripts, behaviours,
+    navigation, animation and audio. The panels are on the kit: Physics and
+    Animation (#645, #653), Grass (#655), Audio (#659), Scripts (#663),
+    Particles (#662) and the behaviour editor's toolbar and canvas (#665).
     ImGui 1.92 dynamic font textures (E8.4c) are in `ImGuiPass`
     (`ImGuiTextures`): glyphs bake on demand, any font size, no atlas rebuild
     on a DPI change.

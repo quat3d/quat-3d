@@ -27,9 +27,10 @@ enum DecalChannel : std::uint32_t {
     decal_normal = 1U << 1U,
     decal_roughness = 1U << 2U,
     decal_metallic = 1U << 3U,
+    decal_emissive = 1U << 4U, // R24.3: the decal glows (`emissive_nits`)
 };
 inline constexpr std::uint32_t decal_all_channels =
-    decal_albedo | decal_normal | decal_roughness | decal_metallic;
+    decal_albedo | decal_normal | decal_roughness | decal_metallic | decal_emissive;
 // The default writes everything but metallic (paint, dirt, cracks and
 // stains on dielectric surfaces leave the metalness alone).
 inline constexpr std::uint32_t decal_default_channels = decal_albedo | decal_normal | decal_roughness;
@@ -47,6 +48,10 @@ struct Decal {
     float       roughness = 1.0F;    // factor on orm.g (the value without a texture)
     float       metallic = 0.0F;     // factor on orm.b (the value without a texture)
     float       normal_strength = 1.0F; // scales the normal map's tilt, 0..4
+    // Emitted luminance (cd/m², linear rgb) of the decal_emissive channel,
+    // shaped by the albedo texture's colour and the decal's opacity; it adds
+    // to the surface's own emission (lit surfaces stay lit). Zero draws nothing.
+    glm::vec3   emissive_nits{0.0F};
     std::uint32_t channels = decal_default_channels;
     // Angle fade (Kim 2012): full opacity while the surface faces the
     // projector within `angle_fade_start` degrees, none past

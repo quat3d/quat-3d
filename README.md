@@ -71,9 +71,10 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   [`docs/volumetrics.md`](docs/volumetrics.md)
 - Deferred decals: paint, cracks, stains, grates and moss projected onto
   any opaque surface inside a box and written into the GBuffer before
-  lighting (albedo, normal, roughness, metallic per channel, with angle and
-  distance fades and a sort order), culled and binned per screen tile on the
-  GPU; placed from scene files, the editor, Lua (`decals`) and MCP
+  lighting (albedo, normal, roughness, metallic and emissive light per
+  channel, with angle and distance fades and a sort order), culled and binned
+  per screen tile on the GPU; a material's `decal_receiver` field (or the
+  material flag `no_decals`) keeps decals off characters and foliage; placed from scene files, the editor, Lua (`decals`) and MCP
   (`decal_place` / `decal_edit` / `decal_remove` / `decal_query`)
 - Weather: wind, cloud cover, rain or snow, wet ground and snow cover, set
   in the editor's Renderer panel, saved with the scene, and scriptable over
@@ -715,6 +716,12 @@ QUAT_SCENE=assets/scenes/cinematic_forest.json QUAT_PLAY=1 QUAT_GAME_CAMERA=1 ./
 
 The assets, credits, stills and the MCP recipe for building scenes like it
 are in [`docs/cinematic-showcase.md`](docs/cinematic-showcase.md).
+
+If you open the scene (or `parallax_courtyard`, whose textures come from
+`assets/showcase/parallax/assets.json`) before fetching, the engine does not
+stay silent: the log has one warning per missing asset, and the editor shows
+a banner naming the manifest and its fetch command (with a button that copies
+it). MCP clients read the same list with `asset_missing`.
 
 ### Sample models
 

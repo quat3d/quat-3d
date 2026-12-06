@@ -2,44 +2,44 @@
   "scene": "clouds-overcast",
   "note": "Closed stratocumulus deck (#343): no blue gaps.",
   "reference": {
-    "run": "runs/pr-316/046eeba8",
-    "sha256": "d5eb8596788949d48c85aa0162ae9f0db6475782e864d573d64b6bba6a72ef2f",
+    "run": "runs/pr-636/0b83a673",
+    "sha256": "a148b7e75b0c281e4e0ff9f417b34662a08bedf6cb87cb959a21217d6d74542c",
     "flip_mean": {"max": 0.015},
     "flip_p99": {"max": 0.12}
   },
   "global": {
-    "mean_luma": {"value": 137.67, "tol": 4.17},
-    "median_luma": {"value": 151.63, "tol": 3.83},
-    "p5_luma": {"value": 62.07, "tol": 2.4},
-    "p95_luma": {"value": 206.49, "tol": 6.72},
+    "mean_luma": {"value": 137.66, "tol": 4.17},
+    "median_luma": {"value": 152.63, "tol": 3.83},
+    "p5_luma": {"value": 62.91, "tol": 2.4},
+    "p95_luma": {"value": 207.28, "tol": 6.72},
     "clipped": {"value": 0.0, "tol": 0.006},
     "crushed": {"value": 0.0, "tol": 0.006},
-    "contrast": {"value": 0.2171, "tol": 0.0114},
-    "chroma": {"value": 8.0034, "tol": 0.966},
-    "noise": {"value": 1.5806, "tol": 0.401}
+    "contrast": {"value": 0.2213, "tol": 0.0114},
+    "chroma": {"value": 8.0181, "tol": 0.966},
+    "noise": {"value": 1.4842, "tol": 0.401}
   },
   "regions": {
     "clouds": {
       "rect": [0.0, 0.22, 0.45, 0.38],
-      "mean_luma": {"value": 201.95, "tol": 8.32},
-      "chroma": {"value": 2.9164, "tol": 1.5},
-      "colour": {"lab": [81.31, 0.48, 2.87], "max_delta_e": 4.0}
+      "mean_luma": {"value": 202.76, "tol": 8.32},
+      "chroma": {"value": 2.8814, "tol": 1.5},
+      "colour": {"lab": [81.6, 0.47, 2.83], "max_delta_e": 4.0}
     },
     "zenith": {
       "rect": [0.45, 0.0, 0.55, 0.1],
-      "mean_luma": {"value": 194.75, "tol": 4.02},
+      "mean_luma": {"value": 195.62, "tol": 4.02},
       "chroma": {
         "max": 8.0,
         "note": "#343: the overcast deck is closed, so the zenith is grey deck, not a blue gap (master's gap 35.7; a gap showing sky reads >= 13, as snowfall's thin veil on master). ci-screenshots.sh's --max-blue-sky-share 0.10 bounds the open sky over the top 40 % of the rows."
       },
-      "colour": {"lab": [78.71, 0.55, 2.17], "max_delta_e": 3.0},
+      "colour": {"lab": [79.02, 0.58, 2.13], "max_delta_e": 3.0},
       "note": "The top of the deck (was master's blue gap)."
     },
     "ground": {
       "rect": [0, 0.8, 1, 1],
-      "mean_luma": {"value": 75.62, "tol": 3.46},
-      "chroma": {"value": 23.8, "tol": 1.88},
-      "colour": {"lab": [32.47, -7.24, 22.62], "max_delta_e": 3.0},
+      "mean_luma": {"value": 72.72, "tol": 3.46},
+      "chroma": {"value": 23.89, "tol": 1.88},
+      "colour": {"lab": [31.31, -13.79, 19.38], "max_delta_e": 3.0},
       "hue": {"min": 100, "max": 130}
     }
   },

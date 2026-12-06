@@ -100,13 +100,16 @@ constexpr float     k_base_roughness = 0.5F;
 
 [[nodiscard]] inline std::expected<asset::MaterialAsset, Error> material(quat::test::GpuContext& g,
                                                                   bool glass,
-                                                                  bool double_sided = true) {
+                                                                  bool double_sided = true,
+                                                                  std::uint32_t extra_flags = 0,
+                                                                  glm::vec3 emissive = {0.0F, 0.0F, 0.0F}) {
     asset::PbrMaterialParams p;
     p.base_color_factor = {k_base_albedo, k_base_alpha};
     p.roughness_factor = k_base_roughness;
     p.metallic_factor = 0.0F;
+    p.emissive_factor = {emissive, 0.0F};
     p.flags = (glass ? asset::material_transmission : asset::material_blend) |
-              (double_sided ? asset::material_double_sided : 0U);
+              (double_sided ? asset::material_double_sided : 0U) | extra_flags;
     if (glass) {
         p.base_color_factor = {1.0F, 1.0F, 1.0F, 1.0F};
         p.transmission_factor = 1.0F;
