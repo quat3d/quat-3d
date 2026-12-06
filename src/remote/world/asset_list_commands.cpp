@@ -244,7 +244,10 @@ RpcResult asset_list(Context& ctx, const Json& params) {
 // manifest (assets.json) produces are absent now, grouped by manifest with its
 // fetch command. Read-only: it never runs the fetch.
 RpcResult assets_missing(Context& ctx, const Json& params) {
-    core::JsonFields f(params.is_null() ? Json::object() : params, "asset.missing");
+    // JsonFields keeps a reference, so the object it reads must outlive it: a
+    // named local, not the temporary a `cond ? Json::object() : params` makes.
+    const Json fields = params.is_null() ? Json::object() : params;
+    core::JsonFields f(fields, "asset.missing");
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
     if (!ctx.services.project_root) return unavailable("project file access");
     const fs::path root = ctx.services.project_root();
