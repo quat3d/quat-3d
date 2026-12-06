@@ -130,7 +130,7 @@ constexpr ULONG k_file_rename_information = 10; // FILE_INFORMATION_CLASS::FileR
 // Renames the open file `h` to `name` in the directory `dir` (replacing what
 // is there; a link at the name is replaced, not followed). FILE_RENAME_INFO
 // has FILE_RENAME_INFORMATION's layout.
-[[nodiscard]] NTSTATUS rename_at(HANDLE h, HANDLE dir, const std::wstring& name) {
+[[nodiscard]] NTSTATUS rename_at(HANDLE h, HANDLE dir, const std::wstring& name, bool replace = true) {
     const NtSetInformationFileFn set_information = nt_set_information_file();
     if (set_information == nullptr) return static_cast<NTSTATUS>(0xC0000002L); // STATUS_NOT_IMPLEMENTED
     const std::size_t name_bytes = name.size() * sizeof(wchar_t);
@@ -138,7 +138,7 @@ constexpr ULONG k_file_rename_information = 10; // FILE_INFORMATION_CLASS::FileR
                                     sizeof(std::uint64_t) - 1) /
                                    sizeof(std::uint64_t));
     auto* info = reinterpret_cast<FILE_RENAME_INFO*>(buf.data());
-    info->ReplaceIfExists = TRUE;
+    info->ReplaceIfExists = replace ? TRUE : FALSE;
     info->RootDirectory = dir;
     info->FileNameLength = static_cast<DWORD>(name_bytes);
     std::copy(name.begin(), name.end(), info->FileName);
@@ -251,6 +251,45 @@ std::expected<void, ConfinedError> remove_confined(const ConfinedRoot& at, std::
     if (status == k_is_a_directory) return fail(Kind::not_regular, "a directory, not a file");
     if (!nt_ok(status)) return fail(Kind::io, "cannot open for deletion: " + nt_error(status));
     if (!delete_open(leaf.get())) return fail(Kind::io, "cannot delete: " + win_error(GetLastError()));
+    return {};
+}
+
+std::expected<void, ConfinedError> rename_confined(const ConfinedRoot& at, std::string_view from,
+                                                   std::string_view to, bool replace) {
+    auto from_path = joined(at, from);
+    if (!from_path) return std::unexpected(from_path.error());
+    auto to_path = joined(at, to);
+    if (!to_path) return std::unexpected(to_path.error());
+    auto src = pin_parents(at.root, *from_path, /*create=*/false);
+    if (!src) return std::unexpected(src.error());
+    // The source is checked before the target walk may create folders.
+    // The source is opened relative to its pinned parent (a link is renamed
+    // itself) and renamed into the target's pinned parent.
+    Handle leaf(INVALID_HANDLE_VALUE);
+    const NTSTATUS status =
+        open_at(src->dir(), src->leaf, DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN, FILE_NON_DIRECTORY_FILE, leaf);
+    if (status == k_name_not_found || status == k_path_not_found) return fail(Kind::not_found, "no such file");
+    if (status == k_is_a_directory) return fail(Kind::not_regular, "a directory, not a file");
+    if (!nt_ok(status)) return fail(Kind::io, "cannot open for renaming: " + nt_error(status));
+    auto dst = pin_parents(at.root, *to_path, /*create=*/true);
+    if (!dst) return std::unexpected(dst.error());
+    confined::step(detail::k_step_after_walk);
+    // A directory at the target is refused; an existing file only with `replace`.
+    Handle existing(INVALID_HANDLE_VALUE);
+    if (nt_ok(open_at(dst->dir(), dst->leaf, FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN, 0, existing))) {
+        const auto info = reparse_info(existing.get());
+        if (info && info->directory() && !info->name_surrogate()) {
+            return fail(Kind::not_regular, "a directory is in the way");
+        }
+        if (!replace) return fail(Kind::io, "the target already exists");
+    }
+    existing = Handle(INVALID_HANDLE_VALUE);
+    // ReplaceIfExists = FALSE makes the refusal atomic.
+    if (const NTSTATUS renamed = rename_at(leaf.get(), dst->dir(), dst->leaf, replace); !nt_ok(renamed)) {
+        return fail(Kind::io, "cannot rename: " + nt_error(renamed));
+    }
     return {};
 }
 

@@ -72,6 +72,7 @@ the game finds `assets/` + `cooked/shaders/` next to its executable or in
 Targets: the engine libraries (`engine_core`, `engine_rhi`, `engine_renderer`,
 `engine_scene`, `engine_physics`, `engine_animation`, `engine_terrain`,
 `engine_nav`, `engine_net`, `engine_remote`, `engine_audio`, `engine_project`,
+`engine_asset_db` (asset GUIDs, `.meta` sidecars and the scanned index, E2; graphics-free),
 `engine_sim` (the deterministic fixed-point simulation core, G21; no float in
 its sources, see `tests/sim/sim_rules_test.cpp`), `engine_editor`), the `game` executable (the editor when `ENGINE_EDITOR` is
 on), `quat-player` (the runtime player games ship with — always without the

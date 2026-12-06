@@ -19,6 +19,7 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/asset/asset_kind.hpp"
+#include "engine/asset_db/asset_db_api.hpp"
 #include "engine/core/json_fields.hpp"
 #include "engine/core/path_confine.hpp"
 #include "engine/scene/asset_manifest.hpp"
@@ -220,6 +221,11 @@ RpcResult asset_list(Context& ctx, const Json& params) {
               [](const Candidate& a, const Candidate& b) { return a.rel < b.rel; });
     Checker checker;
     checker.root = root;
+    // Stable identities (E2): rows of assets that have a .meta carry its GUID. A scan that fails
+    // only costs the guid column.
+    const auto db = asset_db::shared_database(root);
+    const bool have_guids = asset_db::refresh(*db).has_value();
+    const std::shared_ptr<const asset_db::Index> identities = db->snapshot();
     Json assets = Json::array();
     for (const Candidate& c : candidates) {
         const Classified k = classify(q, c, checker);
@@ -230,6 +236,11 @@ RpcResult asset_list(Context& ctx, const Json& params) {
         }
         Json entry{{"path", c.rel}, {"kind", std::string(asset::asset_kind_name(k.kind))}, {"bytes", c.bytes}};
         if (k.animations) entry["animations"] = *k.animations;
+        if (have_guids) {
+            if (const asset_db::IndexEntry* identity = identities->find_path(c.rel)) {
+                entry["guid"] = asset_db::guid_to_string(identity->guid);
+            }
+        }
         assets.push_back(std::move(entry));
     }
     Json searched = Json::array();
@@ -293,7 +304,8 @@ void register_asset_list_commands(RpcServer& server, const ContextPtr& ctx) {
     server.add_method("asset.list",
                       "Project assets by kind: {kind?: model|animation|texture|hdri|audio|scene|data|"
                       "shader|script|lut|font|text|other|any, under?, glob?, limit?=1000} -> "
-                      "{assets: [{path, kind, bytes, animations?}], searched, truncated?, unchecked?}.",
+                      "{assets: [{path, kind, bytes, guid?, animations?}], searched, truncated?, unchecked?}. "
+                      "guid is the asset's stable identity (asset.info), present when it has a .meta.",
                       [ctx](const Json& p) { return asset_list(*ctx, p); });
 }
 

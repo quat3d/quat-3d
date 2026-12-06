@@ -38,7 +38,7 @@ add_executable(engine_tests
 # handling, without SDL_Init (calls on a null window fail harmlessly).
 target_link_libraries(engine_tests PRIVATE SDL3::SDL3)
 target_link_libraries(engine_tests PRIVATE
-    engine_flags engine_editor_build engine_core engine_input engine_rhi engine_asset engine_scene
+    engine_flags engine_editor_build engine_core engine_input engine_rhi engine_asset engine_asset_db engine_scene
     engine_renderer engine_physics engine_animation engine_terrain engine_nav engine_net
     engine_remote engine_remote_world engine_audio engine_weather engine_water engine_geometry engine_sim engine_script engine_cook
     engine_gltf_io game_world # gltf_io.hpp internals (fastgltf)

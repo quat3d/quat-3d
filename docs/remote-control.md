@@ -288,6 +288,29 @@ Details the contract leaves open, as implemented:
   is fine. quat-cook and the path-only SDK loaders confine to the game
   project holding the file (its `game.json`), else its own folder;
   quat-cook's `--asset-root` widens that.
+- **Asset database (ROADMAP E2.1, [`design/asset-db.md`](design/asset-db.md)).**
+  An asset is a file plus a `<file>.meta` sidecar holding a 128-bit **GUID**
+  (32 lowercase hex digits), the kind and import settings; the GUID survives
+  rename and move. `asset.info {path | guid}` answers `{guid, path, kind,
+  managed, import, folder?, warnings?}` (a file with no `.meta` is
+  `{managed: false, guid: null}`; reading never writes). `asset.mint {path}`
+  writes the `.meta` (`{guid, path, kind, created}`, idempotent; a folder
+  with a `<folder>.meta` is an asset folder). `asset.resolve {refs}` turns
+  references (`"assets/a.png"`, `"guid:<hex>"` or `{guid?, path?}`) into
+  `{guid, path, state: ok | stale_hint | missing, managed, kind?}`: the GUID
+  wins, a path hint that no longer matches is `stale_hint` with the current
+  path, and an unknown asset is `missing`. `asset.list` rows carry `guid`
+  when the asset has a `.meta`. Each call re-scans the asset folders and **writes nothing** (no `.meta`, no
+  `.quat/assetdb.cache`; only `asset.mint` writes). A GUID found on two assets
+  (a copied file brings its `.meta`) stays with the asset at the path the cache
+  knew, else the earliest path in byte order (so after a lost cache the copy
+  may be the one that keeps it; file mtimes are no tiebreak, git resets them);
+  the other is reported under a deterministic provisional GUID with a warning,
+  and `asset.mint` on it stores a fresh one. Paths that differ only in case
+  are an error for the later one. Broken metas (truncated, bad GUID, unknown key, kind that does not
+  match the extension, over 64 KiB, a link out of the project) are reported
+  in `warnings` and never overwritten. The same calls are the quat-mcp tools
+  `asset_info`, `asset_mint`, `asset_resolve` and the Lua `assets` table.
 - **`asset.list_models`** lists `.gltf`/`.glb` under `assets/`.
   **`asset.list`** (issue #278) lists every kind of asset under the asset
   folders (`assets`, `sample-assets`, `scenes`; `under` picks one folder of
@@ -547,7 +570,10 @@ values. Unknown fields are errors (they name the known fields).
 | `render.screenshot` *(deferred)* | `{max_size?=1024, camera?:{position?, look_at? \| yaw_deg?/pitch_deg?, frame?, fov_deg?, near?, far?}, overlays?:[colliders \| navmesh \| joints \| routes]}` | `{mime:"image/png", width, height, data:<base64>}` |
 | `view.record` *(deferred)* | `{count, stride?=1, directory, prefix?="frame_", format?="png"\|"ppm"}` | `{directory, files:["<directory>/<prefix>00000.png", ...], count, stride, first_frame, width, height, format, bytes}` (see "Recording frames") |
 | `view.record_cancel` | — | `{cancelled}`: ends the running or waiting `view.record` (which answers with a "cancelled" error); `false` when none ran |
-| `asset.list` | `{kind?: model\|animation\|texture\|hdri\|audio\|scene\|data\|shader\|script\|lut\|font\|text\|other\|any, under?, glob?, limit?=1000}` | `{assets:[{path, kind, bytes, animations?}], searched:[folders], truncated?, unchecked?}` |
+| `asset.list` | `{kind?: model\|animation\|texture\|hdri\|audio\|scene\|data\|shader\|script\|lut\|font\|text\|other\|any, under?, glob?, limit?=1000}` | `{assets:[{path, kind, bytes, guid?, animations?}], searched:[folders], truncated?, unchecked?}` |
+| `asset.info` | `{path \| guid}` | `{guid, path, kind, managed, import, folder?, warnings?}`; no `.meta`: `{managed:false, guid:null}` |
+| `asset.mint` | `{path}` | `{guid, path, kind, created}`; writes the `.meta` (idempotent) |
+| `asset.resolve` | `{refs:[path \| "guid:<hex>" \| {guid?, path?}]}` | `{resolved:[{guid, path, state: ok\|stale_hint\|missing, managed, kind?}]}` |
 | `asset.missing` | — | `{manifests:[{manifest, fetch, referenced, missing:[{asset, path}]}], missing_total, referenced_total}`: the files the loaded scene names that an `assets.json` manifest produces (the CC0 Poly Haven showcases) and that are not on disk, with each manifest's fetch command (#667). Read-only; a fetch run since the load is seen at once |
 | `asset.list_models` | — | `{models:[project-relative paths of .gltf/.glb]}` (the models-only form of `asset.list`) |
 | `asset.spawn_model` | `{path, name?, parent?, components?}` | `{roots:[ids], animator?: id, clips?: [names]}` |
