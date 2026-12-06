@@ -47,7 +47,7 @@ field. Read through `engine/core/json_fields.hpp`
 | `debug_free_camera` | no | `false` (default): the game owns its camera — the engine's free-fly camera never moves or writes a camera the scene authors, and arrows / WASD reach only the game's input actions. `true`: the free-fly camera renders the view instead (the game's camera keeps running, untouched). For development; `QUAT_FREE_CAMERA=1` does the same without editing the file, and shipping packages ignore both. |
 | `modules` *(2)* | no | Native game modules the game needs ([`game-modules.md`](game-modules.md)); a player built without one of them refuses the game. Such a game ships with its own player (`quat-pack --player <game>`), not `quat-player`. |
 | `mcp` *(2)* | no | Project-relative folder of game MCP tools and skills (G17.2). |
-| `engine` *(2)* | no | Engine versions the game was built for, e.g. `">=0.1,<0.4"`; another engine refuses to load it with "this game needs engine …". |
+| `engine` *(2)* | no | Engine versions the game was built for, e.g. `">=0.1,<0.5"`; another engine refuses to load it with "this game needs engine …". |
 
 Every path is project-relative with `/` separators, may not be absolute or
 contain `..`, and is confined to the project root again on disk (symlinks

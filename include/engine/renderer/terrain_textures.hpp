@@ -105,6 +105,7 @@ private:
     };
     struct Entry {
         std::future<std::expected<SetTextures, core::Error>> pending;
+        std::uint32_t pending_polls = 0; // core::async_result_ready
         std::optional<SetTextures> loaded;
         bool failed = false;
         std::string stamp; // files_stamp when the load started

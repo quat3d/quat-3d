@@ -14,6 +14,7 @@
 #include "app/frame_renderer.hpp"
 #include "app/frame_deform.hpp"
 #include "app/decal_runtime.hpp"
+#include "app/biome_runtime.hpp"
 #include "app/grass_runtime.hpp"
 #include "app/particle_runtime.hpp"
 #include "app/precipitation_runtime.hpp"
@@ -338,10 +339,22 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // transforms for the velocity target.
     // R9.4.2: the placements keep stable LOD history slots across frames.
     lod_slots_.begin_frame();
-    const engine::scene::FrameDrawLists batches = engine::scene::build_frame_draw_lists(
+    engine::scene::FrameDrawLists batches = engine::scene::build_frame_draw_lists(
         *in.registry, fs.draws, fs.shadow_draws, cam.view_proj, fs.shadow_cull_view_proj,
         &temporal_.motion(), &lod_slots_, /*pick_owners=*/static_cast<bool>(in.pick),
         &settings_.foliage);
+    // R14.4: biome placement on the terrain's tiles around the camera, and
+    // the placed jobs' expansion into the draw arena, before the passes that
+    // cull and draw them (their draws read the arena, GPU-sourced); keyed
+    // for LOD history like the placements above. It runs before
+    // terrain->add_to_graph, so it reads the tiles resident before this
+    // frame's streaming update: one frame staler, and safe, since a retired
+    // tile's images live on for three frames (terrain_pass.cpp).
+    if (in.biome != nullptr) {
+        in.biome->add_to_graph(graph, *in.registry, cam.position, in.terrain, in.terrain_anchor,
+                               settings_.biome, lod_slots_, foliage_wind, settings_.foliage);
+        in.biome->append_draws(batches.opaque, batches.shadow);
+    }
     const engine::renderer::InstancedDrawList& shadow_batches = batches.shadow;
     const engine::renderer::InstancedDrawList& opaque_batches = batches.opaque;
     const engine::renderer::RenderSettings& settings = settings_;
@@ -387,7 +400,8 @@ bool FrameRenderer::record(const FrameInputs& in) {
     failed_picks_[frame_].reset();
     if (in.pick && !picks_[frame_].add_to_graph(graph, *allocator_, *in.pick, render_extent,
                                                  cam.view_proj, cam.position, opaque_batches,
-                                                 fr.mesh, in.terrain)) {
+                                                 fr.mesh, in.terrain,
+                                                 in.biome != nullptr ? in.biome->pick_table() : GpuPickTable{})) {
         failed_picks_[frame_] = in.pick->ticket;
     }
     // R13.2: the rain-occlusion map (covered ground stays dry), puddle
@@ -575,7 +589,9 @@ bool FrameRenderer::record(const FrameInputs& in) {
                                                  fs.jittered_vp, fs.light, cam.position,
                                                  fs.transparent_draws, ibl_views, clustered,
                                                  settings.ibl.intensity, frame_media(), tuning.gi,
-                                                 decals);
+                                                 decals,
+                                                 {occlusion.shadows, occlusion.csm,
+                                                  occlusion.frame_index});
             !r) {
             std::fprintf(stderr, "[fatal] transparent pass: %s\n", r.error().message.c_str());
             return false;

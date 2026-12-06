@@ -8,12 +8,11 @@ ships with an editor for building scenes. The long-term goal is an engine you
 can ship real games with — including on Steam — and that AI assistants can
 drive directly to build and debug worlds from a prompt.
 
-> **Project status:** v0.3.0 is the latest release. The core engine
+> **Project status:** v0.4.0 is the latest release. The core engine
 > (rendering, animation, physics, terrain, NPCs, basic multiplayer, audio,
 > Lua scripting, editor) works on Linux, Windows and macOS, AI assistants can
 > drive it over the Model Context Protocol, and games made with it can be
-> packaged. v0.3.0 adds volumetric clouds and fog, rain, snow and lightning,
-> textured terrain and eroded mountain ranges drawn to the horizon. See [Roadmap](#roadmap) and [`docs/STATUS.md`](docs/STATUS.md)
+> packaged. v0.4.0 adds diffuse global illumination, an FFT ocean with floating hulls, decals, wind-bent foliage and biome placement, parallax relief, RTS building blocks and a much larger MCP. See [Roadmap](#roadmap) and [`docs/STATUS.md`](docs/STATUS.md)
 > for what is in progress right now.
 
 ## Screenshots
@@ -112,7 +111,16 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   volume that follows the camera, traced through a voxel copy of the scene in
   compute, bounces sunlight and sky light — colour bleeding, darker interiors.
   Glass, water, rain, fog and lit particles take the same indirect light, so
-  fog in a closed room is lit by the room and not by the sky outside.
+  fog in a closed room is lit by the room and not by the sky outside. The
+  probes around glass, water and precipitation stay on even in open air; the
+  ocean's surface and the rain volume are large, so over open water or in rain
+  most probes trace rays (a ray cost, not a visual one), and at most 128
+  blended boxes are kept, the nearest the camera first.
+  The probe spacing is picked from the room's free height (0.5 to 1.5 m, a 4 m room
+  gets 0.75 m) unless a scene sets `gi.probe_spacing_m`; the pick is held to 6400
+  probes per cascade (about 0.6 million rays a frame at the defaults, 3x the 1.5 m
+  lattice), so a closet that wants 0.5 m gets 0.75 m. `render.gi.status` shows the
+  pick, what limited it and its cost.
   Off by default; turn it on with the `gi` render settings group
 - Temporal anti-aliasing and upscaling (TAAU) with per-object motion vectors for
   moving, skinned, instanced and wind-animated geometry; render scale modes
@@ -268,7 +276,12 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   `sim_world` component and Play; drive it with `units.spawn` /
   `units.query` / `sim.*` from Lua, the remote API or MCP — see
   [`docs/design/rts.md`](docs/design/rts.md) and
-  [`docs/remote-control.md`](docs/remote-control.md#simulation-roadmap-g210)
+  [`docs/remote-control.md`](docs/remote-control.md#simulation-roadmap-g210).
+  The simulation reads a baked `*.rtsmap` (movement grid with size classes,
+  costs and heights, sectors and portals; `rts.map.bake` / `rts.map.status`
+  and the `rts_map_bake` MCP tool, with a stale check; `async` bakes
+  run without blocking the frame, and the Simulation section has Bake / Check
+  buttons with a progress bar)
 - Orbit / strategy camera rig: springs, pitch eased with zoom, grab-the-world
   drag, zoom to the cursor, ground following, bounds — see
   [`docs/camera-rig.md`](docs/camera-rig.md)
@@ -287,6 +300,17 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   with a face-normal filter), inclusion / exclusion masks, and painted brush
   layers whose seeded strokes replay exactly (undo = pop a stroke); placements
   are bit-identical on every platform — see [`docs/scatter.md`](docs/scatter.md)
+- Biome recipes on the terrain (`biome` component, in progress): vegetation
+  placed by height, slope, aspect, an aspect-shifted tree line, the erosion
+  fields and a clustering noise, recipes clearing ground for higher-priority
+  ones (canopy clearance), on a world-space hashed lattice so streamed
+  tiles meet without seams; preview the counts with `biome.preview` /
+  the `biome_preview` MCP tool; placed on the GPU in 128 m blocks within each
+  recipe's `range` of the camera under a 64 MiB instance budget, and drawn
+  through the GPU-culled instanced pipeline (levels of detail, shadows) from a
+  draw arena sized by the render setting `biome.arena_instances` (`biome_status`;
+  they bend in the weather's wind and `render.pick` names the recipe and
+  placement) — see [`docs/biome.md`](docs/biome.md)
 - NPC navigation (Recast/Detour navmesh), path following, patrol routes
 - Data-driven behaviour trees (JSON)
 - Multiplayer foundations: client/server transport, state replication,
@@ -932,7 +956,7 @@ or you can install one from a build with
 `cmake --install build/release --prefix <sdk>`. Then:
 
 ```cmake
-find_package(quat3d 0.3 CONFIG REQUIRED)
+find_package(quat3d 0.4 CONFIG REQUIRED)
 quat_add_game(my_game SOURCES src/main.cpp ASSETS assets)
 ```
 
@@ -994,6 +1018,7 @@ The plan lives in [`ROADMAP.md`](ROADMAP.md), grouped into tracks:
 | [`docs/geometry.md`](docs/geometry.md) | Runtime procedural geometry: polygons, straight-skeleton roofs, sweeps, stones, determinism |
 | [`docs/splines.md`](docs/splines.md) | Splines, curve networks and stroke capture (library, component, editor, remote, Lua) |
 | [`docs/scatter.md`](docs/scatter.md) | Scatter: terrain areas, curves, surfaces, masks and brush layers (components, determinism, remote, MCP, Lua) |
+| [`docs/biome.md`](docs/biome.md) | Biomes: vegetation recipes placed by terrain rules, competition by priority and clearance, determinism, the streaming rim strip, remote and MCP |
 | [`docs/cinematic-showcase.md`](docs/cinematic-showcase.md) | The CC0 cinematic forest scene: assets and credits, fetching, renders, the MCP recipe |
 | [`docs/reading/README.md`](docs/reading/README.md) | Reading list: the papers and talks behind the engine's techniques, with where each lives in the code |
 | [`docs/remote-control.md`](docs/remote-control.md) | The remote-control protocol AI tools use to drive the engine |

@@ -10,6 +10,7 @@
     "QUAT_TIME_SCALE": "0"
   },
   "caption": "Aerial perspective: open ranges receding into blue haze at midday under a cumulus deck 1 km above the camera, valley mist",
+  "shard": 2,
   "notes": [
     "R27.4: aerial perspective and height fog over a 40 km range from 2.8 km",
     "up (assets/scenes/vista_haze.json; R27.1's vista scene replaces it), at",

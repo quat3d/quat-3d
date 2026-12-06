@@ -8,11 +8,52 @@ are cut.
 
 | Version | Notes | Summary |
 |---|---|---|
+| v0.4.0 | [`docs/releases/v0.4.0.md`](docs/releases/v0.4.0.md) | Lighting and the world: DDGI diffuse global illumination (also for transparents, the ocean, rain, fog and particles) with an auto probe spacing, an FFT ocean with floating hulls, wake foam and wave-relative hydrodynamics, deferred and clustered decals, wind-bent foliage and GPU biome placement, parallax occlusion mapping, glTF animation and morph targets, a follow camera, RTS building blocks (a deterministic sim core, replays, baked maps), a much larger MCP (pick, query, snapshot and diff, atomic batches, Lua debugging, crash reports, frame recording), and confined file access with network hardening; breaking changes for SDK users and for scene paths, remote clients and scripts (see below) |
 | v0.3.0 | [`docs/releases/v0.3.0.md`](docs/releases/v0.3.0.md) | Vistas and weather: volumetric clouds v2, froxel fog and aerial perspective at range, rain / snow / sleet with lightning, layered terrain materials and foliage hashed alpha, vista terrain synthesis and CDLOD terrain to the horizon, dusk exposure compensation, world clock / Sun / season SDK views, packaging fixes (format-2 games, engine runtime data, version checks), a persisted pipeline cache, bounded glTF accessors, and SDK component codecs that need copy hooks (breaking) |
 | v0.2.0 | [`docs/releases/v0.2.0.md`](docs/releases/v0.2.0.md) | Night sky and photometric lights (breaking), seasons and climate, splines and curve networks, a geometry kernel, native game modules, GPU instance culling, grass v2, HiDPI rendering, MCP 2026-07-28 with annotations, structured output, confirmations and subscriptions, and fixes for the macOS and Windows player crashes |
 | v0.1.0 | [`docs/releases/v0.1.0.md`](docs/releases/v0.1.0.md) | First release: engine, editor, MCP server with workflow skills and a Claude Code plugin, Lua scripting, weather and a real-time sky clock, SSR and HDRI lighting, a cinematic camera, physics control over MCP, profiling, input action maps and a strategy camera rig, game packaging, the engine SDK (`find_package(quat3d)`), Linux / Windows / macOS builds with quat-mcp bundled, and the Coin Collector sample game |
 
 ## Breaking changes
+
+### v0.4.0
+
+SDK (C++):
+
+| Was | Now | Migration |
+|---|---|---|
+| `find_package(quat3d 0.3 CONFIG REQUIRED)` | A 0.3 request refuses this SDK (SameMinorVersion under 0.x) | Request 0.4, and widen the game's `game.json` `"engine"` range to include 0.4 |
+| `scene::load_scene(…, assets, render_settings*, environment*)` | `load_scene(…, assets, const SceneLoadOptions&)` with a required `project_root`; relative glTF paths resolve against it (#366 #432) | `SceneLoadOptions{.project_root = …, .render_settings = …, .environment = …}` |
+| `core::log_message` returned `void` | Returns the line's sequence number and takes an optional entity id (#397) | Source-compatible unless bound to a `void` function pointer |
+| `RpcServerConfig` accepted any values | `listen()` validates it: a real token, non-zero limits, a positive `auth_timeout` (#429 #475) | Fix the config |
+| `NetServer::listen` / `NetSession::host` returned a generic error; port 0 accepted | Typed `ListenError{kind, message}`; port 0 refused (#539) | Match on `kind` |
+
+Scene files, remote, MCP and Lua:
+
+| Was | Now | Migration |
+|---|---|---|
+| A scene's `mesh.gltf` / `model_node.gltf` (and a glTF's buffer and image URIs) could name any path | Confined to the project root; a refused reference loads the entity without it, with a warning (#366 #432 #476) | Move assets into the project |
+| One `Animator` per skinned primitive | One on the model root, plus a read-only `model_node` component; Lua `scene.spawn_model`'s root carries the `animator` (#315) | Edit the root's animator |
+| A skin's root transform included the mesh node's transform; CUBICSPLINE sampled linearly | glTF 3.7.3 root transform; Hermite spline sampling (#315) | Rigs look different (correct) |
+| `project.build` with no game open failed | Takes `project` when none is open (#375) | Pass `project` |
+| `scene.update {transform}` during Play was undone by the next physics step | Moves the entity's rigid bodies and controllers too (#505) | None |
+| Paths for `asset.read_text` / `write_text`, `input.define`, `project.set`, `script.*`, `scene.save` / `scene.load` opened by name | Race-free confined opens; `asset.read_text` / `write_text` confined to `assets/data`; symlinks that leave their boundary refused (#432 #476 #532 #583) | Copy symlinked files into the project |
+| An unauthenticated RPC connection could idle | Closed after 5 s without `session.hello`; 4 KiB input cap until then (#429) | Custom clients send `session.hello` at once |
+| `render.screenshot` showed no debug overlays | Takes `overlays`; omitted, it shows the current toggles (the editor defaults to colliders, navmesh and routes) (#492 #530) | `overlays: []` for a clean capture |
+
+Behaviour changes:
+
+| Was | Now | Migration |
+|---|---|---|
+| `gi.probe_spacing_m` defaulted to 1.5 m | `0` = auto, 0.75 to 1.5 m from the room's free height (#622) | Set a spacing to keep it fixed |
+| Transparent surfaces took the sun unshadowed | They sample the sun's cascaded shadows (#569) | Panes under a roof read darker |
+| Foliage did not move | Foliage materials bend in the weather's wind; grass uses the two-sided foliage model (#455) | None |
+| Rain left no standing water | Puddles gather in hollows and grass gives way (#292) | None |
+| Clouds as in v0.3.0 | A look pass changes every cloudy scene (#316) | Retune `clouds.*` if needed |
+| Dusk exposure read the default atmosphere | Reads the live atmosphere (#274) | A tuned medium exposes dusk differently |
+| A bounded capture fired on frame count | It waits for terrain, vista, textures and flipbooks, up to 120 s (#419 #600 #613) | `QUAT_SETTLE_TIMEOUT_S=0` turns it off |
+| No crash handler by default | Installed, writing reports to `<project>/logs/crashes/` (#382) | `QUAT_NO_CRASH_HANDLER=1` |
+| A net host's `auth_timeout` was 5 s with no admission limits | 30 s; 4 connections per address, retry backoff, a pending cap; IPv6 peers refused (#429 #475 #538 #543) | `QUAT_NET_*` limits |
+| Shader slots could be pinned and `.spv` loaded truncated | Bindings come from reflection; every `.spv` is validated at cook and load (#439 #632) | A shader that pins `[[vk::binding]]` fails its test |
 
 ### v0.3.0
 

@@ -102,6 +102,11 @@ public:
     // names them.
     void set_evict_after_frames(std::uint64_t frames) { evict_after_ = frames; }
     static constexpr std::uint64_t k_default_evict_frames = 1800; // 30 s at 60 fps
+    // Polls a replaced or evicted texture is kept for: more than the frames
+    // in flight, so one that is still being sampled is never destroyed.
+    static constexpr int k_retire_polls = 4;
+    // Textures replaced or evicted and not yet released (tests).
+    [[nodiscard]] std::size_t retired_count() const { return retired_.size(); }
 
     // Clears this frame's slot table and advances the frame count.
     void begin_frame();
@@ -137,6 +142,7 @@ public:
 private:
     struct Entry {
         std::future<std::expected<asset::TextureData, core::Error>> pending;
+        std::uint32_t pending_polls = 0; // core::async_result_ready
         std::shared_ptr<asset::TextureAsset> texture;
         std::string error;
         std::string stamp; // size and time of the file the load started from

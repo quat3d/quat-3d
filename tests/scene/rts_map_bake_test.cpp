@@ -2,12 +2,14 @@
 // heights in centimetres, static box colliders as blockers, the navmesh's
 // agreement, and the stale check.
 
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <vector>
 
 #include <entt/entity/registry.hpp>
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <gtest/gtest.h>
 
 #include "engine/nav/navmesh.hpp"
@@ -158,4 +160,61 @@ TEST(RtsMapScene, BakeIsStaleWhenTheSceneChanges) {
     auto changed = scene::gather_rts_map_source(registry, {}, settings);
     ASSERT_OK(changed);
     EXPECT_TRUE(sim::rts_map_is_stale(*map, *changed));
+}
+
+// The coarse blocker grid (ported from #627) is an index, not a different rule: every cell
+// decides as the all-blockers loop did (here written out, with boxes turned
+// every which way, on a map several sectors wide and across its edges).
+TEST(RtsMapScene, TheBlockerGridDecidesLikeTheBruteForceLoop) {
+    entt::registry registry;
+    struct Box {
+        glm::mat4 world;
+        glm::vec3 half;
+    };
+    std::vector<Box> boxes;
+    std::uint32_t seed = 12345U;
+    const auto next = [&seed] {
+        seed = seed * 1664525U + 1013904223U;
+        return static_cast<float>(seed >> 8U) / static_cast<float>(1U << 24U);
+    };
+    for (int i = 0; i < 120; ++i) {
+        const glm::vec3 centre(-10.0F + next() * 150.0F, next() * 3.0F, -10.0F + next() * 130.0F);
+        const glm::vec3 half(0.3F + next() * 6.0F, 0.2F + next() * 2.0F, 0.3F + next() * 6.0F);
+        const entt::entity e = registry.create();
+        scene::Transform t;
+        t.local = t.world = glm::rotate(glm::translate(glm::mat4(1.0F), centre), next() * 6.2831853F,
+                                        glm::normalize(glm::vec3(next() + 0.1F, next() + 0.1F, next() + 0.1F)));
+        registry.emplace<scene::Transform>(e, t);
+        scene::Collider c;
+        c.half_extents = half;
+        registry.emplace<scene::Collider>(e, c);
+        boxes.push_back({t.world, half});
+    }
+    scene::RtsMapBakeSettings settings;
+    settings.origin = glm::vec2(0.0F);
+    settings.width = 100;
+    settings.height = 90;
+    auto src = scene::gather_rts_map_source(registry, {}, settings);
+    ASSERT_OK(src);
+    std::size_t blocked = 0;
+    for (std::uint32_t y = 0; y < settings.height; ++y) {
+        for (std::uint32_t x = 0; x < settings.width; ++x) {
+            const float cx = static_cast<float>(x) + 0.5F;
+            const float cz = static_cast<float>(y) + 0.5F;
+            bool expect = false;
+            for (const Box& b : boxes) {
+                for (const float probe : {0.5F, 1.0F, 1.5F}) {
+                    const glm::vec3 local = glm::vec3(glm::inverse(b.world) * glm::vec4(cx, probe, cz, 1.0F));
+                    if (std::abs(local.x) <= b.half.x && std::abs(local.y) <= b.half.y && std::abs(local.z) <= b.half.z) {
+                        expect = true;
+                    }
+                }
+            }
+            EXPECT_EQ(src->blocked[static_cast<std::size_t>(y) * settings.width + x] != 0U, expect)
+                << "cell " << x << "," << y;
+            blocked += expect ? 1U : 0U;
+        }
+    }
+    EXPECT_GT(blocked, 200U) << "the boxes must cover a good part of the map for this to test anything";
+    EXPECT_LT(blocked, static_cast<std::size_t>(settings.width) * settings.height * 9U / 10U);
 }

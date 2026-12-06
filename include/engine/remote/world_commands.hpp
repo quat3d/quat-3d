@@ -49,7 +49,9 @@
 #include "engine/remote/rpc_server.hpp"
 #include "engine/renderer/hdri_sun.hpp"
 #include "engine/renderer/physical_camera.hpp"
+#include "engine/scene/biome_place.hpp"
 #include "engine/scene/debug_lines.hpp"
+#include "engine/scene/rts_map_api.hpp"
 #include "engine/weather/wind_field.hpp"
 
 namespace engine::core {
@@ -76,6 +78,7 @@ class MaterialShaderRegistry;
 }
 namespace engine::scene {
 class DynamicMeshStore;
+class EditHistory;
 class Scene;
 }
 namespace engine::script {
@@ -182,9 +185,56 @@ struct NetStatus {
     std::optional<entt::entity> character;
 };
 
+// The diffuse GI's state (render.gi.status, #442): whether it runs and the
+// probe spacing the cache uses this frame, with how it was chosen. Filled by
+// the app from the frame renderer.
+struct GiStatus {
+    bool          enabled = false;
+    bool          automatic = true;  // gi.probe_spacing_m is 0: the engine picks the spacing
+    bool          frozen = false;    // chosen once (a reproducible run), never changed
+    bool          measured = false;  // the last measurement found a floor and a ceiling
+    float         free_height_m = 0.0F;
+    float         spacing_m = 1.5F;  // what the cache runs with
+    bool          limited = false;   // the probe budget made it coarser than the room wants
+    float         wanted_spacing_m = 1.5F; // the room's pick, before the budget
+    std::uint64_t probes_per_cascade = 0;
+    std::uint64_t rays_per_frame = 0; // the cache's tracing cost each frame
+    std::uint32_t probes_xz = 0;     // the finest volume's probes across (auto may widen it)
+    std::uint32_t probes_y = 0;
+    std::uint32_t cascades = 0;
+};
+
 // Terrain generation state (terrain.status). Tile counts and bounds are those
 // of the runtime's terrain (the first Terrain entity's); bounds are relative
 // to its anchor (the entity's world position), like terrain_height.
+// The GPU biome placement around the camera (R14.4, biome.status).
+struct BiomeRuntimeStatus {
+    bool          active = false;      // a biome is being placed
+    std::uint32_t jobs = 0;            // resident (block, recipe) jobs
+    std::uint32_t placed = 0;          // jobs whose instances are written
+    std::uint32_t dropped = 0;         // over the instance budget
+    std::uint32_t instances = 0;
+    std::uint32_t chunks = 0;          // taken of budget_chunks
+    std::uint32_t budget_chunks = 0;
+    std::uint32_t chunk_instances = 0;
+    std::uint32_t counting = 0;        // jobs dispatched this frame
+    std::uint32_t writing = 0;
+    // The draw arena (R14.4 PR 3): records (part-instances) it holds and has
+    // room for, placed (job, part) pairs waiting for free chunks, and enabled
+    // recipes whose model has not resolved into drawable parts.
+    std::uint64_t arena_capacity = 0;
+    std::uint64_t arena_limit = 0;  // the most the device allows (the setting is clamped to it)
+    std::string   arena_error;      // why the arena could not be allocated ("" when it was)
+    std::uint64_t arena_used = 0;
+    std::uint32_t arena_waiting = 0;
+    std::uint32_t unresolved = 0;
+    // Foliage wind over the placements (R14.4 PR 3b): bending records whose
+    // wind was evaluated this frame, and bending recipe parts left still
+    // because the per-frame budget was full.
+    std::uint64_t wind_records = 0;
+    std::uint32_t wind_dropped = 0;
+};
+
 struct TerrainStatus {
     bool          generating = false;  // a tile is being generated / uploaded
     std::uint32_t tiles_loaded = 0;
@@ -217,6 +267,17 @@ struct PickResult {
     std::uint32_t object = 0xFFFFFFFFU;
     std::uint32_t element = 0; // the InstancedMesh placement, for instanced entities
     bool          instanced = false;
+    // A GPU-placed biome instance (R14.4; `object` is the biome entity): its
+    // recipe (index and name), 128 m block, index among the block's
+    // placements and the model part under the pixel.
+    struct Biome {
+        std::uint32_t recipe = 0;
+        std::string   name;
+        glm::ivec2    block{0, 0};
+        std::uint32_t placement = 0;
+        std::uint32_t part = 0;
+    };
+    std::optional<Biome> biome;
     bool          terrain = false;
     glm::vec3     point{0.0F};   // world space
     glm::vec3     normal{0.0F, 1.0F, 0.0F};
@@ -297,6 +358,11 @@ struct WorldServices {
     // of environment.* read and write them; the next frame renders with them.
     renderer::RenderSettings* render_settings = nullptr;
 
+    // The undo history (E1.3, non-owning): scene edits made through the
+    // methods record into it, and edit.undo / edit.redo / edit.history drive it.
+    // Null: those methods report themselves unavailable.
+    scene::EditHistory* edit_history = nullptr;
+
     // Runtime-generated meshes (R23.2, non-owning): geometry.* and
     // mesh.dynamic.* submit to it. Null: those methods report it unavailable.
     scene::DynamicMeshStore* dynamic_meshes = nullptr;
@@ -307,8 +373,15 @@ struct WorldServices {
     // transform, so edits earlier in a batch apply at once (issue #39).
     std::function<std::optional<float>(float local_x, float local_z)> terrain_height;
     std::function<TerrainStatus()>                                    terrain_status;
+    // The resident terrain tiles (world origins, anchor included) for
+    // biome.preview; the heightmaps stay valid until the next frame.
+    std::function<std::vector<scene::BiomeGround>()>                  terrain_tiles;
+    // The GPU biome placement's state (biome.status); unset without a renderer.
+    std::function<BiomeRuntimeStatus()>                               biome_status;
     // The networked session (net.status, #507). Empty: unavailable.
     std::function<NetStatus()>                                        net_status;
+    // The diffuse GI's state (render.gi.status, #442). Empty: unavailable.
+    std::function<GiStatus()>                                         gi_status;
 
     // Instantiate a glTF/GLB (absolute path, already confined to the project
     // root) into the scene; returns the root entities created.
@@ -348,6 +421,9 @@ struct WorldServices {
 
     // Bake the navmesh from the current static world; returns its polygon count.
     std::function<std::expected<std::size_t, core::Error>()> nav_bake;
+    // The terrain tiles and navmesh rts.map.bake / rts.map.status read
+    // (G21.0b); without it the methods report themselves unavailable.
+    std::function<scene::RtsMapTerrain()> rts_map_terrain;
 
     // ---- Lighting environment (ROADMAP R21) --------------------------------------
     // The HDRI panorama's status, and loading one: `relative` is a project-

@@ -147,7 +147,9 @@ void draw_main_menu(EditorShell& shell) {
         }
     }
     // Scene file on the right (the current document).
-    const std::string scene = ui::label(icon::file_json, shell.scene_path);
+    // A bullet marks edits since the last save (the undo history's clean marker).
+    const std::string scene =
+        ui::label(icon::file_json, shell.scene_path + (shell.history->is_clean() ? "" : " \xE2\x80\xA2"));
     const float w = ImGui::CalcTextSize(scene.c_str()).x;
     ImGui::SameLine(ImGui::GetWindowWidth() - w - ui::scaled(ui::Spacing::md));
     ui::text_secondary(scene);

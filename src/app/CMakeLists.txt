@@ -35,6 +35,8 @@ set(GAME_WORLD_SOURCES
     surface_health.cpp
     swapchain_rebuild.cpp
     device_loss.cpp
+    biome_runtime.cpp
+    gpu_pick.cpp
     grass_runtime.cpp
     decal_runtime.cpp
     particle_runtime.cpp

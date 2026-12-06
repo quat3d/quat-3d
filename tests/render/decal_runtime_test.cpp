@@ -30,6 +30,7 @@
 #include "engine/scene/components.hpp"
 #include "engine/scene/decal.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_snapshot.hpp"
 #include "render/decal_gpu_scene.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
@@ -225,6 +226,44 @@ TEST(GpuDecals, DeletingTheLastDecalDropsItsCachedRecord) {
     scene.registry.clear<sc::Decal>();
     ASSERT_OK(rnd->render_with(declare_with(runtime, scene.registry)));
     EXPECT_EQ(runtime.cached_records(), 0U);
+}
+
+// The GPU record cache is keyed by entity: Play/Stop restores the registry
+// with the same entity ids, so a decal edited during play must come back as
+// it was before it, not as the record cached while it played (#596).
+TEST(GpuDecals, TheRecordCacheFollowsAPlayStopRestore) {
+    QUAT_REQUIRE_GPU(g);
+    auto rnd = Renderer::create(*g);
+    ASSERT_OK(rnd);
+    quat::test::TempDir project("decal-playstop");
+    sc::Scene scene;
+    const glm::mat4 world = box({0.0F, 0.0F, 0.0F}, {6.0F, 1.0F, 6.0F});
+    const entt::entity e = scene.create_entity("mark");
+    // create_entity gave it a Transform already: emplacing a second one is
+    // undefined behaviour (a duplicate entry in the pool, which crashed the
+    // restore's clear on Windows, #620), so the pose is assigned.
+    scene.registry().get<sc::Transform>(e) = sc::Transform{world, world};
+    sc::Decal& d = scene.registry().emplace<sc::Decal>(e);
+    d.roughness = 0.2F;
+    d.channels = sc::decal_albedo | sc::decal_roughness;
+    quat::app::DecalRuntime runtime(g->device, g->allocator, g->cache, g->transfer, g->shader_dir, 1,
+                                    project.path(), {});
+    const glm::uvec2 c = pixel_at(0.1F, 0.1F);
+    const auto roughness_now = [&] {
+        auto img = rnd->render_target(Renderer::Target::material,
+                                      declare_with(runtime, scene.registry()));
+        EXPECT_TRUE(img.has_value());
+        return img ? img->rgba8(c.x, c.y).g : -1;
+    };
+    EXPECT_NEAR(roughness_now(), 51, 1);
+
+    const sc::SceneSnapshot before_play = sc::capture_scene(scene);
+    scene.registry().get<sc::Decal>(e).roughness = 0.8F; // edited while playing
+    EXPECT_NEAR(roughness_now(), 204, 1);
+    sc::restore_scene(scene, before_play); // Stop: same entities, the old look
+    EXPECT_TRUE(scene.registry().all_of<sc::Decal>(e));
+    EXPECT_NEAR(roughness_now(), 51, 1) << "the cache rebuilt the record for the restored look";
+    EXPECT_EQ(runtime.cached_records(), 1U);
 }
 
 // R24.2: the decals a frame draws reach the transparent pass through the

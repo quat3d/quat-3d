@@ -9,7 +9,6 @@
     "QUAT_SCENE": "assets/scenes/terrain_horizon.json"
   },
   "caption": "Streamed terrain with the CDLOD far field to the geometric horizon on a curved planet, from 1.7 km up (R27.2)",
-  "shard": 2,
   "notes": [
     "R27.2: a streamed world from 1.7 km up — CDLOD near tiles blended into the",
     "far field out to the geometric horizon on a curved planet. Tiles",

@@ -14,6 +14,7 @@
 #include <limits>
 #include <utility>
 
+#include "engine/core/async_lockstep.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
 #include "terrain_synth_layout.hpp"
@@ -131,7 +132,10 @@ void TerrainVistaSynth::State::fail_request(const Request& r, const std::string&
 
 void TerrainVistaSynth::State::advance_worlds() {
     for (const auto& w : worlds) {
-        if (w->phase != WorldJob::Phase::building || !ready(w->build)) continue;
+        if (w->phase != WorldJob::Phase::building ||
+            !core::async_result_ready(w->build, w->build_polls)) {
+            continue;
+        }
         w->map = w->build.get();
         if (!w->map || !w->upload_map(ctx)) w->phase = WorldJob::Phase::failed;
     }

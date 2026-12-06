@@ -233,7 +233,7 @@ TEST(GpuGiProbeVolume, WallBaseLightIsContinuous) {
     auto on = render(*g, *passes, *scene, sun, gi, 16);
     ASSERT_OK(on);
     EXPECT_NEAR(passes->tracer->hit_distance_error(),
-                0.5F * passes->tracer->volume(0).voxel_size / gi.probe_spacing_m, 1e-6F);
+                0.5F * passes->tracer->volume(0).voxel_size / gi.spacing_m(), 1e-6F);
     // Pixels along the back wall's base, 3 cm above the floor, between the
     // pillar and the right wall.
     std::vector<float> lum;
@@ -374,6 +374,50 @@ TEST(GpuGiProbeVolume, ScrolledInProbesStartWithoutTheirSlotsHistory) {
     ASSERT_GT(lit_outside, 0.0F);
     // The closed-room leak bound (LightEntersARoomOnlyThroughItsOpening).
     EXPECT_LT(lit_inside, 0.02F * lit_outside);
+}
+
+// A grid-size change (an auto spacing pick: a finer lattice with more probes)
+// builds new atlases and retires the old ones with the frames that may still
+// read them: no device-wide wait, no use-after-free (the CI validation layer
+// is the check for that), and the new cache lights the floor from black.
+TEST(GpuGiProbeVolume, AGridSizeChangeRetiresTheOldAtlasesAndKeepsLighting) {
+    QUAT_REQUIRE_GPU(g);
+    const occ::Camera cam = occ::look_at({0.0F, 3.0F, 6.0F}, {0.0F, 0.0F, 0.0F});
+    auto scene = make_scene(*g, {{{-60.0F, -1.0F, -60.0F}, {60.0F, 0.0F, 60.0F}, 0}},
+                            {glm::vec3(0.5F)}, cam);
+    ASSERT_OK(scene);
+    auto passes = make_passes(*g);
+    ASSERT_OK(passes);
+    r::DirectionalLightParams light;
+    light.color = {1.0F, 1.0F, 1.0F, 0.0F};
+    light.ambient = {1.0F, 1.0F, 1.0F, 0.0F};
+    const r::GiSettings coarse = test_gi();
+    auto first = render(*g, *passes, *scene, light, coarse, 6);
+    ASSERT_OK(first);
+    const VkExtent3D before = passes->probes.irradiance_atlas()->extent();
+    r::GiSettings fine = coarse;
+    fine.probe_spacing_m = 0.75F;
+    fine.probes_xz = 20;
+    fine.probes_y = 10;
+    // Back and forth across several frames in flight, each frame recorded
+    // while earlier ones may still be reading the previous atlases.
+    for (const r::GiSettings* s : std::array<const r::GiSettings*, 3>{&fine, &coarse, &fine}) {
+        auto frames = render(*g, *passes, *scene, light, *s, 3);
+        ASSERT_OK(frames);
+    }
+    const VkExtent3D after = passes->probes.irradiance_atlas()->extent();
+    EXPECT_NE(before.width * before.height, after.width * after.height) << "the lattice was rebuilt";
+    auto settled = render(*g, *passes, *scene, light, fine, 12);
+    ASSERT_OK(settled);
+    auto flat = [&] {
+        r::GiSettings off = fine;
+        off.enabled = false;
+        return render(*g, *passes, *scene, light, off, 1);
+    }();
+    ASSERT_OK(flat);
+    const glm::vec3 centre(0.0F, 0.0F, 0.0F);
+    EXPECT_NEAR(luminance(at(settled->last, cam, centre)) / luminance(at(flat->last, cam, centre)), 1.0F,
+                0.12F);
 }
 
 } // namespace

@@ -171,6 +171,7 @@ void EditorBridge::apply_scene_file_requests() {
                                                t_.render_settings, &environment);
             r) {
             std::fprintf(stderr, "[editor] saved scene: %s\n", path.c_str());
+            save_done_ = true;
             editor_.notify(NoticeKind::success, "Saved " + path);
         } else {
             std::fprintf(stderr, "[editor] save failed: %s\n", r.error().message.c_str());
@@ -310,6 +311,7 @@ const ImDrawData* EditorBridge::build_ui(float dt, int draw_count, VkExtent2D re
     ui_ctx.scripts = world.scripts();
     ui_ctx.profiler = &engine::core::profiler();
     ui_ctx.scene = &scene;
+    ui_ctx.history = t_.history;
     ui_ctx.renderer = t_.render_settings;
     if (!through_scene_camera()) {
         ui_ctx.view_lens = &t_.camera->lens;
@@ -330,6 +332,7 @@ const ImDrawData* EditorBridge::build_ui(float dt, int draw_count, VkExtent2D re
     ui_ctx.project_root = engine::core::path_to_utf8(project_root()); // UTF-8 for ImGui
     ui_ctx.instantiate_request = &pending_instantiate_;
     ui_ctx.save_request = &pending_save_;
+    ui_ctx.save_done = &save_done_;
     ui_ctx.load_request = &pending_load_;
     // Demo modes own their physics world — hide the Play button there.
     ui_ctx.play_mode = world.has_demo_physics() ? nullptr : t_.play_mode->request();

@@ -47,6 +47,7 @@ struct PhysicalCamera;
 struct RenderSettings;
 }
 namespace engine::scene {
+class EditHistory;
 class Scene;
 struct DebugOverlays;
 }
@@ -121,6 +122,9 @@ struct EditorContext {
     script::ScriptRuntime* scripts = nullptr;
     // Scene access for the hierarchy/inspector panels (may be null).
     scene::Scene* scene = nullptr;
+    // The undo history shared with the remote endpoint (E1); the application
+    // owns it and begins its frame. Null: the shell keeps a history of its own.
+    scene::EditHistory* history = nullptr;
     // The frame profiler the Profiler panel shows and resets (R4; may be null).
     core::FrameProfiler* profiler = nullptr;
     // Renderer settings the Renderer panel edits (owned by the frame
@@ -147,6 +151,9 @@ struct EditorContext {
     std::string* instantiate_request = nullptr;
     // Out: scene file paths from the File menu; consumed by the frame loop.
     std::string* save_request = nullptr;
+    // In/out: the frame loop sets it when the requested save was written; the
+    // shell then marks the undo history clean (a failed write leaves it dirty).
+    bool*        save_done = nullptr;
     std::string* load_request = nullptr;
     // In/out play-mode flag (the menu-bar Play/Stop button toggles it; the
     // frame loop snapshots/restores the scene on the transition). Null hides

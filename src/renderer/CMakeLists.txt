@@ -26,7 +26,9 @@ add_library(engine_renderer STATIC
     lighting_pass.cpp
     probe_ambient.cpp
     probe_grid.cpp
+    gi_lit_boxes.cpp
     gi_spacing_advice.cpp
+    gi_auto_spacing.cpp
     probe_volume.cpp
     voxel_regions.cpp
     voxel_scene.cpp
@@ -105,6 +107,8 @@ add_library(engine_renderer STATIC
     wind_field_pass.cpp
     foliage_shading.cpp
     foliage_wind.cpp
+    biome_arena.cpp
+    biome_place_pass.cpp
     foliage_wind_pass.cpp
     ocean_lod.cpp
     ocean_sim_pass.cpp
@@ -121,7 +125,8 @@ add_library(engine_renderer STATIC
     fog_volume_bins.cpp
     atmospherics_pass.cpp
     media_binding.cpp
-    gi_binding.cpp)
+    gi_binding.cpp
+    csm_binding.cpp)
 target_link_libraries(engine_renderer PUBLIC
     engine_flags engine_rhi engine_asset engine_terrain engine_weather engine_water engine_astro glm::glm)
 target_include_directories(engine_renderer PUBLIC ${ENGINE_PUBLIC_INCLUDE})

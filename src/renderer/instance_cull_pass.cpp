@@ -26,18 +26,20 @@ namespace {
 
 // instance_cull.slang's resources by name (slots from reflection).
 enum Slot : std::uint8_t {
-    s_params, s_instances, s_draws, s_chunks, s_cascades, s_submeshes,
-    s_counts, s_offsets, s_decisions, s_history, s_visible, s_commands, s_draw_counts, s_count
+    s_params, s_instances, s_gpu_instances, s_draws, s_chunks, s_cascades, s_submeshes,
+    s_counts, s_offsets, s_chunk_counts, s_decisions, s_history, s_visible, s_commands, s_draw_counts, s_count
 };
 constexpr std::array<rhi::BindingRequest, s_count> kResources{{
     {"g_params", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
     {"g_instances", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_gpu_instances", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_draws", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_chunks", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_cascades", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_submeshes", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_counts", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_offsets", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_chunk_counts", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_decisions", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_history", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_visible", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
@@ -46,7 +48,7 @@ constexpr std::array<rhi::BindingRequest, s_count> kResources{{
 }};
 // Per (view, draw): one counter / offset per bucket, two draw counts.
 constexpr std::uint32_t kHalves = 2;
-// Per (view, instance): two decision entries (bucket | fade, slot) as uint4.
+// Per (view, instance): two decision entries (bucket | fade, rank in the chunk) as uint4.
 constexpr VkDeviceSize kDecisionBytes = 16;
 
 constexpr std::uint32_t kCommandStride = sizeof(VkDrawIndexedIndirectCommand);
@@ -78,6 +80,7 @@ InstanceCuller::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     out.draw_count_ = caps.count && caps.multi_draw;
 
     for (auto [kernel, entry] : {std::pair{&ks.cull, "compute_main"},
+                                 std::pair{&ks.scan, "scan_main"},
                                  std::pair{&ks.finalize, "finalize_main"},
                                  std::pair{&ks.scatter, "scatter_main"}}) {
         auto k = detail::build_compute_kernel(device, ks.fns, cache, cooked_shader_dir,
@@ -104,6 +107,11 @@ InstanceCuller::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (auto f = out.no_cascades_.flush(); !f) return std::unexpected(f.error());
     // Never written: with no history the kernel reads no word (lod_info.x 0).
     if (auto r = out.ensure(out.no_history_, 16, 0, true); !r) return std::unexpected(r.error());
+    // Bound for an absent instance array (a list with only CPU or only GPU
+    // draws): no chunk reads it.
+    if (auto r = out.ensure(out.no_instances_, sizeof(InstanceData), 0, true); !r) {
+        return std::unexpected(r.error());
+    }
     return out;
 }
 
@@ -131,7 +139,7 @@ std::expected<void, core::Error> InstanceCuller::ensure(rhi::GpuBuffer& buffer, 
 std::expected<void, core::Error> InstanceCuller::upload_inputs(const InstancedDrawList& list,
                                                                const InstanceCullInput& in) {
     std::vector<CullDrawGpu> draws;
-    std::vector<glm::uvec2> chunks;
+    std::vector<CullChunkGpu> chunks;
     std::vector<glm::uvec2> submeshes;
     draws.reserve(list.draws.size());
     records_.clear();
@@ -141,7 +149,7 @@ std::expected<void, core::Error> InstanceCuller::upload_inputs(const InstancedDr
         CullDrawGpu g;
         DrawRecord r;
         const bool valid = d.mesh != nullptr && d.mesh->valid() && d.instance_count > 0 &&
-                           std::size_t{d.first_instance} + d.instance_count <= list.instances.size();
+                           instanced_draw_in_range(list, d);
         if (valid) {
             const auto sub_count = static_cast<std::uint32_t>(d.mesh->submeshes.size());
             const std::uint32_t levels = std::clamp(d.mesh->lod_count, 1U, max_instance_lods);
@@ -168,9 +176,14 @@ std::expected<void, core::Error> InstanceCuller::upload_inputs(const InstancedDr
                     submeshes.emplace_back(range.index_count, range.index_offset);
                 }
             }
-            for (std::uint32_t k = 0; k < d.instance_count; k += cull_chunk_size) {
-                chunks.emplace_back(static_cast<std::uint32_t>(i), k);
-            }
+            g.first_chunk = static_cast<std::uint32_t>(chunks.size());
+            const bool gpu = d.source == InstanceSource::gpu;
+            g.source = gpu ? cull_source_gpu : cull_source_list;
+            append_cull_chunks(static_cast<std::uint32_t>(i), d.first_instance, d.instance_count,
+                               gpu ? std::span<const InstanceRun>(list.runs).subspan(d.first_run, d.run_count)
+                                   : std::span<const InstanceRun>{},
+                               chunks);
+            g.chunk_count = static_cast<std::uint32_t>(chunks.size()) - g.first_chunk;
             r = {g.first_command, g.command_count, g.first_instance, g.instance_count, levels,
                  levels > 1 || g.shadow_distance > 0.0F};
         }
@@ -180,7 +193,9 @@ std::expected<void, core::Error> InstanceCuller::upload_inputs(const InstancedDr
     view_count_ = static_cast<std::uint32_t>(std::min<std::size_t>(in.views.size(), max_cull_views));
     draw_count_total_ = static_cast<std::uint32_t>(draws.size());
     command_count_ = 2 * static_cast<std::uint32_t>(submeshes.size());
-    instance_count_ = static_cast<std::uint32_t>(list.instances.size());
+    instance_count_ = static_cast<std::uint32_t>(list.slot_count());
+    list_instances_ = static_cast<std::uint32_t>(list.instances.size());
+    gpu_ = list.gpu;
     chunk_count_ = static_cast<std::uint32_t>(chunks.size());
     groups_x_ = std::min(chunk_count_, kMaxGroupsX);
 
@@ -192,7 +207,7 @@ std::expected<void, core::Error> InstanceCuller::upload_inputs(const InstancedDr
         return buffer.flush(0, bytes);
     };
     if (auto r = put(draws_, draws.data(), draws.size() * sizeof(CullDrawGpu), 0); !r) return r;
-    if (auto r = put(chunks_, chunks.data(), chunks.size() * sizeof(glm::uvec2), 0); !r) return r;
+    if (auto r = put(chunks_, chunks.data(), chunks.size() * sizeof(CullChunkGpu), 0); !r) return r;
     if (auto r = put(submeshes_, submeshes.data(), submeshes.size() * sizeof(glm::uvec2), 0); !r) {
         return r;
     }
@@ -231,6 +246,12 @@ std::expected<void, core::Error> InstanceCuller::upload_inputs(const InstancedDr
         return r;
     }
     if (auto r = ensure(offsets_, per_draw * lod_bucket_count, 0, false); !r) return r;
+    if (auto r = ensure(chunk_counts_,
+                        VkDeviceSize{chunk_count_} * views * lod_bucket_count * sizeof(std::uint32_t),
+                        0, false);
+        !r) {
+        return r;
+    }
     if (auto r = ensure(draw_counts_, per_draw * kHalves, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
                         false);
         !r) {
@@ -259,15 +280,25 @@ void InstanceCuller::write_sets(const InstanceCullInput& in, VkDeviceAddress his
     const auto whole = [vk](const rhi::GpuBuffer& b) {
         return std::pair{rhi::buffer_device_address(vk, b), b.size()};
     };
-    const VkDeviceSize instance_bytes =
-        std::max<VkDeviceSize>(VkDeviceSize{instance_count_} * sizeof(InstanceData), 16);
-    for (Kernel* k : {&kernels_->cull, &kernels_->finalize, &kernels_->scatter}) {
+    const VkDeviceSize instance_bytes = VkDeviceSize{list_instances_} * sizeof(InstanceData);
+    for (Kernel* k : {&kernels_->cull, &kernels_->scan, &kernels_->finalize, &kernels_->scatter}) {
         rhi::DescriptorBuffer& set = k->set;
         set.write_uniform_buffer(slots_[s_params], whole(params_).first, sizeof(CullParamsGpu));
-        set.write_storage_buffer(slots_[s_instances], in.instances, instance_bytes);
+        if (in.instances != 0 && instance_bytes > 0) {
+            set.write_storage_buffer(slots_[s_instances], in.instances, instance_bytes);
+        } else {
+            set.write_storage_buffer(slots_[s_instances], whole(no_instances_).first, sizeof(InstanceData));
+        }
+        if (gpu_.valid() && gpu_.bytes >= sizeof(InstanceData)) {
+            set.write_storage_buffer(slots_[s_gpu_instances], gpu_.address, gpu_.bytes);
+        } else {
+            set.write_storage_buffer(slots_[s_gpu_instances], whole(no_instances_).first,
+                                     sizeof(InstanceData));
+        }
         for (auto [slot, buffer] : {std::pair{s_draws, &draws_}, std::pair{s_chunks, &chunks_},
                                     std::pair{s_submeshes, &submeshes_},
                                     std::pair{s_counts, &counts_}, std::pair{s_offsets, &offsets_},
+                                    std::pair{s_chunk_counts, &chunk_counts_},
                                     std::pair{s_decisions, &decisions_},
                                     std::pair{s_visible, &visible_},
                                     std::pair{s_commands, &commands_},
@@ -309,12 +340,14 @@ std::expected<void, core::Error> InstanceCuller::add_to_graph(rhi::RenderGraph& 
     history_frame_ = history.frame;
     history_slots_ = history.buffer.valid() ? history.slots : 0;
     if (auto r = upload_inputs(list, in); !r) return r;
-    h_counts_ = h_offsets_ = h_decisions_ = h_visible_ = h_commands_ = h_draw_counts_ =
+    h_counts_ = h_offsets_ = h_chunk_counts_ = h_decisions_ = h_visible_ = h_commands_ = h_draw_counts_ =
         rhi::ResourceHandle{};
     h_history_ = history_slots_ != 0 ? history.buffer : rhi::ResourceHandle{};
     if (view_count_ == 0 || chunk_count_ == 0) return {};
     write_sets(in, history_slots_ != 0 ? history.address : 0, history.bytes);
 
+    h_chunk_counts_ =
+        graph.import_buffer("cull_chunk_counts", chunk_counts_.handle(), chunk_counts_.size());
     h_counts_ = graph.import_buffer("cull_counts", counts_.handle(), counts_.size());
     h_offsets_ = graph.import_buffer("cull_offsets", offsets_.handle(), offsets_.size());
     h_decisions_ = graph.import_buffer("cull_decisions", decisions_.handle(), decisions_.size());
@@ -342,11 +375,28 @@ std::expected<void, core::Error> InstanceCuller::add_to_graph(rhi::RenderGraph& 
 
     auto cull = graph.add_pass("instance_cull", rhi::PassType::compute);
     if (in.cascades.valid()) cull.reads(in.cascades, rhi::ResourceUsage::buffer_read_compute);
+    if (gpu_.valid()) cull.reads(gpu_.handle, rhi::ResourceUsage::buffer_read_compute);
     if (h_history_.valid()) cull.writes(h_history_, rhi::ResourceUsage::buffer_write_compute);
     cull.writes(counts, rhi::ResourceUsage::buffer_write_compute)
+        .writes(h_chunk_counts_, rhi::ResourceUsage::buffer_write_compute)
         .writes(h_decisions_, rhi::ResourceUsage::buffer_write_compute)
         .execute([this, dispatch_chunks](rhi::PassContext& ctx) {
             dispatch_chunks(ctx, kernels_->cull);
+        });
+
+    // The first slot of each chunk's survivors in each bucket: an exclusive
+    // scan over the draw's chunks, so a bucket lists its instances in index
+    // order whatever order the workgroups ran in (#599).
+    (void)graph.add_pass("instance_cull_scan", rhi::PassType::compute)
+        .writes(h_chunk_counts_, rhi::ResourceUsage::buffer_write_compute) // read-modify-write
+        .execute([this](rhi::PassContext& ctx) {
+            const VkCommandBuffer cmd = ctx.cmd();
+            const Kernel& k = kernels_->scan;
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, k.pipeline.handle());
+            k.set.bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, k.pipeline.layout(), 0);
+            vkCmdDispatch(cmd,
+                          detail::groups_of(view_count_ * draw_count_total_ * lod_bucket_count, 64),
+                          1, 1);
         });
 
     (void)graph.add_pass("instance_cull_finalize", rhi::PassType::compute)
@@ -365,6 +415,7 @@ std::expected<void, core::Error> InstanceCuller::add_to_graph(rhi::RenderGraph& 
     (void)graph.add_pass("instance_cull_scatter", rhi::PassType::compute)
         .reads(h_offsets_, rhi::ResourceUsage::buffer_read_compute)
         .reads(h_decisions_, rhi::ResourceUsage::buffer_read_compute)
+        .reads(h_chunk_counts_, rhi::ResourceUsage::buffer_read_compute)
         .writes(h_visible_, rhi::ResourceUsage::buffer_write_compute)
         .execute([this, dispatch_chunks](rhi::PassContext& ctx) {
             dispatch_chunks(ctx, kernels_->scatter);
@@ -374,6 +425,8 @@ std::expected<void, core::Error> InstanceCuller::add_to_graph(rhi::RenderGraph& 
 
 void InstanceCuller::declare_reads(rhi::RenderGraph::PassBuilder& pass) const {
     if (!h_visible_.valid()) return;
+    // The GPU-sourced draws' vertex shaders read their records there.
+    if (gpu_.valid()) pass.reads(gpu_.handle, rhi::ResourceUsage::buffer_read_vertex);
     pass.reads(h_visible_, rhi::ResourceUsage::buffer_read_vertex)
         .reads(h_commands_, rhi::ResourceUsage::buffer_read_indirect)
         .reads(h_draw_counts_, rhi::ResourceUsage::buffer_read_indirect);

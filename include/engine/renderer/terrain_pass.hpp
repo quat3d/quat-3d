@@ -263,6 +263,7 @@ private:
     struct Tile {
         rhi::GpuImage         image;
         rhi::GpuImage         fields; // vista tiles: RGBA16 UNORM field maps (terrain_fields.hpp)
+        rhi::ImageView        fields_view;
         rhi::ImageView        view;
         // Curvature / flow (TerrainAttributeBaker); null: default_attributes_.
         rhi::GpuImage         attributes;

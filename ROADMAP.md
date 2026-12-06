@@ -34,6 +34,8 @@ G/R/E work, in the order of
 P8 → G17.1 → G5.1 → G15.1 → G18.1 → R23.1 → R23.2 → G19.1 → R9.5 →
 G18.2/G18.3 → E1 → G6.1 → G11.1 → G17.2 → R25.1 → R25.2/R25.3 → R24 → R23.3.
 
+**v0.4.0 scope (owner, 2026-12-04):** in-flight work plus R15.2.1, R15.2.5, R24.3, #192 and R14.4 (R15.2.4 only if the owner runs the RTX 3070 timings). Deferred to v0.5.0 or later: R14.3, R14.5, R15.2.2, R15.2.3, R16.4, R16.5.
+
 **R27 (vista terrain, owner request 2026-11-29)** runs in parallel with that
 chain on separate workers; it does not reorder it.
 
@@ -571,8 +573,33 @@ JSON-RPC over loopback TCP to the engine.
     area density (Ross 1981). `foliage-backlit` / `foliage-frontlit` CI rows.
   - [ ] **R14.3 Octahedral impostors** (Brucks 2018) for the far field,
     crossfading from the last mesh LOD and bending with the same wind.
-  - [ ] **R14.4 GPU density placement** from R10.2 terrain maps with
-    **biome recipes authored over MCP**.
+  - [x] **R14.4 GPU density placement** from R10.2 terrain maps with
+    **biome recipes authored over MCP**. A `biome` component on the terrain
+    lists recipes (model, density, min spacing; rules over height, slope,
+    aspect, an aspect-shifted tree line and the vista erosion fields; a
+    clustering noise). Candidates sit on a world-space jittered lattice
+    hashed by pcg4d (Cook 1986, Jarzynski & Olano 2020) and are kept by a
+    density compare (van Muijden 2017), so tiles meet without seams and
+    streaming never moves a placement. Three PRs: (1) the recipe model,
+    codec, inspector, `biome.preview` / `biome_preview` and the
+    deterministic CPU reference; (2) the GPU `biome_place` pass with
+    per-(tile, recipe) pools under a stated memory budget, budgeted per
+    frame like terrain synthesis, tested against the CPU reference; (3)
+    instance culling from GPU counts, with LOD, shadows, wind and picking,
+    and a screenshot row, split in two: (3a) a device-local draw arena of
+    InstanceData expanded once per placed block, drawn as GPU-sourced
+    instanced draws (culling, LOD, shadows, static velocity) under an arena
+    budget the planner charges per model part (render setting
+    `biome.arena_instances`), with `biome.status` arena fields; (3b) wind
+    and picking over the arena's ranges, and the screenshot row. Before the
+    arena default grows much past 512K, make the cull's `scan_main` a
+    two-level scan: it walks one draw's chunks serially, and one recipe part
+    can reach 8k+ chunks. Recipes compete by priority: a candidate inside
+    the clearance (canopy radius, ≤ 3 cells) of a higher-priority candidate
+    that passes its own rules is rejected. The test is non-transitive, so it
+    reaches one clearance and reads the neighbour tile that holds the
+    competitor: exact across tile edges; candidates whose competitor's tile
+    is not resident stay pending. Soil depth is R27.6.
   - [ ] **R14.5 Thick-canopy refinements** (the shadow-map thickness itself
     shipped in R14.2): count only canopy casters in the thickness (a
     first-canopy-caster depth beside the opaque one, so a thin wall in front
@@ -599,7 +626,7 @@ JSON-RPC over loopback TCP to the engine.
     estimate for ray hits beyond every cascade level's probes (their bounce
     is the open sky today). Real-GPU timings (desktop, Apple silicon) and
     any budget work they call for.
-    - [ ] **R15.2.1 GI for the forward passes.** Transparents, the ocean and
+    - [x] **R15.2.1 GI for the forward passes.** Transparents, the ocean and
       precipitation read the cache's irradiance and normalise their
       environment specular through one shared lookup (`lib/gi_lookup.slang`);
       froxel fog and lit particles read each probe's mean radiance (L0,
@@ -607,12 +634,12 @@ JSON-RPC over loopback TCP to the engine.
       interpolated between the lattice probes and weighted
       by DDGI's Chebyshev visibility from the point (so probes beyond a wall
       do not light the medium).
-    - [ ] **R15.2.2 Toroidal voxel scrolling** (#344), terrain tiles
+    - [x] **R15.2.2 Toroidal voxel scrolling** (#344), terrain tiles
       re-voxelised by footprint, instances culled to the rebuilt region.
     - [ ] **R15.2.3 Lighting at ray hits:** terrain albedo from the material
       layers, cloud shadows on the sun, sky visibility beyond the probes.
     - [ ] **R15.2.4 Real-GPU timings** and the budget work they call for.
-    - [ ] **R15.2.5 Probe spacing without per-scene tuning** (#442; options
+    - [x] **R15.2.5 Probe spacing without per-scene tuning** (#442; options
       3 and 4 of the issue; the owner chose per-scene spacing first, with the
       rule of thumb and a warning, and this later). Adaptive spacing chosen
       from the voxel scene (the free height around the camera), probes added
@@ -622,8 +649,22 @@ JSON-RPC over loopback TCP to the engine.
       picks without per-scene tuning reads within the gi-room test's bounds
       (0.75 to 1.33 of the path tracer) at
       `GpuGiRoom.IndirectLightMatchesAPathTracedReference`'s points, with the
-      GI cost stated. #504 (moment filtering residual: lobe width, octahedral
-      bilinear, rays per frame, miss clamp) is parked behind it.
+      GI cost stated. #504 (the moment filtering residual under a thin roof) was
+      fixed on its own (hit clamp, variance cap and light-bleeding reduction,
+      #597); lobe width, octahedral bilinear and rays per frame stay here.
+      **Done (PR #622):** `gi.probe_spacing_m` 0 (the default) is auto: the
+      free height around the camera picks 0.5, 0.75, 1.0 or 1.5 m
+      (`gi_auto_spacing.hpp`); gi-room reads within 0.75 to 1.33 on the
+      engine's picks (defaults except the hysteresis, 0.84, the cache's settling
+      time only). Cost, per cascade: 1.5 m 2048 probes, 1.0 m 2592, 0.75 m
+      6336, 0.5 m 16384; at 3 cascades, 128 rays, update period 4 that is
+      0.2, 0.25, 0.61 and 1.6 million rays a frame. The auto pick is held to
+      6400 probes per cascade (0.5 m falls to 0.75 m, with a warning and
+      `spacing_limited` in `render.gi.status`); a re-lattice builds the new
+      atlases alongside and retires the old ones with the frames in flight.
+      Corners below the probe spacing (0.2 m from two walls,
+      1.7 of the path tracer) stay a known limit, guarded at 1.8: #625
+      (v0.5.0).
 - [ ] **R16 — Water.** FFT ocean (JONSWAP) with single-layer water shading and
   Jolt buoyancy from a deterministic CPU height reference; later heightfield /
   shallow-water local sims and rivers from R10.2 erosion flow. *(medium)*
@@ -1062,7 +1103,10 @@ JSON-RPC over loopback TCP to the engine.
     soil depth with clustered density and competition (GDC 2017, van
     Muijden, *GPU-based procedural placement in Horizon Zero Dawn*;
     Cordonnier et al. 2017), feeding R9.2 scatter on the GPU; octahedral
-    impostors (R14) so whole forests render to the horizon.
+    impostors (R14) so whole forests render to the horizon. R14.4 already
+    places by flow, altitude tree line (aspect-shifted), slope, aspect,
+    clustering and priority / canopy-clearance competition; what remains
+    here is soil depth (and any transitive, successional competition).
 - [x] **R28 — Parallax occlusion mapping** *(owner request 2026-12-02:
   "parallax makes normal mapping look better on surfaces like brick
   walls")*. Height-field relief on materials (#400).
@@ -1386,7 +1430,7 @@ the engine.
       skirmish hash test (#462).
     - [x] **G21.0.4** The `sim_world` component and the session in Play,
       `units.spawn` / `units.query`, `sim.*` remote / MCP / Lua (#463).
-  - [ ] **G21.0b Map bake** (M, after G21.0). An `*.rtsmap` holding the
+  - [x] **G21.0b Map bake** (M, after G21.0). An `*.rtsmap` holding the
     movement grid, sectors and portals, baked from terrain, colliders and the
     navmesh, with a stale check and `rts.map.bake`.
     - [x] **G21.0b.1** The `*.rtsmap` format, the integer bake (costs, size
@@ -1394,8 +1438,16 @@ the engine.
       untrusted-input parser, the stale check, the scene gatherer (terrain,
       static box colliders, optional navmesh agreement) and the cross-OS
       golden hash.
-    - [ ] **G21.0b.2** `rts.map.bake` / `rts.map.status` over remote,
-      quat-mcp and Lua, writing and reading the sidecar file.
+    - [x] **G21.0b.3** Bakes that do not block the frame (#611): `async` bake
+      and check jobs (the scene read a few rows per frame and restarted if it
+      changes, the bake and write on a worker taken on a fixed poll in
+      reproducible runs), `rts.map.job` status and cancel over remote,
+      quat-mcp and Lua, a cached stale check, and the Simulation section's
+      map path, Bake / Check buttons, progress bar and stale badge.
+    - [x] **G21.0b.2** `rts.map.bake` / `rts.map.status` over remote,
+      quat-mcp (`rts_map_bake`, `rts_map_status`) and Lua, writing and
+      reading the sidecar file (the design's editor button follows in G21.0b.3,
+      once the bake no longer blocks the frame).
   - [ ] **G21.1 Selection and orders.** Box selection from a screen rect to
     entities (GPU-assisted for large counts), control groups, a command queue
     (move, attack, build, patrol), and formations.
@@ -1414,10 +1466,24 @@ the engine.
 
 ## E — Editor (production readiness)
 
-- [ ] **E1 — Undo/redo.** Command stack covering every editor and remote edit.
+- [x] **E1 — Undo/redo.** Command stack covering every editor and remote edit.
   The stack is an engine library (`core::CommandStack` in `engine_core`:
   apply / revert, drag merging, transactions, memory budget, clean marker)
-  that games use at runtime too (G16), not editor-only code.
+  that games use at runtime too (G16), not editor-only code. Three PRs:
+  - [x] **E1.1 The library** (`include/engine/core/command_stack.hpp`, an SDK
+    stable header; [`docs/command-stack.md`](docs/command-stack.md)):
+    `Command` (apply / revert / label / bytes / merge id), `CommandStack`
+    (execute, undo, redo, merging, transactions, a byte and entry budget,
+    the clean marker, history), `LambdaCommand` and `ValueEdit<T>`.
+  - [x] **E1.2 The editor** (`docs/command-stack.md`): inspector edits (drag merging), gizmo
+    transforms, create / delete / re-parent / rename, add / remove
+    component, through the stack; Edit > Undo / Redo and Ctrl+Z / Ctrl+Y /
+    Ctrl+Shift+Z in the E8 command registry; a dirty marker.
+  - [x] **E1.3 Remote:** `scene.create` / `update` / `remove_components` /
+    `destroy` / `set_parent` / `duplicate` / `clear` / `batch` record into the
+    editor's history (a recording call filter on the RPC server); `edit.undo`,
+    `edit.redo`, `edit.history` and the quat-mcp tools `edit_undo`,
+    `edit_redo`, `edit_history`.
 - [ ] **E2 — Project + asset database.** Project file, stable asset GUIDs
   instead of paths, import settings.
 - [ ] **E3 — Prefabs.**
@@ -1455,6 +1521,10 @@ the engine.
     enabled concept honoured by every draw path, not editor state in the
     ECS); wire Undo / Redo to E1's command stack; ImGui 1.92 dynamic font
     textures in `ImGuiPass` (free font scaling, thumbnails for E6).
+    Progress: the `visibility` component, its derived `Hidden` / `Disabled`
+    tags and `visibility_system` (b1, no draw change yet) are in; the draw
+    paths and simulation systems follow in separate PRs. The Hierarchy's eye
+    toggle and Enable / Disable context entries (b4) write the component.
     Done in the #52 follow-up PR: a forced `QUAT_EDITOR_THEME` is not saved;
     re-parenting under a zero-scaled parent is refused; scene paths must be
     valid UTF-8; escaping file symlinks are not listed; snap steps are

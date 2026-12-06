@@ -30,8 +30,10 @@ __exported import pick;
 import shading_model;
 
 // Mirrors engine::renderer::GBufferPushConstants (256 bytes). Everything is
-// per pass except has_prev_positions / prev_positions and wind_draw, which
-// the pass pushes per draw.
+// per pass except instances, motion, has_motion, has_prev_positions /
+// prev_positions, wind_draw and pick_base, which the pass pushes per draw:
+// a draw reads its records from the list's array or from a GPU-written one
+// (R14.4, the biome arena, whose draws have no motion records).
 //
 // prev_positions lives here rather than in InstanceMotion: MoltenVK's SPIR-V
 // -> MSL translator (SPIRV-Cross) folds the index of an OpPtrAccessChain on a
@@ -78,6 +80,10 @@ public struct GBufferPushConstants {
     public InstanceWind*    wind;
     public FoliageWindDraw* wind_draws;
     public uint             wind_draw;
+    // Per draw: added to the record index to make the pick id (render.pick):
+    // 0 for the list's records (the id indexes its owners), past them for a
+    // GPU-written array's.
+    public uint             pick_base;
 }
 [[vk::push_constant]] public GBufferPushConstants pc;
 
@@ -264,7 +270,7 @@ public GBufferVertex gbuffer_vertex_base(GBufferVsIn input) {
                        ((asuint(visible.fade) >> 31) << 1) |
                        (uint(round(saturate(abs(visible.fade)) * 65535.0)) << 16);
     v.base = o;
-    v.slot = instance;
+    v.slot = instance + pc.pick_base;
     v.origin = inst.world_position(float3(0.0, 0.0, 0.0)).xyz;
     return v;
 }

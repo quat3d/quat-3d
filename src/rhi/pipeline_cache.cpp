@@ -12,6 +12,7 @@
 #include "engine/core/log.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/rhi/device.hpp"
+#include "engine/rhi/spirv_validate.hpp"
 #include "pipeline_layout_check.hpp"
 
 namespace engine::rhi {
@@ -26,25 +27,6 @@ namespace {
 
 [[nodiscard]] std::unexpected<core::Error> fail(std::string what) {
     return std::unexpected(core::Error{std::move(what)});
-}
-
-[[nodiscard]] std::expected<std::vector<std::uint32_t>, core::Error>
-read_spirv(const std::string& path) {
-    std::ifstream file(core::path_from_utf8(path), std::ios::binary | std::ios::ate);
-    if (!file) {
-        return fail("cannot open SPIR-V file: " + path);
-    }
-    const std::streamsize bytes = file.tellg();
-    if (bytes <= 0 || bytes % 4 != 0) {
-        return fail("invalid SPIR-V size: " + path);
-    }
-    std::vector<std::uint32_t> words(static_cast<std::size_t>(bytes) / 4);
-    file.seekg(0);
-    file.read(reinterpret_cast<char*>(words.data()), bytes);
-    if (!file) {
-        return fail("failed reading SPIR-V file: " + path);
-    }
-    return words;
 }
 
 [[nodiscard]] std::expected<std::string, core::Error> read_text(const std::string& path) {
@@ -173,7 +155,7 @@ std::uint32_t ManagedPipeline::generation() const { return slot_ ? slot_->genera
 
 std::expected<LoadedShader, core::Error>
 PipelineCache::read_shader(const std::string& key, ShaderLoadOptions options) const {
-    auto words = read_spirv(key);
+    auto words = read_spirv_file(key);
     if (!words) return std::unexpected(words.error());
     if (options.strict_float) {
         // With every 32-bit float control the device offers: MoltenVK

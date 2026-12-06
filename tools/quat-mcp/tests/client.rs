@@ -221,7 +221,7 @@ async fn a_closed_port_refuses_and_stays_reserved() {
         assert_ne!(other, addr, "handed out twice");
         more.push((guard, other));
     }
-    // Released, the port is free for an engine to come up on.
+    // Released, the port is free to bind again.
     drop(held);
     tokio::net::TcpListener::bind(addr).await.unwrap();
 }
@@ -242,18 +242,18 @@ async fn engine_down_then_up() {
     );
     assert!(text.contains("QUAT_REMOTE="), "{text}");
 
-    drop(held);
-    let engine = MockEngine::start_on(&addr, None, echo).await;
+    // The engine comes up on the very socket that held the port.
+    let engine = held.start_engine(None, echo).await;
     assert_eq!(c.call("echo", Some(json!(2))).await.unwrap(), json!(2));
 
-    // The engine quits and comes back on the same port.
-    engine.shutdown();
+    // The engine quits and comes back on the same port, which stays bound.
+    let down = engine.quit().await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(matches!(
         c.call("echo", None).await.unwrap_err(),
         EngineError::Connect { .. } | EngineError::Disconnected { .. }
     ));
-    let _engine = MockEngine::start_on(&addr, None, echo).await;
+    let _engine = down.start(None, echo).await;
     assert_eq!(c.call("echo", Some(json!(3))).await.unwrap(), json!(3));
 }
 
@@ -358,11 +358,12 @@ async fn token_file_is_read_again_for_every_connection() {
         Some(json!({"token": "first-run-token"}))
     );
 
-    // The engine restarts with a new token and rewrites the file.
-    engine.shutdown();
+    // The engine restarts with a new token and rewrites the file; its port
+    // stays bound meanwhile.
+    let down = engine.quit().await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     std::fs::write(&file, "second-run-token\n").unwrap();
-    let engine = MockEngine::start_on(&addr, Some("second-run-token"), echo).await;
+    let engine = down.start(Some("second-run-token"), echo).await;
     let mut result = c.call("echo", Some(json!(2))).await;
     if matches!(result, Err(EngineError::Disconnected { .. })) {
         result = c.call("echo", Some(json!(2))).await; // the old connection's last gasp

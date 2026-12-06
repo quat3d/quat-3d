@@ -606,6 +606,23 @@ if q.total > 10 then
 end
 ```
 
+## `rts` (G21.0b)
+
+The RTS map bake, through the same surface as the remote `rts.map.*` methods
+([`remote-control.md`](remote-control.md#rts-map-bake-roadmap-g210b): the
+sim reads the baked `*.rtsmap`, never the terrain).
+
+| Call | Result |
+|---|---|
+| `rts.map.bake{path, origin?, size?, navmesh?, radii_cm?, max_slope_cm_per_m?, async?}` | `{path, width, height, origin, sectors, portals, links, bytes, hash, source_hash, navmesh}`; writes the project-relative `.rtsmap`. |
+| `rts.map.status{path, async?}` | The same plus `stale` (and `stale_reason`). |
+| `rts.map.job{id?, cancel?}` | An async job's `{state, progress, result?, error?}` (`async = true` returns `{job}` at once); no `id` lists the jobs. |
+
+```lua
+local status = rts.map.status({ path = "maps/skirmish.rtsmap" })
+if status.stale then rts.map.bake({ path = "maps/skirmish.rtsmap" }) end
+```
+
 ## `ocean`
 
 The scene's FFT ocean (R16.1): the same surface as the remote `ocean.*`

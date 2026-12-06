@@ -594,12 +594,25 @@ the cache service's rate limit. A job only starts when the jobs it needs
 have finished, so on the full tier `linux-build` builds just the game and
 `linux-tests` compiles the engine a second time in parallel (a build-tree
 artifact for the tests would be gigabytes of objects). Each row file
-(`scripts/screenshots/<scene>.json`) may name its shard (`"shard": K`),
-balanced on lavapipe render times; the last shard takes every row that
-names none, and keeps the time-of-day
+(`scripts/screenshots/<scene>.json`) may name its shard (`"shard": K`);
+the last shard takes every row that names none, and keeps the time-of-day
 rows together, though the merge job also re-runs their order check over
-all shards' rows, so it does not depend on where they land. The determinism
-step fails if `mountain-forest` or `showcase` is no longer a scene.
+all shards' rows, so it does not depend on where they land. **The shards are
+balanced by measured time (#606):** `scripts/screenshot_shards.py` assigns
+the scenes longest first to the least loaded shard (greedy
+longest-processing-time) from `scripts/screenshot_timings.json`, the seconds
+each scene took (the median over ten full-tier runs), counting the Determinism scenes twice
+(the shard renders them again). A slow shard 3/3 had set the critical path at
+~55 minutes against ~20 for the others; the plan puts all three at about 32
+minutes of captures. After adding a scene or when one gets slower, take the
+`results.tsv` of each shard artifact of several recent runs (artifacts
+`linux-screenshots-shard-*`; the median is taken over the files), run `scripts/screenshot_shards.py refresh
+<results.tsv>...` and then `apply` (it rewrites the rows' `"shard"` fields;
+`plan` shows the loads, `check` fails when the rows are not the plan).
+`tests/scripts/screenshot_rows_shards_test.py` requires a measured time for
+every row and the committed shards within 10 % of each other. Runner speed
+varies by about 1.5x, so the plan aims at balance on average. The determinism
+step fails if `mountain-forest`, `showcase`, `scatter-curves` or `vista` is no longer a scene.
 
 **Re-runs and artifacts.** "Re-run failed jobs" re-runs only the failed jobs
 and their dependents, so a job re-run in attempt 2 must find the artifacts
@@ -878,6 +891,16 @@ Gates and policies:
   newer runner compiler emits must not block a release. A pull request
   changing the build or `release.yml` is checked with a manual
   `release.yml` run, which does not publish.
+- **entt's asserts are on** in every CI build: CI configures with
+  `-DENGINE_ENTT_ASSERTS=ON`, which force-includes
+  `include/engine/core/entt_assert.hpp` so `ENTT_ASSERT` prints the failed
+  check and aborts in the release preset too (entt otherwise uses `<cassert>`,
+  which `NDEBUG` removes, and misuse such as emplacing a component the entity
+  already has silently corrupts a pool: #620). Shipping and `release.yml`
+  builds leave it off, since the checks sit on ECS hot paths. When a test
+  aborts with `ENTT_ASSERT failed: ...`, the line names the entt check and the
+  header line; fix the caller (`replace`/`emplace_or_replace`/`get_or_emplace`
+  instead of a second `emplace`). Debug builds have the asserts without the flag.
 - **Validation:** the Linux and Windows GPU tests run with
   `QUAT_VALIDATION=1` (see Testing): a validation error fails the test that
   caused it. macOS (MoltenVK, informational) runs without the layer.
@@ -910,12 +933,26 @@ Gates and policies:
   the async work, and lavapipe's seconds-long frames hid it: an NVIDIA L4
   rendered the vista scene in 2 s and captured its placeholder. The
   `Determinism check`
-  step renders `mountain-forest` and `showcase` a second time, in the
-  screenshot shard that rendered them, with the same binary, and requires
+  step renders `mountain-forest`, `showcase`, `scatter-curves` and `vista` a second
+  time, in the screenshot shard that rendered them, with the same binary, and requires
   the PPM to be bit-identical to the Screenshots step's
   (`scripts/compare_ppm.py`); on failure the PPMs are uploaded as
   `linux-determinism-<shard index>`. New per-frame state must read the frame
-  `dt`, not a clock.
+  `dt`, not a clock. **Asynchronous results land in lockstep (#529).** A
+  worker thread finishes in wall-clock time, so a result polled with
+  `wait_for(0)` lands on a frame that varies from run to run (vista's world
+  solve takes about 4 s: frame 2 or 3 of a run whose frames take 1.7 s), and
+  every GPU slice after it moves one frame with it; the cloud march's
+  temporal history carries that offset into the captured frame, and TAA
+  amplifies it (clouds and TAA off: two runs were bit-identical). A reproducible
+  run (a fixed frame time: `QUAT_FIXED_DT`, and every bounded run, whose
+  frames `AppConfig` fixes at 1/60 s) turns on `engine::core::set_async_lockstep`:
+  a poll site that uses `core::async_result_ready` (the vista world solve, the
+  far-field streamer, the vista GPU-vs-CPU probe) consumes its result on a
+  fixed poll and waits for the worker if needed. New code that polls a job
+  future whose result changes what a frame draws uses it too, but only for a
+  worker that never needs the main thread (the terrain streamer's external GPU
+  jobs progress between frames and would deadlock in the wait).
 - **Frame sequences (#455; with `QUAT_HEADLESS=1` too):** `QUAT_SCREENSHOT_SEQUENCE=<first>:<last>`
   with `QUAT_SCREENSHOT=<dir>/frame_%05d.ppm` writes every frame of the
   inclusive range, numbered by frame index, and ends the run after `last`

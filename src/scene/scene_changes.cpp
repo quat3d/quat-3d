@@ -39,22 +39,29 @@ SceneChangeLog::EntityChange& SceneChangeLog::touch(entt::entity entity) {
 }
 
 void SceneChangeLog::entity_created(entt::entity entity) {
+    ++changes_;
     EntityChange& c = touch(entity);
     c.created = true;
     c.destroyed = false; // an id recycled within the frame is a new entity
 }
 
 void SceneChangeLog::entity_destroyed(entt::entity entity) {
+    ++changes_;
     touch(entity).destroyed = true;
 }
 
 void SceneChangeLog::component_changed(entt::entity entity, std::string_view component) {
+    ++changes_;
     EntityChange& c = touch(entity);
     c.changed = true;
     c.components |= component_bit(component);
 }
 
-void SceneChangeLog::scene_loaded() { loaded_ = true; }
+void SceneChangeLog::scene_loaded() {
+    loaded_ = true;
+    ++loads_;
+    ++changes_;
+}
 
 void SceneChangeLog::selection_changed(entt::entity selected) {
     selection_dirty_ = true;

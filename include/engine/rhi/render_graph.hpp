@@ -11,6 +11,7 @@
 #include "engine/core/error.hpp"
 #include "engine/core/profile_names.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
+#include "engine/rhi/resource_handle.hpp"
 
 namespace engine::rhi {
 
@@ -50,13 +51,6 @@ enum class ResourceUsage : std::uint8_t {
 // are derived from ResourceUsage) but documents intent and lets the executor
 // group/annotate passes later.
 enum class PassType : std::uint8_t { graphics, compute, transfer };
-
-// Opaque handle into a RenderGraph's resource table. Returned by import_image /
-// create_transient_image and handed to PassBuilder::reads / writes.
-struct ResourceHandle {
-    std::uint32_t index = UINT32_MAX;
-    [[nodiscard]] bool valid() const { return index != UINT32_MAX; }
-};
 
 // Concrete Vulkan objects backing a graph resource, resolved at compile time.
 // Image resources fill image/view/format/extent; buffer resources fill
