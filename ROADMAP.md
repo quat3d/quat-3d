@@ -1522,9 +1522,17 @@ the engine.
     ECS); wire Undo / Redo to E1's command stack; ImGui 1.92 dynamic font
     textures in `ImGuiPass` (free font scaling, thumbnails for E6).
     Progress: the `visibility` component, its derived `Hidden` / `Disabled`
-    tags and `visibility_system` (b1, no draw change yet) are in; the draw
-    paths and simulation systems follow in separate PRs. The Hierarchy's eye
-    toggle and Enable / Disable context entries (b4) write the component.
+    tags and `visibility_system` (b1), the raster draw paths (b2: colour,
+    shadows, GI voxelisation and rain occlusion through the shared draw
+    lists, picking, point lights, the sun, instanced draws, decals, biome
+    foliage) and the Hierarchy's eye toggle and Enable / Disable context
+    entries (b4, which write the component) are in. Next (b3): particles,
+    grass, terrain, ocean and other GPU systems that do not read the draw
+    lists, `enabled == false` simulation (scripts, behaviours, physics
+    bodies).
+    ImGui 1.92 dynamic font textures (E8.4c) are in `ImGuiPass`
+    (`ImGuiTextures`): glyphs bake on demand, any font size, no atlas rebuild
+    on a DPI change.
     Done in the #52 follow-up PR: a forced `QUAT_EDITOR_THEME` is not saved;
     re-parenting under a zero-scaled parent is refused; scene paths must be
     valid UTF-8; escaping file symlinks are not listed; snap steps are

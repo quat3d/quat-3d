@@ -66,10 +66,12 @@ void joint_system(entt::registry& registry, physics::PhysicsWorld& world) {
     for (const PhysicsWorld::OwnedBody& oj : world.owned_joints()) {
         const auto e = static_cast<entt::entity>(oj.owner);
         const auto* j = registry.valid(e) ? registry.try_get<Joint>(e) : nullptr;
-        if (j == nullptr || j->constraint != oj.body) world.remove_joint(oj.body);
+        if (j == nullptr || j->constraint != oj.body || registry.all_of<Disabled>(e)) {
+            world.remove_joint(oj.body); // a disabled entity (E8.4b) drops its constraint
+        }
     }
 
-    for (auto [e, j] : registry.view<Joint>().each()) {
+    for (auto [e, j] : registry.view<Joint>(entt::exclude<Disabled>).each()) {
         if (j.constraint != PhysicsWorld::invalid_body && world.has_joint(j.constraint)) continue;
         // Not built yet, or a body was rebuilt (removing a body removes its
         // joints): (re)build once both bodies exist.

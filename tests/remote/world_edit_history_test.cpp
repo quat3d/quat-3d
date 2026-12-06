@@ -5,12 +5,15 @@
 
 #include <expected>
 #include <filesystem>
+#include <fstream>
+#include <vector>
 #include <string>
 
 #include <gtest/gtest.h>
 
 #include "engine/scene/edit_history.hpp"
 #include "engine/scene/scene_changes.hpp"
+#include "engine/terrain/vista_params.hpp"
 #include "remote/world_fixture.hpp"
 
 namespace {
@@ -179,13 +182,135 @@ TEST_F(EditHistoryCommands, ARemoteEditAndAnEditorStepShareOneHistory) {
     EXPECT_EQ(entity_count(), 0U);
 }
 
-TEST_F(EditHistoryCommands, ASceneTooLargeToSnapshotForgetsTheHistory) {
+TEST_F(EditHistoryCommands, AWholeSceneStepPastTheCapForgetsTheHistory) {
     ok("scene.create", {{"name", "first"}});
     ASSERT_EQ(history.stack.undo_count(), 1U);
     for (int i = 0; i < 20'001; ++i) (void)scene.create_entity("filler");
-    history.begin_frame(&scene, true, true); // the loop above is not an edit to record
-    ok("scene.create", {{"name", "last"}});
-    EXPECT_EQ(history.stack.undo_count(), 0U) << "past the cap the edit happens and the history is dropped";
+    history.begin_frame(&scene, true, true);
+    // A batch snapshots the whole scene: past the cap the edit happens and the
+    // history is dropped rather than left stale.
+    const Json commands = {{{"method", "scene.create"}, {"params", {{"name", "last"}}}}};
+    ok("scene.batch", {{"commands", commands}});
+    EXPECT_EQ(history.stack.undo_count(), 0U);
+}
+
+TEST_F(EditHistoryCommands, ASubtreeStepRecordsInALargeScene) {
+    for (int i = 0; i < 20'001; ++i) (void)scene.create_entity("filler");
+    history.begin_frame(&scene, true, true);
+    const Json made = ok("scene.create", {{"name", "last"}});
+    EXPECT_EQ(history.stack.undo_count(), 1U) << "a step that names what it touches has no size cap";
+    ok("edit.undo");
+    EXPECT_FALSE(reg().valid(entity(made["id"])));
+    EXPECT_EQ(entity_count(), 20'001U);
+}
+
+TEST_F(EditHistoryCommands, AStructuralUndoLeavesEditsElsewhereAlone) {
+    const Json a = ok("scene.create", {{"name", "a"}});
+    const Json lamp = ok("scene.create", {{"name", "lamp"}, {"components", {{"point_light", {{"radius", 3}}}}}});
+    // An edit the history does not track (a panel, a script) on an entity the
+    // next steps never touch.
+    reg().get<s::PointLight>(entity(lamp["id"])).radius = 42.0F;
+    const Json kid = ok("scene.create", {{"name", "kid"}, {"parent", a["id"]}});
+    ok("edit.undo"); // takes back the create of `kid`
+    EXPECT_FALSE(reg().valid(entity(kid["id"])));
+    EXPECT_FLOAT_EQ(reg().get<s::PointLight>(entity(lamp["id"])).radius, 42.0F)
+        << "undo restores the entities the step touched, not the whole scene";
+    ASSERT_TRUE(reg().all_of<s::Children>(entity(a["id"])) ? reg().get<s::Children>(entity(a["id"])).entities.empty() : true);
+}
+
+TEST_F(EditHistoryCommands, ADeleteUndoRestoresTheSubtreeAndTheParentsChildren) {
+    const Json root = ok("scene.create", {{"name", "root"}});
+    const Json mid = ok("scene.create", {{"name", "mid"}, {"parent", root["id"]}});
+    const Json leaf = ok("scene.create", {{"name", "leaf"}, {"parent", mid["id"]},
+                                          {"components", {{"point_light", {{"radius", 5}}}}}});
+    ok("scene.destroy", {{"entity", mid["id"]}});
+    EXPECT_FALSE(reg().valid(entity(mid["id"])));
+    EXPECT_FALSE(reg().valid(entity(leaf["id"])));
+    EXPECT_TRUE(reg().get<s::Children>(entity(root["id"])).entities.empty());
+    ok("edit.undo");
+    ASSERT_TRUE(reg().valid(entity(leaf["id"])));
+    EXPECT_EQ(reg().get<s::Parent>(entity(leaf["id"])).entity, entity(mid["id"]));
+    EXPECT_FLOAT_EQ(reg().get<s::PointLight>(entity(leaf["id"])).radius, 5.0F);
+    ASSERT_EQ(reg().get<s::Children>(entity(root["id"])).entities.size(), 1U);
+    ok("edit.redo");
+    EXPECT_FALSE(reg().valid(entity(mid["id"])));
+    EXPECT_TRUE(reg().get<s::Children>(entity(root["id"])).entities.empty());
+}
+
+TEST_F(EditHistoryCommands, ASpawnedModelUnderAParentUndoesAndRelinksTheParent) {
+    services.project_root = [] { return std::filesystem::temp_directory_path(); };
+    services.spawn_model = [this](const std::filesystem::path&)
+        -> std::expected<std::vector<entt::entity>, engine::core::Error> {
+        const entt::entity root = scene.create_entity("model");
+        const entt::entity child = scene.create_entity("model child");
+        scene.set_parent(child, root);
+        return std::vector<entt::entity>{root};
+    };
+    register_commands();
+    history.begin_frame(&scene, true, false);
+    {
+        std::ofstream(std::filesystem::temp_directory_path() / "e1_spawn_test.glb") << "x";
+    }
+    const Json holder = ok("scene.create", {{"name", "holder"}});
+    reg().emplace<s::PointLight>(entity(holder["id"])).lumens = 5.0F;
+    const Json r = ok("asset.spawn_model", {{"path", "e1_spawn_test.glb"}, {"parent", holder["id"]}});
+    const entt::entity root = entity(r["roots"][0]);
+    ASSERT_EQ(reg().get<s::Children>(entity(holder["id"])).entities.size(), 1U);
+    EXPECT_EQ(history.stack.undo_count(), 2U);
+
+    reg().get<s::PointLight>(entity(holder["id"])).lumens = 6.0F; // outside the step
+    ok("edit.undo");
+    EXPECT_FALSE(reg().valid(root));
+    EXPECT_TRUE(!reg().all_of<s::Children>(entity(holder["id"])) ||
+                reg().get<s::Children>(entity(holder["id"])).entities.empty())
+        << "the parent no longer lists the model";
+    EXPECT_FLOAT_EQ(reg().get<s::PointLight>(entity(holder["id"])).lumens, 6.0F)
+        << "the parent is relinked, not rebuilt";
+    ok("edit.redo");
+    ASSERT_TRUE(reg().valid(root));
+    EXPECT_EQ(reg().get<s::Parent>(root).entity, entity(holder["id"]));
+    EXPECT_EQ(reg().get<s::Children>(entity(holder["id"])).entities.size(), 1U);
+    std::filesystem::remove(std::filesystem::temp_directory_path() / "e1_spawn_test.glb");
+}
+
+TEST_F(EditHistoryCommands, ABatchMixingACreateAndAnUpdateIsOneStep) {
+    const Json lamp = ok("scene.create", {{"name", "lamp"}, {"components", {{"point_light", {{"radius", 3}}}}}});
+    ASSERT_EQ(history.stack.undo_count(), 1U);
+    const Json commands = {
+        {{"method", "scene.create"}, {"params", {{"name", "extra"}}}},
+        {{"method", "scene.update"},
+         {"params", {{"entity", lamp["id"]}, {"components", {{"point_light", {{"radius", 9}}}}}}}}};
+    ok("scene.batch", {{"commands", commands}});
+    EXPECT_EQ(history.stack.undo_count(), 2U);
+    ok("edit.undo");
+    EXPECT_FLOAT_EQ(reg().get<s::PointLight>(entity(lamp["id"])).radius, 3.0F);
+    EXPECT_EQ(entity_count(), 1U);
+}
+
+TEST_F(EditHistoryCommands, DestroyUndoKeepsAReferenceToTheDestroyedEntityValid) {
+    const Json a = ok("scene.create", {{"name", "a"}});
+    const Json b = ok("scene.create", {{"name", "b"}});
+    reg().emplace<s::Joint>(entity(b["id"])).target = entity(a["id"]);
+    ok("scene.destroy", {{"entity", a["id"]}});
+    ok("edit.undo");
+    ASSERT_TRUE(reg().valid(entity(a["id"])));
+    EXPECT_TRUE(reg().get<s::Joint>(entity(b["id"])).target == entity(a["id"]));
+}
+
+TEST_F(EditHistoryCommands, ATerrainEditIsAStep) {
+    const entt::entity terrain = reg().create();
+    reg().emplace<s::Terrain>(terrain).regenerate = false;
+    reg().emplace<s::Transform>(terrain);
+    const auto synthesis_before = reg().get<s::Terrain>(terrain).params.synthesis;
+    ASSERT_EQ(synthesis_before, engine::terrain::Synthesis::classic);
+    ok("terrain.set", {{"fields", {{"synthesis", "vista"}, {"relief", 2800}}}});
+    EXPECT_EQ(reg().get<s::Terrain>(terrain).params.synthesis, engine::terrain::Synthesis::vista);
+    EXPECT_EQ(ok("edit.history")["undo"][0], "Edit Terrain");
+    ok("edit.undo");
+    EXPECT_EQ(reg().get<s::Terrain>(terrain).params.synthesis, synthesis_before)
+        << "the terrain is back to what it was";
+    ok("edit.redo");
+    EXPECT_EQ(reg().get<s::Terrain>(terrain).params.synthesis, engine::terrain::Synthesis::vista);
 }
 
 TEST_F(EditHistoryCommands, ASaveMarksTheHistoryClean) {

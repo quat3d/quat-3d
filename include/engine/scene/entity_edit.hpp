@@ -24,6 +24,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <vector>
 
 #include <entt/entity/entity.hpp>
 #include <nlohmann/json.hpp>
@@ -76,5 +77,13 @@ make_entity_edit(Scene& scene, entt::entity entity, std::string label, EntityVal
 // CommandStack::record after the edit was made.
 [[nodiscard]] std::unique_ptr<core::Command>
 make_scene_edit(Scene& scene, std::string label, SceneSnapshot before, SceneSnapshot after);
+
+// A structural edit that touched a few entities (`touched`: everything either
+// snapshot can hold, created entities included): those before and after.
+// Reverting and re-applying put exactly them back (restore_entities), leaving
+// the rest of the scene, and anything edited there since, alone.
+[[nodiscard]] std::unique_ptr<core::Command>
+make_subtree_edit(Scene& scene, std::string label, EntitySnapshot before, EntitySnapshot after,
+                  std::vector<entt::entity> touched);
 
 } // namespace engine::scene

@@ -64,7 +64,8 @@ void DecalRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t s
         (void)textures_->poll();
         textures_->begin_frame();
     }
-    const auto view = registry.view<const sc::Transform, const sc::Decal>();
+    // Hidden (own or inherited, E8.4b) decals project nothing.
+    const auto view = registry.view<const sc::Transform, const sc::Decal>(entt::exclude<sc::Hidden>);
     if (view.begin() == view.end() || failed_ || slot >= passes_.size()) {
         gpu_cache_.end_frame(); // drops the records of decals that are gone
         return;

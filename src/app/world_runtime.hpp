@@ -253,7 +253,7 @@ public:
     // terrain.status, issue #39).
     [[nodiscard]] engine::remote::TerrainStatus terrain_status() const;
     [[nodiscard]] bool terrain_drawable() const {
-        return terrain_present_ && terrain_pass_.has_tiles();
+        return terrain_present_ && !terrain_hidden_ && terrain_pass_.has_tiles();
     }
     [[nodiscard]] engine::renderer::TerrainPass& terrain_pass() { return terrain_pass_; }
     // GPU grass (R9.3); null before init().
@@ -351,6 +351,7 @@ private:
     glm::vec3 terrain_anchor_{0.0F};
     float     terrain_snowline_ = 110.0F;
     bool      terrain_present_ = false;
+    bool      terrain_hidden_ = false; // the Terrain entity is Hidden: not drawn (E8.4b)
     bool      terrain_stream_mode_ = false;
 
     NavmeshState nav_;

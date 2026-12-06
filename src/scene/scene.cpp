@@ -188,7 +188,8 @@ void transform_system(entt::registry& registry) {
 void render_collect_system(const entt::registry& registry,
                            std::vector<renderer::DrawItem>& out) {
     out.clear();
-    for (auto [e, t, mr] : registry.view<const Transform, const MeshRenderer>().each()) {
+    for (auto [e, t, mr] :
+         registry.view<const Transform, const MeshRenderer>(entt::exclude<Hidden>).each()) {
         renderer::DrawItem item;
         item.model = t.world;
         item.mesh = mr.mesh.valid() ? &*mr.mesh : nullptr;

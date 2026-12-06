@@ -54,7 +54,8 @@ std::expected<void, core::Error> EditHistory::check_scene(Scene& scene) {
 
 void EditHistory::begin_frame(Scene* scene, bool recording, bool scene_swap_expected) {
     recording_ = recording && scene != nullptr;
-    structural_this_frame_ = false;
+    structural_whole_ = false;
+    structural_touched_.clear();
     if (scene == nullptr) {
         synced_ = false;
         return;
@@ -78,11 +79,13 @@ void EditHistory::begin_frame(Scene* scene, bool recording, bool scene_swap_expe
         // scene), so forget it. Play / Stop swap the scene and put it back.
         if (!scene_swap_expected) (void)stack.clear();
         seen_loads_ = loads;
+        cache_entity_ = entt::null;
     }
 }
 
 void EditHistory::reset() {
     (void)stack.clear();
+    cache_entity_ = entt::null; // the scene is being replaced
     // The scene is being replaced: the next frame re-reads the load counter.
     synced_ = false;
 }
@@ -95,7 +98,16 @@ PendingPropertyEdit EditHistory::begin_property_edit(Scene& scene, entt::entity 
     }
     pending.scene = &scene;
     pending.entity = entity;
-    pending.before = capture_entity_values(scene, entity);
+    const SceneChangeLog* log = change_log(scene.registry());
+    pending.changes = log != nullptr ? log->change_count() : 0;
+    if (log != nullptr && cache_entity_ == entity && cache_changes_ == pending.changes) {
+        pending.before = cache_values_; // nothing changed since it was read
+    } else {
+        pending.before = capture_entity_values(scene, entity);
+        cache_entity_ = entity;
+        cache_values_ = pending.before;
+        cache_changes_ = pending.changes;
+    }
     pending.active = pending.before.exists;
     return pending;
 }
@@ -103,13 +115,20 @@ PendingPropertyEdit EditHistory::begin_property_edit(Scene& scene, entt::entity 
 void EditHistory::end_property_edit(PendingPropertyEdit& pending, std::uint64_t merge_target) {
     if (!pending.active) return;
     pending.active = false;
-    if (structural_this_frame_ || !recording()) return;
+    if (!recording()) return;
+    // A structural edit this frame replaces the frame's property edit when it
+    // may have touched the entity (or the whole scene); an edit of another
+    // entity stands.
+    if (structural_whole_ || structural_touched_.contains(pending.entity)) return;
+    const SceneChangeLog* log = change_log(pending.scene->registry());
     EntityValues after = capture_entity_values(*pending.scene, pending.entity);
+    cache_entity_ = pending.entity;
+    cache_values_ = after;
+    cache_changes_ = log != nullptr ? log->change_count() : 0;
     if (!after.exists || after == pending.before) return;
     std::string label = describe_edit(pending.before, after);
     (void)stack.record(make_entity_edit(*pending.scene, pending.entity, std::move(label),
-                                               std::move(pending.before), std::move(after),
-                                               merge_target));
+                                        std::move(pending.before), std::move(after), merge_target));
 }
 
 PendingSceneEdit EditHistory::begin_scene_edit(Scene& scene) {
@@ -121,22 +140,58 @@ PendingSceneEdit EditHistory::begin_scene_edit(Scene& scene) {
     return pending;
 }
 
+PendingSceneEdit EditHistory::begin_scene_edit(Scene& scene,
+                                               std::span<const entt::entity> affected,
+                                               std::span<const entt::entity> linked) {
+    PendingSceneEdit pending;
+    if (!recording()) return pending;
+    pending.scene = &scene;
+    pending.subtree = true;
+    pending.affected.assign(affected.begin(), affected.end());
+    pending.linked.assign(linked.begin(), linked.end());
+    pending.before_affected = capture_entities(scene, pending.affected, pending.linked);
+    for (const entt::entity e : scene.registry().view<entt::entity>()) pending.ids_before.push_back(e);
+    pending.active = true;
+    return pending;
+}
+
 void EditHistory::end_scene_edit(PendingSceneEdit& pending, std::string label, bool commit,
                                  bool editor_frame) {
     if (!pending.active) return;
     pending.active = false;
     if (!commit || !recording()) return;
-    if (editor_frame) structural_this_frame_ = true;
-    SceneSnapshot after = capture_scene(*pending.scene, SnapshotMode::exact);
-    (void)stack.record(make_scene_edit(*pending.scene, std::move(label),
-                                              std::move(pending.before), std::move(after)));
+    Scene& scene = *pending.scene;
+    if (!pending.subtree) {
+        if (editor_frame) structural_whole_ = true;
+        SceneSnapshot after = capture_scene(scene, SnapshotMode::exact);
+        (void)stack.record(make_scene_edit(scene, std::move(label), std::move(pending.before),
+                                           std::move(after)));
+        stack.seal();
+        return;
+    }
+    // Everything the edit may have touched: what it listed, and what it created.
+    std::unordered_set<entt::entity> known(pending.ids_before.begin(), pending.ids_before.end());
+    std::vector<entt::entity> touched = std::move(pending.affected);
+    for (const entt::entity e : scene.registry().view<entt::entity>()) {
+        if (!known.contains(e)) touched.push_back(e);
+    }
+    // Each entity once (and no null): the command keeps this list.
+    std::unordered_set<entt::entity> seen;
+    std::erase_if(touched, [&](entt::entity e) { return e == entt::null || !seen.insert(e).second; });
+    if (editor_frame) {
+        structural_touched_.insert(touched.begin(), touched.end());
+        structural_touched_.insert(pending.linked.begin(), pending.linked.end());
+    }
+    EntitySnapshot after = capture_entities(scene, touched, pending.linked);
+    (void)stack.record(make_subtree_edit(scene, std::move(label), std::move(pending.before_affected),
+                                         std::move(after), std::move(touched)));
     stack.seal();
 }
 
 void EditHistory::record_rename(Scene& scene, entt::entity entity, std::string_view before,
                                 std::string_view after) {
     if (!recording() || before == after) return;
-    structural_this_frame_ = true; // the frame's property scope must not record it again
+    structural_touched_.insert(entity); // the frame's property scope must not record it again
     EntityValues now = capture_entity_values(scene, entity);
     if (!now.exists) return;
     EntityValues was = now;
