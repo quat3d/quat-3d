@@ -4,8 +4,8 @@
     {"name": "Sun", "parent": -1, "transform": {"position": [0, 10, 0]}, "dir_light": {"direction": [-0.45, -0.8, -0.4], "color": [1.0, 0.95, 0.88], "intensity": 4.0}},
     {"name": "Ground", "parent": -1, "transform": {"position": [0, -0.5, 0], "scale": [40, 1, 40]}, "primitive": {"shape": "cube", "color": "#6f8f5a", "roughness": 0.9}},
     {"name": "Camera", "parent": -1, "transform": {"position": [0, 1.5, 4.2], "look_at": [0, 1.0, 0]}, "camera": {"fov_deg": 45, "near": 0.1, "far": 500, "active": true}},
-    {"name": "campfire", "parent": -1, "transform": {"position": [0, 0.25, 0]}, "primitive": {"shape": "sphere", "color": "#c05020", "roughness": 0.6},
-     "audio_source": {"clip": "assets/audio/weather/thunder.wav", "bus": "ambience", "volume": 0.8, "loop": true, "spatial": true, "min_distance": 1.5, "max_distance": 40}},
+    {"name": "fire", "parent": -1, "transform": {"position": [0, 0.25, 0]}, "primitive": {"shape": "sphere", "color": "#c05020", "roughness": 0.6}},
+    {"name": "campfire", "parent": -1, "transform": {"position": [0, 0.25, 0]}, "audio_source": {"clip": "assets/audio/weather/thunder.wav", "bus": "ambience", "volume": 0.8, "loop": true, "spatial": true, "min_distance": 1.5, "max_distance": 40}},
     {"name": "ears", "parent": -1, "transform": {"position": [0, 1.5, 4.2]}, "audio_listener": {"active": true}}
   ]
 }
