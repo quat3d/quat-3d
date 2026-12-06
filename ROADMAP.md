@@ -1505,7 +1505,7 @@ the engine.
     searchable Add Component), Asset browser (breadcrumbs, grid/list, search,
     type icons), Console (A5 log ring, filters). The hierarchy visibility
     toggle moved to E8.4: the engine has no per-entity visibility yet.
-  - [ ] **E8.4 Feature panels and follow-ups**: migrate the panels still on
+  - [x] **E8.4 Feature panels and follow-ups**: migrate the panels still on
     plain ImGui (Physics, Animation preview, the behaviour editor's toolbar
     and nodes, the Grass and Audio inspector sections) and those of later
     PRs (particles, scripts) to the kit (the upscaler settings were already
@@ -1519,10 +1519,12 @@ the engine.
     shadows, GI voxelisation and rain occlusion through the shared draw
     lists, picking, point lights, the sun, instanced draws, decals, biome
     foliage) and the Hierarchy's eye toggle and Enable / Disable context
-    entries (b4, which write the component) are in. Next (b3): particles,
-    grass, terrain, ocean and other GPU systems that do not read the draw
-    lists, `enabled == false` simulation (scripts, behaviours, physics
-    bodies).
+    entries (b4, which write the component) are in; b3 (#660, #661) takes
+    hidden entities out of particles, fog, grass, ocean and terrain draws and
+    disabled ones out of physics, characters, joints, scripts, behaviours,
+    navigation, animation and audio. The panels are on the kit: Physics and
+    Animation (#645, #653), Grass (#655), Audio (#659), Scripts (#663),
+    Particles (#662) and the behaviour editor's toolbar and canvas (#665).
     ImGui 1.92 dynamic font textures (E8.4c) are in `ImGuiPass`
     (`ImGuiTextures`): glyphs bake on demand, any font size, no atlas rebuild
     on a DPI change.
