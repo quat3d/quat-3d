@@ -11,6 +11,7 @@
 
 #include "engine/scene/edit_history.hpp"
 #include "engine/scene/scene_changes.hpp"
+#include "engine/terrain/vista_params.hpp"
 #include "remote/world_fixture.hpp"
 
 namespace {
@@ -238,12 +239,16 @@ TEST_F(EditHistoryCommands, ATerrainEditIsAStep) {
     const entt::entity terrain = reg().create();
     reg().emplace<s::Terrain>(terrain).regenerate = false;
     reg().emplace<s::Transform>(terrain);
-    const float before = reg().get<s::Terrain>(terrain).params.vista.relief_m;
+    const auto synthesis_before = reg().get<s::Terrain>(terrain).params.synthesis;
+    ASSERT_EQ(synthesis_before, engine::terrain::Synthesis::classic);
     ok("terrain.set", {{"fields", {{"synthesis", "vista"}, {"relief", 2800}}}});
-    EXPECT_FLOAT_EQ(reg().get<s::Terrain>(terrain).params.vista.relief_m, 2800.0F);
+    EXPECT_EQ(reg().get<s::Terrain>(terrain).params.synthesis, engine::terrain::Synthesis::vista);
     EXPECT_EQ(ok("edit.history")["undo"][0], "Edit Terrain");
     ok("edit.undo");
-    EXPECT_FLOAT_EQ(reg().get<s::Terrain>(terrain).params.vista.relief_m, before);
+    EXPECT_EQ(reg().get<s::Terrain>(terrain).params.synthesis, synthesis_before)
+        << "the terrain is back to what it was";
+    ok("edit.redo");
+    EXPECT_EQ(reg().get<s::Terrain>(terrain).params.synthesis, engine::terrain::Synthesis::vista);
 }
 
 TEST_F(EditHistoryCommands, ASaveMarksTheHistoryClean) {
