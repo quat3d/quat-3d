@@ -15,6 +15,7 @@
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 
 namespace engine::editor::shell {
 
@@ -127,6 +128,36 @@ entt::entity duplicate_entity_of(scene::Scene& scene, entt::entity source, Edito
     const entt::entity copy = scene::duplicate_entity(scene, source);
     if (undo != nullptr) undo->end_scene_edit(pending, label, copy != entt::null);
     return copy;
+}
+
+namespace {
+
+// Applies `flag` (visible or enabled) to `e`'s Visibility as one undo step.
+bool set_visibility_flag(scene::Scene& scene, entt::entity e, bool value, bool scene::Visibility::*flag,
+                         const char* off_verb, const char* on_verb, EditorUndo* undo) {
+    entt::registry& r = scene.registry();
+    if (!r.valid(e)) return false;
+    const auto* current = r.try_get<scene::Visibility>(e);
+    if ((current != nullptr ? current->*flag : true) == value) return false;
+    PendingSceneEdit pending;
+    if (undo != nullptr) pending = undo->begin_scene_edit(scene);
+    const std::string label = std::string(value ? on_verb : off_verb) + " " + name_of(r, e);
+    scene::Visibility& v = r.get_or_emplace<scene::Visibility>(e);
+    v.*flag = value;
+    if (v.visible && v.enabled) r.remove<scene::Visibility>(e);
+    scene::mark_component_changed(r, e, "visibility");
+    if (undo != nullptr) undo->end_scene_edit(pending, label);
+    return true;
+}
+
+} // namespace
+
+bool set_entity_visible(scene::Scene& scene, entt::entity e, bool visible, EditorUndo* undo) {
+    return set_visibility_flag(scene, e, visible, &scene::Visibility::visible, "Hide", "Show", undo);
+}
+
+bool set_entity_enabled(scene::Scene& scene, entt::entity e, bool enabled, EditorUndo* undo) {
+    return set_visibility_flag(scene, e, enabled, &scene::Visibility::enabled, "Disable", "Enable", undo);
 }
 
 glm::vec3 spawn_point(const glm::mat4& view, float distance) {

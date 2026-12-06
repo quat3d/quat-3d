@@ -50,6 +50,17 @@ void delete_entity_tree(scene::Scene& scene, entt::entity root, entt::entity& se
 entt::entity duplicate_entity_of(scene::Scene& scene, entt::entity source,
                                  EditorUndo* undo = nullptr);
 
+// Author flags of an entity's scene::Visibility (E8.4b): hidden entities and
+// their children are not drawn, disabled ones are not simulated either. The
+// component is created on demand and dropped again once both flags are true,
+// so a scene file only carries what differs from the default. Each is an
+// undo step ("Hide X", "Show X", "Disable X", "Enable X") with `undo`.
+// Returns false (nothing changes) for an invalid entity or an unchanged flag.
+bool set_entity_visible(scene::Scene& scene, entt::entity e, bool visible,
+                        EditorUndo* undo = nullptr);
+bool set_entity_enabled(scene::Scene& scene, entt::entity e, bool enabled,
+                        EditorUndo* undo = nullptr);
+
 // `e`'s world matrix from the local transforms up its parent chain (not the
 // cached Transform.world, which is only refreshed when the scene ticks).
 [[nodiscard]] glm::mat4 current_world(const entt::registry& registry, entt::entity e);
