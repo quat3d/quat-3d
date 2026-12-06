@@ -134,12 +134,12 @@ namespace {
 
 // Applies `flag` (visible or enabled) to `e`'s Visibility as one undo step.
 bool set_visibility_flag(scene::Scene& scene, entt::entity e, bool value, bool scene::Visibility::*flag,
-                         const char* off_verb, const char* on_verb, EditorUndo* undo) {
+                         const char* off_verb, const char* on_verb, scene::EditHistory* undo) {
     entt::registry& r = scene.registry();
     if (!r.valid(e)) return false;
     const auto* current = r.try_get<scene::Visibility>(e);
     if ((current != nullptr ? current->*flag : true) == value) return false;
-    PendingSceneEdit pending;
+    scene::PendingSceneEdit pending;
     if (undo != nullptr) pending = undo->begin_scene_edit(scene);
     const std::string label = std::string(value ? on_verb : off_verb) + " " + name_of(r, e);
     scene::Visibility& v = r.get_or_emplace<scene::Visibility>(e);
@@ -152,11 +152,11 @@ bool set_visibility_flag(scene::Scene& scene, entt::entity e, bool value, bool s
 
 } // namespace
 
-bool set_entity_visible(scene::Scene& scene, entt::entity e, bool visible, EditorUndo* undo) {
+bool set_entity_visible(scene::Scene& scene, entt::entity e, bool visible, scene::EditHistory* undo) {
     return set_visibility_flag(scene, e, visible, &scene::Visibility::visible, "Hide", "Show", undo);
 }
 
-bool set_entity_enabled(scene::Scene& scene, entt::entity e, bool enabled, EditorUndo* undo) {
+bool set_entity_enabled(scene::Scene& scene, entt::entity e, bool enabled, scene::EditHistory* undo) {
     return set_visibility_flag(scene, e, enabled, &scene::Visibility::enabled, "Disable", "Enable", undo);
 }
 

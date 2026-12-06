@@ -56,9 +56,9 @@ entt::entity duplicate_entity_of(scene::Scene& scene, entt::entity source,
 // undo step ("Hide X", "Show X", "Disable X", "Enable X") with `undo`.
 // Returns false (nothing changes) for an invalid entity or an unchanged flag.
 bool set_entity_visible(scene::Scene& scene, entt::entity e, bool visible,
-                        EditorUndo* undo = nullptr);
+                        scene::EditHistory* undo = nullptr);
 bool set_entity_enabled(scene::Scene& scene, entt::entity e, bool enabled,
-                        EditorUndo* undo = nullptr);
+                        scene::EditHistory* undo = nullptr);
 
 // `e`'s world matrix from the local transforms up its parent chain (not the
 // cached Transform.world, which is only refreshed when the scene ticks).
