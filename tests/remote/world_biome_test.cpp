@@ -104,5 +104,49 @@ TEST_F(WorldBiome, ErrorsNameTheField) {
                 1000.0, 100.0);
 }
 
+class WorldBiomeStatus : public WorldCommands {};
+
+TEST_F(WorldBiomeStatus, UnavailableWithoutARenderer) {
+    register_commands();
+    EXPECT_NE(err("biome.status", Json::object(), rc::unavailable).find("GPU biome placement"), std::string::npos);
+}
+
+TEST_F(WorldBiomeStatus, ReportsTheGpuPlacement) {
+    services.biome_status = [] {
+        engine::remote::BiomeRuntimeStatus s;
+        s.active = true;
+        s.jobs = 12;
+        s.placed = 10;
+        s.instances = 4321;
+        s.chunks = 7;
+        s.budget_chunks = 2048;
+        s.chunk_instances = 1024;
+        s.arena_capacity = 524288;
+        s.arena_limit = 1198080;
+        s.arena_used = 9000;
+        s.arena_waiting = 1;
+        s.unresolved = 2;
+        s.wind_records = 70000;
+        s.wind_dropped = 1;
+        return s;
+    };
+    register_commands();
+    const Json out = ok("biome.status");
+    EXPECT_EQ(out["active"], true);
+    EXPECT_EQ(out["jobs"], 12);
+    EXPECT_EQ(out["placed"], 10);
+    EXPECT_EQ(out["instances"], 4321);
+    EXPECT_EQ(out["budget_chunks"], 2048);
+    EXPECT_EQ(out["arena_capacity"], 524288);
+    EXPECT_EQ(out["arena_limit"], 1198080);
+    EXPECT_FALSE(out.contains("arena_error"));
+    EXPECT_EQ(out["arena_used"], 9000);
+    EXPECT_EQ(out["arena_waiting"], 1);
+    EXPECT_EQ(out["unresolved"], 2);
+    EXPECT_EQ(out["wind_records"], 70000);
+    EXPECT_EQ(out["wind_dropped"], 1);
+    EXPECT_NE(err("biome.status", {{"verbose", true}}, rc::invalid_params).find("verbose"), std::string::npos);
+}
+
 } // namespace
 } // namespace quat::test

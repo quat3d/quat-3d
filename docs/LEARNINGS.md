@@ -144,6 +144,14 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## Build and CI
 
+- **An installed header may not include a private one** (#660). `scene.hpp` is installed with the SDK; including the non-installed `fog_volume.hpp` from it failed CI's `layering_check`. → After touching anything under `include/engine/`, run `cmake -DROOT=$PWD -P cmake/CheckLayering.cmake` (about a second); views over private components go in a private header (`src/app/frame_views.hpp`).
+- **Local test binaries without vcpkg** (#657, #661). A GPU test binary can be linked from the check-compile libraries with `lld --unresolved-symbols=ignore-all`, compiling fastgltf + simdjson + Lua from source and cooking shaders with the real slangc into `QUAT_COOKED_SHADER_DIR` (about 15 min the first time). Jolt builds from the header clone in about 5 min with the engine's check-compile flags (`-std=c++17 -O1 -fno-exceptions -fno-rtti`), so physics tests run too. A container restart loses this harness: rebuild it before claiming a local `--validation` run (#666).
+- **A clean merge-tree is not a clean build** (#654, 2026-12-06). #654's CI
+  ran before #649 merged; #649 renamed the type #654's new code used, and the
+  queue build failed although `git merge-tree` was clean. → Before queueing,
+  run `git log $(git merge-base origin/master <pr>)..origin/master -- $(git
+  diff --name-only <base> <pr>)`; if a merged PR touched the same files, ask for
+  master merged in and a fresh green run first.
 - **Size job timeouts for a cold dependency build** (#357). Merge-queue runs restore only master's cache, so they build vcpkg ports cold after any bump; a timeout sized on warm runs strands the bump in the queue (a re-run only continues within the same run). Use ~2× p95 per job (DEVELOPMENT.md table) and re-measure when a job grows.
 - **A screenshot row that fails must be visible outside the red job** (#357, #355). It used to show as "—" on the ci-screenshots table and read as "no change". Rows carry their timeout, rows at ≥ 80 % of it warn, and `entry.md` lists every scene without an image on a "Not rendered" line.
 
@@ -528,6 +536,19 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
   (#126) passed every PR check. → Dispatch `release.yml`
   (`workflow_dispatch`) on the merge result before merging a release train,
   and again before tagging.
+- **A tag re-push after a remote delete reuses the old local tag** (v0.4.0,
+  2026-12-05). The owner deleted the remote tag, then `git tag -a` failed with
+  "already exists" and `git push origin v0.4.0` re-pushed the old commit. →
+  When asking the owner to re-tag, give `git tag -d <tag>` first and tag the
+  exact merge SHA, not a branch name.
+- **The release notes PR merges before anyone tags** (v0.4.0). Tagging first
+  fails the notes check, and creating the tag in GitHub's UI publishes an empty
+  release. → Merge the notes + version PR, dry-run `release.yml` on that
+  merge, then send the owner the SHA.
+- **Sessions cannot delete releases or tags** (HTTP 403, and the auto-mode
+  classifier refuses `git push origin :refs/tags/...` even with the owner's
+  permission). → The owner does every tag and release deletion; don't try
+  workarounds.
 - **Release steps after a smoke test inherit what it did** (P8). The macOS
   smoke test uninstalls Homebrew's Vulkan; on Windows, `cargo` under Git
   Bash found Git's coreutils `link`. → Run toolchain-sensitive steps under
@@ -959,6 +980,9 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 - **GoogleTest macros and commas:** `ASSERT_OK(f<a, b>())` breaks a
   non-variadic macro — the expected-result macros in `tests/support/` are
   variadic and stream extra context.
+- **`entt` view `size_hint()` ignores `exclude`** (#660): it is the leading pool's size. Count by iterating when a test needs the filtered number.
+- **Snapshot undo declares what an edit touches** (#656). Restore only the entities an edit names, plus the parents whose `Children` change; a whole-scene restore overwrites what the history never saw and rebuilds physics and audio. Cache before-values by a change counter if you like, but always read the after-values: a writer that forgets to mark a change would otherwise go unrecorded.
+- **Override-with-default rows drop the override at the default** (#663): when a kit row's value returns to the default, remove the stored override so the reset arrow and the data agree.
 - **GoogleTest can't print `entt::null`.** Compare against a typed
   `constexpr entt::entity k_none = entt::null;`.
 - **`std::span` deduction:** a template taking `std::span<const T<E>>`
@@ -1382,3 +1406,26 @@ the queue is empty, or land them first and only then start the others' CI.
   - #586/#587: run new grid/index code under ASan before the first push. A stale check needs every setting it compares stored in the output. Float-derived rebuilds are exact only on the producing build. Request paths go through `core::read_confined`/`write_confined`. A push cancels running jobs and aggregate jobs then read red: check the sub-jobs. Guard wrappers of members compiled out under `QUAT_SHIPPING` too.
   - #606/#617: balance CI shards by measured per-scene seconds (longest-first), not by name or count; `results.tsv` already records them.
   - #608: a test harness's sampled-only depth image (no attachment usage) missed #594's dedicated-memory rule and produced the 24 remaining L4 volume failures; the 64 KiB placement issue follows the depth format, not the usage.
+- **Orchestrator lessons** (2026-12-05 night):
+  - A render-diff base must contain every merge the candidate's CI merge contained. #613's "yellow→brown" pane was #569's intended CSM change, flagged because the base run predated #569. Check byte-identity with the merged PR's own run before blaming the candidate. A look-check pass is not "no rows changed": a row without a look target can move by 13 and pass.
+  - Check the assignment record (STATUS in-flight list, session task summaries, open PRs referencing the issue) before assigning. #611 went to two workers, producing duplicates #626/#627.
+  - For a global look change (tonemapper, exposure), show the owner a cross-scene sheet, not only the failing look targets. #553 failed 3 targets but darkens every scene by ~30 levels.
+  - An owner approval that doesn't name the PR is not a bless approval; ask which.
+  - A flaky crash that ejects queue groups is the top priority, above feature work: #620 stalled every merge for about 4 h.
+  - Start the watchdog only with `run_in_background` and a timeout above its `--max-minutes` (the 30 min default killed one). Never with `&` or `/dev/null`: twice more this stretch.
+- **Worker lessons** (2026-12-05 night):
+  - #620/#621: release builds compile entt's asserts out, so a second `emplace` of a component the entity already has silently corrupts the pool and crashes later, intermittently and only on some platforms. `ENGINE_ENTT_ASSERTS` (#631) keeps them on in CI. Stack symbol names can be identical-code-folding artefacts (the "AudioListener" frame was Transform's pool). A pool-by-pool diagnostic found it where page heap and valgrind didn't.
+  - #614: before blaming your PR for a flaky failure, check master's own runs and runs without your change. Correlating only post-queue runs misled.
+  - #624: don't rebuild the test binary while the full suite runs (TestWatchdog re-execs it). Remote targets wired in shared runtime code reach the shipping player: wire them behind `QUAT_SHIPPING` guards (`quat_player_shipping_has_no_remote`).
+  - #615/#608: key memory-placement rules on what the image is (depth format), not only on usage flags.
+  - #622: a CI runner can serve a truncated cooked shader (406 tests failed with an opaque Mesa error at one offset). Validate SPIR-V at cook and load (#630).
+  - #626: a cancel that must wait for a worker reports "cancelling" until it returns. Don't let a test race the state.
+- **Orchestrator lessons** (2026-12-05 early morning):
+  - master run 99cbdfcd differs from 35dc3fee in decals-courtyard/parallax-* (~0.08, max 7) though neither #614 nor #621 touches them — a master run itself can carry this noise. When a PR diff shows only those rows, cross-check against a second post-merge base (another PR's run) before calling it a look change.
+  - #631 force-included a header into every TU, so every sccache key changed; the next queue run (#624) rebuilt 1530 TUs cold (~55 min) and the 65-min Linux tests job was cancelled after one test. A PR that changes global compile flags/force-includes cold-starts the cache: expect the first queue runs behind it to time out, read the step timestamps before blaming the PR, re-queue.
+  - started the watchdog with & twice more tonight while typing the long command by hand. Wrapped it in the scratchpad wd.sh wrapper so the only call is `bash the scratchpad wd.sh wrapper <quiet PRs>` with run_in_background + timeout 7200000.
+- **Worker lessons** (2026-12-05 early morning):
+  - #635 (#634): hand the same socket from "down" to "up" instead of re-binding a released port number (another process can take it in between; Windows AddrInUse).
+  - #632 (#630): the cook-time check must be the same validator the loader uses; a shallower CMake-script check passed whole-word truncations.
+  - #632: a closing keyword in ANY commit message closes the issue on merge (merge queue keeps commits), whatever the PR body says. Use "Part of #N" in every commit when part of an issue is left.
+  - #622: a test on the engine's real defaults must scale the settling parameter to the update period (hysteresis 0.5 at update period 4 is 0.5^4 per update).

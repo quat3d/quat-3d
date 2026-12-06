@@ -434,6 +434,7 @@ bool Application::init_subsystems() {
                   .allocator = &allocator_,
                   .assets = &assets_,
                   .scene = &scene_,
+                  .history = &edit_history_,
                   .world = &world_,
                   .camera = &camera_,
                   .play_mode = &play_mode_,
@@ -530,6 +531,7 @@ void Application::connect_remote() {
     remote_targets.allocator = &allocator_;
     remote_targets.assets = &assets_;
     remote_targets.scene = &scene_;
+    remote_targets.history = &edit_history_;
     remote_targets.frame_counter = &presented_;
     remote_targets.cam_pos = &camera_.pos;
     remote_targets.cam_yaw = &camera_.yaw;
@@ -582,8 +584,61 @@ void Application::connect_remote() {
     // terrain.status only (remote control): wired here, not in WorldRuntime,
     // whose library the shipping player shares with quat-player.
     remote_targets.terrain_status = [this] { return world_.terrain_status(); };
+    // biome.status (R14.4), remote control only as terrain.status.
+    remote_targets.biome_status = [this] {
+        engine::remote::BiomeRuntimeStatus out;
+        const BiomeRuntime* biome = world_.biome();
+        const engine::renderer::BiomePlacePass* pass = biome != nullptr ? biome->pass() : nullptr;
+        if (pass == nullptr) return out;
+        const auto& st = pass->stats();
+        out.active = st.jobs > 0;
+        out.jobs = st.jobs;
+        out.placed = st.placed;
+        out.dropped = st.dropped;
+        out.instances = st.instances;
+        out.chunks = st.chunks;
+        out.budget_chunks = pass->planner().config().budget_chunks;
+        out.chunk_instances = engine::scene::k_biome_chunk_instances;
+        out.counting = st.counting;
+        out.writing = st.writing;
+        if (const engine::renderer::BiomeArena* arena = biome->arena()) {
+            out.arena_capacity = arena->stats().capacity;
+            out.arena_limit = std::uint64_t{arena->max_chunks()} * engine::scene::k_biome_chunk_instances;
+            out.arena_error = arena->error();
+            out.arena_used = arena->stats().used;
+            out.arena_waiting = arena->stats().waiting;
+            out.wind_records = arena->stats().wind_records;
+            out.wind_dropped = arena->stats().wind_dropped;
+        }
+        out.unresolved = biome->unresolved();
+        return out;
+    };
     remote_targets.net_status = [this] {
         return net_status_of(world_.net(), world_.character_entity());
+    };
+    remote_targets.gi_status = [this] {
+        const engine::renderer::GiSettings& gi = renderer_.render_settings().gi;
+        const engine::renderer::GiSpacingStatus& spacing = renderer_.gi_spacing_status();
+        engine::remote::GiStatus s;
+        s.enabled = gi.enabled;
+        s.automatic = gi.auto_spacing();
+        s.frozen = spacing.frozen;
+        s.measured = spacing.measured;
+        s.free_height_m = spacing.free_height_m;
+        // Auto: what the chooser picked (the default before its first frame).
+        s.spacing_m = gi.auto_spacing() ? spacing.spacing_m : gi.spacing_m();
+        s.limited = gi.auto_spacing() && spacing.limited;
+        s.wanted_spacing_m = gi.auto_spacing() ? spacing.wanted_spacing_m : s.spacing_m;
+        const engine::renderer::GiSettings run = gi.auto_spacing()
+            ? engine::renderer::gi_settings_with_spacing(gi, s.spacing_m)
+            : gi;
+        s.probes_xz = static_cast<std::uint32_t>(run.sanitized().probes_xz);
+        s.probes_y = static_cast<std::uint32_t>(run.sanitized().probes_y);
+        s.cascades = static_cast<std::uint32_t>(run.sanitized().cascades);
+        const engine::renderer::GiCost cost = engine::renderer::gi_cost(run);
+        s.probes_per_cascade = cost.probes_per_cascade;
+        s.rays_per_frame = cost.rays_per_frame;
+        return s;
     };
     remote_targets.device_input = &device_injection_; // input.inject_device (#276)
 #endif
@@ -680,6 +735,14 @@ bool Application::run_frame() {
             (void)log->flush(engine::core::scene_event_ring(), frame_time_sum_);
         }
     }
+    // The undo history's frame (E1): edits record while the scene is edited, a
+    // scene load nobody here made forgets the history, and the swap a Play or
+    // Stop of the last frame made does not.
+    {
+        const bool playing = play_mode_.active();
+        edit_history_.begin_frame(&scene_, !playing, playing != history_was_playing_);
+        history_was_playing_ = playing;
+    }
     remote_->poll();
 #if !defined(QUAT_SHIPPING)
     // Device input injected over remote control (#276) joins this frame's
@@ -691,7 +754,6 @@ bool Application::run_frame() {
         QUAT_ZONE_N("editor_begin");
         editor_.begin_frame(); // UI frame + Play/Stop, save/load, instantiate
     }
-    if (editor_.take_font_atlas_changed()) renderer_.reload_ui_fonts(); // DPI change
 #else
     // Play/Stop requested by sim.play / sim.stop; a transition swaps worlds,
     // so no temporal history carries across.
@@ -805,6 +867,7 @@ bool Application::run_frame() {
     editor_.handle_ground_click();
 #endif
     world_.service_navmesh_request(scene_);
+    world_.service_rts_map_jobs(scene_, project_root());
 
     FrameInputs frame_inputs;
     frame_inputs.scene = &frame_scene;
@@ -826,6 +889,7 @@ bool Application::run_frame() {
     frame_inputs.debug_lines =
         debug_overlays_.collect(scene_.registry(), &world_.navmesh().mesh, shot_overlays);
     frame_inputs.grass = world_.grass();
+    frame_inputs.biome = world_.biome();
     frame_inputs.decals = world_.decals();
     frame_inputs.particles = world_.particles();
     if (PrecipitationRuntime* precipitation = world_.precipitation()) {

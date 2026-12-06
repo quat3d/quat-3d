@@ -13,11 +13,12 @@ use rmcp::service::RunningService;
 use rmcp::{RoleClient, ServiceExt};
 use serde_json::{Value, json};
 
-const TUNING_TOOLS: [&str; 6] = [
+const TUNING_TOOLS: [&str; 7] = [
     "render_settings_get",
     "render_settings_set",
     "render_settings_reset",
     "render_settings_schema",
+    "render_gi_status",
     "material_get",
     "material_set",
 ];
@@ -50,6 +51,10 @@ fn tuning_handler(method: &str, params: &Value) -> Action {
                         "fields": [{"name": "compensation_ev", "type": "number", "min": -10,
                                     "max": 10, "default": 0, "unit": "EV", "hint": "h"}]}],
             "material": [{"name": "roughness", "kind": "scalar", "min": 0, "max": 1}]
+        })),
+        "render.gi.status" => Action::Reply(json!({
+            "enabled": true, "probe_spacing": "auto", "spacing_m": 0.75, "free_height_m": 4.0,
+            "frozen": false, "probes_xz": 24, "probes_y": 8, "cascades": 3
         })),
         "material.get" | "material.set" => Action::Reply(json!({
             "id": 7, "name": "Car", "source": "mesh",
@@ -199,6 +204,54 @@ async fn settings_tools_forward_to_the_engine() {
     );
     let r = call(&client, "render_settings_schema", json!({})).await;
     assert!(text(&r).contains(r#""unit":"EV""#), "{}", text(&r));
+    client.cancel().await.unwrap();
+}
+
+/// `gi.probe_spacing` is "auto" or metres and reaches the engine as
+/// `probe_spacing_m` (0 = auto); `render_gi_status` reports the pick (#442).
+#[tokio::test]
+async fn gi_probe_spacing_is_auto_or_metres_and_the_status_reports_the_pick() {
+    let engine = MockEngine::start(None, tuning_handler).await;
+    let client = connect(&engine.addr_string()).await;
+
+    let r = call(
+        &client,
+        "render_settings_set",
+        json!({"gi": {"enabled": true, "probe_spacing": "auto"}}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(
+        engine.last_params("render.settings.set"),
+        Some(json!({"gi": {"enabled": true, "probe_spacing_m": 0.0}}))
+    );
+    let r = call(
+        &client,
+        "render_settings_set",
+        json!({"gi": {"probe_spacing": 0.75}}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(
+        engine.last_params("render.settings.set"),
+        Some(json!({"gi": {"probe_spacing_m": 0.75}}))
+    );
+    assert!(
+        rejected(
+            &client,
+            "render_settings_set",
+            json!({"gi": {"probe_spacing": "fine"}})
+        )
+        .await
+    );
+
+    let r = call(&client, "render_gi_status", json!({})).await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert!(
+        text(&r).contains(r#""probe_spacing":"auto""#) && text(&r).contains(r#""spacing_m":0.75"#),
+        "{}",
+        text(&r)
+    );
     client.cancel().await.unwrap();
 }
 

@@ -1,6 +1,14 @@
 # ---------------------------------------------------------------------------
 # engine_rhi — thin Vulkan abstraction (instance/device, swapchain, ...).
 # ---------------------------------------------------------------------------
+# SPIR-V structure check (#630): header-only dependencies, so the cook-time
+# spirv_check tool is a few seconds to build and needs no Vulkan.
+add_library(engine_spirv STATIC spirv_validate.cpp)
+target_link_libraries(engine_spirv PUBLIC engine_flags)
+target_include_directories(engine_spirv PUBLIC ${ENGINE_PUBLIC_INCLUDE})
+add_executable(spirv_check spirv_check_main.cpp)
+target_link_libraries(spirv_check PRIVATE engine_spirv)
+
 add_library(engine_rhi STATIC
     device.cpp
     device_surface.cpp
@@ -33,7 +41,7 @@ add_library(engine_rhi STATIC
     material_shader_source.cpp
     staging_ring.cpp)
 target_link_libraries(engine_rhi PUBLIC
-    engine_flags engine_core Vulkan::Vulkan GPUOpen::VulkanMemoryAllocator)
+    engine_flags engine_core engine_spirv Vulkan::Vulkan GPUOpen::VulkanMemoryAllocator)
 # engine_core is public: shader hot reload's headers use its watcher/process
 # types, and the debug messenger routes validation messages into its log ring.
 # The hot-reload compile worker runs on a std::thread; hot reload defaults on

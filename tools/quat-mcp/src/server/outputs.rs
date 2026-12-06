@@ -403,6 +403,48 @@ pub struct BiomePreview {
     pub warning: Option<String>,
 }
 
+/// `biome_status`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BiomeStatus {
+    /// Whether a biome is being placed around the camera.
+    pub active: bool,
+    /// Resident (block, recipe) jobs.
+    pub jobs: u64,
+    /// Jobs whose instances are written.
+    pub placed: u64,
+    /// Jobs dropped by the instance or arena budget (the farthest, lowest priority).
+    pub dropped: u64,
+    /// Instances in the pool.
+    pub instances: u64,
+    /// Chunks taken.
+    pub chunks: u64,
+    /// The pool's size in chunks.
+    pub budget_chunks: u64,
+    /// Instances per chunk.
+    pub chunk_instances: u64,
+    /// Jobs counted this frame.
+    pub counting: u64,
+    /// Jobs written this frame.
+    pub writing: u64,
+    /// Draw records (placements times model parts) the arena has room for.
+    pub arena_capacity: u64,
+    /// The most the device allows: `biome.arena_instances` is clamped to it.
+    pub arena_limit: u64,
+    /// Why the arena could not be allocated (capacity 0 until a retry succeeds).
+    #[serde(default)]
+    pub arena_error: Option<String>,
+    /// Draw records it holds.
+    pub arena_used: u64,
+    /// Placed jobs and parts waiting for free arena chunks.
+    pub arena_waiting: u64,
+    /// Enabled recipes whose model has no drawable parts.
+    pub unresolved: u64,
+    /// Bending records whose wind was evaluated this frame.
+    pub wind_records: u64,
+    /// Bending recipe parts left still because the per-frame wind budget was full.
+    pub wind_dropped: u64,
+}
+
 /// A stable tool's output contract: its `outputSchema` and the check that
 /// a reply honours it. Built with [`contract`] in the tool's policy row.
 #[derive(Clone, Copy)]

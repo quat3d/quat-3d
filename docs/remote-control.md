@@ -473,7 +473,7 @@ refused, and clips decoded into memory (sfx/ui) are capped at 64 MiB;
 `rolloff`, `doppler`, plus write-only `command`: play/stop/pause/resume and
 read-only `state`: `{playing, paused, position_s}` — reported by `scene.get`,
 ignored when written, left out of scene files),
-`audio_listener` (`active`), `script` (`path` relative to `assets/scripts/`,
+`audio_listener` (`active`), `visibility` (`visible`, `enabled`, inherited by the entity's children; absent means both true; set it with `scene.update`, no extra method. The flags are recorded now; the draw paths and the simulation honour them in the E8.4b2 / b3 follow-ups, so setting them does not yet change what is rendered), `script` (`path` relative to `assets/scripts/`,
 `enabled`, `properties`: `{name: number | bool | string | [x,y,z]}`, merged
 per name, `null` removes one; see [scripting.md](scripting.md)), `animator`
 (edit only, on an animated model's root: `clip` switches by name among
@@ -531,6 +531,7 @@ values. Unknown fields are errors (they name the known fields).
 | `scatter.stroke` | `{entity, centre:[x,z] (world), op?: "add" \| "erase", radius?=2, density?=0.5, strength?=1, seed?}` (adds a `scatter_brush` when absent; the centre is stored relative to the entity) | `{entity, strokes, seed}` — see [`scatter.md`](scatter.md) |
 | `scatter.undo` | `{entity, count?=1}` | `{entity, removed, strokes}` |
 | `scatter.info` | `{entity}` | `{entity, instances, generation, from_scatter, after_brush, masks, strokes, recent_strokes?, warning?}` (the last frame's generation) |
+| `biome.status` | `{}` | `{active, jobs, placed, dropped, instances, chunks, budget_chunks, chunk_instances, counting, writing, arena_capacity, arena_limit, arena_error?, arena_used, arena_waiting, unresolved, wind_records, wind_dropped}`: the GPU biome placement around the camera (R14.4: 128 m block × recipe jobs within each recipe's `range`; `dropped` is over the instance or draw-arena budget); the draw arena's records (placements × model parts) used and its capacity (render setting `biome.arena_instances`, clamped to the device's `arena_limit`; `arena_error` when it could not be allocated, capacity 0 until a retry succeeds), placed jobs waiting for arena space, enabled recipes whose model has no drawable parts, bending records whose wind was evaluated this frame (`wind_records`), and bending recipe parts left still over the per-frame wind budget (`wind_dropped`) |
 | `biome.preview` | `{entity?, recipe? (index or name), region?: {min: [x, z], max: [x, z]}, samples?=32 (≤ 512)}` | `{entity, seed, tiles, area_m2, kept, recipes: [{index, name, enabled, candidates, kept, suppressed, pending, per_hectare}], samples: [{recipe, position, rotation, scale}], warning?}`: the CPU reference placement of a `biome` (ROADMAP R14.4) over the resident terrain tiles. `suppressed`: cleared by a higher-priority recipe's clearance; `pending`: a competitor stands on a tile that is not resident. Refused above about 2^20 candidate and competitor cells (narrow `region` or `recipe`) |
 | `input.mouse` | `{release?: bool}` | `{captured, released}`: whether the window holds the mouse (the editor's right-drag fly look hides and captures it); `release` hands it back as releasing the button does (#305). `unavailable` without a window |
 | `input.actions` | `{action?}` | `{contexts:[{name, on_stack, exclusive, consume}], stack:[names], actions:[{name, type, context, trigger, bindings, value:[x,y], active, actuated, held_s}]}` — see [`input.md`](input.md) |
@@ -538,6 +539,9 @@ values. Unknown fields are errors (they name the known fields).
 | `input.inject_device` | `{device: keyboard\|mouse\|gamepad, key? \| button? \| axis?, value?, frames?=1}` or `{clear:true, device?}` | `{device, key\|button\|axis, value, frames, active}` or `{cleared, active, device?}`; raw device input, see below |
 | `input.bind` | `{action, bindings:[...] \| null, save?=true}` | the action (as in `input.actions`) + `saved`; null restores the map's bindings; `save` writes the user's rebinding file |
 | `input.context` | `{push: name}` or `{pop: name}` | `{contexts, stack}` |
+| `edit.undo` | `{steps?=1 (1..100)}` | `{done: [labels], can_undo, can_redo, undo_label, redo_label, clean, recording}`: takes back up to `steps` edits of the history shared with the editor (the person's included); `failed` when there is nothing to undo or the scene is playing; `unavailable` without a history |
+| `edit.redo` | `{steps?=1}` | as `edit.undo`, for the steps it took back |
+| `edit.history` | `{limit?=50}` | `{can_undo, can_redo, undo_label, redo_label, clean, recording, undo: [labels, newest first], redo: [labels, next first], undo_count, redo_count, bytes}`. Recorded: `scene.create`, `update`, `remove_components`, `destroy`, `set_parent`, `duplicate`, `clear`, `asset.spawn_model` and `terrain.set` (one step each) and `scene.batch` (one step per batch). Not recorded: every other method, and anything while the scene plays; a `scene.load` clears the history. `create` / `destroy` / `set_parent` / `duplicate` / `spawn_model` undo only the entities they touched, so other edits survive; `clear` and `scene.batch` snapshot the whole scene, and in a scene over 20 000 entities they forget the history instead. Other methods (`material.set`, render and environment settings, `terrain.edit.*`, `physics.*`) are not recorded and not undone. A call that changed nothing (a rolled-back or no-op batch, `scene.clear` on an empty scene) records nothing, and one that fails after partly changing the scene is not recorded either. `scene.save` (any path, as in the editor) marks the history clean; `edit.*` cannot run inside `scene.batch` |
 | `editor.selection.get` | — | `{entity: id \| null, name?}`: what the person has selected in the editor (editor builds only; elsewhere `unavailable` "unavailable in this build") |
 | `editor.select` | `{entity: id \| name \| null, frame?=false}` | `{entity, name?, camera?}`: selects it (null deselects); `frame` moves the viewport camera as `camera.frame` does and returns it; a camera that cannot move fails the call and keeps the old selection (editor builds only) |
 | `render.screenshot` *(deferred)* | `{max_size?=1024, camera?:{position?, look_at? \| yaw_deg?/pitch_deg?, frame?, fov_deg?, near?, far?}, overlays?:[colliders \| navmesh \| joints \| routes]}` | `{mime:"image/png", width, height, data:<base64>}` |
@@ -678,7 +682,15 @@ later.
 
 | Method | Params | Result |
 |---|---|---|
-| `render.pick` | `{x, y}` in [0, 1] | `{hit: false}` or `{hit: true, kind: "mesh" \| "instance" \| "terrain", entity, name, instance?, point, normal, distance}` |
+| `render.pick` | `{x, y}` in [0, 1] | `{hit: false}` or `{hit: true, kind: "mesh" \| "instance" \| "biome" \| "terrain", entity, name, instance?, biome?, point, normal, distance}` |
+
+`kind: "instance"` is a placement of an `instanced_mesh` (`instance`: its
+index in the component's `instances`). `kind: "biome"` is a placement of the
+GPU biome placement (R14.4): `entity` is the biome entity, and `biome` is
+`{recipe, recipe_name, block: [x, z], placement, part}`, the recipe, its
+128 m block, the placement's index among the block's placements in lattice
+order (stable while the recipe and the ground stay unchanged), and the part
+of the recipe's model under the pixel.
 
 How it works (`engine/renderer/pick.hpp`, `pick_pass.hpp`):
 
@@ -1064,6 +1076,7 @@ one descriptor table each (`engine/renderer/render_settings.hpp`,
 | `render.settings.get` | `{group?}` | `{<group>: {<field>: value}}` — every group, or only `group` |
 | `render.settings.set` | `{<group>: {<field>: value}, ...}` | every group's new values |
 | `render.settings.reset` | `{group?}` (every group when omitted) | every group's values |
+| `render.gi.status` | — | `{enabled, probe_spacing: "auto" \| "manual", spacing_m, free_height_m \| null, frozen, spacing_limited, wanted_spacing_m, probes_per_cascade, rays_per_frame, probes_xz, probes_y, cascades}`: the diffuse GI's probe spacing the cache runs with and how it was chosen (`free_height_m`: the room height behind an auto pick, null when nothing was measured or the spacing is manual; `frozen`: a reproducible run chose it once; `spacing_limited`: the probe budget made `spacing_m` coarser than the room's own pick `wanted_spacing_m`; `probes_per_cascade` and `rays_per_frame` are the cost of what runs). MCP: `render_gi_status` (#442) |
 | `render.settings.schema` | — | `{groups: [{name, label, hint, fields: [{name, label, type, min?, max?, enum?, default, unit?, hint}], deprecated?: [{name, note}]}], material: [{name, label, kind, min, max, hint, primitive_field}]}` |
 | `material.get` | `{entity}` | `{id, name, source: "primitive"\|"mesh", material: {...}, overridden: [fields], textures: [slots], transparent, shared_by?}` |
 | `material.set` | `{entity, material: {<field>: value \| null}}` | `material.get` result |
@@ -1082,10 +1095,11 @@ Settings groups (the renderer implements exactly these):
 | `contact_shadows` | `enabled`, `length` [0.01, 4] m, `steps` integer [2, 64], `thickness` [0.01, 4] m, `intensity` [0, 1] |
 | `parallax` | `enabled` (default on): parallax occlusion relief (R28) of materials with a height map and `height_scale` > 0, in the GBuffer, the shadow cascades and the relief self-shadow; off draws them flat (their normal map only), a quality switch and an A/B comparison |
 | `ibl` | `intensity` [0, 4] — scales image-based ambient light and reflections |
-| `gi` | diffuse global illumination (ROADMAP R15.1: a DDGI-style probe volume around the camera, traced through a voxel scene; specular stays with `ibl` / `ssr`): `enabled` (default off), `probe_spacing_m` [0.25, 8] m (a per-scene setting: keep **at least four probe rows between floor and ceiling**, a spacing of at most a quarter of the free height; a 4 m room wants 1 m or less, and `assets/scenes/gi_room.json` uses 0.75 m with `probes_xz` 32, `probes_y` 16, `rays_per_probe` 256, about 2.8 times the default settings' GI cost on lavapipe; coarser probes read 1.2 to 1.9 times too bright between them in small rooms, #442; the engine logs one `[warn] gi: probe_spacing_m …` per spacing when the free height at the camera, measured from the draws' floors and ceilings, leaves fewer than four rows), `probes_xz` integer [4, 32] and `probes_y` integer [2, 16] (the volume is counts × spacing, centred on the camera; outside it the IBL / flat ambient lights), `cascades` integer [1, 3] (each further volume doubles the spacing and the extent: 24, 48 and 96 m across at the defaults; the finest covering a point lights it), `rays_per_probe` integer [32, 256] (cost grows with probes × rays × cascades), `hysteresis` [0.5, 0.995] (history kept per frame), `update_period` integer [1, 8] (default 4: each frame traces and blends 1/N of the probes, round robin, with hysteresis^N per update so the light follows changes as fast; probes scrolling in update at once), `intensity` [0, 4], `normal_bias` / `view_bias` [0, 1] probe spacings (DDGI's surface bias: more = less leaking through thin walls, less contact), `relocation` (move probes out of walls), `classification` (switch off probes inside geometry or with nothing near). Where it covers a point, its indirect light replaces the IBL / flat ambient's diffuse irradiance, and the environment's specular reflection is scaled by the cache's irradiance over the IBL's (environment-map normalisation, at most 1: rooms do not reflect the open sky; screen-space reflections are unaffected); GTAO still darkens contact detail below the probe spacing. The transparents, the ocean and precipitation read the cache the same way; the froxel fog and lit particles read each probe's mean radiance as their ambient, each probe weighted by its visibility from the point as the surfaces weight it (R15.2). Per-pass GPU times: `profile_capture` zones `gi_voxelize`, `gi_voxel_resolve`, `gi_probe_trace`, `gi_probe_relocate`, `gi_probe_blend_irradiance`, `gi_probe_blend_visibility`, `gi_probe_blend_ambient` (the cache lookups themselves are part of `lighting` and the passes that read it) |
+| `gi` | diffuse global illumination (ROADMAP R15.1: a DDGI-style probe volume around the camera, traced through a voxel scene; specular stays with `ibl` / `ssr`): `enabled` (default off), `probe_spacing_m` 0 or [0.25, 8] m (**0 = auto, the default**: the engine picks the spacing from the free height around the camera, measured over a neighbourhood of columns from the opaque draws' floors and ceilings: one of 0.5, 0.75, 1.0 and 1.5 m, at least five probe rows between floor and ceiling, so a 4 m room gets 0.75 m and open air 1.5 m; a finer pick widens `probes_xz` and `probes_y` (never lowers them) so the finest volume still holds about 18 m across and 8 m up around the camera, and costs more: per cascade 1.5 m is 16 x 8 x 16 = 2048 probes (the default), 1.0 m 18 x 8 x 18 = 2592, 0.75 m 24 x 11 x 24 = 6336 and 0.5 m 36 -> 32 x 16 x 32 = 16384; at the default 3 cascades, 128 rays and update period 4 that is 0.2, 0.25, 0.61 and 1.6 million rays a frame (the auto pick is held to 6400 probes per cascade, so a room that wants 0.5 m gets 0.75 m, with a one-time `[warn]` and `spacing_limited` in `render.gi.status`); the pick changes only after three agreeing measurements, and a reproducible run, one with a fixed frame time such as `QUAT_MAX_FRAMES` captures, chooses once and keeps it (it freezes once two measurements in a row agree on a loaded scene, or after ten measure periods of an unchanged draw count where nothing can be measured). A pick that changes the lattice builds the new atlases alongside and retires the old ones with the frames in flight (no GPU stall); the cache starts again from black; `render.gi.status` reports it. A value in [0.25, 8] is a manual override used as is: keep **at least four probe rows between floor and ceiling**; coarser probes read 1.2 to 1.9 times too bright between them in small rooms, #442, and the engine logs one `[warn] gi: probe_spacing_m …` per manual spacing that breaks the rule. The MCP tool takes `probe_spacing`: `"auto"` or metres), `probes_xz` integer [4, 32] and `probes_y` integer [2, 16] (the volume is counts × spacing, centred on the camera; outside it the IBL / flat ambient lights), `cascades` integer [1, 3] (each further volume doubles the spacing and the extent: 24, 48 and 96 m across at the defaults; the finest covering a point lights it), `rays_per_probe` integer [32, 256] (cost grows with probes × rays × cascades), `hysteresis` [0.5, 0.995] (history kept per frame), `update_period` integer [1, 8] (default 4: each frame traces and blends 1/N of the probes, round robin, with hysteresis^N per update so the light follows changes as fast; probes scrolling in update at once), `intensity` [0, 4], `normal_bias` / `view_bias` [0, 1] probe spacings (DDGI's surface bias: more = less leaking through thin walls, less contact), `relocation` (move probes out of walls), `classification` (switch off probes inside geometry or with nothing near). Where it covers a point, its indirect light replaces the IBL / flat ambient's diffuse irradiance, and the environment's specular reflection is scaled by the cache's irradiance over the IBL's (environment-map normalisation, at most 1: rooms do not reflect the open sky; screen-space reflections are unaffected); GTAO still darkens contact detail below the probe spacing. The transparents, the ocean and precipitation read the cache the same way; the froxel fog and lit particles read each probe's mean radiance as their ambient, each probe weighted by its visibility from the point as the surfaces weight it (R15.2). Per-pass GPU times: `profile_capture` zones `gi_voxelize`, `gi_voxel_resolve`, `gi_probe_trace`, `gi_probe_relocate`, `gi_probe_blend_irradiance`, `gi_probe_blend_visibility`, `gi_probe_blend_ambient` (the cache lookups themselves are part of `lighting` and the passes that read it) |
 | `clouds` | as `environment.*`: `enabled`, `coverage` [0, 1], `density` [0, 128] /km, `bottom_km` [0.2, 15], `thickness_km` [0.2, 10], `size_km` [1, 80], `detail` [0, 1], `wind_speed` [0, 100] m/s, `wind_dir_deg` [-180, 180], `shadows` (with weather: clouds shadow the sun on the ground). While the scene has a weather, its `cloud_cover` replaces `coverage` and its wind drives the drift |
 | `ocean` | how the scene's FFT ocean is drawn (R16.1; its sea state is the `ocean` component): `enabled`, `reflections` (screen-space reflections of the scene on the water; off = sky only), `view_distance_m` [500, 100000] (the farthest water drawn), `grid_m` [0.05, 4] (finest vertex spacing near the camera) |
 | `foliage` | foliage wind (ROADMAP R14.2; needs weather, whose wind it follows): `wind` (off: nothing bends), `bend_scale` [0, 4] (scale on every model's main bend and sway), `detail_scale` [0, 4], default 0 (scale on branch motion and leaf flutter; off until per-card phases land, #584, as their per-vertex phases shear leaf and needle cards). Models bend by their foliage materials (glTF extras `quat_foliage`, or the `material.set` foliage fields `foliage`, `foliage_scatter`, `foliage_wrap`, `canopy_extinction`, `leaf_flutter`, `leaf_flutter_hz`, `wind_bend`, `wind_branch`, `wind_sway`, `wind_frequency`); per model: `instanced_mesh.wind_scale` |
+| `biome` | the GPU biome placement (ROADMAP R14.4): `arena_instances` [0, 4194304], default 524288 (draw records, one per placement and part of its recipe's model, 112 bytes each; when the placements around the camera need more, the farthest blocks and lowest-priority recipes are dropped; clamped to the device's limit, `biome.status` `arena_limit`; out-of-range values are refused) |
 | `night_sky` | `stars` (the bright star catalogue over the world clock's sky; needs an enabled world clock and the atmosphere sky), `scintillation` [0, 4] (twinkle strength, growing toward the horizon; 0 = steady) |
 | `dof` | depth of field from the active camera's lens (`camera` component: `aperture_f`, `focal_length_mm`, `focus_distance_m`, `sensor_height_mm`): `enabled` (default off), `max_radius_px` [4, 64], `rings` integer [2, 6] |
 | `motion_blur` | `enabled` (default off), `max_radius_px` [8, 64] (also the tile size), `samples` integer [4, 32], `scale` [0, 2] × the camera's shutter fraction (`shutter_s` / frame time, at most 1) |
@@ -2021,8 +2035,9 @@ in play, with or without a simulation.
 
 | Method | Params | Result |
 |---|---|---|
-| `rts.map.bake` | `{path, origin?: [x, z], size?: [w, h], navmesh? = false, radii_cm?: [4] = [50, 150, 300, 600], max_slope_cm_per_m? = 119}` | `{path, width, height, origin, sectors, portals, links, bytes, hash, source_hash, navmesh}`: writes the project-relative `*.rtsmap` |
-| `rts.map.status` | `{path}` | the same fields plus `{stale, stale_reason?}` |
+| `rts.map.bake` | `{path, origin?: [x, z], size?: [w, h], navmesh? = false, radii_cm?: [4] = [50, 150, 300, 600], max_slope_cm_per_m? = 119, async? = false}` | `{path, width, height, origin, sectors, portals, links, bytes, hash, source_hash, navmesh}`: writes the project-relative `*.rtsmap` |
+| `rts.map.status` | `{path, async? = false}` | the same fields plus `{stale, stale_reason?}` |
+| `rts.map.job` | `{id?, cancel?}` | `{id, kind, state, path, progress, restarts, cancel_requested, result?, error?}`; no `id` lists `{jobs}` |
 
 - **Inputs.** The terrain heights (rounded to whole centimetres), static box
   colliders and, with `navmesh: true`, the baked navmesh (`nav.bake` first;
@@ -2050,12 +2065,37 @@ in play, with or without a simulation.
   tamper-proof (xxhash64). A bake-logic change bumps `k_rts_bake_revision`,
   which is part of `source_hash`, so older maps read as stale. A file is
   refused when its portals are not the ones its own grid implies.
-- **Blocking, and shipping builds.** Both methods run on the main thread and
-  block the frame while they work (`nav.bake`'s precedent; a bake of a
-  1024 x 1024 map takes about 1.5 s of integer work plus the gather, and
-  `rts.map.status` re-gathers the scene on every call, so do not poll it).
-  Remote control is compiled out of shipping builds, and so is the terrain
-  source Lua's `rts.map.*` reads: there they report `unavailable`.
+- **Blocking and `async`.** Without `async` both methods run on the main
+  thread and block the frame (a bake of a 1024 x 1024 map takes about 1.5 s
+  of integer work plus the gather). With `async: true` they return
+  `{job, kind, state}` at once and the game keeps running. A job gathers the
+  scene on the main thread a few rows per frame (about 2 ms of wall-clock
+  time, or 32 rows per frame in a reproducible run, `QUAT_FIXED_DT` or a
+  bounded run), then bakes and writes the file on a worker, which is taken on
+  a fixed poll in those runs (`core::async_result_ready`), so a capture or
+  replay sees the bake land on the same frame every time. `rts.map.job`
+  reports the job's `state` (`loading` while a check reads its file,
+  `gathering`, `baking`, then `done` / `failed` / `cancelled`; a cancel that has to wait for a worker shows `cancelling` until the worker returns) and
+  `progress` (0..1), and `cancel: true` stops it (at once while gathering, at
+  the worker's next check while baking: no file is written, unless the worker had already finished writing it, in which case the job reports `done` with `cancel_requested: true`). The last 16
+  finished jobs are kept. Jobs advance as frames render: a paused or
+  unrendered game does not advance them.
+- **A gather the scene moves under starts over.** Every step compares a
+  stamp of what the gather reads (the tiles and their edit revision and a
+  sample of their heights, the static boxes, the navmesh bake) with the one
+  taken when it began; if it moved, the read starts over (`restarts` counts
+  it, and a job that restarts more than three times fails: "the scene kept
+  changing"). A map is never a mix of two scenes. The synchronous
+  `rts.map.status` and the checks reuse a gather made under the same stamp
+  (the stale check is then a hash comparison), so polling them is cheap
+  while the scene is still.
+- **Shipping builds.** Remote control is compiled out of shipping builds, and
+  so is the terrain source Lua's `rts.map.*` reads: there they report
+  `unavailable`.
+- **Editor.** The Simulation section of a `sim_world` component has a `map`
+  path (`*.rtsmap`, project-relative) with **Bake map** and **Check**
+  buttons, a progress bar with **Cancel** while a job runs, and a status
+  badge (up to date, stale, failed). They start the same jobs.
 - **Errors.** A path outside the project or not ending in `.rtsmap` is
   `invalid_params`; a missing file is `not_found`; a damaged file names what
   is wrong (the parser checks every count, index and the trailing hash).

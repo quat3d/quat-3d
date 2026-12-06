@@ -202,7 +202,9 @@ std::size_t append_instanced_draws(const entt::registry& registry,
     const bool with_owners = out.with_owners && out.owners.size() == out.instances.size();
 
     for (auto [e, transform, mesh, parts] :
-         registry.view<const Transform, const InstancedMesh, const InstancedMeshParts>().each()) {
+         registry.view<const Transform, const InstancedMesh, const InstancedMeshParts>(
+                 entt::exclude<Hidden>)
+             .each()) {
         if (mesh.instances.empty() || parts.parts.empty()) continue;
         if (pass == InstancedPass::shadow && !mesh.cast_shadows) continue;
         // Entities with different caster distances never share a shadow draw
@@ -313,7 +315,9 @@ std::size_t append_instanced_transparent_items(const entt::registry& registry,
     const std::size_t before = out.size();
     const Planes planes = frustum_planes(cull_view_proj);
     for (auto [e, transform, mesh, parts] :
-         registry.view<const Transform, const InstancedMesh, const InstancedMeshParts>().each()) {
+         registry.view<const Transform, const InstancedMesh, const InstancedMeshParts>(
+                 entt::exclude<Hidden>)
+             .each()) {
         const bool any = std::any_of(parts.parts.begin(), parts.parts.end(), [](const auto& p) {
             return mesh_of(p) != nullptr && is_transparent(material_of(p));
         });

@@ -207,11 +207,39 @@ void set_cull_lod_params(CullParamsGpu& params, const CullLodInput& lod, std::ui
                        s.enabled ? 1U : 0U};
 }
 
+void append_cull_chunks(std::uint32_t draw_index, std::uint32_t first_instance,
+                        std::uint32_t instance_count, std::span<const InstanceRun> runs,
+                        std::vector<CullChunkGpu>& out) {
+    if (runs.empty()) {
+        for (std::uint32_t k = 0; k < instance_count; k += cull_chunk_size) {
+            out.push_back({draw_index, k, first_instance + k, std::min(cull_chunk_size, instance_count - k)});
+        }
+        return;
+    }
+    std::uint32_t local = 0;
+    for (const InstanceRun& run : runs) {
+        for (std::uint32_t k = 0; k < run.count; k += cull_chunk_size) {
+            const std::uint32_t live = std::min(cull_chunk_size, run.count - k);
+            out.push_back({draw_index, local, run.first + k, live});
+            local += live;
+        }
+    }
+}
+
 std::vector<std::vector<CullBuckets>>
 reference_cull(std::span<const CullViewGpu> views, const GpuCascades& cascades,
                std::span<const CullDrawGpu> draws, std::span<const InstanceData> instances,
                const glm::vec3& camera, const CullReceiver* receiver, const CullLodInput& lod,
-               std::span<std::uint32_t> history, std::uint32_t slots) {
+               std::span<std::uint32_t> history, std::uint32_t slots,
+               std::span<const CullChunkGpu> chunks, std::span<const InstanceData> gpu_instances) {
+    std::vector<CullChunkGpu> contiguous;
+    if (chunks.empty()) {
+        for (std::size_t d = 0; d < draws.size(); ++d) {
+            append_cull_chunks(static_cast<std::uint32_t>(d), draws[d].first_instance, draws[d].instance_count,
+                               {}, contiguous);
+        }
+        chunks = contiguous;
+    }
     const LodSettings settings = lod.settings.sanitized();
     const std::array<float, 3> thresholds = settings.thresholds();
     const float shadow_bias =
@@ -222,13 +250,16 @@ reference_cull(std::span<const CullViewGpu> views, const GpuCascades& cascades,
         const std::uint32_t fade_step = cull_fade_step(views[v], settings);
         const float view_bias = view.shadow ? shadow_bias : 0.0F;
         out[v].resize(draws.size());
-        for (std::size_t d = 0; d < draws.size(); ++d) {
-            const CullDrawGpu& draw = draws[d];
-            CullBuckets& buckets = out[v][d];
-            for (std::uint32_t k = 0; k < draw.instance_count; ++k) {
-                const std::uint32_t i = draw.first_instance + k;
-                if (i >= instances.size()) break;
-                const InstanceData& inst = instances[i];
+        for (const CullChunkGpu& chunk : chunks) {
+            if (chunk.draw >= draws.size()) continue;
+            const CullDrawGpu& draw = draws[chunk.draw];
+            CullBuckets& buckets = out[v][chunk.draw];
+            const std::span<const InstanceData> source =
+                draw.source == cull_source_gpu ? gpu_instances : instances;
+            for (std::uint32_t t = 0; t < chunk.live; ++t) {
+                const std::uint32_t i = chunk.source_first + t;
+                if (i >= source.size()) break;
+                const InstanceData& inst = source[i];
                 const glm::vec4 sphere = world_sphere(inst.model, draw.local_sphere);
                 if (!cull_accepts(view, draw, sphere, camera)) continue;
                 const float shadow_fade = cull_shadow_fade(view, draw, sphere, camera);

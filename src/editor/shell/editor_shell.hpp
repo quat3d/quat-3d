@@ -29,6 +29,7 @@
 #include "../spline_gizmo.hpp"
 #include "../ui/appearance.hpp"
 #include "commands.hpp"
+#include "engine/scene/edit_history.hpp"
 #include "export_dialog.hpp"
 #include "engine/editor/editor.hpp"
 #include "panels.hpp"
@@ -134,6 +135,10 @@ public:
     bool                     rename_pending = false; // F2: the hierarchy starts renaming
     AnimationPreviewState    anim_state;
     SplineGizmoState         spline_gizmo;  // G18.3 spline handles + draw mode
+    // E1: the history behind Edit > Undo / Redo. The application's, shared with
+    // the remote endpoint, when the context has one (bound in draw()); else the
+    // shell's own.
+    scene::EditHistory*                   history = &own_history_;
     HierarchyState                        hierarchy;
     AssetBrowserState                     assets;
     std::unique_ptr<BehaviorPanel>        behavior_panel;
@@ -168,6 +173,8 @@ private:
     void draw_dockspace();
     void draw_panels();
     void report_selection();
+    void refresh_edit_commands();
+    void run_undo(bool redo);
 
     ui::Appearance appearance_;
     std::string    pending_focus_;
@@ -178,6 +185,8 @@ private:
     bool           use_saved_layout_ = true;
     ThemePreference theme_pref_;
     float          last_dt_ = 0.0F;
+    SimState       last_sim_state_ = SimState::editing; // to tell Play / Stop swaps from loads
+    scene::EditHistory own_history_; // used when the context brings none
     // Selection last reported to the scene change log (A11.2).
     entt::entity   reported_selected_ = entt::null;
 };

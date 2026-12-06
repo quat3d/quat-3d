@@ -119,8 +119,10 @@ void physics_system(entt::registry& registry, physics::PhysicsWorld& world, floa
     for (const physics::PhysicsWorld::OwnedBody& ob : world.owned_bodies()) {
         const auto e = static_cast<entt::entity>(ob.owner);
         auto* rb = registry.valid(e) ? registry.try_get<RigidBody>(e) : nullptr;
+        // A disabled entity (E8.4b) leaves the simulation like a destroyed one;
+        // enabling it builds a fresh body at its current transform.
         const bool live = rb != nullptr && rb->body == ob.body &&
-                          registry.all_of<Collider, Transform>(e);
+                          registry.all_of<Collider, Transform>(e) && !registry.all_of<Disabled>(e);
         if (live) continue;
         // Static mesh colliders of DynamicMesh entities (R23.2) are kept by
         // dynamic_mesh_collider_system.
@@ -133,7 +135,8 @@ void physics_system(entt::registry& registry, physics::PhysicsWorld& world, floa
     }
 
     // 1. Create a body for each entity that has a Collider but no body yet.
-    for (auto [e, rb, col, t] : registry.view<RigidBody, Collider, Transform>().each()) {
+    for (auto [e, rb, col, t] :
+         registry.view<RigidBody, Collider, Transform>(entt::exclude<Disabled>).each()) {
         if (rb.body == invalid) (void)ensure_rigid_body(registry, world, e);
     }
 
@@ -287,12 +290,14 @@ void character_system(entt::registry& registry, physics::PhysicsWorld& world, fl
     for (const physics::PhysicsWorld::OwnedBody& oc : world.owned_characters()) {
         const auto e = static_cast<entt::entity>(oc.owner);
         auto* cc = registry.valid(e) ? registry.try_get<CharacterController>(e) : nullptr;
-        if (cc != nullptr && cc->character == oc.body) continue;
+        // A disabled entity (E8.4b) drops its controller; enabling it makes a new one.
+        if (cc != nullptr && cc->character == oc.body && !registry.all_of<Disabled>(e)) continue;
         world.remove_character(oc.body);
+        if (cc != nullptr && cc->character == oc.body) cc->character = physics::PhysicsWorld::invalid_body;
     }
 
     for (auto [e, cc, t] :
-         registry.view<CharacterController, Transform>(entt::exclude<NetDriven>).each()) {
+         registry.view<CharacterController, Transform>(entt::exclude<NetDriven, Disabled>).each()) {
         advance_character(registry, e, cc, t, world, dt);
     }
 }
@@ -388,6 +393,7 @@ void collect_nav_geometry(entt::registry& registry, const terrain::Heightmap* ma
         // Agents and characters move: their own collider is not level
         // geometry (baking it would punch a hole where the agent stands).
         if (registry.any_of<NavAgent, CharacterController>(e)) continue;
+        if (registry.all_of<Disabled>(e)) continue; // a disabled collider (E8.4b) is no level geometry
         const auto* body = registry.try_get<RigidBody>(e);
         if (body != nullptr && body->motion != BodyMotion::static_body) continue;
         const auto base = static_cast<std::uint32_t>(verts.size());
@@ -412,7 +418,7 @@ void collect_nav_geometry(entt::registry& registry, const terrain::Heightmap* ma
 
 std::size_t promote_collider_only_bodies(entt::registry& registry) {
     std::vector<std::pair<entt::entity, BodyMotion>> promote;
-    for (const entt::entity e : registry.view<Collider>(entt::exclude<RigidBody>)) {
+    for (const entt::entity e : registry.view<Collider>(entt::exclude<RigidBody, Disabled>)) {
         // A character's capsule controller is its physics presence; a static
         // body on it would be a wall the character is stuck inside.
         if (registry.all_of<CharacterController>(e)) continue;

@@ -14,6 +14,7 @@
 #include "app/frame_renderer.hpp"
 #include "app/frame_deform.hpp"
 #include "app/decal_runtime.hpp"
+#include "app/biome_runtime.hpp"
 #include "app/grass_runtime.hpp"
 #include "app/particle_runtime.hpp"
 #include "app/precipitation_runtime.hpp"
@@ -144,10 +145,8 @@ FrameScene FrameRenderer::gather(engine::scene::Scene& scene,
 
     // Gather point lights from the ECS (world position from Transform); the
     // light-cull compute pass bins them into view clusters on the GPU.
-    for (auto [e, t, pl] :
-         scene.registry()
-             .view<const engine::scene::Transform, const engine::scene::PointLight>()
-             .each()) {
+    // Hidden (own or inherited, E8.4b) lights do not light the scene.
+    for (auto [e, t, pl] : engine::scene::lighting_point_light_view(scene.registry()).each()) {
         out.point_lights.push_back(engine::renderer::make_point_light(
             glm::vec3(t.world[3]), pl.radius, pl.color,
             engine::renderer::photometry::point_light_units(pl.lumens)));
@@ -160,8 +159,9 @@ FrameScene FrameRenderer::gather(engine::scene::Scene& scene,
     const DeformContext deform{vk_device, &allocator, &temporal_.motion(), frame_number};
     std::vector<engine::renderer::DrawItem>& draws = out.draws;
     std::vector<engine::renderer::DrawItem>& transparent_draws = out.transparent_draws;
-    for (auto [e, t, mr] :
-         scene.registry().view<engine::scene::Transform, engine::scene::MeshRenderer>().each()) {
+    // Hidden (own or inherited, E8.4b) entities draw in no pass: colour, the
+    // shadow casters below and the pick buffer all derive from these lists.
+    for (auto [e, t, mr] : engine::scene::drawable_mesh_view(scene.registry()).each()) {
         engine::renderer::DrawItem item;
         item.mesh = mr.mesh.valid() ? &*mr.mesh : nullptr;
         item.material = material_overrides_.drawn(scene.registry(), e, mr);
@@ -338,10 +338,22 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // transforms for the velocity target.
     // R9.4.2: the placements keep stable LOD history slots across frames.
     lod_slots_.begin_frame();
-    const engine::scene::FrameDrawLists batches = engine::scene::build_frame_draw_lists(
+    engine::scene::FrameDrawLists batches = engine::scene::build_frame_draw_lists(
         *in.registry, fs.draws, fs.shadow_draws, cam.view_proj, fs.shadow_cull_view_proj,
         &temporal_.motion(), &lod_slots_, /*pick_owners=*/static_cast<bool>(in.pick),
         &settings_.foliage);
+    // R14.4: biome placement on the terrain's tiles around the camera, and
+    // the placed jobs' expansion into the draw arena, before the passes that
+    // cull and draw them (their draws read the arena, GPU-sourced); keyed
+    // for LOD history like the placements above. It runs before
+    // terrain->add_to_graph, so it reads the tiles resident before this
+    // frame's streaming update: one frame staler, and safe, since a retired
+    // tile's images live on for three frames (terrain_pass.cpp).
+    if (in.biome != nullptr) {
+        in.biome->add_to_graph(graph, *in.registry, cam.position, in.terrain, in.terrain_anchor,
+                               settings_.biome, lod_slots_, foliage_wind, settings_.foliage);
+        in.biome->append_draws(batches.opaque, batches.shadow);
+    }
     const engine::renderer::InstancedDrawList& shadow_batches = batches.shadow;
     const engine::renderer::InstancedDrawList& opaque_batches = batches.opaque;
     const engine::renderer::RenderSettings& settings = settings_;
@@ -387,7 +399,8 @@ bool FrameRenderer::record(const FrameInputs& in) {
     failed_picks_[frame_].reset();
     if (in.pick && !picks_[frame_].add_to_graph(graph, *allocator_, *in.pick, render_extent,
                                                  cam.view_proj, cam.position, opaque_batches,
-                                                 fr.mesh, in.terrain)) {
+                                                 fr.mesh, in.terrain,
+                                                 in.biome != nullptr ? in.biome->pick_table() : GpuPickTable{})) {
         failed_picks_[frame_] = in.pick->ticket;
     }
     // R13.2: the rain-occlusion map (covered ground stays dry), puddle

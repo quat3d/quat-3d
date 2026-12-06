@@ -96,6 +96,9 @@ async fn lists_tools_prompts_and_resources() {
         "camera_active_set",
         "camera_follow_get",
         "camera_follow_set",
+        "edit_undo",
+        "edit_redo",
+        "edit_history",
         "editor_selection",
         "editor_select",
     ] {
@@ -301,8 +304,7 @@ async fn engine_not_running_is_a_tool_error() {
     assert!(text(&r).contains("cannot connect to the quat-3d engine"));
 
     // Bring the engine up: the next call connects.
-    drop(held);
-    let _engine = MockEngine::start_on(&addr, None, scene_handler()).await;
+    let _engine = held.start_engine(None, scene_handler()).await;
     let r = call(&client, "engine_info", json!({})).await;
     assert_eq!(r.is_error, Some(false), "{}", text(&r));
     assert!(text(&r).contains("\"frame\":812"));

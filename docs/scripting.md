@@ -614,8 +614,9 @@ sim reads the baked `*.rtsmap`, never the terrain).
 
 | Call | Result |
 |---|---|
-| `rts.map.bake{path, origin?, size?, navmesh?, radii_cm?, max_slope_cm_per_m?}` | `{path, width, height, origin, sectors, portals, links, bytes, hash, source_hash, navmesh}`; writes the project-relative `.rtsmap`. |
-| `rts.map.status{path}` | The same plus `stale` (and `stale_reason`). |
+| `rts.map.bake{path, origin?, size?, navmesh?, radii_cm?, max_slope_cm_per_m?, async?}` | `{path, width, height, origin, sectors, portals, links, bytes, hash, source_hash, navmesh}`; writes the project-relative `.rtsmap`. |
+| `rts.map.status{path, async?}` | The same plus `stale` (and `stale_reason`). |
+| `rts.map.job{id?, cancel?}` | An async job's `{state, progress, result?, error?}` (`async = true` returns `{job}` at once); no `id` lists the jobs. |
 
 ```lua
 local status = rts.map.status({ path = "maps/skirmish.rtsmap" })

@@ -33,6 +33,7 @@ using mesh_pass_detail::create_gbuffer_pipeline;
 using mesh_pass_detail::kAlphaModes;
 using mesh_pass_detail::material_bindings;
 using mesh_pass_detail::k_push_stages;
+using mesh_pass_detail::k_wind_push_bytes;
 using mesh_pass_detail::k_wind_push_offset;
 
 
@@ -360,8 +361,7 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
     for (std::size_t draw_index = 0; draw_index < list.draws.size(); ++draw_index) {
         const InstancedDraw& d = list.draws[draw_index];
         if (d.mesh == nullptr || !d.mesh->valid() || d.instance_count == 0) continue;
-        if (static_cast<std::size_t>(d.first_instance) + d.instance_count >
-            list.instances.size()) {
+        if (!instanced_draw_in_range(list, d)) {
             return fail("gbuffer pass: draw instance range exceeds the instance array");
         }
         // Last frame's positions are per vertex of one instance: shared by
@@ -403,6 +403,22 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
         fd.submeshes = d.mesh->submeshes;
         fd.prev_positions = d.prev_positions;
         fd.wind_draw = frame_wind_.active() ? frame_wind_.index(draw_index) : foliage_wind_none;
+        fd.wind = frame_wind_.wind;
+        fd.wind_draws = frame_wind_.draws;
+        if (d.source == InstanceSource::gpu) {
+            // R14.4: GPU-written records, static (camera-only velocity); pick
+            // ids after the list's owners; the wind of their array.
+            fd.instances = list.gpu.address;
+            fd.pick_base = static_cast<std::uint32_t>(list.instances.size());
+            const bool bends = list.gpu_wind.active() && d.gpu_wind_draw != foliage_wind_none;
+            fd.wind = bends ? list.gpu_wind.wind : 0;
+            fd.wind_draws = bends ? list.gpu_wind.draws : 0;
+            fd.wind_draw = bends ? d.gpu_wind_draw : foliage_wind_none;
+        } else {
+            fd.instances = frame_instances_;
+            fd.motion = frame_motion_;
+            fd.has_motion = frame_push_.has_motion;
+        }
         fd.first_instance = d.first_instance;
         fd.instance_count = d.instance_count;
         fd.descriptor_index = slot->second;
@@ -448,6 +464,8 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
     auto pass = graph.add_pass("gbuffer", rhi::PassType::graphics);
     culler_.declare_reads(pass);
     if (frame_wind_.active()) pass.reads(frame_wind_.buffer, rhi::ResourceUsage::buffer_read_vertex);
+    if (list.gpu_wind.active()) pass.reads(list.gpu_wind.buffer, rhi::ResourceUsage::buffer_read_vertex);
+    frame_gpu_wind_ = list.gpu_wind.active() ? list.gpu_wind.buffer : rhi::ResourceHandle{};
     pass.writes(t.albedo, rhi::ResourceUsage::color_attachment)
         .writes(t.normal, rhi::ResourceUsage::color_attachment)
         .writes(t.material, rhi::ResourceUsage::color_attachment)
@@ -515,11 +533,8 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
             std::uint32_t bound_descriptor = std::numeric_limits<std::uint32_t>::max();
             const auto record = [&](const FrameDraw& fd, const rhi::ManagedPipeline* pipeline,
                                     CullHalf half) {
-                const bool draw_push_changed = fd.prev_positions != push.prev_positions;
-                const bool wind_push_changed = fd.wind_draw != push.wind_draw;
-                push.prev_positions = fd.prev_positions;
-                push.has_prev_positions = fd.prev_positions != 0 ? 1U : 0U;
-                push.wind_draw = fd.wind_draw;
+                const bool draw_push_changed = mesh_pass_detail::set_draw_push(push, fd);
+                const bool wind_push_changed = mesh_pass_detail::set_wind_push(push, fd);
                 const bool program_changed = pipeline != bound_pipeline;
                 if (program_changed) {
                     bound_pipeline = pipeline;
@@ -536,8 +551,7 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
                 }
                 if (!program_changed && wind_push_changed) {
                     vkCmdPushConstants(cmd, bound_pipeline->layout(), k_push_stages,
-                                       k_wind_push_offset, sizeof(push.wind_draw),
-                                       &push.wind_draw);
+                                       k_wind_push_offset, k_wind_push_bytes, &push.wind);
                 }
                 if (fd.descriptor_index != bound_descriptor) {
                     frame_descriptors_[fd.descriptor_index].bind(

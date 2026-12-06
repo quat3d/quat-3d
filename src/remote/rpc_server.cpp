@@ -120,6 +120,11 @@ struct RpcServer::Impl {
     std::vector<std::string>                 refused;
     std::shared_ptr<Responder::Target>       target = std::make_shared<Responder::Target>();
 
+    CallFilter                               call_filter;
+
+    // Runs `handler` through the call filter, when one is set.
+    RpcResult invoke(const std::string& method, const SyncHandler& handler, const Json& params);
+
     Impl() { target->impl = this; }
     ~Impl() { target->impl = nullptr; }
     Impl(const Impl&) = delete;
@@ -319,7 +324,17 @@ RpcResult RpcServer::call(const std::string& method, const Json& params) {
     }
     // Copy the handler: it may register/unregister methods while running.
     const SyncHandler handler = it->second.sync;
-    return handler(params);
+    return impl_->invoke(method, handler, params);
+}
+
+void RpcServer::set_call_filter(CallFilter filter) { impl_->call_filter = std::move(filter); }
+
+RpcResult RpcServer::Impl::invoke(const std::string& method, const SyncHandler& handler,
+                                  const Json& params) {
+    if (!call_filter) return handler(params);
+    // Copy: the filter may be replaced while the call runs.
+    const CallFilter filter = call_filter;
+    return filter(method, params, [&] { return handler(params); });
 }
 
 void RpcServer::Impl::register_builtins() {
@@ -449,7 +464,7 @@ void RpcServer::Impl::handle_line(Client& c, std::string_view line) {
         return;
     }
     const SyncHandler handler = it->second.sync;
-    reply(handler(params));
+    reply(invoke(method, handler, params));
 }
 
 void RpcServer::Impl::read_client(Client& c) {

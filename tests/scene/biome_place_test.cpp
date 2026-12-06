@@ -327,7 +327,9 @@ TEST(BiomePlace, DeterministicBits) {
         add(p.scale);
     }
     EXPECT_EQ(ps.size(), 430U) << "count reference";
-    EXPECT_EQ(h, 399377458529156020ULL) << "reference hash (update only for an intended change)";
+    // R14.4 PR 2 moved every division and sqrt to det_float's rcp / rsqrt,
+    // which the GPU reproduces bit for bit (the count did not change).
+    EXPECT_EQ(h, 17867654275440218449ULL) << "reference hash (update only for an intended change)";
 }
 
 // Two recipes: sparse trees that clear 4 m around them, dense shrubs under.

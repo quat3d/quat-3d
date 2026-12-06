@@ -19,6 +19,7 @@
 // never reads the mirror (docs/design/rts.md §4.2).
 
 #include <cstdint>
+#include <string>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -38,6 +39,9 @@ namespace engine::scene {
 struct SimWorldSettings {
     std::uint64_t seed = 1;
     std::uint32_t tick_hz = 20;
+    // The baked map (*.rtsmap, project-relative; docs/design/rts.md §11) the
+    // editor's Simulation section bakes and checks; empty: none chosen.
+    std::string map{};
 };
 
 // Presentation mirror of a sim unit (play only; never saved).

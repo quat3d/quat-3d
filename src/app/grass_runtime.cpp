@@ -14,7 +14,9 @@
 namespace quat::app {
 
 std::optional<engine::renderer::GrassSettings> active_grass(const entt::registry& registry) {
-    for (const auto [e, grass] : registry.view<const engine::scene::Grass>().each()) {
+    // A hidden grass entity (E8.4b) grows nothing: the next visible one drives the field.
+    for (const auto [e, grass] :
+         registry.view<const engine::scene::Grass>(entt::exclude<engine::scene::Hidden>).each()) {
         return grass.settings;
     }
     return std::nullopt;

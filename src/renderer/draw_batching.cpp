@@ -135,6 +135,44 @@ InstancedDrawList unbatched_draws(std::span<const DrawItem> items, bool with_own
     return out;
 }
 
+bool append_gpu_draw(InstancedDrawList& list, InstancedDraw draw, std::span<const InstanceRun> runs) {
+    std::uint64_t total = 0;
+    const auto first_run = static_cast<std::uint32_t>(list.runs.size());
+    for (const InstanceRun& r : runs) {
+        if (r.count == 0) continue;
+        list.runs.push_back(r);
+        total += r.count;
+    }
+    if (total == 0 || list.slot_count() + total > 0xFFFFFFFFULL) {
+        list.runs.resize(first_run);
+        return false;
+    }
+    draw.source = InstanceSource::gpu;
+    draw.first_run = first_run;
+    draw.run_count = static_cast<std::uint32_t>(list.runs.size()) - first_run;
+    draw.first_instance = static_cast<std::uint32_t>(list.slot_count());
+    draw.instance_count = static_cast<std::uint32_t>(total);
+    draw.prev_positions = 0; // one record per instance, no per-vertex history
+    list.gpu_slots += draw.instance_count;
+    list.draws.push_back(draw);
+    return true;
+}
+
+bool instanced_draw_in_range(const InstancedDrawList& list, const InstancedDraw& d) {
+    const std::uint64_t end = std::uint64_t{d.first_instance} + d.instance_count;
+    if (d.source == InstanceSource::list) return end <= list.instances.size();
+    if (!list.gpu.valid() || d.first_instance < list.instances.size() || end > list.slot_count()) return false;
+    if (std::uint64_t{d.first_run} + d.run_count > list.runs.size()) return false;
+    const std::uint64_t records = list.gpu.bytes / sizeof(InstanceData);
+    std::uint64_t total = 0;
+    for (std::uint32_t k = 0; k < d.run_count; ++k) {
+        const InstanceRun& r = list.runs[d.first_run + k];
+        if (std::uint64_t{r.first} + r.count > records) return false;
+        total += r.count;
+    }
+    return total == d.instance_count;
+}
+
 std::vector<std::uint32_t> partition_mirrored(InstancedDrawList& list) {
     std::vector<std::uint32_t> unmirrored;
     unmirrored.reserve(list.draws.size());

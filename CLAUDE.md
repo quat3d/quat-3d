@@ -100,7 +100,8 @@ engine/
 │   │   ├── mesh_pass.cpp/.hpp
 │   │   ├── shadow_pass.cpp/.hpp
 │   │   ├── skinning_pass.cpp/.hpp # GPU skinning compute
-│   │   └── imgui_pass.cpp/.hpp
+│   │   ├── imgui_pass.cpp/.hpp
+│   │   └── imgui_textures.cpp/.hpp  # ImGui 1.92 dynamic textures
 │   ├── animation/
 │   │   ├── skeleton.cpp/.hpp      # Joint hierarchy, bind pose
 │   │   ├── clip.cpp/.hpp          # Sampled animation clip
@@ -417,4 +418,4 @@ path against it.
 - Never put system logic inside component structs.
 - Never throw exceptions.
 - Never use `new`/`delete` directly — prefer smart pointers or arena allocators.
-- Never include ImGui headers outside `src/editor/` and `src/renderer/imgui_pass.cpp`.
+- Never include ImGui headers outside `src/editor/` and `src/renderer/imgui_pass.cpp` / `imgui_textures.cpp`.

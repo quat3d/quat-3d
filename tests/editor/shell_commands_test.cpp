@@ -91,6 +91,30 @@ TEST(EditorShellCommands, ShortcutScopes) {
     EXPECT_TRUE(sh::CommandRegistry::shortcut_allowed(save, flying));
 }
 
+// Undo's chord is the focused text field's own undo while one is active
+// (Ctrl+Z reverts the typing, not the scene); Save keeps working there.
+TEST(EditorShellCommands, UndoChordYieldsToATextField) {
+    const sh::Command undo{.id = "edit.undo", .shortcut = ImGuiMod_Ctrl | ImGuiKey_Z,
+                           .text_field_owns_chord = true};
+    const sh::Command save{.id = "file.save", .shortcut = ImGuiMod_Ctrl | ImGuiKey_S};
+    sh::ShortcutContext idle;
+    sh::ShortcutContext typing{.typing = true};
+    EXPECT_TRUE(sh::CommandRegistry::shortcut_allowed(undo, idle));
+    EXPECT_FALSE(sh::CommandRegistry::shortcut_allowed(undo, typing));
+    EXPECT_TRUE(sh::CommandRegistry::shortcut_allowed(save, typing));
+}
+
+// A command's label follows state (Undo "<what>"): the registry hands out the
+// registered command to relabel, and the menu reads the new text.
+TEST(EditorShellCommands, ALabelCanFollowState) {
+    sh::CommandRegistry reg;
+    reg.add({.id = "edit.undo", .label = "Undo", .category = "Edit", .action = [] {}});
+    ASSERT_NE(reg.find_mutable("edit.undo"), nullptr);
+    reg.find_mutable("edit.undo")->label = "Undo Delete cube";
+    EXPECT_EQ(reg.find("edit.undo")->label, "Undo Delete cube");
+    EXPECT_EQ(reg.find_mutable("missing"), nullptr);
+}
+
 TEST(EditorShellCommands, ChordNames) {
     EXPECT_EQ(sh::format_chord(0), "");
     EXPECT_EQ(sh::format_chord(ImGuiMod_Ctrl | ImGuiKey_S), "Ctrl+S");

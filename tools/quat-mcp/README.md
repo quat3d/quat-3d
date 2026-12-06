@@ -224,7 +224,9 @@ Windows the command ends in `quat-mcp.exe`.
 | `spline_get` / `spline_set` / `spline_sample` / `spline_closest` / `spline_crossings` / `spline_offset` | `spline.*` | Read, edit and query an entity's spline (samples with frames, closest point, crossings, offsets) |
 | `spline_network` / `spline_fit` | `spline.network` / `spline.fit` | A curve network's junction graph; fit a drawn stroke into a spline |
 | `scatter_stroke` / `scatter_undo` / `scatter_info` | `scatter.*` | Paint and undo seeded scatter-brush strokes; read what a scatter or brush generated |
+| `biome_status` | `biome.status` | The GPU biome placement around the camera: resident and placed block jobs, instances, the instance budget and what it dropped |
 | `biome_preview` | `biome.preview` | Per-recipe counts and sample placements of a terrain `biome` over the loaded tiles (the CPU reference), optionally for one recipe or region |
+| `edit_undo` / `edit_redo` / `edit_history` | `edit.undo` / `edit.redo` / `edit.history` | Take back or redo scene edits (the person's and yours; a batch is one step) and read the undo history |
 | `editor_selection` / `editor_select` | `editor.selection.get` / `editor.select` | Read or set what the person has selected in the editor, optionally framing it in their viewport (editor builds only) |
 | `input_actions` / `input_inject` / `input_bind` / `input_context` | `input.*` | List input actions and contexts; make an action read a value for N frames (playtests); rebind (saved per user); push / pop contexts |
 | `input_mouse` | `input.mouse` | Whether the window holds the mouse (fly look), and hand it back |
@@ -240,7 +242,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `sim_play` / `sim_stop` | `sim.*` | Enter / leave play mode |
 | `sim_status` / `sim_step` / `sim_pause` / `sim_speed` | `sim.*` | The deterministic fixed-tick simulation (scenes with a `sim_world` component, in play): status, run ticks now, pause, game speed |
 | `sim_hash` / `sim_record` / `sim_replay` | `sim.*` | Per-tick state hashes; record a replay file; replay one and report the first tick whose hash differs |
-| `rts_map_bake` / `rts_map_status` | `rts.map.*` | Bake the terrain, static colliders and navmesh into the `*.rtsmap` movement map (size-class passability, costs, heights, sectors, portals) and check whether it is stale |
+| `rts_map_bake` / `rts_map_status` / `rts_map_job` | `rts.map.*` | Bake the terrain, static colliders and navmesh into the `*.rtsmap` movement map (size-class passability, costs, heights, sectors, portals) and check whether it is stale; `async: true` runs either without blocking the frame, and `rts_map_job` follows or cancels it |
 | `units_spawn` / `units_query` | `units.*` | Spawn simulation units (a command applied at the next tick); read them by team, owner, definition, id or region |
 | `scene_save` / `scene_load` | `scene.save` / `scene.load` | Project-relative JSON scene files |
 | `nav_bake` | `nav.bake` | Bake the navmesh for NPC agents |
@@ -262,6 +264,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `render_settings_get` / `render_settings_set` | `render.settings.get` / `render.settings.set` | Read / merge-update the renderer settings: exposure, bloom, TAA, shadows, sky light, clouds |
 | `render_settings_reset` | `render.settings.reset` | Restore one group's (or every group's) defaults |
 | `render_settings_schema` | `render.settings.schema` | Every tunable field with type, range, default, unit and hint (settings and material factors) |
+| `render_gi_status` | `render.gi.status` | The diffuse GI's probe spacing (auto or manual), what the cache runs with and the room height behind an auto pick |
 | `material_get` / `material_set` | `material.get` / `material.set` | An entity's PBR factors (colour, roughness, metallic, clearcoat, glass, emission …); per-entity edits and reverts |
 | `physics_get` / `physics_set` | `physics.get` / `physics.set` | A body's live state (velocities, mass, sleeping, motion type, layer, tuning); change velocities, motion type, gravity factor, friction, restitution, damping, wake / sleep (play mode) |
 | `physics_apply` | `physics.apply` | Impulse, force, angular impulse or torque on a dynamic body, optionally at a point |
@@ -384,7 +387,7 @@ with `server/discover`, and 2025-11-25 clients (and older) with the
   `scene_load`, `world_ground_height`, `terrain_status`,
   `physics_get_gravity`, `physics_set_gravity`, `script_list`,
   `shader_list`, `events_poll`, `project_build_status`, `scatter_stroke`,
-  `scatter_undo`, `scatter_info`, `biome_preview`. A reply that no
+  `scatter_undo`, `scatter_info`, `biome_preview`, `biome_status`. A reply that no
   longer matches its schema (an engine of another version) is a tool error
   that says so.
 - **Resource links.** `scene_create` and `asset_spawn_model` link to the new

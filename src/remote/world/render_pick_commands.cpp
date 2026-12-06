@@ -28,6 +28,7 @@ namespace {
         const auto candidate = static_cast<entt::entity>(p.object);
         if (r.valid(candidate)) e = candidate;
         if (p.instanced) kind = "instance";
+        if (p.biome) kind = "biome";
     }
     Json out = {{"hit", true},
                 {"kind", kind},
@@ -40,6 +41,13 @@ namespace {
         out["name"] = name != nullptr ? name->value : std::string();
     }
     if (p.instanced) out["instance"] = p.element;
+    if (p.biome) {
+        out["biome"] = Json{{"recipe", p.biome->recipe},
+                            {"recipe_name", p.biome->name},
+                            {"block", Json::array({p.biome->block.x, p.biome->block.y})},
+                            {"placement", p.biome->placement},
+                            {"part", p.biome->part}};
+    }
     return out;
 }
 
@@ -76,8 +84,9 @@ void register_render_pick_commands(RpcServer& server, const ContextPtr& ctx) {
     server.add_deferred_method(
         "render.pick",
         "What the view shows at a viewport point: {x, y} in [0, 1] (origin top-left) -> {hit, "
-        "kind: mesh|instance|terrain, entity, name, instance?, point, normal, distance}, from the "
-        "next rendered frame (pixel-exact, alpha-tested).",
+        "kind: mesh|instance|biome|terrain, entity, name, instance?, biome?: {recipe, recipe_name, "
+        "block: [x, z], placement, part}, point, normal, distance}, from the next rendered frame "
+        "(pixel-exact, alpha-tested).",
         [ctx](const Json& p, Responder r) { render_pick(ctx, p, std::move(r)); });
 }
 

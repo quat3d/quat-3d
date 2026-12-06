@@ -14,8 +14,9 @@ use rmcp::service::RunningService;
 use rmcp::{RoleClient, ServiceExt};
 use serde_json::{Value, json};
 
-const TOOLS: [&str; 11] = [
+const TOOLS: [&str; 12] = [
     "rts_map_bake",
+    "rts_map_job",
     "rts_map_status",
     "sim_status",
     "sim_step",
@@ -48,6 +49,11 @@ fn sim_handler(method: &str, params: &Value) -> Action {
                                                "origin": [0.0, 0.0], "sectors": [2, 2], "portals": 16,
                                                "links": 16, "bytes": 25052, "hash": "0x0000000000000001",
                                                "source_hash": "0x0000000000000002", "navmesh": false})),
+        "rts.map.job" => Action::Reply(
+            json!({"id": params["id"], "kind": "bake", "state": "gathering",
+                                              "path": "m.rtsmap", "progress": 0.1, "restarts": 0,
+                                              "cancel_requested": params["cancel"] == true}),
+        ),
         "rts.map.status" if params["path"] == "missing.rtsmap" => Action::Error(
             -32004,
             "rts.map.status.path: cannot read missing.rtsmap (bake it first with rts.map.bake)"
@@ -177,6 +183,15 @@ async fn rts_tools_forward_typed_params() {
     assert_eq!(r.is_error, Some(false), "{}", text(&r));
     assert!(text(&r).contains("source_hash"), "{}", text(&r));
     assert_eq!(engine.last_params("rts.map.bake"), Some(bake));
+    let started = json!({"path": "maps/skirmish.rtsmap", "async": true});
+    let r = call(&client, "rts_map_bake", started.clone()).await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(engine.last_params("rts.map.bake"), Some(started));
+    let job = json!({"id": 3, "cancel": true});
+    let r = call(&client, "rts_map_job", job.clone()).await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert!(text(&r).contains("cancel_requested"), "{}", text(&r));
+    assert_eq!(engine.last_params("rts.map.job"), Some(job));
     let status = json!({"path": "maps/skirmish.rtsmap"});
     let r = call(&client, "rts_map_status", status.clone()).await;
     assert_eq!(r.is_error, Some(false), "{}", text(&r));
@@ -227,6 +242,8 @@ async fn rts_tool_errors_reach_the_model() {
         ),
         ("rts_map_bake", json!({"size": [8, 8]})),
         ("rts_map_status", json!({"path": "a.rtsmap", "extra": 1})),
+        ("rts_map_job", json!({"id": "three"})),
+        ("rts_map_job", json!({"id": 1, "extra": true})),
     ] {
         let mut req = CallToolRequestParams::new(tool);
         req = req.with_arguments(args.as_object().unwrap().clone());

@@ -28,6 +28,7 @@ add_library(engine_renderer STATIC
     probe_grid.cpp
     gi_lit_boxes.cpp
     gi_spacing_advice.cpp
+    gi_auto_spacing.cpp
     probe_volume.cpp
     voxel_regions.cpp
     voxel_scene.cpp
@@ -106,6 +107,8 @@ add_library(engine_renderer STATIC
     wind_field_pass.cpp
     foliage_shading.cpp
     foliage_wind.cpp
+    biome_arena.cpp
+    biome_place_pass.cpp
     foliage_wind_pass.cpp
     ocean_lod.cpp
     ocean_sim_pass.cpp
@@ -131,10 +134,11 @@ target_include_directories(engine_renderer PUBLIC ${ENGINE_PUBLIC_INCLUDE})
 # The ImGui overlay pass is editor-only. It is a from-scratch renderer on the
 # engine RHI (descriptor buffers — the stock imgui_impl_vulkan backend uses
 # descriptor pools, which may not be mixed with descriptor buffers in one
-# command buffer). imgui_pass.cpp is the only renderer TU allowed to include
+# command buffer). imgui_pass.cpp and imgui_textures.cpp (the GPU side of
+# ImGui's dynamic textures) are the only renderer TUs allowed to include
 # ImGui headers.
 if(ENGINE_EDITOR)
-    target_sources(engine_renderer PRIVATE imgui_pass.cpp)
+    target_sources(engine_renderer PRIVATE imgui_pass.cpp imgui_textures.cpp)
     target_link_libraries(engine_renderer PRIVATE imgui::imgui)
 endif()
 

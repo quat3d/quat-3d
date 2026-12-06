@@ -93,6 +93,7 @@ class ShaderHotReload;
 namespace engine::scene {
 class MaterialOverrideStore;
 class DynamicMeshStore;
+class EditHistory;
 }
 namespace engine::script {
 class ScriptRuntime;
@@ -124,6 +125,7 @@ struct RemoteBridgeTargets {
     engine::rhi::GpuAllocator*  allocator = nullptr;
     engine::asset::AssetManager* assets = nullptr;
     engine::scene::Scene*       scene = nullptr;
+    engine::scene::EditHistory* history = nullptr; // undo history remote edits record into (E1.3)
     const std::uint64_t*        frame_counter = nullptr; // presented frames
 
     // The view (free-fly) camera; yaw/pitch/fov in radians.
@@ -144,8 +146,11 @@ struct RemoteBridgeTargets {
     // Terrain heights above the anchor and generation state (world runtime).
     std::function<std::optional<float>(float local_x, float local_z)> terrain_height;
     std::function<engine::remote::TerrainStatus()>                    terrain_status;
+    std::function<engine::remote::BiomeRuntimeStatus()>               biome_status;
     // The networked session (net.status).
     std::function<engine::remote::NetStatus()>                        net_status;
+    // The diffuse GI's chosen spacing and why (render.gi.status).
+    std::function<engine::remote::GiStatus()>                         gi_status;
 
     // Navmesh bake inputs and output.
     const std::optional<engine::terrain::TerrainStreamer>* terrain_streamer = nullptr;

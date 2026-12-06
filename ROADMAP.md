@@ -573,7 +573,7 @@ JSON-RPC over loopback TCP to the engine.
     area density (Ross 1981). `foliage-backlit` / `foliage-frontlit` CI rows.
   - [ ] **R14.3 Octahedral impostors** (Brucks 2018) for the far field,
     crossfading from the last mesh LOD and bending with the same wind.
-  - [ ] **R14.4 GPU density placement** from R10.2 terrain maps with
+  - [x] **R14.4 GPU density placement** from R10.2 terrain maps with
     **biome recipes authored over MCP**. A `biome` component on the terrain
     lists recipes (model, density, min spacing; rules over height, slope,
     aspect, an aspect-shifted tree line and the vista erosion fields; a
@@ -586,7 +586,15 @@ JSON-RPC over loopback TCP to the engine.
     per-(tile, recipe) pools under a stated memory budget, budgeted per
     frame like terrain synthesis, tested against the CPU reference; (3)
     instance culling from GPU counts, with LOD, shadows, wind and picking,
-    and a screenshot row. Recipes compete by priority: a candidate inside
+    and a screenshot row, split in two: (3a) a device-local draw arena of
+    InstanceData expanded once per placed block, drawn as GPU-sourced
+    instanced draws (culling, LOD, shadows, static velocity) under an arena
+    budget the planner charges per model part (render setting
+    `biome.arena_instances`), with `biome.status` arena fields; (3b) wind
+    and picking over the arena's ranges, and the screenshot row. Before the
+    arena default grows much past 512K, make the cull's `scan_main` a
+    two-level scan: it walks one draw's chunks serially, and one recipe part
+    can reach 8k+ chunks. Recipes compete by priority: a candidate inside
     the clearance (canopy radius, ≤ 3 cells) of a higher-priority candidate
     that passes its own rules is rejected. The test is non-transitive, so it
     reaches one clearance and reads the neighbour tile that holds the
@@ -618,7 +626,7 @@ JSON-RPC over loopback TCP to the engine.
     estimate for ray hits beyond every cascade level's probes (their bounce
     is the open sky today). Real-GPU timings (desktop, Apple silicon) and
     any budget work they call for.
-    - [ ] **R15.2.1 GI for the forward passes.** Transparents, the ocean and
+    - [x] **R15.2.1 GI for the forward passes.** Transparents, the ocean and
       precipitation read the cache's irradiance and normalise their
       environment specular through one shared lookup (`lib/gi_lookup.slang`);
       froxel fog and lit particles read each probe's mean radiance (L0,
@@ -626,12 +634,12 @@ JSON-RPC over loopback TCP to the engine.
       interpolated between the lattice probes and weighted
       by DDGI's Chebyshev visibility from the point (so probes beyond a wall
       do not light the medium).
-    - [ ] **R15.2.2 Toroidal voxel scrolling** (#344), terrain tiles
+    - [x] **R15.2.2 Toroidal voxel scrolling** (#344), terrain tiles
       re-voxelised by footprint, instances culled to the rebuilt region.
     - [ ] **R15.2.3 Lighting at ray hits:** terrain albedo from the material
       layers, cloud shadows on the sun, sky visibility beyond the probes.
     - [ ] **R15.2.4 Real-GPU timings** and the budget work they call for.
-    - [ ] **R15.2.5 Probe spacing without per-scene tuning** (#442; options
+    - [x] **R15.2.5 Probe spacing without per-scene tuning** (#442; options
       3 and 4 of the issue; the owner chose per-scene spacing first, with the
       rule of thumb and a warning, and this later). Adaptive spacing chosen
       from the voxel scene (the free height around the camera), probes added
@@ -644,6 +652,19 @@ JSON-RPC over loopback TCP to the engine.
       GI cost stated. #504 (the moment filtering residual under a thin roof) was
       fixed on its own (hit clamp, variance cap and light-bleeding reduction,
       #597); lobe width, octahedral bilinear and rays per frame stay here.
+      **Done (PR #622):** `gi.probe_spacing_m` 0 (the default) is auto: the
+      free height around the camera picks 0.5, 0.75, 1.0 or 1.5 m
+      (`gi_auto_spacing.hpp`); gi-room reads within 0.75 to 1.33 on the
+      engine's picks (defaults except the hysteresis, 0.84, the cache's settling
+      time only). Cost, per cascade: 1.5 m 2048 probes, 1.0 m 2592, 0.75 m
+      6336, 0.5 m 16384; at 3 cascades, 128 rays, update period 4 that is
+      0.2, 0.25, 0.61 and 1.6 million rays a frame. The auto pick is held to
+      6400 probes per cascade (0.5 m falls to 0.75 m, with a warning and
+      `spacing_limited` in `render.gi.status`); a re-lattice builds the new
+      atlases alongside and retires the old ones with the frames in flight.
+      Corners below the probe spacing (0.2 m from two walls,
+      1.7 of the path tracer) stay a known limit, guarded at 1.8: #625
+      (v0.5.0).
 - [ ] **R16 — Water.** FFT ocean (JONSWAP) with single-layer water shading and
   Jolt buoyancy from a deterministic CPU height reference; later heightfield /
   shallow-water local sims and rivers from R10.2 erosion flow. *(medium)*
@@ -1409,11 +1430,16 @@ the engine.
       untrusted-input parser, the stale check, the scene gatherer (terrain,
       static box colliders, optional navmesh agreement) and the cross-OS
       golden hash.
+    - [x] **G21.0b.3** Bakes that do not block the frame (#611): `async` bake
+      and check jobs (the scene read a few rows per frame and restarted if it
+      changes, the bake and write on a worker taken on a fixed poll in
+      reproducible runs), `rts.map.job` status and cancel over remote,
+      quat-mcp and Lua, a cached stale check, and the Simulation section's
+      map path, Bake / Check buttons, progress bar and stale badge.
     - [x] **G21.0b.2** `rts.map.bake` / `rts.map.status` over remote,
       quat-mcp (`rts_map_bake`, `rts_map_status`) and Lua, writing and
-      reading the sidecar file. The design's editor button is not built:
-      the owner drives maps through MCP and Claude Code; an Inspector button
-      is a later editor item.
+      reading the sidecar file (the design's editor button follows in G21.0b.3,
+      once the bake no longer blocks the frame).
   - [ ] **G21.1 Selection and orders.** Box selection from a screen rect to
     entities (GPU-assisted for large counts), control groups, a command queue
     (move, attack, build, patrol), and formations.
@@ -1432,10 +1458,24 @@ the engine.
 
 ## E — Editor (production readiness)
 
-- [ ] **E1 — Undo/redo.** Command stack covering every editor and remote edit.
+- [x] **E1 — Undo/redo.** Command stack covering every editor and remote edit.
   The stack is an engine library (`core::CommandStack` in `engine_core`:
   apply / revert, drag merging, transactions, memory budget, clean marker)
-  that games use at runtime too (G16), not editor-only code.
+  that games use at runtime too (G16), not editor-only code. Three PRs:
+  - [x] **E1.1 The library** (`include/engine/core/command_stack.hpp`, an SDK
+    stable header; [`docs/command-stack.md`](docs/command-stack.md)):
+    `Command` (apply / revert / label / bytes / merge id), `CommandStack`
+    (execute, undo, redo, merging, transactions, a byte and entry budget,
+    the clean marker, history), `LambdaCommand` and `ValueEdit<T>`.
+  - [x] **E1.2 The editor** (`docs/command-stack.md`): inspector edits (drag merging), gizmo
+    transforms, create / delete / re-parent / rename, add / remove
+    component, through the stack; Edit > Undo / Redo and Ctrl+Z / Ctrl+Y /
+    Ctrl+Shift+Z in the E8 command registry; a dirty marker.
+  - [x] **E1.3 Remote:** `scene.create` / `update` / `remove_components` /
+    `destroy` / `set_parent` / `duplicate` / `clear` / `batch` record into the
+    editor's history (a recording call filter on the RPC server); `edit.undo`,
+    `edit.redo`, `edit.history` and the quat-mcp tools `edit_undo`,
+    `edit_redo`, `edit_history`.
 - [ ] **E2 — Project + asset database.** Project file, stable asset GUIDs
   instead of paths, import settings.
 - [ ] **E3 — Prefabs.**
@@ -1473,6 +1513,18 @@ the engine.
     enabled concept honoured by every draw path, not editor state in the
     ECS); wire Undo / Redo to E1's command stack; ImGui 1.92 dynamic font
     textures in `ImGuiPass` (free font scaling, thumbnails for E6).
+    Progress: the `visibility` component, its derived `Hidden` / `Disabled`
+    tags and `visibility_system` (b1), the raster draw paths (b2: colour,
+    shadows, GI voxelisation and rain occlusion through the shared draw
+    lists, picking, point lights, the sun, instanced draws, decals, biome
+    foliage) and the Hierarchy's eye toggle and Enable / Disable context
+    entries (b4, which write the component) are in. Next (b3): particles,
+    grass, terrain, ocean and other GPU systems that do not read the draw
+    lists, `enabled == false` simulation (scripts, behaviours, physics
+    bodies).
+    ImGui 1.92 dynamic font textures (E8.4c) are in `ImGuiPass`
+    (`ImGuiTextures`): glyphs bake on demand, any font size, no atlas rebuild
+    on a DPI change.
     Done in the #52 follow-up PR: a forced `QUAT_EDITOR_THEME` is not saved;
     re-parenting under a zero-scaled parent is refused; scene paths must be
     valid UTF-8; escaping file symlinks are not listed; snap steps are

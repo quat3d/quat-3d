@@ -17,6 +17,7 @@
 #include "app/follow_rigs.hpp"
 #include "app/frame_renderer.hpp" // k_frames_in_flight
 #include "app/nav_bake.hpp"
+#include "engine/scene/rts_map_job.hpp"
 #include "engine/core/async_lockstep.hpp"
 #include "engine/core/env.hpp"
 #include "engine/core/profile.hpp"
@@ -191,6 +192,10 @@ void WorldRuntime::init(const engine::rhi::Device& device, engine::rhi::GpuAlloc
     }
     grass_.emplace(device, allocator, pipeline_cache, terrain_transfer_, shader_dir,
                    k_frames_in_flight);
+    // The biome pass reads its counts back when its ring returns to a slot:
+    // that frame must have finished, i.e. the ring outlasts the frames in flight.
+    static_assert(engine::renderer::biome_place_ring > k_frames_in_flight);
+    biome_.emplace(device, allocator, pipeline_cache, terrain_transfer_, shader_dir);
     decals_.emplace(device, allocator, pipeline_cache, terrain_transfer_, shader_dir,
                     k_frames_in_flight, project_root, engine_root);
     particles_.emplace(device, allocator, pipeline_cache, terrain_transfer_, shader_dir,
@@ -470,9 +475,13 @@ void WorldRuntime::update_terrain(engine::scene::Scene& scene, const glm::vec3& 
     terrain_anchor_ = glm::vec3(0.0F);
     terrain_snowline_ = 110.0F;
     terrain_present_ = false;
+    terrain_hidden_ = false;
     terrain_stream_mode_ = false;
     for (auto&& [te, tcomp] : scene.registry().view<engine::scene::Terrain>().each()) {
         terrain_present_ = true;
+        // A hidden Terrain (E8.4b) keeps streaming, physics and navigation;
+        // only its draw is skipped (terrain_drawable()).
+        terrain_hidden_ = scene.registry().all_of<engine::scene::Hidden>(te);
         terrain_stream_mode_ = tcomp.streaming;
         const auto* tf = scene.registry().try_get<engine::scene::Transform>(te);
         terrain_anchor_ = tf != nullptr ? glm::vec3(tf->world[3]) : glm::vec3(0.0F);
@@ -793,6 +802,29 @@ void WorldRuntime::end_play() {
     // to how they were, as the restored components expect.
     if (dynamic_meshes_ != nullptr && play_meshes_) dynamic_meshes_->restore(*play_meshes_);
     play_meshes_.reset();
+}
+
+void WorldRuntime::service_rts_map_jobs(engine::scene::Scene& scene, const std::filesystem::path& project_root) {
+    entt::registry& registry = scene.registry();
+    engine::scene::step_rts_map_jobs(registry);
+    auto* jobs = registry.ctx().find<engine::scene::RtsMapJobs>();
+    if (jobs == nullptr || !jobs->editor_request) return;
+    const engine::scene::RtsMapJobs::EditorRequest request = *jobs->editor_request;
+    jobs->editor_request.reset();
+    // The same ground the navmesh bake reads (a Terrain entity's tiles) and
+    // the baked navmesh, looked at again on every step of the job.
+    const engine::scene::RtsMapTerrainProvider provider = [this, &registry] {
+        return rts_map_terrain(registry, terrain_streamer_ ? &*terrain_streamer_ : nullptr, &terrain_heightmap_,
+                               terrain_anchor_, &nav_.mesh);
+    };
+    // A check re-reads the settings from the map's own file; a bake uses the defaults.
+    auto id = engine::scene::start_rts_map_job(registry, request.kind, request.path, project_root,
+                                               engine::scene::RtsMapBakeSettings{}, request.use_navmesh, provider);
+    if (!id) {
+        jobs->last = {request.path, request.kind, engine::scene::RtsMapJobState::failed, false, id.error().message, false};
+        return;
+    }
+    jobs->editor_job = *id;
 }
 
 void WorldRuntime::invalidate_navmesh(const char* why) {

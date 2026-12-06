@@ -73,6 +73,7 @@
 #include "engine/renderer/ocean_sim_pass.hpp"
 #include "engine/renderer/ocean_wake_pass.hpp"
 #include "engine/renderer/ocean_surface_pass.hpp"
+#include "engine/renderer/gi_auto_spacing.hpp"
 #include "engine/renderer/gi_spacing_advice.hpp"
 #include "engine/renderer/probe_volume.hpp"
 #include "engine/renderer/shadow_ao_settings.hpp"
@@ -124,6 +125,7 @@ struct FrameDrawStats;
 namespace quat::app {
 
 class DecalRuntime;
+class BiomeRuntime;
 class GrassRuntime;
 class ParticleRuntime;
 class PrecipitationRuntime;
@@ -293,6 +295,8 @@ struct FrameInputs {
     float                          terrain_snowline = 0.0F;
     // GPU grass around the camera (null: none); `sim_dt` drives its wind.
     GrassRuntime* grass = nullptr;
+    // GPU biome placement around the camera (R14.4; null: none).
+    BiomeRuntime* biome = nullptr;
     float         sim_dt = 0.0F;
     // Deferred decals (R24.1; null: none).
     DecalRuntime* decals = nullptr;
@@ -347,6 +351,12 @@ public:
     // group). Read by the passes each frame; the editor's Renderer panel, the
     // remote API and scene files edit it.
     [[nodiscard]] engine::renderer::RenderSettings& render_settings() { return settings_; }
+    // What the GI's spacing chooser did last frame (#442): the spacing the
+    // cache runs with, whether the engine picked it, the free height behind
+    // the choice.
+    [[nodiscard]] const engine::renderer::GiSpacingStatus& gi_spacing_status() const {
+        return gi_auto_.status();
+    }
     // Per-entity derived materials of MaterialOverride components (A8): the
     // remote bridge resolves them each frame, gather() draws them.
     [[nodiscard]] engine::scene::MaterialOverrideStore& material_overrides() {
@@ -365,10 +375,6 @@ public:
         gi_reset_ = true;          // R15.1: the probes restart where the camera lands
     }
 #ifdef ENGINE_EDITOR
-    // Re-uploads the editor's font atlas into every frame slot's UI pass
-    // after the editor rebuilt it (display scale change). Waits for the
-    // device to idle first; rare, so the stall does not matter.
-    void reload_ui_fonts();
 #endif
     // Atmosphere LUTs + dynamic IBL probe, lit by the scene's sun. Optional:
     // failures are logged and fall back to the procedural sky / flat ambient.
@@ -689,6 +695,8 @@ private:
     std::unique_ptr<engine::renderer::VoxelTracer>   gi_tracer_;
     bool                                             gi_reset_ = false; // camera cut
     engine::renderer::GiSpacingMonitor               gi_spacing_; // warns once about coarse probes (#442)
+    float                                            gi_budget_warned_m_ = 0.0F; // spacing already warned about
+    engine::renderer::GiAutoSpacing                  gi_auto_;    // picks the spacing from the free height (#442)
     bool                                             gi_boxes_warned_ = false; // lit boxes past the cap (#598)
     // R16.1: the FFT ocean's simulation (shared by both slots: its foam
     // carries over between frames) and the wave time it last ran at.

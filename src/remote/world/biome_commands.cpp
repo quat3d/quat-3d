@@ -184,9 +184,46 @@ RpcResult biome_preview(Context& ctx, const Json& params) {
     return out;
 }
 
+// {} -> the GPU placement's state.
+RpcResult biome_status(Context& ctx, const Json& params) {
+    if (!ctx.services.biome_status) return unavailable("GPU biome placement");
+    core::JsonFields f(params, "");
+    if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
+    const BiomeRuntimeStatus s = ctx.services.biome_status();
+    Json out{{"active", s.active},
+                {"jobs", s.jobs},
+                {"placed", s.placed},
+                {"dropped", s.dropped},
+                {"instances", s.instances},
+                {"chunks", s.chunks},
+                {"budget_chunks", s.budget_chunks},
+                {"chunk_instances", s.chunk_instances},
+                {"counting", s.counting},
+                {"writing", s.writing},
+                {"arena_capacity", s.arena_capacity},
+                {"arena_limit", s.arena_limit},
+                {"arena_used", s.arena_used},
+                {"arena_waiting", s.arena_waiting},
+                {"unresolved", s.unresolved},
+                {"wind_records", s.wind_records},
+                {"wind_dropped", s.wind_dropped}};
+    if (!s.arena_error.empty()) out["arena_error"] = s.arena_error;
+    return out;
+}
+
 } // namespace
 
 void register_biome_commands(RpcServer& server, const ContextPtr& ctx) {
+    server.add_method("biome.status",
+                      "The GPU biome placement around the camera: {} -> {active, jobs (resident block x recipe "
+                      "jobs), placed (written), dropped (over the instance or arena budget), instances, chunks, "
+                      "budget_chunks, chunk_instances, counting, writing (jobs dispatched this frame), "
+                      "arena_capacity, arena_limit, arena_error? (draw records: placements x model parts; "
+                      "render setting biome.arena_instances, clamped to the device's arena_limit; arena_error "
+                      "when it could not be allocated, capacity 0), arena_used, arena_waiting (placed, not yet drawable), unresolved (enabled "
+                      "recipes whose model has no drawable parts), wind_records (bending records whose wind was evaluated this "
+                      "frame), wind_dropped (bending recipe parts left still over the per-frame wind budget)}.",
+                      [ctx](const Json& p) { return biome_status(*ctx, p); });
     server.add_method("biome.preview",
                       "What a biome's recipes place on the resident terrain tiles (CPU reference): {entity? (default: "
                       "the first with a biome), recipe? (index or name), region?: {min: [x, z], max: [x, z]}, "

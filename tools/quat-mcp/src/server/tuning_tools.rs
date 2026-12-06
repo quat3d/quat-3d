@@ -54,6 +54,12 @@ impl QuatServer {
         self.run("render.settings.schema", None).await
     }
 
+    #[doc = include_str!("../../content/tools/render_gi_status.md")]
+    #[tool]
+    async fn render_gi_status(&self) -> CallToolResult {
+        self.run("render.gi.status", None).await
+    }
+
     #[doc = include_str!("../../content/tools/material_get.md")]
     #[tool]
     async fn material_get(&self, params: Parameters<MaterialGetParams>) -> CallToolResult {
@@ -85,6 +91,7 @@ pub(super) const POLICIES: &[Policy] = &[
     write("render_settings_set", "Set render settings", Render, true),
     destroy("render_settings_reset", "Reset render settings", Render, true),
     read("render_settings_schema", "Render settings schema", Render).large(),
+    read("render_gi_status", "GI probe spacing", Render),
     read("material_get", "Read material", Render),
     write("material_set", "Set material", Render, true),
 ];
