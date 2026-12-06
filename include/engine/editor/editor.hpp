@@ -260,9 +260,6 @@ public:
     // "dark" (default) or "light"; applied from the next frame. Wins over the
     // theme saved in .quat/editor.ini (QUAT_EDITOR_THEME sets it at startup).
     void set_theme(std::string_view name);
-    // True once after begin_frame() rebuilt the font atlas for a new display
-    // scale: the renderer must re-upload it before drawing this frame's UI.
-    [[nodiscard]] bool take_font_atlas_changed();
 
     // The Viewport panel's content size in framebuffer pixels (its point size
     // x ImGui's DisplayFramebufferScale: twice the point size on a Retina
@@ -309,7 +306,6 @@ private:
     void destroy() noexcept;
 
     bool initialized_ = false;
-    bool font_atlas_changed_ = false;
     int  mouse_look_saved_flags_ = 0; // ImGui config flags before the look
     std::unique_ptr<LookInputFilter> look_filter_; // set_mouse_look, process_event
     bool frame_open_ = false; // begin_frame() ran, end_frame() / abandon_frame() not yet
