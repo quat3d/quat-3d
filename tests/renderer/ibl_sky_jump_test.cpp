@@ -13,19 +13,6 @@ namespace {
 
 namespace r = engine::renderer;
 
-// A probe's params with clouds on (a noise pass is only dereferenced by the
-// GPU; the rule reads that it is set).
-r::IblCycleParams sky(const r::CloudNoisePass* noise, float coverage = 0.4F) {
-    r::IblCycleParams p{};
-    p.sun_to = glm::normalize(glm::vec3(0.3F, 1.0F, 0.3F));
-    p.clouds.enabled = true;
-    r::CloudSettings c;
-    c.coverage = coverage;
-    p.layer = r::make_cloud_layer(c, false, glm::vec3(0.0F), r::CloudLights{.sun_to = p.sun_to});
-    p.noise = noise;
-    return p;
-}
-
 // Not dereferenced: probe_clouds() asks only whether a valid pass is set, and
 // without a GPU this test has none, so the rule's cloud branch is exercised
 // through `clouds.enabled` with a null pass and the layer comparison through

@@ -299,8 +299,11 @@ TEST(GpuDynamicIbl, SlicedStepsNeverShowAHalfUpdatedMapAndCompleteTheWholeSet) {
     QUAT_REQUIRE_GPU(g);
     auto atmos = r::AtmospherePass::create(g->device, g->allocator, g->cache, g->shader_dir);
     ASSERT_OK(atmos);
-    const glm::vec3 noon_dir(0.3F, 1.0F, 0.3F);
-    const glm::vec3 dusk_dir(0.95F, 0.12F, 0.0F);
+    // The start is 0.8 degrees of sun elevation from the target: under k_ibl_jump_sun_degrees, so
+    // the probe takes the sliced path (a bigger move is a jump and bakes whole: the next test).
+    const glm::vec3 dusk_dir = glm::normalize(glm::vec3(0.95F, 0.12F, 0.0F));
+    const float start_elev = std::asin(dusk_dir.y) + glm::radians(0.8F);
+    const glm::vec3 noon_dir(std::cos(start_elev), std::sin(start_elev), 0.0F);
 
     // The reference: a blocking bake of the dusk sky with no slicing.
     auto dusk = lut_sky(*atmos, dusk_dir);
