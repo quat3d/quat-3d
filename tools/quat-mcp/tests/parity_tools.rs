@@ -26,7 +26,7 @@ fn handler(method: &str, params: &Value) -> Action {
         "asset.list" => Action::Reply(json!({
             "assets": [{"path": "assets/audio/hit.wav", "kind": "audio", "bytes": 100}],
             "searched": ["assets"]})),
-        "assets.missing" => Action::Reply(json!({
+        "asset.missing" => Action::Reply(json!({
             "manifests": [{"manifest": "assets/showcase/x/assets.json",
                            "fetch": "python3 scripts/fetch-polyhaven.py assets/showcase/x/assets.json",
                            "referenced": 2,
@@ -169,6 +169,6 @@ async fn asset_missing_reports_the_manifest_and_its_fetch_command() {
     assert_eq!(r.is_error, Some(false), "{}", text(&r));
     assert!(text(&r).contains("fetch-polyhaven.py"), "{}", text(&r));
     assert!(text(&r).contains("oak.glb"), "{}", text(&r));
-    assert_eq!(engine.last_params("assets.missing"), None);
+    assert_eq!(engine.last_params("asset.missing"), None);
     client.cancel().await.unwrap();
 }

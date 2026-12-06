@@ -240,11 +240,11 @@ RpcResult asset_list(Context& ctx, const Json& params) {
     return out;
 }
 
-// assets.missing (#667): which files the loaded scene names that an asset
+// asset.missing (#667): which files the loaded scene names that an asset
 // manifest (assets.json) produces are absent now, grouped by manifest with its
 // fetch command. Read-only: it never runs the fetch.
 RpcResult assets_missing(Context& ctx, const Json& params) {
-    core::JsonFields f(params.is_null() ? Json::object() : params, "assets.missing");
+    core::JsonFields f(params.is_null() ? Json::object() : params, "asset.missing");
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
     if (!ctx.services.project_root) return unavailable("project file access");
     const fs::path root = ctx.services.project_root();
@@ -274,7 +274,7 @@ RpcResult assets_missing(Context& ctx, const Json& params) {
 } // namespace
 
 void register_asset_list_commands(RpcServer& server, const ContextPtr& ctx) {
-    server.add_method("assets.missing",
+    server.add_method("asset.missing",
                       "Files the loaded scene names that an assets.json manifest produces and that "
                       "are not on disk: {} -> {manifests: [{manifest, fetch, referenced, missing: "
                       "[{asset, path}]}], missing_total, referenced_total}. Read-only; run `fetch` "

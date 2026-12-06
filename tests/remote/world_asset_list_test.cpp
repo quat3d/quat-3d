@@ -244,15 +244,15 @@ TEST(AssetListBare, UnavailableWithoutAProjectRoot) {
     EXPECT_EQ(r.error().code, rc::unavailable);
 }
 
-// assets.missing (#667): the loaded scene's manifest files that are absent,
+// asset.missing (#667): the loaded scene's manifest files that are absent,
 // with their manifest's fetch command; read-only, and a fetch since is seen.
 TEST_F(AssetList, MissingReportsTheSceneFilesAnAssetManifestProduces) {
-    EXPECT_EQ(ok("assets.missing")["missing_total"], 0) << "no scene refs: nothing is missing";
+    EXPECT_EQ(ok("asset.missing")["missing_total"], 0) << "no scene refs: nothing is missing";
     scene.set_manifest_refs({{"assets/showcase/x/assets.json", "python3 fetch.py m.json", "oak",
                               "assets/meshes/polyhaven/oak/oak.glb"},
                              {"assets/showcase/x/assets.json", "python3 fetch.py m.json", "oak",
                               "assets/meshes/polyhaven/oak/oak_far.glb"}});
-    Json out = ok("assets.missing");
+    Json out = ok("asset.missing");
     EXPECT_EQ(out["missing_total"], 2);
     EXPECT_EQ(out["referenced_total"], 2);
     ASSERT_EQ(out["manifests"].size(), 1U);
@@ -263,10 +263,10 @@ TEST_F(AssetList, MissingReportsTheSceneFilesAnAssetManifestProduces) {
     EXPECT_EQ(out["manifests"][0]["missing"][1]["path"], "assets/meshes/polyhaven/oak/oak_far.glb");
 
     put("assets/meshes/polyhaven/oak/oak.glb");
-    out = ok("assets.missing");
+    out = ok("asset.missing");
     EXPECT_EQ(out["missing_total"], 1) << "a fetch since the load is seen";
     EXPECT_EQ(out["manifests"][0]["missing"].size(), 1U);
-    EXPECT_NE(call("assets.missing", {{"glow", 1}}).has_value(), true) << "unknown fields are refused";
+    EXPECT_NE(call("asset.missing", {{"glow", 1}}).has_value(), true) << "unknown fields are refused";
 }
 
 } // namespace

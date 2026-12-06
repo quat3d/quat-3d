@@ -183,7 +183,7 @@ impl QuatServer {
     #[doc = include_str!("../../content/tools/asset_missing.md")]
     #[tool]
     async fn asset_missing(&self) -> CallToolResult {
-        self.run("assets.missing", None).await
+        self.run("asset.missing", None).await
     }
 
     #[doc = include_str!("../../content/tools/asset_list_models.md")]
