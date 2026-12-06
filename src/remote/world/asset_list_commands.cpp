@@ -250,22 +250,29 @@ RpcResult assets_missing(Context& ctx, const Json& params) {
     const fs::path root = ctx.services.project_root();
     const auto& refs = ctx.scene->manifest_refs();
     const auto missing = scene::missing_refs(root, refs);
-    Json manifests = Json::array();
-    for (const scene::ManifestRef& r : refs) {
-        const auto same = [&](const Json& m) { return m["manifest"] == r.manifest; };
-        const auto it = std::find_if(manifests.begin(), manifests.end(), same);
-        if (it == manifests.end()) {
-            manifests.push_back({{"manifest", r.manifest}, {"fetch", r.fetch}, {"referenced", 0},
-                                 {"missing", Json::array()}});
-        }
+    // Tally per manifest in typed form (first-seen order); the JSON is built from it
+    // once, so nothing is read back out of a Json value.
+    struct Tally {
+        std::string manifest, fetch;
+        int referenced = 0;
+        Json missing = Json::array();
+    };
+    std::vector<Tally> tallies;
+    const auto tally_for = [&](const scene::ManifestRef& r) -> Tally& {
+        const auto it = std::find_if(tallies.begin(), tallies.end(),
+                                     [&](const Tally& t) { return t.manifest == r.manifest; });
+        if (it != tallies.end()) return *it;
+        tallies.push_back({r.manifest, r.fetch, 0, Json::array()});
+        return tallies.back();
+    };
+    for (const scene::ManifestRef& r : refs) ++tally_for(r).referenced;
+    for (const scene::ManifestRef& r : missing) {
+        tally_for(r).missing.push_back({{"asset", r.asset_id}, {"path", r.path}});
     }
-    for (Json& m : manifests) {
-        for (const scene::ManifestRef& r : refs) {
-            if (r.manifest == m["manifest"]) m["referenced"] = m["referenced"].get<int>() + 1;
-        }
-        for (const scene::ManifestRef& r : missing) {
-            if (r.manifest == m["manifest"]) m["missing"].push_back({{"asset", r.asset_id}, {"path", r.path}});
-        }
+    Json manifests = Json::array();
+    for (Tally& t : tallies) {
+        manifests.push_back({{"manifest", t.manifest}, {"fetch", t.fetch},
+                             {"referenced", t.referenced}, {"missing", std::move(t.missing)}});
     }
     return Json{{"manifests", std::move(manifests)}, {"missing_total", missing.size()},
                 {"referenced_total", refs.size()}};
