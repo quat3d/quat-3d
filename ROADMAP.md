@@ -1515,7 +1515,8 @@ the engine.
     textures in `ImGuiPass` (free font scaling, thumbnails for E6).
     Progress: the `visibility` component, its derived `Hidden` / `Disabled`
     tags and `visibility_system` (b1, no draw change yet) are in; the draw
-    paths, simulation systems and editor toggles follow in separate PRs.
+    paths and simulation systems follow in separate PRs. The Hierarchy's eye
+    toggle and Enable / Disable context entries (b4) write the component.
     Done in the #52 follow-up PR: a forced `QUAT_EDITOR_THEME` is not saved;
     re-parenting under a zero-scaled parent is refused; scene paths must be
     valid UTF-8; escaping file symlinks are not listed; snap steps are
