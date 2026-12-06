@@ -302,10 +302,13 @@ TEST(GpuDynamicIbl, SlicedStepsNeverShowAHalfUpdatedMapAndCompleteTheWholeSet) {
     const glm::vec3 noon_dir(0.3F, 1.0F, 0.3F);
     const glm::vec3 dusk_dir(0.95F, 0.12F, 0.0F);
 
-    // The reference: a blocking bake of the dusk sky (all steps in one command buffer).
+    // The reference: a blocking bake of the dusk sky with no slicing.
     auto dusk = lut_sky(*atmos, dusk_dir);
     ASSERT_OK(dusk);
-    auto reference = r::DynamicIbl::create(g->device, g->allocator, g->cache, g->shader_dir, *dusk);
+    // Unsliced (a slice no limit stops): one dispatch for the irradiance, one a mip, with no
+    // face offsets, so it is independent of the slicing under test.
+    auto reference = r::DynamicIbl::create(g->device, g->allocator, g->cache, g->shader_dir, *dusk,
+                                           std::numeric_limits<std::uint64_t>::max());
     ASSERT_OK(reference);
 
     using Maps = std::vector<std::vector<glm::vec4>>; // irradiance faces, then every (mip, face)
@@ -341,7 +344,8 @@ TEST(GpuDynamicIbl, SlicedStepsNeverShowAHalfUpdatedMapAndCompleteTheWholeSet) {
     ASSERT_NE(*before, *want) << "noon and dusk must differ for the check to mean anything";
     auto sky = lut_sky(*atmos, dusk_dir);
     ASSERT_OK(sky);
-    const std::uint32_t steps = r::DynamicIbl::cycle_step_count();
+    const std::uint32_t steps = probe->steps_in_cycle();
+    ASSERT_GT(steps, reference->steps_in_cycle()) << "the probe is sliced, the reference is not";
     for (std::uint32_t i = 0; i < steps; ++i) {
         rhi::RenderGraph graph;
         ASSERT_OK(probe->add_step_to_graph(graph, *sky));

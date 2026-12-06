@@ -32,6 +32,7 @@
 #include "engine/renderer/cloud_reference.hpp"
 #include "engine/renderer/cloud_settings.hpp"
 #include "engine/renderer/ibl_pass.hpp"
+#include "engine/renderer/ibl_schedule.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/managed_pipeline.hpp"
@@ -67,7 +68,8 @@ public:
     // blocking cycle with `initial` so views() is complete from frame one.
     [[nodiscard]] static std::expected<DynamicIbl, core::Error>
     create(const rhi::Device& device, rhi::GpuAllocator& allocator, rhi::PipelineCache& cache,
-           const std::string& cooked_shader_dir, const IblCycleParams& initial);
+           const std::string& cooked_shader_dir, const IblCycleParams& initial,
+           std::uint64_t slice_samples = k_ibl_slice_samples);
 
     DynamicIbl();
     ~DynamicIbl();
@@ -97,6 +99,8 @@ public:
     // Steps in one full refresh cycle (env tiles, then the convolution
     // slices of ibl_convolution_schedule).
     [[nodiscard]] static std::uint32_t cycle_step_count();
+    // This probe's steps in a cycle (its schedule's slice size may differ).
+    [[nodiscard]] std::uint32_t steps_in_cycle() const;
 
     // Raw front-set irradiance image (SHADER_READ_ONLY_OPTIMAL between
     // steps), for readback.
@@ -131,6 +135,7 @@ private:
 
     const rhi::Device* device_    = nullptr;
     rhi::GpuAllocator* allocator_ = nullptr;
+    std::vector<IblConvStep> schedule_; // the convolution steps after the env tiles
 
     rhi::DescriptorBufferFunctions db_fns_{};
     // The bake's kernels, their layouts reflected from the shaders (#212).

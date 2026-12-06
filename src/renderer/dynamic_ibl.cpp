@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -42,9 +43,6 @@ constexpr std::uint32_t kTilesEdge  = kEnvSize / kEnvTile;
 constexpr std::uint32_t kTilesFace  = kTilesEdge * kTilesEdge;
 constexpr std::uint32_t kEnvSteps   = 6 * kTilesFace;
 
-[[nodiscard]] std::uint32_t cycle_steps() {
-    return kEnvSteps + static_cast<std::uint32_t>(ibl_convolution_schedule().size());
-}
 
 // While nothing changes the probe idles; cloud drift alone re-triggers a cycle
 // at this cadence (the deck moves metres per second against km-scale features,
@@ -177,8 +175,9 @@ DynamicIbl& DynamicIbl::operator=(DynamicIbl&&) noexcept = default;
 std::expected<DynamicIbl, core::Error>
 DynamicIbl::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
                    rhi::PipelineCache& cache, const std::string& cooked_shader_dir,
-                   const IblCycleParams& initial) {
+                   const IblCycleParams& initial, std::uint64_t slice_samples) {
     DynamicIbl out;
+    out.schedule_ = make_ibl_schedule(slice_samples);
     out.device_ = &device;
     out.allocator_ = &allocator;
     const VkDevice dev = device.handle();
@@ -342,14 +341,14 @@ DynamicIbl::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     out.last_cycle_start_s_ = initial.clouds.time_s;
     if (auto w = out.write_layer(initial); !w) return std::unexpected(w.error());
     std::vector<rhi::DescriptorBuffer> dbs;
-    dbs.reserve(cycle_steps());
-    for (std::uint32_t step = 0; step < cycle_steps(); ++step) {
+    dbs.reserve(out.steps_in_cycle());
+    for (std::uint32_t step = 0; step < out.steps_in_cycle(); ++step) {
         auto db = out.make_step_db(step, /*back=*/1, initial);
         if (!db) return std::unexpected(db.error());
         dbs.push_back(std::move(*db));
     }
     auto baked = submit_blocking(device, [&](VkCommandBuffer cmd) {
-        for (std::uint32_t step = 0; step < cycle_steps(); ++step) {
+        for (std::uint32_t step = 0; step < out.steps_in_cycle(); ++step) {
             out.record_step(cmd, step, /*back=*/1, initial, dbs[step]);
         }
     });
@@ -370,8 +369,7 @@ DynamicIbl::make_step_db(std::uint32_t step, std::uint32_t back_index,
     const ProbeSet& back = sets_[back_index];
     const detail::IblKernels& k = *kernels_;
     const bool irradiance_step =
-        step >= kEnvSteps &&
-        ibl_convolution_schedule()[step - kEnvSteps].kind == IblConvKind::irradiance;
+        step >= kEnvSteps && schedule_[step - kEnvSteps].kind == IblConvKind::irradiance;
     const detail::ComputeKernel& kernel =
         step < kEnvSteps ? k.env : (irradiance_step ? k.irradiance : k.prefilter);
     auto db = rhi::DescriptorBuffer::create(*device_, *allocator_, db_fns_, kernel.layout);
@@ -407,7 +405,7 @@ DynamicIbl::make_step_db(std::uint32_t step, std::uint32_t back_index,
         db->write_sampler(slot(detail::ibl_env_noise_sampler),
                           clouds ? params.noise->sampler() : sampler_.handle());
     } else {
-        const IblConvStep& conv = ibl_convolution_schedule()[step - kEnvSteps];
+        const IblConvStep& conv = schedule_[step - kEnvSteps];
         const auto slot = [&](detail::IblConvSlot s) {
             return irradiance_step ? k.irradiance_slot(s) : k.prefilter_slot(s);
         };
@@ -460,7 +458,7 @@ void DynamicIbl::record_step(VkCommandBuffer cmd, std::uint32_t step, std::uint3
         return;
     }
 
-    const auto schedule = ibl_convolution_schedule();
+    const std::span<const IblConvStep> schedule = schedule_;
     const std::uint32_t index = step - kEnvSteps;
     const IblConvStep& conv = schedule[index];
     const bool first_of_kind = index == 0 || schedule[index - 1].kind != conv.kind;
@@ -547,14 +545,20 @@ std::expected<void, core::Error> DynamicIbl::add_step_to_graph(rhi::RenderGraph&
         record_step(ctx.cmd(), step, back, p, db_ring_[slot]);
     });
 
-    if (++step_ == cycle_steps()) {
+    if (++step_ == steps_in_cycle()) {
         step_ = 0;
         front_ ^= 1U; // this frame's consumers pick up the freshly completed set
     }
     return {};
 }
 
-std::uint32_t DynamicIbl::cycle_step_count() { return cycle_steps(); }
+std::uint32_t DynamicIbl::cycle_step_count() {
+    return kEnvSteps + static_cast<std::uint32_t>(ibl_convolution_schedule().size());
+}
+
+std::uint32_t DynamicIbl::steps_in_cycle() const {
+    return kEnvSteps + static_cast<std::uint32_t>(schedule_.size());
+}
 
 std::expected<void, core::Error> DynamicIbl::write_layer(const IblCycleParams& params) {
     rhi::GpuBuffer& buffer = layer_buffers_[cycle_ % 2];

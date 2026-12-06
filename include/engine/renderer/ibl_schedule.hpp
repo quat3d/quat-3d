@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <span>
+#include <vector>
 
 namespace engine::renderer {
 
@@ -34,6 +35,11 @@ struct IblConvStep {
     std::uint32_t face_count = 0;
     std::uint64_t samples = 0;    // environment reads this step makes
 };
+
+// The schedule for slices of at most `slice_samples` reads (a slice below one
+// face's work still gets one face a step). A cycle with a slice of
+// `UINT64_MAX` is the unsliced reference: one dispatch per map or mip.
+[[nodiscard]] std::vector<IblConvStep> make_ibl_schedule(std::uint64_t slice_samples);
 
 // The steps in cycle order: the irradiance faces, then mip 0 of the
 // prefiltered map to its last mip. The first prefilter step is mip 0 and the
