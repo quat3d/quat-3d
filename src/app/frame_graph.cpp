@@ -145,9 +145,11 @@ FrameScene FrameRenderer::gather(engine::scene::Scene& scene,
 
     // Gather point lights from the ECS (world position from Transform); the
     // light-cull compute pass bins them into view clusters on the GPU.
+    // Hidden (own or inherited, E8.4b) lights do not light the scene.
     for (auto [e, t, pl] :
          scene.registry()
-             .view<const engine::scene::Transform, const engine::scene::PointLight>()
+             .view<const engine::scene::Transform, const engine::scene::PointLight>(
+                 entt::exclude<engine::scene::Hidden>)
              .each()) {
         out.point_lights.push_back(engine::renderer::make_point_light(
             glm::vec3(t.world[3]), pl.radius, pl.color,
@@ -161,8 +163,13 @@ FrameScene FrameRenderer::gather(engine::scene::Scene& scene,
     const DeformContext deform{vk_device, &allocator, &temporal_.motion(), frame_number};
     std::vector<engine::renderer::DrawItem>& draws = out.draws;
     std::vector<engine::renderer::DrawItem>& transparent_draws = out.transparent_draws;
+    // Hidden (own or inherited, E8.4b) entities draw in no pass: colour, the
+    // shadow casters below and the pick buffer all derive from these lists.
     for (auto [e, t, mr] :
-         scene.registry().view<engine::scene::Transform, engine::scene::MeshRenderer>().each()) {
+         scene.registry()
+             .view<engine::scene::Transform, engine::scene::MeshRenderer>(
+                 entt::exclude<engine::scene::Hidden>)
+             .each()) {
         engine::renderer::DrawItem item;
         item.mesh = mr.mesh.valid() ? &*mr.mesh : nullptr;
         item.material = material_overrides_.drawn(scene.registry(), e, mr);

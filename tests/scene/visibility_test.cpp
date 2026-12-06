@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include "engine/renderer/draw_batching.hpp"
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
@@ -149,6 +150,24 @@ TEST(Visibility, SceneTickDerivesTheTagsBeforePreRender) {
     scene.tick(0.016F, {}, hooks);
     EXPECT_TRUE(seen_hidden);
     EXPECT_TRUE(seen_disabled);
+}
+
+// E8.4b2: the scene's draw list leaves out hidden entities, own or inherited.
+TEST(Visibility, TheSceneDrawListSkipsHiddenEntities) {
+    s::Scene scene;
+    const entt::entity parent = scene.create_entity("Parent");
+    const entt::entity child = scene.create_entity("Child");
+    const entt::entity other = scene.create_entity("Other");
+    ASSERT_TRUE(scene.set_parent(child, parent));
+    for (const entt::entity e : {parent, child, other}) scene.registry().emplace<s::MeshRenderer>(e);
+    scene.tick(0.016F);
+    EXPECT_EQ(scene.draw_list().size(), 3U);
+    scene.registry().emplace<s::Visibility>(parent, s::Visibility{.visible = false});
+    scene.tick(0.016F);
+    EXPECT_EQ(scene.draw_list().size(), 1U) << "the parent and its child are not drawn";
+    scene.registry().get<s::Visibility>(parent).visible = true;
+    scene.tick(0.016F);
+    EXPECT_EQ(scene.draw_list().size(), 3U);
 }
 
 // A scene file round trip: encode, re-apply strictly to a fresh entity.
