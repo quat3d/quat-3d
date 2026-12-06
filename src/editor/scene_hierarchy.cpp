@@ -233,7 +233,7 @@ void draw_row(RowContext& ctx, entt::entity e, bool flat) {
     if (renaming && !ctx.mutated) {
         rename_field(ctx, e);
     } else if (hidden || disabled) {
-        // Hidden / disabled (own or inherited): a dimmed name, disabled also struck-through-grey.
+        // Hidden / disabled (own or inherited): a dimmed name.
         ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(ui::tokens().text_secondary));
         ImGui::TextUnformatted(label.c_str());
         ImGui::PopStyleColor();

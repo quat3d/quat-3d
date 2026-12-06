@@ -213,6 +213,33 @@ TEST(GpuDecals, ACulledDecalKeepsItsTextureForTheWholeTimeItIsAway) {
     EXPECT_EQ(runtime.drawn(), 1U);
 }
 
+// E8.4b: a Hidden decal (its own Visibility, or an ancestor's) projects
+// nothing and draws again once it is shown.
+TEST(GpuDecals, AHiddenDecalDrawsNothing) {
+    QUAT_REQUIRE_GPU(g);
+    auto rnd = Renderer::create(*g);
+    ASSERT_OK(rnd);
+    RuntimeScene scene("tex/red.png");
+    quat::app::DecalRuntime runtime = scene.runtime(*g);
+    (void)rnd->render_target(Renderer::Target::albedo, declare_with(runtime, scene.registry));
+    runtime.wait_for_textures();
+    auto shown = rnd->render_with(declare_with(runtime, scene.registry));
+    ASSERT_OK(shown);
+    ASSERT_EQ(runtime.drawn(), 1U);
+
+    const entt::entity decal = scene.registry.view<sc::Decal>().front();
+    scene.registry.emplace<sc::Hidden>(decal);
+    auto hidden = rnd->render_with(declare_with(runtime, scene.registry));
+    ASSERT_OK(hidden);
+    EXPECT_EQ(runtime.drawn(), 0U);
+    EXPECT_EQ(runtime.skipped(), 0U);
+
+    scene.registry.remove<sc::Hidden>(decal);
+    auto again = rnd->render_with(declare_with(runtime, scene.registry));
+    ASSERT_OK(again);
+    EXPECT_EQ(runtime.drawn(), 1U);
+}
+
 // The runtime's bookkeeping advances on every frame, also the ones with no
 // decal in the scene: the cached GPU record of a deleted decal is dropped.
 TEST(GpuDecals, DeletingTheLastDecalDropsItsCachedRecord) {

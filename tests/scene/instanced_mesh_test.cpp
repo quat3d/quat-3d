@@ -3,6 +3,7 @@
 // Device-free: the meshes and materials are plain CPU-side assets.
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <set>
@@ -122,6 +123,30 @@ TEST_F(InstancedMeshCollect, OneDrawPerMeshMaterialWithAllInstances) {
         expect_mat_near(list.instances[i].model, model);
         expect_mat_near(list.instances[50 + i].model, model * crown_local);
     }
+}
+
+// E8.4b: a Hidden entity (its own Visibility or an ancestor's) joins no
+// instanced pass: colour, shadows, and the blended items.
+TEST_F(InstancedMeshCollect, AHiddenEntityDrawsInNoPass) {
+    const glm::mat4 world = glm::translate(glm::mat4(1.0F), glm::vec3(0.0F, 0.0F, -5.0F));
+    const entt::entity e = make_entity(world, 4, glm::vec3(0.0F), {part(trunk, bark), part(crown, glass)});
+    const auto count = [&] {
+        InstancedDrawList opaque;
+        InstancedDrawList shadow;
+        std::vector<engine::renderer::DrawItem> blended;
+        return std::array<std::size_t, 3>{
+            s::append_instanced_draws(r, view_proj, s::InstancedPass::opaque, opaque),
+            s::append_instanced_draws(r, view_proj, s::InstancedPass::shadow, shadow),
+            s::append_instanced_transparent_items(r, view_proj, blended)};
+    };
+    const auto shown = count();
+    EXPECT_GT(shown[0], 0U);
+    EXPECT_GT(shown[1], 0U);
+    EXPECT_GT(shown[2], 0U);
+    r.emplace<s::Hidden>(e);
+    EXPECT_EQ(count(), (std::array<std::size_t, 3>{0U, 0U, 0U}));
+    r.remove<s::Hidden>(e);
+    EXPECT_EQ(count(), shown);
 }
 
 TEST_F(InstancedMeshCollect, EntitiesSharingMeshAndMaterialShareADraw) {
