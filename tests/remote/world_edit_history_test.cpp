@@ -5,6 +5,8 @@
 
 #include <expected>
 #include <filesystem>
+#include <fstream>
+#include <vector>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -233,6 +235,66 @@ TEST_F(EditHistoryCommands, ADeleteUndoRestoresTheSubtreeAndTheParentsChildren) 
     ok("edit.redo");
     EXPECT_FALSE(reg().valid(entity(mid["id"])));
     EXPECT_TRUE(reg().get<s::Children>(entity(root["id"])).entities.empty());
+}
+
+TEST_F(EditHistoryCommands, ASpawnedModelUnderAParentUndoesAndRelinksTheParent) {
+    services.project_root = [] { return std::filesystem::temp_directory_path(); };
+    services.spawn_model = [this](const std::filesystem::path&)
+        -> std::expected<std::vector<entt::entity>, engine::core::Error> {
+        const entt::entity root = scene.create_entity("model");
+        const entt::entity child = scene.create_entity("model child");
+        scene.set_parent(child, root);
+        return std::vector<entt::entity>{root};
+    };
+    register_commands();
+    history.begin_frame(&scene, true, false);
+    {
+        std::ofstream(std::filesystem::temp_directory_path() / "e1_spawn_test.glb") << "x";
+    }
+    const Json holder = ok("scene.create", {{"name", "holder"}});
+    reg().emplace<s::PointLight>(entity(holder["id"])).lumens = 5.0F;
+    const Json r = ok("asset.spawn_model", {{"path", "e1_spawn_test.glb"}, {"parent", holder["id"]}});
+    const entt::entity root = entity(r["roots"][0]);
+    ASSERT_EQ(reg().get<s::Children>(entity(holder["id"])).entities.size(), 1U);
+    EXPECT_EQ(history.stack.undo_count(), 2U);
+
+    reg().get<s::PointLight>(entity(holder["id"])).lumens = 6.0F; // outside the step
+    ok("edit.undo");
+    EXPECT_FALSE(reg().valid(root));
+    EXPECT_TRUE(!reg().all_of<s::Children>(entity(holder["id"])) ||
+                reg().get<s::Children>(entity(holder["id"])).entities.empty())
+        << "the parent no longer lists the model";
+    EXPECT_FLOAT_EQ(reg().get<s::PointLight>(entity(holder["id"])).lumens, 6.0F)
+        << "the parent is relinked, not rebuilt";
+    ok("edit.redo");
+    ASSERT_TRUE(reg().valid(root));
+    EXPECT_EQ(reg().get<s::Parent>(root).entity, entity(holder["id"]));
+    EXPECT_EQ(reg().get<s::Children>(entity(holder["id"])).entities.size(), 1U);
+    std::filesystem::remove(std::filesystem::temp_directory_path() / "e1_spawn_test.glb");
+}
+
+TEST_F(EditHistoryCommands, ABatchMixingACreateAndAnUpdateIsOneStep) {
+    const Json lamp = ok("scene.create", {{"name", "lamp"}, {"components", {{"point_light", {{"radius", 3}}}}}});
+    ASSERT_EQ(history.stack.undo_count(), 1U);
+    const Json commands = {
+        {{"method", "scene.create"}, {"params", {{"name", "extra"}}}},
+        {{"method", "scene.update"},
+         {"params", {{"entity", lamp["id"]}, {"components", {{"point_light", {{"radius", 9}}}}}}}}};
+    ok("scene.batch", {{"commands", commands}});
+    EXPECT_EQ(history.stack.undo_count(), 2U);
+    ok("edit.undo");
+    EXPECT_FLOAT_EQ(reg().get<s::PointLight>(entity(lamp["id"])).radius, 3.0F);
+    EXPECT_EQ(entity_count(), 1U);
+}
+
+TEST_F(EditHistoryCommands, DestroyUndoKeepsAReferenceToTheDestroyedEntityValid) {
+    const Json a = ok("scene.create", {{"name", "a"}});
+    const Json b = ok("scene.create", {{"name", "b"}});
+    reg().emplace<s::Joint>(entity(b["id"])).target = entity(a["id"]);
+    ok("scene.destroy", {{"entity", a["id"]}});
+    ok("edit.undo");
+    ASSERT_TRUE(reg().valid(entity(a["id"])));
+    EXPECT_TRUE(reg().get<s::Joint>(entity(b["id"])).target == entity(a["id"]));
 }
 
 TEST_F(EditHistoryCommands, ATerrainEditIsAStep) {

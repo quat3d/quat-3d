@@ -66,8 +66,8 @@ entt::entity create_entity_of(scene::Scene& scene, const CreateKind& kind, entt:
     scene::PendingSceneEdit pending;
     if (undo != nullptr) {
         // A new entity changes its parent's Children and nothing else.
-        const std::array<entt::entity, 1> affected{parent};
-        pending = undo->begin_scene_edit(scene, affected);
+        const std::array<entt::entity, 1> linked{parent};
+        pending = undo->begin_scene_edit(scene, {}, linked);
     }
     const entt::entity e = scene.create_entity(std::string(kind.name));
     if (!kind.component.empty()) {
@@ -119,9 +119,8 @@ void delete_entity_tree(scene::Scene& scene, entt::entity root, entt::entity& se
     scene::PendingSceneEdit pending;
     if (undo != nullptr) {
         // The subtree, and the parent whose Children list loses the root.
-        std::vector<entt::entity> affected = doomed;
-        affected.push_back(parent_of_entity(r, root));
-        pending = undo->begin_scene_edit(scene, affected);
+        const std::array<entt::entity, 1> linked{parent_of_entity(r, root)};
+        pending = undo->begin_scene_edit(scene, doomed, linked);
     }
     const std::string label = "Delete " + name_of(r, root);
     // Unlink from the parent first so its Children list stays sane.
@@ -138,8 +137,8 @@ entt::entity duplicate_entity_of(scene::Scene& scene, entt::entity source, scene
     scene::PendingSceneEdit pending;
     if (undo != nullptr) {
         // The copy sits beside the source: its parent's Children gains it.
-        const std::array<entt::entity, 1> affected{parent_of_entity(scene.registry(), source)};
-        pending = undo->begin_scene_edit(scene, affected);
+        const std::array<entt::entity, 1> linked{parent_of_entity(scene.registry(), source)};
+        pending = undo->begin_scene_edit(scene, {}, linked);
     }
     const std::string label = "Duplicate " + name_of(scene.registry(), source);
     const entt::entity copy = scene::duplicate_entity(scene, source);
@@ -197,8 +196,9 @@ ReparentResult reparent_keep_world(scene::Scene& scene, entt::entity child, entt
     const entt::registry& r = scene.registry();
     if (undo == nullptr || !r.valid(child)) return reparent_keep_world_impl(scene, child, parent);
     // The child (its local transform and parent), and both parents' Children.
-    const std::array<entt::entity, 3> affected{child, parent_of_entity(r, child), parent};
-    scene::PendingSceneEdit pending = undo->begin_scene_edit(scene, affected);
+    const std::array<entt::entity, 1> affected{child};
+    const std::array<entt::entity, 2> linked{parent_of_entity(r, child), parent};
+    scene::PendingSceneEdit pending = undo->begin_scene_edit(scene, affected, linked);
     const std::string label = "Reparent " + name_of(r, child);
     const ReparentResult result = reparent_keep_world_impl(scene, child, parent);
     undo->end_scene_edit(pending, label, result == ReparentResult::done);

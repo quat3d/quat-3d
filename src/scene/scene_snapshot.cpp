@@ -1,5 +1,6 @@
 #include "engine/scene/scene_snapshot.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -82,10 +83,12 @@ SceneSnapshot capture_scene(const scene::Scene& scene, SnapshotMode mode) {
     return snap;
 }
 
-EntitySnapshot capture_entities(const scene::Scene& scene, std::span<const entt::entity> entities) {
+EntitySnapshot capture_entities(const scene::Scene& scene, std::span<const entt::entity> entities,
+                                std::span<const entt::entity> linked) {
     const entt::registry& r = scene.registry();
     EntitySnapshot snap;
     snap.entities.reserve(entities.size());
+    const ComponentRegistry& components = component_registry();
     for (const entt::entity e : entities) {
         if (!r.valid(e) || snap.components.valid(e)) continue; // dead, or listed twice
         snap.entities.push_back(e);
@@ -102,26 +105,60 @@ EntitySnapshot capture_entities(const scene::Scene& scene, std::span<const entt:
         if (const auto* v = r.try_get<scene::SkinnedMesh>(e)) {
             snap.components.emplace<scene::SkinnedMesh>(e, *v);
         }
-        const ComponentRegistry& components = component_registry();
         for (std::size_t i = 0; i < components.size(); ++i) {
             const ComponentCodec& c = components.at(i);
             if (c.copy_entity) c.copy_entity(r, snap.components, e);
         }
     }
+    for (const entt::entity e : linked) {
+        if (!r.valid(e) || snap.components.valid(e)) continue; // dead, or captured whole
+        const bool listed = std::ranges::any_of(
+            snap.links, [e](const EntitySnapshot::Links& l) { return l.entity == e; });
+        if (listed) continue;
+        EntitySnapshot::Links l;
+        l.entity = e;
+        if (const auto* v = r.try_get<scene::Parent>(e)) l.parent = *v;
+        if (const auto* v = r.try_get<scene::Children>(e)) l.children = *v;
+        snap.links.push_back(std::move(l));
+    }
     return snap;
 }
 
-void restore_entities(scene::Scene& scene, const EntitySnapshot& snapshot,
-                      std::span<const entt::entity> touched) {
+std::expected<void, core::Error> restore_entities(scene::Scene& scene,
+                                                  const EntitySnapshot& snapshot,
+                                                  std::span<const entt::entity> touched) {
     entt::registry& r = scene.registry();
     for (const entt::entity e : touched) {
         if (r.valid(e)) r.destroy(e);
     }
     // The identifiers are free again (destroyed just now, or never live in
     // this registry's state): create(hint) takes them with their versions.
-    for (const entt::entity e : snapshot.entities) (void)r.create(e);
+    // Something else may have taken one since the edit was recorded.
+    for (const entt::entity e : snapshot.entities) {
+        const entt::entity made = r.create(e);
+        if (made != e) {
+            r.destroy(made);
+            return fail("cannot restore entity " + std::to_string(static_cast<std::uint32_t>(e)) +
+                        ": its identifier was reused");
+        }
+    }
     copy_structure(snapshot.components, r);
     copy_components(snapshot.components, r, SnapshotMode::exact);
+    for (const EntitySnapshot::Links& l : snapshot.links) {
+        if (!r.valid(l.entity)) continue; // gone: nothing to link
+        if (l.parent) {
+            r.emplace_or_replace<scene::Parent>(l.entity, *l.parent);
+        } else {
+            r.remove<scene::Parent>(l.entity);
+        }
+        if (l.children) {
+            r.emplace_or_replace<scene::Children>(l.entity, *l.children);
+        } else {
+            r.remove<scene::Children>(l.entity);
+        }
+        mark_component_changed(r, l.entity);
+    }
+    return {};
 }
 
 void restore_scene(scene::Scene& scene, const SceneSnapshot& snapshot) {

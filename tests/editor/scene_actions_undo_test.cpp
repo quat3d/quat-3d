@@ -133,6 +133,44 @@ TEST(SceneActionsUndo, APropertyEditStaysUndoableAfterAStructuralUndo) {
     EXPECT_FLOAT_EQ(f.reg().get<s::PointLight>(lamp).lumens, 100.0F);
 }
 
+TEST(SceneActionsUndo, DeletingAChildThenItsParentUndoesInOrder) {
+    Fixture f;
+    const entt::entity p = f.scene.create_entity("p");
+    const entt::entity a = f.scene.create_entity("a");
+    f.scene.set_parent(a, p);
+    entt::entity selected = entt::null;
+    sh::delete_entity_tree(f.scene, a, selected, &f.undo);
+    sh::delete_entity_tree(f.scene, p, selected, &f.undo);
+    ASSERT_FALSE(f.reg().valid(p));
+    ASSERT_TRUE(f.undo.undo(f.scene).has_value()); // p is back, childless
+    ASSERT_TRUE(f.reg().valid(p));
+    EXPECT_FALSE(f.reg().valid(a));
+    ASSERT_TRUE(f.undo.undo(f.scene).has_value()); // a is back under p
+    ASSERT_TRUE(f.reg().valid(a));
+    EXPECT_EQ(f.reg().get<s::Parent>(a).entity, p);
+    ASSERT_EQ(f.reg().get<s::Children>(p).entities.size(), 1U);
+}
+
+TEST(SceneActionsUndo, ReparentUndoKeepsTheNewParentsOtherChildrenInOrder) {
+    Fixture f;
+    const entt::entity np = f.scene.create_entity("np");
+    const entt::entity k1 = f.scene.create_entity("k1");
+    const entt::entity k2 = f.scene.create_entity("k2");
+    const entt::entity mover = f.scene.create_entity("mover");
+    f.scene.set_parent(k1, np);
+    f.scene.set_parent(k2, np);
+    ASSERT_EQ(sh::reparent_keep_world(f.scene, mover, np, &f.undo), sh::ReparentResult::done);
+    ASSERT_EQ(f.reg().get<s::Children>(np).entities.size(), 3U);
+    ASSERT_TRUE(f.undo.undo(f.scene).has_value());
+    const auto& kids = f.reg().get<s::Children>(np).entities;
+    ASSERT_EQ(kids.size(), 2U);
+    EXPECT_TRUE(kids[0] == k1 && kids[1] == k2);
+    ASSERT_TRUE(f.undo.redo(f.scene).has_value());
+    const auto& again = f.reg().get<s::Children>(np).entities;
+    ASSERT_EQ(again.size(), 3U);
+    EXPECT_TRUE(again[0] == k1 && again[1] == k2 && again[2] == mover);
+}
+
 } // namespace
 
 #endif // ENGINE_EDITOR

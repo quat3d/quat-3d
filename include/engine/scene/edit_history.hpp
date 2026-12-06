@@ -56,6 +56,7 @@ struct PendingSceneEdit {
     SceneSnapshot             before;           // whole-scene edits
     EntitySnapshot            before_affected;  // subtree edits
     std::vector<entt::entity> affected;
+    std::vector<entt::entity> linked;           // only their Parent / Children change
     std::vector<entt::entity> ids_before;       // every live entity, to find the created ones
     bool                      subtree = false;
     bool                      active = false;
@@ -86,8 +87,12 @@ public:
     // edits (a parent), listed before it runs. Only those are kept and put
     // back, so edits elsewhere survive an undo. An edit that changes an
     // entity it did not list is not undone there.
+    // `linked`: entities whose own state the edit leaves alone but whose
+    // Children (or Parent) it edits, such as the parent of a created entity:
+    // they are put back in place, never destroyed and rebuilt.
     [[nodiscard]] PendingSceneEdit begin_scene_edit(Scene& scene,
-                                                    std::span<const entt::entity> affected);
+                                                    std::span<const entt::entity> affected,
+                                                    std::span<const entt::entity> linked = {});
     // `editor_frame`: the editor's per-frame property scope skips its edit for
     // the rest of the frame (the entity it watched may be gone). Remote calls
     // pass false: they run before the UI and are no part of its frame.

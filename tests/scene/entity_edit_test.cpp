@@ -12,6 +12,7 @@
 
 #include "engine/core/command_stack.hpp"
 #include "engine/scene/component_json.hpp"
+#include "engine/scene/component_registry.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/entity_edit.hpp"
 #include "engine/scene/scene.hpp"
@@ -295,13 +296,56 @@ TEST(SceneEdit, CapturingEntitiesRestoresEveryComponentExactly) {
     r.destroy(e);
     r.get<s::Name>(other).value = "edited elsewhere";
 
-    s::restore_entities(scene, snap, touched);
+    ASSERT_TRUE(s::restore_entities(scene, snap, touched).has_value());
     ASSERT_TRUE(r.valid(e)) << "the same id comes back";
     EXPECT_EQ(s::capture_entity_values(scene, e), before);
     EXPECT_EQ(r.get<s::Parent>(e).entity, parent);
     ASSERT_EQ(r.get<s::Children>(parent).entities.size(), 1U);
     EXPECT_EQ(r.get<s::Name>(other).value, "edited elsewhere") << "outside the set: untouched";
     EXPECT_NE(s::capture_entity_values(scene, other), other_before);
+}
+
+TEST(SceneEdit, EveryRegisteredCodecCanBeCapturedPerEntity) {
+    const s::ComponentRegistry& components = s::component_registry();
+    ASSERT_GT(components.size(), 0U);
+    for (std::size_t i = 0; i < components.size(); ++i) {
+        EXPECT_TRUE(static_cast<bool>(components.at(i).copy_entity))
+            << components.at(i).name << " has no copy_entity: undoing a structural edit would drop it";
+    }
+}
+
+TEST(SceneEdit, ARestoreFailsWhenTheIdentifierWasTakenInTheMeantime) {
+    s::Scene scene;
+    entt::registry& r = scene.registry();
+    const entt::entity e = scene.create_entity("e");
+    const std::array<entt::entity, 1> touched{e};
+    const s::EntitySnapshot snap = s::capture_entities(scene, touched);
+    r.destroy(e);
+    const entt::entity squatter = scene.create_entity("squatter"); // reuses the freed slot
+    ASSERT_TRUE(squatter != e);
+    const auto result = s::restore_entities(scene, snap, touched);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_NE(result.error().message.find("identifier"), std::string::npos);
+    EXPECT_TRUE(r.valid(squatter)) << "what took the slot is left alone";
+}
+
+TEST(SceneEdit, LinkedEntitiesAreRelinkedInPlaceNotRebuilt) {
+    s::Scene scene;
+    entt::registry& r = scene.registry();
+    const entt::entity parent = scene.create_entity("parent");
+    r.emplace<s::PointLight>(parent).lumens = 10.0F;
+    const std::array<entt::entity, 1> linked{parent};
+    const s::EntitySnapshot before = s::capture_entities(scene, {}, linked);
+    const entt::entity kid = scene.create_entity("kid");
+    ASSERT_TRUE(scene.set_parent(kid, parent));
+    r.get<s::PointLight>(parent).lumens = 77.0F; // not part of the edit: must survive
+
+    // Only the child is destroyed; the parent is relinked.
+    const std::array<entt::entity, 1> only_kid{kid};
+    ASSERT_TRUE(s::restore_entities(scene, before, only_kid).has_value());
+    EXPECT_FALSE(r.valid(kid));
+    EXPECT_TRUE(!r.all_of<s::Children>(parent) || r.get<s::Children>(parent).entities.empty());
+    EXPECT_FLOAT_EQ(r.get<s::PointLight>(parent).lumens, 77.0F);
 }
 
 TEST(SceneEdit, CapturingSkipsDeadAndRepeatedEntities) {

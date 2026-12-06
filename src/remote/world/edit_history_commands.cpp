@@ -67,12 +67,18 @@ constexpr std::array<Rule, 10> k_rules = {{
     return it == k_rules.end() ? nullptr : &*it;
 }
 
-// The entities a subtree call may change besides the ones it creates: the
-// parents whose Children list it edits, and what it moves or destroys.
+// What a subtree call may change besides the entities it creates: the ones it
+// moves or destroys (`affected`, rebuilt on undo), and the parents whose
+// Children list it edits (`linked`, relinked in place).
+struct Touched {
+    std::vector<entt::entity> affected;
+    std::vector<entt::entity> linked;
+};
+
 // nullopt: a reference does not resolve (the handler reports it).
-[[nodiscard]] std::optional<std::vector<entt::entity>>
+[[nodiscard]] std::optional<Touched>
 affected_entities(std::string_view method, const entt::registry& r, const Json& params) {
-    std::vector<entt::entity> out;
+    Touched out;
     const auto parent_param = [&]() -> std::optional<entt::entity> {
         const auto it = params.is_object() ? params.find("parent") : params.end();
         if (it == params.end()) return entt::entity{entt::null};
@@ -80,30 +86,29 @@ affected_entities(std::string_view method, const entt::registry& r, const Json& 
         if (!p) return std::nullopt;
         return *p;
     };
-    if (method == "asset.spawn_model") return out; // new roots only
-    if (method == "scene.create") {
+    if (method == "scene.create" || method == "asset.spawn_model") {
+        // New entities, under `parent` when given.
         const auto p = parent_param();
         if (!p) return std::nullopt;
-        out.push_back(*p);
+        out.linked.push_back(*p);
         return out;
     }
     const auto it = params.is_object() ? params.find("entity") : params.end();
     if (it == params.end()) return std::nullopt;
     auto e = resolve_entity(r, *it, "entity");
     if (!e) return std::nullopt;
-    out.push_back(parent_of(r, *e));
+    out.linked.push_back(parent_of(r, *e));
     if (method == "scene.destroy") {
-        const std::vector<entt::entity> doomed = subtree(r, *e);
-        out.insert(out.end(), doomed.begin(), doomed.end());
+        out.affected = subtree(r, *e);
     } else if (method == "scene.set_parent") {
-        out.push_back(*e);
+        out.affected.push_back(*e);
         const auto p = parent_param();
         if (!p) return std::nullopt;
-        out.push_back(*p);
+        out.linked.push_back(*p);
     } else if (method == "scene.duplicate") {
         const auto p = parent_param();
         if (!p) return std::nullopt;
-        out.push_back(*p);
+        out.linked.push_back(*p);
     } else {
         return std::nullopt;
     }
@@ -114,8 +119,8 @@ affected_entities(std::string_view method, const entt::registry& r, const Json& 
 // with no list, as a whole-scene step (the scene before and after).
 RpcResult record_structural(Context& ctx, scene::EditHistory& history, std::string label,
                             const std::function<RpcResult()>& next, bool suppress_inner,
-                            const std::vector<entt::entity>* affected = nullptr) {
-    if (affected == nullptr &&
+                            const Touched* touched = nullptr) {
+    if (touched == nullptr &&
         ctx.scene->registry().storage<entt::entity>().size() > k_max_recorded_entities) {
         // Too big to snapshot: the edit happens, the history no longer matches.
         RpcResult r = next();
@@ -124,8 +129,9 @@ RpcResult record_structural(Context& ctx, scene::EditHistory& history, std::stri
     }
     const scene::SceneChangeLog* log = scene::change_log(ctx.scene->registry());
     const std::uint64_t          changes_before = log != nullptr ? log->change_count() : 0;
-    scene::PendingSceneEdit pending = affected != nullptr
-                                          ? history.begin_scene_edit(*ctx.scene, *affected)
+    scene::PendingSceneEdit pending = touched != nullptr
+                                          ? history.begin_scene_edit(*ctx.scene, touched->affected,
+                                                                     touched->linked)
                                           : history.begin_scene_edit(*ctx.scene);
     RpcResult               result = suppress_inner ? [&] {
         scene::EditHistory::SuppressScope quiet(history);
@@ -147,9 +153,9 @@ RpcResult filtered(Context& ctx, const std::string& method, const Json& params,
     if (rule == nullptr) return next();
     switch (rule->policy) {
     case Policy::subtree: {
-        const auto affected = affected_entities(method, ctx.scene->registry(), params);
-        if (!affected) return next(); // a bad reference: the handler reports it
-        return record_structural(ctx, *history, std::string(rule->label), next, false, &*affected);
+        const auto touched = affected_entities(method, ctx.scene->registry(), params);
+        if (!touched) return next(); // a bad reference: the handler reports it
+        return record_structural(ctx, *history, std::string(rule->label), next, false, &*touched);
     }
     case Policy::structural:
         return record_structural(ctx, *history, std::string(rule->label), next, false);

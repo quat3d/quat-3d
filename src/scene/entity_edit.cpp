@@ -139,6 +139,20 @@ private:
     SceneSnapshot after_;
 };
 
+// A rough size of a snapshot for the history's budget: a per-entity base, the
+// Children lists it copied, and its links.
+[[nodiscard]] std::size_t snapshot_bytes(const EntitySnapshot& s) {
+    constexpr std::size_t per_entity = 512;
+    std::size_t total = s.entities.size() * per_entity;
+    for (const auto [e, kids] : s.components.view<const Children>().each()) {
+        total += kids.entities.capacity() * sizeof(entt::entity);
+    }
+    for (const EntitySnapshot::Links& l : s.links) {
+        total += sizeof(l) + (l.children ? l.children->entities.capacity() * sizeof(entt::entity) : 0);
+    }
+    return total;
+}
+
 // A structural edit that touched a few entities: just those, before and after.
 class SubtreeEditCommand final : public core::Command {
 public:
@@ -148,18 +162,15 @@ public:
           after_(std::move(after)), touched_(std::move(touched)) {}
 
     [[nodiscard]] std::expected<void, core::Error> apply() override {
-        restore_entities(*scene_, after_, touched_);
-        return {};
+        return restore_entities(*scene_, after_, touched_);
     }
     [[nodiscard]] std::expected<void, core::Error> revert() override {
-        restore_entities(*scene_, before_, touched_);
-        return {};
+        return restore_entities(*scene_, before_, touched_);
     }
     [[nodiscard]] std::string_view label() const override { return label_; }
     [[nodiscard]] std::size_t bytes() const override {
-        constexpr std::size_t per_entity = 512;
         return sizeof(*this) + label_.capacity() + touched_.capacity() * sizeof(entt::entity) +
-               (before_.entities.size() + after_.entities.size()) * per_entity;
+               snapshot_bytes(before_) + snapshot_bytes(after_);
     }
 
 private:

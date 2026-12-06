@@ -141,13 +141,15 @@ PendingSceneEdit EditHistory::begin_scene_edit(Scene& scene) {
 }
 
 PendingSceneEdit EditHistory::begin_scene_edit(Scene& scene,
-                                               std::span<const entt::entity> affected) {
+                                               std::span<const entt::entity> affected,
+                                               std::span<const entt::entity> linked) {
     PendingSceneEdit pending;
     if (!recording()) return pending;
     pending.scene = &scene;
     pending.subtree = true;
     pending.affected.assign(affected.begin(), affected.end());
-    pending.before_affected = capture_entities(scene, pending.affected);
+    pending.linked.assign(linked.begin(), linked.end());
+    pending.before_affected = capture_entities(scene, pending.affected, pending.linked);
     for (const entt::entity e : scene.registry().view<entt::entity>()) pending.ids_before.push_back(e);
     pending.active = true;
     return pending;
@@ -173,8 +175,14 @@ void EditHistory::end_scene_edit(PendingSceneEdit& pending, std::string label, b
     for (const entt::entity e : scene.registry().view<entt::entity>()) {
         if (!known.contains(e)) touched.push_back(e);
     }
-    if (editor_frame) structural_touched_.insert(touched.begin(), touched.end());
-    EntitySnapshot after = capture_entities(scene, touched);
+    // Each entity once (and no null): the command keeps this list.
+    std::unordered_set<entt::entity> seen;
+    std::erase_if(touched, [&](entt::entity e) { return e == entt::null || !seen.insert(e).second; });
+    if (editor_frame) {
+        structural_touched_.insert(touched.begin(), touched.end());
+        structural_touched_.insert(pending.linked.begin(), pending.linked.end());
+    }
+    EntitySnapshot after = capture_entities(scene, touched, pending.linked);
     (void)stack.record(make_subtree_edit(scene, std::move(label), std::move(pending.before_affected),
                                          std::move(after), std::move(touched)));
     stack.seal();

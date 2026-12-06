@@ -90,8 +90,15 @@ owns the stack and turns editor actions into commands from
   the selection and later commands stay valid and **nothing else changes**:
   edits elsewhere that the history never saw (a panel, a script) survive. An
   edit that changes an entity it did not list is not undone there, so list
-  every entity whose own state or Children it changes. The cost is the
-  entities touched, not the scene. Scene-wide edits (`scene.clear`, a batch)
+  every entity whose own state it changes. An entity whose only change is
+  its Parent / Children (the parent of a created entity) is `linked`
+  instead: its two link components are put back in place, so it is not
+  destroyed and rebuilt (physics bodies and audio sources stay). A codec
+  must provide `copy_entity` (`typed_codec` / `add_copy_hooks` do); the
+  registry refuses one without it. Restoring fails, leaving the scene partly
+  restored, if something else took an entity's identifier since. The cost is
+  the entities touched, plus an id list of the scene to find the created
+  ones. Scene-wide edits (`scene.clear`, a batch)
   still use `make_scene_edit`: the whole scene as `SceneSnapshot`s, restored
   with `restore_scene` (every entity rebuilt, `scene_loaded` fires).
 - A frame's structural edit replaces the frame's property edit only for the

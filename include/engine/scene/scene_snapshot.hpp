@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -19,6 +20,7 @@
 
 #include "engine/core/error.hpp"
 #include "engine/scene/audio_mix.hpp"
+#include "engine/scene/components.hpp"
 #include "engine/scene/physics_settings.hpp"
 
 namespace engine::scene {
@@ -57,20 +59,35 @@ struct SceneSnapshot {
 // A copy of just some entities (exact mode): what the undo history keeps for
 // an edit that touches a few, instead of the whole scene.
 struct EntitySnapshot {
+    // The hierarchy links of an entity whose own state an edit leaves alone
+    // but whose Parent / Children it edits (the parent of a created entity).
+    struct Links {
+        entt::entity                 entity = entt::null;
+        std::optional<scene::Parent> parent;
+        std::optional<scene::Children> children;
+    };
     std::vector<entt::entity> entities; // the live entities that were captured
     entt::registry            components;
+    std::vector<Links>        links;
 };
 
-// Copies `entities` (invalid ones are skipped) with every component, exactly.
+// Copies `entities` (invalid ones are skipped) with every component, exactly,
+// and the Parent / Children of `linked` (entities skipped above or listed
+// twice are ignored there): they are put back in place, never rebuilt.
 [[nodiscard]] EntitySnapshot capture_entities(const scene::Scene& scene,
-                                              std::span<const entt::entity> entities);
+                                              std::span<const entt::entity> entities,
+                                              std::span<const entt::entity> linked = {});
 
 // Puts `touched` back as `snapshot` holds it: every live entity of `touched`
 // is destroyed, then the snapshot's entities are recreated under their own
-// identifiers (`snapshot.entities` must be a subset of `touched`). Entities
-// outside `touched` are not touched, nor is scene-level state.
-void restore_entities(scene::Scene& scene, const EntitySnapshot& snapshot,
-                      std::span<const entt::entity> touched);
+// identifiers (`snapshot.entities` must be a subset of `touched`), and the
+// linked entities get their Parent / Children back. Entities outside
+// `touched` are not touched, nor is scene-level state. Fails, with the scene
+// partly restored, when an identifier cannot be recreated (something else
+// took it since).
+[[nodiscard]] std::expected<void, core::Error>
+restore_entities(scene::Scene& scene, const EntitySnapshot& snapshot,
+                 std::span<const entt::entity> touched);
 
 // Clears the registry and rebuilds it from the snapshot with identical entity
 // identifiers. Anything created during play disappears; anything destroyed
