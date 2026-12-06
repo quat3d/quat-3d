@@ -1554,8 +1554,8 @@ respects its layer's slope / height limits.
 ## Building in a cloud container
 
 Claude Code cloud sessions start without the toolchain. Use the `quat-3d`
-cloud environment (it allows `codeload.github.com`, which vcpkg needs; the
-default environment blocks it), then:
+cloud environment (it allows `codeload.github.com` and `www.lua.org`, which
+vcpkg needs; the default environment blocks them), then:
 
 ```sh
 # toolchain + SDL3 system headers
@@ -1576,6 +1576,12 @@ curl -fsSLo /tmp/slang.tgz https://github.com/shader-slang/slang/releases/downlo
 echo "8ff27feb4355bcdb5749e8c2156dd79e3756c452d9fe30836da111470568ed0f  /tmp/slang.tgz" | sha256sum -c -
 mkdir -p ~/slang && tar xzf /tmp/slang.tgz -C ~/slang
 export PATH="$HOME/slang/bin:$PATH"
+
+# If GitHub's archive downloads are refused (HTTP 403 "GitHub access to this
+# repository is not enabled for this session") while `git clone` of public
+# repositories works, rebuild the archives from git instead; the script
+# checks each against the port's SHA-512 (see its header)
+export X_VCPKG_ASSET_SOURCES="x-script,$PWD/scripts/vcpkg-git-archive.sh {url} {sha512} {dst}"
 
 cmake --preset release -DENGINE_PROFILE=OFF   # first run builds all dependencies (long)
 cmake --build --preset release
