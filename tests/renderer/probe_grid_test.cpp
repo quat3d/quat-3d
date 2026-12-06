@@ -278,7 +278,7 @@ TEST(ProbeGrid, AmortisedUpdatesVisitEveryProbeOncePerPeriod) {
             for (int z = 0; z < counts.z; ++z) {
                 for (int y = 0; y < counts.y; ++y) {
                     for (int x = 0; x < counts.x; ++x) {
-                        if (r::probe_updates(base + glm::ivec3(x, y, z), period, frame, false)) {
+                        if (r::probe_updates(base + glm::ivec3(x, y, z), period, frame)) {
                             ++updates[index({x, y, z})];
                             ++this_frame;
                         }
@@ -308,8 +308,68 @@ TEST(ProbeGrid, AmortisedUpdatesVisitEveryProbeOncePerPeriod) {
             }
         }
     }
-    // A probe without history updates at once.
-    EXPECT_TRUE(r::probe_updates({1, 0, 0}, 4, 0, true));
+    // A probe without history (scrolled in, or after a restart) waits for its
+    // phase like any other: no frame spends more than its share of the rays
+    // (#670). Its lattice phase here is 1.
+    EXPECT_FALSE(r::probe_updates({1, 0, 0}, 4, 0));
+    EXPECT_TRUE(r::probe_updates({1, 0, 0}, 4, 1));
+}
+
+// #670: the frame budget. Over one full cycle of `period` frames, no frame
+// updates more than ceil(N / period) + 1 probes of an N-probe level, and every
+// probe updates exactly once; the per-frame cost (probes traced) is then flat.
+// Counted for the default shapes, several periods, and lattice offsets, since
+// the phase depends on the absolute lattice coordinate.
+TEST(ProbeGrid, FrameBudgetNeverExceedsItsShareAndIsEven) {
+    const glm::ivec3 shapes[] = {{16, 8, 16}, {12, 6, 12}, {24, 8, 24}, {8, 4, 8}};
+    const glm::ivec3 bases[] = {{0, 0, 0}, {-7, -3, 5}, {101, -40, -999}};
+    for (const glm::ivec3& counts : shapes) {
+        const int n = counts.x * counts.y * counts.z;
+        for (const glm::ivec3& base : bases) {
+            for (int period = 1; period <= r::GiSettings::k_update_period.max; ++period) {
+                // ceil(N / period) plus one probe: the phase (x + 11 y + 13 z)
+                // mod period of an absolute lattice coordinate cannot split
+                // every window exactly (a 16 x 8 x 16 level at period 6 puts
+                // 343 of 2048 on one frame, not 342), and an exact split by
+                // linear index would give face neighbours the same frame at
+                // period 4. One probe is 0.3% of a frame's work. The +1 is what
+                // these shapes, bases and periods measure (checked here, not
+                // proved for every shape).
+                const int budget = (n + period - 1) / period + 1;
+                std::vector<int> per_frame;
+                std::vector<int> times(static_cast<std::size_t>(n), 0);
+                for (std::uint32_t frame = 3; frame < 3U + static_cast<std::uint32_t>(period);
+                     ++frame) {
+                    int count = 0;
+                    int i = 0;
+                    for (int z = 0; z < counts.z; ++z) {
+                        for (int y = 0; y < counts.y; ++y) {
+                            for (int x = 0; x < counts.x; ++x, ++i) {
+                                if (r::probe_updates(base + glm::ivec3(x, y, z), period, frame)) {
+                                    ++count;
+                                    ++times[static_cast<std::size_t>(i)];
+                                }
+                            }
+                        }
+                    }
+                    EXPECT_LE(count, budget)
+                        << "period " << period << " counts " << counts.x << "x" << counts.y << "x"
+                        << counts.z;
+                    per_frame.push_back(count);
+                }
+                for (const int t : times) ASSERT_EQ(t, 1) << "period " << period;
+                // Spread: the coefficient of variation of the per-frame cost
+                // (probes updated) over the cycle.
+                double mean = 0.0;
+                for (const int c : per_frame) mean += c;
+                mean /= static_cast<double>(per_frame.size());
+                double var = 0.0;
+                for (const int c : per_frame) var += (c - mean) * (c - mean);
+                var /= static_cast<double>(per_frame.size());
+                EXPECT_LT(std::sqrt(var) / mean, 0.05) << "period " << period;
+            }
+        }
+    }
 }
 
 TEST(ProbeGrid, GpuConstantsCarryTheUpdatePeriod) {

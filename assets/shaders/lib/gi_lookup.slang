@@ -93,6 +93,9 @@ public float4 probe_ambient_level(ProbeMediaCache m, int level, float3 position)
         int2 tile = probe_tile(c, p);
         float4 v = m.ambient.Load(int3(tile, 0));
         float4 data = m.probe_data.Load(int3(tile, 0));
+        // A probe waiting for its first update holds the light of the probe
+        // that left (probe_volume.slang, PROBE_UNSET).
+        if (probe_is_unset(data)) continue;
         // Inactive probes count: their moments follow their fixed rays
         // (gi_probe_blend.slang), and open air is what switches them off.
         float3 to_point = position - probe_position(c, level, local, data);
