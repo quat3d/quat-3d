@@ -4,6 +4,7 @@
 // a Play / Stop swap does not) and the edit labels. No ImGui: the shell's
 // frame scope only decides when to capture.
 
+#include <array>
 #include <string>
 
 #include <entt/entity/registry.hpp>
@@ -199,6 +200,105 @@ TEST(EditHistory, ASceneLoadWhilePlayingKeepsTheHistory) {
     s::change_log(scene.registry())->scene_loaded();
     undo.begin_frame(&scene, true, /*scene_swap_expected=*/true);
     EXPECT_TRUE(undo.stack.undo_count() == 1U);
+}
+
+TEST(EditHistory, ASubtreeEditPutsBackOnlyWhatItTouched) {
+    s::Scene scene;
+    s::EditHistory undo;
+    entt::registry& r = scene.registry();
+    const entt::entity parent = scene.create_entity("parent");
+    const entt::entity lamp = scene.create_entity("lamp");
+    r.emplace<s::PointLight>(lamp).lumens = 100.0F;
+    undo.begin_frame(&scene, true, false);
+
+    const std::array<entt::entity, 1> affected{parent};
+    s::PendingSceneEdit pending = undo.begin_scene_edit(scene, affected);
+    const entt::entity kid = scene.create_entity("kid");
+    ASSERT_TRUE(scene.set_parent(kid, parent));
+    undo.end_scene_edit(pending, "Create kid", true, /*editor_frame=*/false);
+
+    r.get<s::PointLight>(lamp).lumens = 999.0F; // an edit the history never saw
+    ASSERT_TRUE(undo.undo(scene).has_value());
+    EXPECT_FALSE(r.valid(kid));
+    EXPECT_TRUE(!r.all_of<s::Children>(parent) || r.get<s::Children>(parent).entities.empty());
+    EXPECT_FLOAT_EQ(r.get<s::PointLight>(lamp).lumens, 999.0F) << "an untouched entity keeps its edit";
+    ASSERT_TRUE(undo.redo(scene).has_value());
+    ASSERT_TRUE(r.valid(kid));
+    EXPECT_EQ(r.get<s::Parent>(kid).entity, parent);
+    EXPECT_FLOAT_EQ(r.get<s::PointLight>(lamp).lumens, 999.0F);
+}
+
+TEST(EditHistory, ASubtreeDeleteComesBackWithItsIdsAndHierarchy) {
+    s::Scene scene;
+    s::EditHistory undo;
+    entt::registry& r = scene.registry();
+    const entt::entity root = scene.create_entity("root");
+    const entt::entity a = scene.create_entity("a");
+    const entt::entity b = scene.create_entity("b");
+    scene.set_parent(a, root);
+    scene.set_parent(b, root);
+    r.emplace<s::PointLight>(b).lumens = 7.0F;
+    undo.begin_frame(&scene, true, false);
+
+    const std::array<entt::entity, 3> affected{root, a, b};
+    s::PendingSceneEdit pending = undo.begin_scene_edit(scene, affected);
+    r.destroy(a);
+    r.destroy(root);
+    r.destroy(b);
+    undo.end_scene_edit(pending, "Delete root", true, false);
+    ASSERT_TRUE(undo.undo(scene).has_value());
+    ASSERT_TRUE(r.valid(root) && r.valid(a) && r.valid(b));
+    ASSERT_EQ(r.get<s::Children>(root).entities.size(), 2U);
+    EXPECT_EQ(r.get<s::Children>(root).entities[0], a);
+    EXPECT_EQ(r.get<s::Children>(root).entities[1], b);
+    EXPECT_FLOAT_EQ(r.get<s::PointLight>(b).lumens, 7.0F);
+    ASSERT_TRUE(undo.redo(scene).has_value());
+    EXPECT_FALSE(r.valid(root));
+}
+
+TEST(EditHistory, APropertyEditOfAnotherEntityStandsBesideAStructuralEdit) {
+    s::Scene scene;
+    s::EditHistory undo;
+    entt::registry& r = scene.registry();
+    const entt::entity lamp = scene.create_entity("lamp");
+    r.emplace<s::PointLight>(lamp).lumens = 10.0F;
+    const entt::entity other = scene.create_entity("other");
+    undo.begin_frame(&scene, true, false);
+
+    s::PendingPropertyEdit property = undo.begin_property_edit(scene, lamp, true);
+    r.get<s::PointLight>(lamp).lumens = 20.0F;
+    const std::array<entt::entity, 1> affected{other};
+    s::PendingSceneEdit pending = undo.begin_scene_edit(scene, affected);
+    r.destroy(other);
+    undo.end_scene_edit(pending, "Delete other"); // an editor frame
+    undo.end_property_edit(property, 0);
+    EXPECT_EQ(undo.stack.undo_count(), 2U) << "the lamp edit is not dropped";
+
+    // A property edit of an entity the structural edit touched is its own part.
+    s::PendingPropertyEdit again = undo.begin_property_edit(scene, lamp, true);
+    r.get<s::PointLight>(lamp).lumens = 30.0F;
+    const std::array<entt::entity, 1> own{lamp};
+    s::PendingSceneEdit pending2 = undo.begin_scene_edit(scene, own);
+    r.get<s::Name>(lamp).value = "renamed";
+    undo.end_scene_edit(pending2, "Touch lamp");
+    undo.end_property_edit(again, 0);
+    EXPECT_EQ(undo.stack.undo_count(), 3U);
+}
+
+TEST(EditHistory, TheCachedBeforeValuesFollowAnOutsideChange) {
+    s::Scene scene;
+    s::EditHistory undo;
+    entt::registry& r = scene.registry();
+    const entt::entity e = scene.create_entity("lamp");
+    r.emplace<s::PointLight>(e).lumens = 1.0F;
+    undo.begin_frame(&scene, true, false);
+    edit_frame(undo, scene, e, 0, [&] { r.get<s::PointLight>(e).lumens = 2.0F; });
+    // Something else (a script) changes it, and says so.
+    r.get<s::PointLight>(e).lumens = 5.0F;
+    s::mark_component_changed(r, e);
+    edit_frame(undo, scene, e, 0, [&] { r.get<s::PointLight>(e).lumens = 6.0F; });
+    ASSERT_TRUE(undo.undo(scene).has_value());
+    EXPECT_FLOAT_EQ(r.get<s::PointLight>(e).lumens, 5.0F) << "the second step starts from the outside change";
 }
 
 TEST(EditHistory, DescribesWhatChanged) {

@@ -82,6 +82,10 @@ struct ComponentCodec {
     // the scene with it, so a playing audio preview keeps playing
     // (SnapshotMode::exact). add_copy_hooks fills it; unset, `snapshot` serves.
     std::function<void(const entt::registry& from, entt::registry& to)> copy{};
+    // As `copy`, for one entity: copies `e`'s component, when it has one, from
+    // `from` onto the same entity in `to` (the undo history snapshots just the
+    // entities an edit touches). add_copy_hooks fills it.
+    std::function<void(const entt::registry& from, entt::registry& to, entt::entity e)> copy_entity{};
     // Copies `source`'s component, when it has one, onto `copy` in the same
     // registry (the editor's Duplicate).
     std::function<void(entt::registry&, entt::entity source, entt::entity copy)> duplicate{};
@@ -196,6 +200,16 @@ void add_copy_hooks(ComponentCodec& codec, CopyResets<T> resets) {
             } else {
                 put(to, e, &view.template get<const T>(e), nullptr);
             }
+        }
+    };
+    codec.copy_entity = [prev = std::move(codec.copy_entity), put](
+                            const entt::registry& from, entt::registry& to, entt::entity e) {
+        if (prev) prev(from, to, e);
+        if (!from.all_of<T>(e)) return;
+        if constexpr (std::is_empty_v<T>) {
+            put(to, e, nullptr, nullptr);
+        } else {
+            put(to, e, &from.get<T>(e), nullptr);
         }
     };
     codec.duplicate = [prev = std::move(codec.duplicate), put, reset = resets.duplicate](

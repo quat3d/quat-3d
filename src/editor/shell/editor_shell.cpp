@@ -461,6 +461,9 @@ void EditorShell::draw_panels() {
     // inspector field, the gizmo, add / remove component, ... become one undo
     // step. A run of edits ends when no widget or gizmo holds the input.
     if (GImGui->ActiveId == 0 && !ImGuizmo::IsUsing()) history->seal();
+    // The widget that held the input when the frame began: a drag's last frame
+    // (the release) has no active widget at its end, but is still the drag.
+    const std::uint64_t target_at_begin = edit_merge_target();
     scene::PendingPropertyEdit property_edit;
     if (c.scene != nullptr) {
         property_edit = history->begin_property_edit(*c.scene, selected, edit_possible_frame());
@@ -505,7 +508,8 @@ void EditorShell::draw_panels() {
     if (!profiler->frozen) profiler->resolution = ui::resolution_text(c.resolution);
     panels::draw_profiler(c.profiler, *profiler, panel_window_name(Panel::profiler).c_str(),
                           open(Panel::profiler));
-    history->end_property_edit(property_edit, edit_merge_target());
+    const std::uint64_t target_at_end = edit_merge_target();
+    history->end_property_edit(property_edit, target_at_end != 0 ? target_at_end : target_at_begin);
 }
 
 void EditorShell::run_undo(bool redo) {
