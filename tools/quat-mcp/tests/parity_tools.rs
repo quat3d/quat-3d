@@ -169,6 +169,7 @@ async fn asset_missing_reports_the_manifest_and_its_fetch_command() {
     assert_eq!(r.is_error, Some(false), "{}", text(&r));
     assert!(text(&r).contains("fetch-polyhaven.py"), "{}", text(&r));
     assert!(text(&r).contains("oak.glb"), "{}", text(&r));
-    assert_eq!(engine.last_params("asset.missing"), None);
+    // The tool takes no parameters: the engine receives none (null).
+    assert_eq!(engine.last_params("asset.missing"), Some(Value::Null));
     client.cancel().await.unwrap();
 }
