@@ -131,6 +131,12 @@ void visibility_system(entt::registry& registry);
     return registry.view<const Transform, const PointLight>(entt::exclude<Hidden>);
 }
 
+// The particle emitters the frame draws (E8.4b3): Hidden ones are left out.
+// Shared by ParticleRuntime and the tests.
+[[nodiscard]] inline auto visible_particle_emitters(const entt::registry& registry) {
+    return registry.view<const Transform, const ParticleEmitter>(entt::exclude<Hidden>);
+}
+
 // Whether `e` is drawn / simulated, answered from the derived tags: they are
 // rebuilt once per tick, so a change made since the last `visibility_system`
 // run (a `scene.update` handler, say) shows only after the next tick. An
