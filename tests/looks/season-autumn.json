@@ -2,49 +2,49 @@
   "scene": "season-autumn",
   "note": "Mid-autumn: straw-coloured grass in a shower, low sun.",
   "reference": {
-    "run": "runs/pr-553/764327ed",
-    "sha256": "aff2317ac9f5e633e362383d567dd88f7a5d167bfe311f17a39acc9d4673acc8",
+    "run": "runs/pr-553/af7b042d",
+    "sha256": "eb091ee71ec5e531f044abdbeba855009cef591f3a07aff80b66e1bdf297389e",
     "flip_mean": {"max": 0.015},
     "flip_p99": {"max": 0.12}
   },
   "global": {
     "mean_luma": {
-      "value": 102.88,
+      "value": 102.82,
       "tol": 3.83,
       "min": 97.7,
       "max": 108.0,
       "note": "#367: PBR Neutral default, owner-approved look (d157c16b sheet): within 5 % of the Neutral render; was within 5 % of the ACES master 1b5927d9 (#211)"
     },
     "median_luma": {"value": 109.19, "tol": 4.37},
-    "p5_luma": {"value": 21.12, "tol": 2.4},
-    "p95_luma": {"value": 172.68, "tol": 6.06},
+    "p5_luma": {"value": 20.7, "tol": 2.4},
+    "p95_luma": {"value": 172.83, "tol": 6.06},
     "clipped": {"value": 0.0, "tol": 0.006},
     "crushed": {"value": 0.0, "tol": 0.006},
-    "contrast": {"value": 0.2034, "tol": 0.0142},
-    "chroma": {"value": 9.2043, "tol": 0.9},
-    "noise": {"value": 2.1272, "tol": 0.714}
+    "contrast": {"value": 0.2043, "tol": 0.0142},
+    "chroma": {"value": 9.1517, "tol": 0.9},
+    "noise": {"value": 2.1177, "tol": 0.714}
   },
   "regions": {
     "sky": {
       "rect": [0, 0, 1, 0.12],
-      "mean_luma": {"value": 116.61, "tol": 5.14},
+      "mean_luma": {"value": 116.99, "tol": 5.14},
       "chroma": {
         "max": 15.0,
         "note": "#246: a shower falls from a mostly cloudy sky, so the sky is the deck's grey, not blue (master 27.0, the bug #246 fixed; overcast deck 8.4). Above 15 the sky reads blue again."
       },
-      "colour": {"lab": [48.83, 1.85, 6.56], "max_delta_e": 4.0}
+      "colour": {"lab": [48.98, 1.84, 6.57], "max_delta_e": 4.0}
     },
     "peaks": {
       "rect": [0.35, 0.35, 0.6, 0.5],
-      "mean_luma": {"value": 154.42, "tol": 7.32},
-      "chroma": {"value": 9.1497, "tol": 1.5},
-      "colour": {"lab": [63.77, 2.0, 8.93], "max_delta_e": 4.0}
+      "mean_luma": {"value": 154.54, "tol": 7.32},
+      "chroma": {"value": 9.1644, "tol": 1.5},
+      "colour": {"lab": [63.81, 2.0, 8.94], "max_delta_e": 4.0}
     },
     "ground": {
       "rect": [0, 0.78, 1, 1],
-      "mean_luma": {"value": 40.72, "tol": 2.0},
-      "chroma": {"value": 11.18, "tol": 1.5},
-      "colour": {"lab": [16.08, -1.47, 10.9], "max_delta_e": 3.0},
+      "mean_luma": {"value": 40.2, "tol": 2.0},
+      "chroma": {"value": 10.98, "tol": 1.5},
+      "colour": {"lab": [15.82, -2.33, 10.43], "max_delta_e": 3.0},
       "hue": {"min": 75, "max": 115},
       "red_minus_green": {"min": -3, "note": "straw, not green (summer -10.8, autumn +3.7)"}
     }

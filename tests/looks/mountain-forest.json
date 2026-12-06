@@ -1,33 +1,33 @@
 {
   "scene": "mountain-forest",
   "reference": {
-    "run": "runs/pr-553/764327ed",
-    "sha256": "c41c29f56ac39dedb42258169d1a46f22c119552844929fc06fc8d3aaa5e1787",
+    "run": "runs/pr-553/af7b042d",
+    "sha256": "694f208c44b72ef1eb8a3a62c48f2a27996b5bf6bc4bd53e761a34d11e50325e",
     "flip_mean": {"max": 0.03},
     "flip_p99": {"max": 0.25}
   },
   "global": {
     "mean_luma": {
-      "value": 106.88,
+      "value": 106.95,
       "tol": 6.46,
       "min": 101.5,
       "max": 112.2,
       "note": "#367: PBR Neutral default, owner-approved look (d157c16b sheet): within 5 % of the Neutral render; was within 5 % of the ACES master 1b5927d9 (#211)"
     },
-    "median_luma": {"value": 98.15, "tol": 7.68},
-    "p5_luma": {"value": 31.46, "tol": 4.0},
-    "p95_luma": {"value": 212.68, "tol": 10.6},
+    "median_luma": {"value": 98.52, "tol": 7.68},
+    "p5_luma": {"value": 31.11, "tol": 4.0},
+    "p95_luma": {"value": 213.39, "tol": 10.6},
     "clipped": {"value": 0.0, "tol": 0.01},
     "crushed": {"value": 0.0, "tol": 0.01},
-    "contrast": {"value": 0.2305, "tol": 0.026},
-    "chroma": {"value": 28.05, "tol": 2.06},
-    "noise": {"value": 6.7619, "tol": 2.77}
+    "contrast": {"value": 0.2322, "tol": 0.026},
+    "chroma": {"value": 27.84, "tol": 2.06},
+    "noise": {"value": 6.7197, "tol": 2.77}
   },
   "regions": {
     "snowcaps": {
       "rect": [0.35, 0.33, 0.66, 0.52],
       "note": "#156: the peaks keep their snow caps",
-      "near_white": {"min": 0.015, "value": 0.404, "tol": 0.1}
+      "near_white": {"min": 0.015, "value": 0.4046, "tol": 0.1}
     }
   }
 }

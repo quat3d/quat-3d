@@ -2,44 +2,44 @@
   "scene": "snowfall",
   "note": "Snowfall around a porch: neutral snow cover, no snow under the roof.",
   "reference": {
-    "run": "runs/pr-553/764327ed",
-    "sha256": "8b2fff617b62694c1f18af9cb74b937bfe8ccfd576313e819e6d9f976eaf2eee",
+    "run": "runs/pr-553/af7b042d",
+    "sha256": "086cf33b1f375cd8fe46a723a0181479f92ca7ee635b783f3708b0f0aaf93fc6",
     "flip_mean": {"max": 0.015},
     "flip_p99": {"max": 0.12}
   },
   "global": {
-    "mean_luma": {"value": 103.66, "tol": 4.12},
-    "median_luma": {"value": 111.07, "tol": 4.95},
-    "p5_luma": {"value": 28.66, "tol": 2.4},
+    "mean_luma": {"value": 103.65, "tol": 4.12},
+    "median_luma": {"value": 110.43, "tol": 4.95},
+    "p5_luma": {"value": 29.07, "tol": 2.4},
     "p95_luma": {"value": 129.42, "tol": 5.24},
     "clipped": {"value": 0.0, "tol": 0.006},
     "crushed": {"value": 0.0, "tol": 0.006},
-    "contrast": {"value": 0.1074, "tol": 0.011},
-    "chroma": {"value": 3.0855, "tol": 0.9},
-    "noise": {"value": 2.3266, "tol": 0.541}
+    "contrast": {"value": 0.1066, "tol": 0.011},
+    "chroma": {"value": 3.0575, "tol": 0.9},
+    "noise": {"value": 2.2799, "tol": 0.541}
   },
   "regions": {
     "sky": {
       "rect": [0, 0, 1, 0.1],
-      "mean_luma": {"value": 116.28, "tol": 4.75},
+      "mean_luma": {"value": 116.03, "tol": 4.75},
       "chroma": {
         "max": 8.0,
         "note": "#246: snow falls from an overcast deck, so the sky is grey (master's blue 13.2; deck 1.9). Above 8 blue shows through."
       },
-      "colour": {"lab": [48.85, 0.71, 1.8], "max_delta_e": 3.0}
+      "colour": {"lab": [48.75, 0.71, 1.81], "max_delta_e": 3.0}
     },
     "snow": {
       "rect": [0, 0.75, 1, 1],
-      "mean_luma": {"value": 111.71, "tol": 6.87},
-      "colour": {"lab": [47.12, 0.37, 0.62], "max_delta_e": 3.0},
+      "mean_luma": {"value": 111.59, "tol": 6.87},
+      "colour": {"lab": [47.08, 0.38, 0.62], "max_delta_e": 3.0},
       "chroma": {"max": 12, "note": "near-neutral snow (snowfall 2.8, winter ground 8.3 on master)"}
     },
     "porch_floor": {
       "rect": [0.6, 0.5, 0.8, 0.58],
       "note": "under the roof: bare boards",
-      "mean_luma": {"value": 37.38, "tol": 2.0},
-      "chroma": {"value": 17.65, "tol": 1.5},
-      "colour": {"lab": [15.33, 2.15, 15.74], "max_delta_e": 5.0}
+      "mean_luma": {"value": 37.76, "tol": 2.0},
+      "chroma": {"value": 17.5, "tol": 1.5},
+      "colour": {"lab": [15.5, 2.14, 15.65], "max_delta_e": 5.0}
     }
   },
   "relations": [

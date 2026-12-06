@@ -1,20 +1,20 @@
 {
   "scene": "ocean-coast",
   "reference": {
-    "run": "runs/pr-553/764327ed",
-    "sha256": "539a1ec36e1e3c3f90b4ef6a25a42278c8a6a826a7127ec7eccf106c217a3f6e",
+    "run": "runs/pr-553/af7b042d",
+    "sha256": "be5694a638c892a870f0c2a61b1db53fa2a8fca13c4664a2e7ad825cc20a7ee0",
     "flip_mean": {"max": 0.03},
     "flip_p99": {"max": 0.25}
   },
   "global": {
-    "mean_luma": {"value": 120.96, "tol": 7.27},
-    "median_luma": {"value": 94.42, "tol": 6.25},
-    "p5_luma": {"value": 67.42, "tol": 4.43},
+    "mean_luma": {"value": 120.78, "tol": 7.27},
+    "median_luma": {"value": 94.59, "tol": 6.25},
+    "p5_luma": {"value": 68.02, "tol": 4.43},
     "p95_luma": {"value": 245.7, "tol": 12.1},
     "clipped": {"value": 0.0017, "tol": 0.01},
     "crushed": {"value": 0.0, "tol": 0.01},
-    "contrast": {"value": 0.2287, "tol": 0.0197},
-    "chroma": {"value": 12.81, "tol": 1.73},
-    "noise": {"value": 7.7056, "tol": 1.61}
+    "contrast": {"value": 0.2286, "tol": 0.0197},
+    "chroma": {"value": 13.29, "tol": 1.73},
+    "noise": {"value": 7.5966, "tol": 1.61}
   }
 }
