@@ -14,6 +14,15 @@
 // across the octahedron's fold (oct_border_source in probe_grid.hpp), so
 // bilinear taps at a tile's edge read the directions beyond it.
 //
+// Cost (#670): the probe's rays and their directions are staged once per
+// workgroup in groupshared memory instead of every texel re-reading the ray
+// texture and rebuilding each direction (the visibility tile has 196 interior
+// texels, each of which walked every ray), and a ray whose cosine to the texel
+// is below DISTANCE_COSINE_CUTOFF is skipped before any weight is computed:
+// its cos^50 weight is under 2e-8, so the 160 rays together move a moment by
+// less than 3e-6 of the nearest ray's weight (>= 0.5). The weights are
+// unchanged otherwise; cos^50 is formed by repeated squaring.
+//
 // blend_ambient (R15.2) keeps each probe's mean incident radiance over the
 // whole sphere, the L0 term participating media read (lib/gi_lookup.slang):
 // the plain mean of every ray traced this frame that did not hit a back
@@ -34,6 +43,11 @@ Texture2D                               g_probe_data; // this frame's states (re
 [format("rgba16f")] RWTexture2D<float4> g_ambient;    // rgb mean radiance, a open share
 
 static const float DISTANCE_SHARPNESS = 50.0;
+// cos^50 below this cosine is under 2e-8: skipped without a weight.
+static const float DISTANCE_COSINE_CUTOFF = 0.7;
+// The most rays a probe traces: PROBE_FIXED_RAYS plus the setting's maximum
+// (GiSettings::k_rays).
+static const int RAY_STAGE_MAX = 288;
 // A texel whose new value differs from its history by more than this
 // fraction blends with less history.
 static const float CHANGE_THRESHOLD = 0.25;
@@ -49,10 +63,33 @@ float blend_hysteresis(ProbeVolumeConstants c, float3 previous, float3 result) {
 }
 
 groupshared float4 gs_tile[16 * 16];
+groupshared float4 gs_ray[RAY_STAGE_MAX];  // rgb radiance, a hit distance
+groupshared float3 gs_dir[RAY_STAGE_MAX];  // the ray's direction
 
-// The interior texel `t` (1..n) value of probe `p` for direction
-// `dir`: irradiance (rgb) or distance moments (rg), from the rays from
-// `first_ray` on (PROBE_FIXED_RAYS: the rotated set; 0: the fixed set too).
+// cos^50 by repeated squaring (x^50 = x^32 x^16 x^2), for x in [0, 1].
+float pow50(float x) {
+    float x2 = x * x;
+    float x4 = x2 * x2;
+    float x8 = x4 * x4;
+    float x16 = x8 * x8;
+    float x32 = x16 * x16;
+    return x32 * x16 * x2;
+}
+
+// The workgroup stages probe `p`'s rays: thread `lid` of `group_size` loads
+// every group_size-th one. The caller synchronises before reading them.
+void stage_rays(ProbeVolumeConstants c, ProbeRef p, uint lid, uint group_size) {
+    uint columns = min(probe_ray_columns(c), uint(RAY_STAGE_MAX));
+    uint index = probe_linear(c, p);
+    for (uint ray = lid; ray < columns; ray += group_size) {
+        gs_ray[ray] = g_rays.Load(int3(probe_ray_texel(c, index, ray), 0));
+        gs_dir[ray] = probe_ray_direction(c, ray);
+    }
+}
+
+// The value of probe `p`'s texel in direction `dir`: irradiance (rgb) or
+// distance moments (rg), from the staged rays from `first_ray` on
+// (PROBE_FIXED_RAYS: the rotated set; 0: the fixed set too).
 float4 integrate<let DISTANCE : int>(ProbeVolumeConstants c, ProbeRef p, float3 dir,
                                      uint first_ray, out float weight) {
     float4 sum = float4(0.0, 0.0, 0.0, 0.0);
@@ -67,22 +104,22 @@ float4 integrate<let DISTANCE : int>(ProbeVolumeConstants c, ProbeRef p, float3 
     // point 2.33 m away where the roof is 1.28 m along that direction: the
     // lobe's grazing hits ran out to the old 5.2 m clamp.
     float max_distance = c.levels[p.level].spacing.x * 1.7320508;
-    uint columns = probe_ray_columns(c);
-    uint index = probe_linear(c, p);
+    uint columns = min(probe_ray_columns(c), uint(RAY_STAGE_MAX));
     for (uint ray = first_ray; ray < columns; ++ray) {
-        float4 r = g_rays.Load(int3(probe_ray_texel(c, index, ray), 0));
+        float cosine = dot(dir, gs_dir[ray]);
+        // Weightless: behind the texel (irradiance) or past the lobe (moments).
+        if (cosine <= (DISTANCE != 0 ? DISTANCE_COSINE_CUTOFF : 0.0)) continue;
+        float4 r = gs_ray[ray];
         if (r.a <= 0.5 * PROBE_UNTRACED) continue; // skipped while inactive
-        float cosine = dot(dir, probe_ray_direction(c, ray));
         if (DISTANCE != 0) {
-            float w = pow(saturate(cosine), DISTANCE_SHARPNESS);
+            float w = pow50(cosine);
             float d = min(abs(r.a), max_distance);
             sum.xy += w * float2(d, d * d);
             weight += w;
         } else {
             if (r.a < 0.0) continue; // back faces bring no light
-            float w = saturate(cosine);
-            sum.rgb += w * r.rgb;
-            weight += w;
+            sum.rgb += cosine * r.rgb;
+            weight += cosine;
         }
     }
     return weight > 1e-5 ? sum / weight : sum;
@@ -100,11 +137,18 @@ void blend_tile<let DISTANCE : int>(uint3 group, uint3 thread, int n) {
     int3 local = probe_local_of_slot(c, probe);
     int2 origin = probe_tile(c, probe) * (n + 2);
     int2 t = int2(thread.xy);
-    bool active = g_probe_data.Load(int3(probe_tile(c, probe), 0)).a < 0.5;
-    bool restart = probe_restarts(c, probe.level, local);
+    float4 data = g_probe_data.Load(int3(probe_tile(c, probe), 0));
+    bool active = data.a < 0.5;
+    // History starts this frame (the relocate pass marked it).
+    bool restart = probe_is_fresh(data);
     // Not traced this frame: the tile keeps its texels (uniform over the
     // workgroup, so the early return precedes every barrier).
-    if (!probe_updates(c, probe.level, local, restart)) return;
+    if (!probe_updates(c, probe.level, local)) return;
+    // Every thread of the workgroup stages the rays (the returns above are
+    // uniform over it), then the texels read them.
+    const uint group_size = DISTANCE != 0 ? 256u : 64u;
+    stage_rays(c, probe, uint(t.y) * (DISTANCE != 0 ? 16u : 8u) + uint(t.x), group_size);
+    GroupMemoryBarrierWithGroupSync();
     bool interior = all(t >= 1) && all(t <= n);
     if (interior) {
         int2 texel = origin + t;
@@ -175,8 +219,8 @@ void blend_ambient(uint3 tid : SV_DispatchThreadID) {
     if (index >= probe_total(c)) return;
     ProbeRef probe = probe_of_linear(c, index);
     int3 local = probe_local_of_slot(c, probe);
-    bool restart = probe_restarts(c, probe.level, local);
-    if (!probe_updates(c, probe.level, local, restart)) return;
+    if (!probe_updates(c, probe.level, local)) return;
+    bool restart = probe_is_fresh(g_probe_data.Load(int3(probe_tile(c, probe), 0)));
     float3 sum = float3(0.0, 0.0, 0.0);
     uint traced = 0;
     uint open = 0;

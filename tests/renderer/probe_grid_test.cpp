@@ -278,7 +278,7 @@ TEST(ProbeGrid, AmortisedUpdatesVisitEveryProbeOncePerPeriod) {
             for (int z = 0; z < counts.z; ++z) {
                 for (int y = 0; y < counts.y; ++y) {
                     for (int x = 0; x < counts.x; ++x) {
-                        if (r::probe_updates(base + glm::ivec3(x, y, z), period, frame, false)) {
+                        if (r::probe_updates(base + glm::ivec3(x, y, z), period, frame)) {
                             ++updates[index({x, y, z})];
                             ++this_frame;
                         }
@@ -308,8 +308,11 @@ TEST(ProbeGrid, AmortisedUpdatesVisitEveryProbeOncePerPeriod) {
             }
         }
     }
-    // A probe without history updates at once.
-    EXPECT_TRUE(r::probe_updates({1, 0, 0}, 4, 0, true));
+    // A probe without history (scrolled in, or after a restart) waits for its
+    // phase like any other: no frame spends more than its share of the rays
+    // (#670). Its lattice phase here is 1.
+    EXPECT_FALSE(r::probe_updates({1, 0, 0}, 4, 0));
+    EXPECT_TRUE(r::probe_updates({1, 0, 0}, 4, 1));
 }
 
 TEST(ProbeGrid, GpuConstantsCarryTheUpdatePeriod) {

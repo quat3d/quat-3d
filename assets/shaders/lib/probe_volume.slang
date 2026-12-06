@@ -52,6 +52,18 @@ public static const int PROBE_FIXED_RAYS = 32;
 // Probe states in the probe-data texture's alpha.
 public static const float PROBE_ACTIVE = 0.0;
 public static const float PROBE_INACTIVE = 1.0;
+// A probe without history (scrolled in, or every probe after a restart) is
+// not updated all at once, which spent a whole frame's rays in one burst
+// (#670): it waits for its own phase like any probe, UNSET, which lookups
+// skip, and its first update (a restart: no history to blend with) marks it
+// FRESH for that frame's blend passes. The next update rewrites a plain state.
+public static const float PROBE_UNSET = 2.0;
+public static const float PROBE_FRESH_ACTIVE = -1.0;
+public static const float PROBE_FRESH_INACTIVE = 3.0;
+public bool probe_is_unset(float4 data) { return abs(data.a - PROBE_UNSET) < 0.5; }
+// Whether the state a blend pass reads (written by the relocate pass this
+// frame) marks a probe whose history starts now.
+public bool probe_is_fresh(float4 data) { return data.a < -0.5 || data.a > 2.5; }
 // Backface hits are stored as -0.2 x their distance (Majercik 2021): short
 // enough that the distance blend treats them as nearby walls.
 public static const float PROBE_BACKFACE_SCALE = 0.2;
@@ -127,13 +139,14 @@ public bool probe_restarts(ProbeVolumeConstants c, int level, int3 local) {
 }
 
 // Amortised updates (probe_updates in probe_grid.hpp): the probe at
-// `local` of `level` is traced, relocated and blended this frame when it has
-// no history (`restart`) or its lattice phase (x + 11 y + 13 z) mod period
-// equals this frame's: face neighbours never share a frame, and a probe
-// keeps its phase as the volume scrolls.
-public bool probe_updates(ProbeVolumeConstants c, int level, int3 local, bool restart) {
+// `local` of `level` is traced, relocated and blended this frame when its
+// lattice phase (x + 11 y + 13 z) mod period equals this frame's: face
+// neighbours never share a frame, and a probe keeps its phase as the volume
+// scrolls. A probe without history waits for its phase too (PROBE_UNSET), so
+// no frame traces more than 1 / period of the probes, restarts included.
+public bool probe_updates(ProbeVolumeConstants c, int level, int3 local) {
     int period = max(c.atlas.z, 1);
-    if (restart || period == 1) return true;
+    if (period == 1) return true;
     int3 a = euclid_mod(c.levels[level].base.xyz + local, int3(period, period, period));
     int phase = (a.x + 11 * a.y + 13 * a.z) % period;
     return phase == c.atlas.w;
