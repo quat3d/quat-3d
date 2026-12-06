@@ -166,6 +166,7 @@ void BehaviorPanel::draw_toolbar(scene::BehaviorTree& bt) {
         navigate_in_frames_ = 1;
         note(Change::layout);
     }
+    ImGui::SameLine();
     if (ui::icon_button("bt_fit", icon::maximize_2, "Fit the whole tree in view")) navigate_in_frames_ = 1;
     ui::end_toolbar();
     ImGui::SameLine();
