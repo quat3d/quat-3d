@@ -1,6 +1,7 @@
 #include "behavior_panel.hpp"
 
 #include <algorithm>
+#include <string>
 #include <utility>
 
 #include <entt/entity/registry.hpp>
@@ -37,15 +38,31 @@ BehaviorPanel::BehaviorPanel() {
     style.NodePadding = ImVec4(8.0F, 2.0F, 8.0F, 2.0F);
     style.LinkStrength = 70.0F;
     style.PinRounding = 3.0F;
-    style.Colors[ned::StyleColor_Bg] = ImVec4(0.09F, 0.10F, 0.11F, 1.0F);
-    style.Colors[ned::StyleColor_Grid] = ImVec4(1.0F, 1.0F, 1.0F, 0.05F);
-    style.Colors[ned::StyleColor_NodeBg] = ImVec4(0.15F, 0.16F, 0.17F, 0.96F);
-    ned::SetCurrentEditor(nullptr);
+    ned::SetCurrentEditor(nullptr); // colours follow the theme: see sync_canvas_colors()
 }
 
 BehaviorPanel::~BehaviorPanel() {
     if (ctx_ != nullptr) ned::DestroyEditor(ctx_);
 }
+
+namespace {
+
+// The canvas colours from the active theme (dark or light), every frame so a
+// theme switch applies at once: the page is the panel's own surface, the
+// grid a faint text colour, nodes one step above the page.
+void sync_canvas_colors() {
+    const ui::Theme& t = ui::tokens();
+    ned::Style& style = ned::GetStyle();
+    ImVec4 grid = ui::to_imvec4(t.text);
+    grid.w = 0.06F;
+    ImVec4 node = ui::to_imvec4(t.bg2);
+    node.w = 0.96F;
+    style.Colors[ned::StyleColor_Bg] = ui::to_imvec4(t.bg1);
+    style.Colors[ned::StyleColor_Grid] = grid;
+    style.Colors[ned::StyleColor_NodeBg] = node;
+}
+
+} // namespace
 
 void BehaviorPanel::note(Change change) {
     pending_ = std::max(pending_, change);
@@ -105,11 +122,11 @@ void BehaviorPanel::draw(scene::Scene& scene, entt::entity selected) {
 
     draw_toolbar(*bt);
     if (!load_error_.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, kErrorColor);
+        ImGui::PushStyleColor(ImGuiCol_Text, error_color());
         ImGui::TextWrapped("Cannot show this tree as a graph: %s", load_error_.c_str());
         ImGui::PopStyleColor();
         ImGui::TextWrapped("Fix the JSON in the Inspector, or start over.");
-        if (ImGui::Button("Replace with an empty tree")) {
+        if (ui::button("Replace with an empty tree", ui::ButtonKind::danger)) {
             bt->source.clear();
             bt->compiled.reset();
             bt->parse_failed = false;
@@ -127,6 +144,7 @@ void BehaviorPanel::draw(scene::Scene& scene, entt::entity selected) {
     const float canvas_height = std::max(ImGui::GetContentRegionAvail().y - issues_height, 60.0F);
 
     ned::SetCurrentEditor(ctx_);
+    sync_canvas_colors();
     draw_canvas(*bt, canvas_height);
     ned::SetCurrentEditor(nullptr);
     if (lines > 0) draw_issues();
@@ -135,37 +153,42 @@ void BehaviorPanel::draw(scene::Scene& scene, entt::entity selected) {
 }
 
 void BehaviorPanel::draw_toolbar(scene::BehaviorTree& bt) {
-    ImGui::Checkbox("enabled", &bt.enabled);
-    ImGui::SameLine();
-    if (ImGui::Button("Auto layout") && !graph_.nodes.empty()) {
+    ui::begin_toolbar();
+    if (ui::toggle_button("bt_enabled", icon::play, bt.enabled,
+                          bt.enabled ? "Enabled: the tree ticks in Play" : "Disabled: the tree does not tick")) {
+        bt.enabled = !bt.enabled;
+    }
+    ui::toolbar_separator();
+    if (ui::icon_button("bt_layout", icon::layout_dashboard, "Auto layout", nullptr,
+                        !graph_.nodes.empty())) {
         scene::bt_graph_auto_layout(graph_);
         push_all_positions_ = true;
         navigate_in_frames_ = 1;
         note(Change::layout);
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Fit")) navigate_in_frames_ = 1;
+    if (ui::icon_button("bt_fit", icon::maximize_2, "Fit the whole tree in view")) navigate_in_frames_ = 1;
+    ui::end_toolbar();
     ImGui::SameLine();
     if (unapplied_) {
-        ImGui::TextColored(kErrorColor, "%zu issue(s): edits not applied yet", issues_.size());
+        ImGui::TextColored(error_color(), "%zu issue(s): edits not applied yet", issues_.size());
     } else if (bt.parse_failed) {
-        ImGui::TextColored(kErrorColor, "runtime parse failed (see log)");
+        ImGui::TextColored(error_color(), "runtime parse failed (see log)");
     } else if (bt.compiled != nullptr) {
-        ImGui::TextDisabled("%zu nodes, compiled", graph_.nodes.size());
+        ui::text_secondary(std::to_string(graph_.nodes.size()) + " nodes, compiled");
     } else {
-        ImGui::TextDisabled("%zu nodes", graph_.nodes.size());
+        ui::text_secondary(std::to_string(graph_.nodes.size()) + " nodes");
     }
 }
 
 void BehaviorPanel::draw_issues() {
     ImGui::BeginChild("bt_issues", ImVec2(0.0F, 0.0F), ImGuiChildFlags_Borders);
     if (!compile_error_.empty()) {
-        ImGui::TextColored(kErrorColor, "runtime: %s", compile_error_.c_str());
+        ImGui::TextColored(error_color(), "runtime: %s", compile_error_.c_str());
     }
     for (std::size_t i = 0; i < issues_.size(); ++i) {
         const BtGraphIssue& issue = issues_[i];
         ImGui::PushID(static_cast<int>(i));
-        ImGui::PushStyleColor(ImGuiCol_Text, kErrorColor);
+        ImGui::PushStyleColor(ImGuiCol_Text, error_color());
         if (ImGui::Selectable(issue.message.c_str()) && issue.node != 0) focus_node_ = issue.node;
         ImGui::PopStyleColor();
         ImGui::PopID();

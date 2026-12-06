@@ -20,6 +20,7 @@
 
 #include "editor/animation_preview.hpp"
 #include "editor/asset_browser.hpp"
+#include "editor/behavior_panel.hpp"
 #include "editor/inspector.hpp"
 #include "editor/panels/console.hpp"
 #include "editor/panels/inspector_parts.hpp"
@@ -63,9 +64,10 @@ struct Panels {
     bool                       navmesh_request = false;
     std::vector<std::pair<glm::vec3, glm::vec3>> nav_edges{{glm::vec3(0.0F), glm::vec3(1.0F)}};
     std::string                nav_status = "bake failed: no geometry";
+    ed::BehaviorPanel          behaviour; // creates the node-editor context: needs the ImGui context
 };
 
-constexpr int k_columns = 6;
+constexpr int k_columns = 7;
 
 void place(int column) {
     ImGui::SetNextWindowPos(ImVec2(k_panel_w * static_cast<float>(column), 0.0F));
@@ -86,6 +88,8 @@ void draw(Panels& p) {
     ed::draw_physics_debug(&p.overlays, &p.navmesh_request, &p.nav_edges, &p.nav_status);
     place(5);
     ed::draw_animation_preview(p.scene, p.selected, p.animation, &p.overlays);
+    place(6);
+    p.behaviour.draw(p.scene, p.selected);
 }
 
 class EditorPanelSweep : public ::testing::Test {
@@ -159,6 +163,10 @@ TEST_F(EditorPanelSweep, RealPanelsHaveNoDuplicateIds) {
     ASSERT_OK(s::apply_component(r, e, "material", json{{"roughness", 0.3}}, false));
     // The Animation panel scrubs an Animator (no clip: length 0 s).
     r.emplace<s::Animator>(e);
+    // The Behaviour panel draws this tree on its canvas (a selector over two leaves).
+    r.get<s::BehaviorTree>(e).source = R"({"type": "selector", "children": [
+        {"type": "leaf", "name": "near_camera"},
+        {"type": "leaf", "name": "wait", "seconds": 5}]})";
     p.selected = e;
     // Open every folder level the browser shows first.
     p.assets.dir = "assets";
