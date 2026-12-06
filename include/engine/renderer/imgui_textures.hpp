@@ -76,8 +76,15 @@ public:
     // texture gets its id here.
     [[nodiscard]] std::expected<void, core::Error> sync(const ImDrawData* draw_data);
 
-    // The copies sync() queued since the last call, for the frame about to
-    // be recorded.
+    // Marks one more frame whose command buffer is being recorded: staging
+    // buffers and retired textures are released once the frames in flight
+    // have passed. Called by the pass's execute step, so a graph that was
+    // built but never recorded neither ages the queue nor loses an upload.
+    void advance_frame();
+
+    // The copies sync() queued since the last call, for the frame being
+    // recorded (taken at execution, not at graph build: a graph that never
+    // runs leaves them queued for the next one).
     [[nodiscard]] std::vector<Upload> take_uploads();
 
     // Records `uploads` into `cmd`: the image goes to TRANSFER_DST, receives
@@ -95,6 +102,8 @@ public:
     [[nodiscard]] std::uint32_t sampler_slot() const { return slots_[1]; }
     [[nodiscard]] VkSampler sampler() const { return sampler_.handle(); }
     [[nodiscard]] std::size_t texture_count() const { return entries_.size(); }
+    // Staging buffers and destroyed textures still waiting for the frames in flight.
+    [[nodiscard]] std::size_t retired_count() const { return retired_.size(); }
 
     // Frames a texture ImGui wants destroyed must have been unused before the
     // GPU resources go (ImGui's own rule for backends: the frames in flight).
@@ -132,7 +141,7 @@ private:
     std::vector<Upload>          pending_;
     std::vector<rhi::GpuBuffer>  pending_staging_; // behind pending_, released with the frame
     core::DeferredReleaseQueue   retired_{2};
-    std::uint64_t                frame_ = 0; // sync() calls
+    std::uint64_t                frame_ = 0; // frames recorded (advance_frame)
 };
 
 } // namespace engine::renderer

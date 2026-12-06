@@ -17,6 +17,7 @@
 #include <glm/glm.hpp>
 #include <gtest/gtest.h>
 #include <imgui.h>
+#include <imgui_internal.h> // RegisterUserTexture: application-owned textures
 #include <vulkan/vulkan.h>
 
 #include "engine/renderer/imgui_pass.hpp"
@@ -274,6 +275,90 @@ TEST(GpuImGuiPass, AnotherFontSizeNeedsNoRebuild) {
     ASSERT_OK(large);
     EXPECT_GT(lit_pixels(*large), 2 * lit_pixels(*small))
         << "30 px text is rasterised on demand, not scaled from the 13 px bitmap";
+}
+
+// An application-owned RGBA texture (what E6's thumbnails will be): created,
+// updated in a sub-rectangle only, destroyed once unused for the frames in
+// flight, its staging released after them.
+TEST(GpuImGuiPass, AnApplicationTextureIsCreatedUpdatedInPlaceAndDestroyed) {
+    QUAT_REQUIRE_GPU(g);
+    auto rig = make_rig(*g);
+    ASSERT_OK(rig);
+    r::ImGuiTextures& cache = *(*rig)->pass.textures();
+
+    constexpr int k_tex = 16; // drawn 2x over a 32 x 32 square at the target's corner
+    ImTextureData tex;
+    tex.Create(ImTextureFormat_RGBA32, k_tex, k_tex);
+    const auto fill = [&](int x0, int y0, int x1, int y1, unsigned char r, unsigned char gr,
+                          unsigned char b) {
+        for (int y = y0; y < y1; ++y) {
+            for (int x = x0; x < x1; ++x) {
+                auto* px = static_cast<unsigned char*>(tex.GetPixelsAt(x, y));
+                px[0] = r; px[1] = gr; px[2] = b; px[3] = 255;
+            }
+        }
+    };
+    fill(0, 0, k_tex, k_tex, 0, 255, 0); // green
+    tex.SetStatus(ImTextureStatus_WantCreate);
+    ImGui::RegisterUserTexture(&tex);
+
+    const auto draw = [&](bool with_texture) {
+        return draw_frame(*g, **rig, [&] {
+            text_at(13.0F, "t"); // keeps the pass drawing every frame
+            if (with_texture) {
+                ImGui::GetForegroundDrawList()->AddImage(tex.GetTexRef(), ImVec2(32, 32),
+                                                         ImVec2(64, 64));
+            }
+        });
+    };
+
+    // 1. Created: the whole texture is uploaded.
+    auto created = draw(true);
+    ASSERT_OK(created);
+    EXPECT_EQ(cache.texture_count(), 2U) << "the atlas page and the application texture";
+    EXPECT_EQ(tex.Status, ImTextureStatus_OK);
+    EXPECT_NE(tex.TexID, ImTextureID_Invalid);
+    EXPECT_GT(created->rgba8(48, 48).g, 200);
+    EXPECT_LT(created->rgba8(48, 48).r, 50);
+
+    // 2. Updated: only the queued rectangle (texels 0..3 x 0..3, red) is
+    // copied. Texels 8..11 are changed in CPU memory too but not queued: they
+    // must still read green on the GPU.
+    fill(0, 0, 4, 4, 255, 0, 0);
+    fill(8, 8, 12, 12, 0, 0, 255);
+    tex.UpdateRect = {0, 0, 4, 4};
+    tex.SetStatus(ImTextureStatus_WantUpdates);
+    auto updated = draw(true);
+    ASSERT_OK(updated);
+    EXPECT_EQ(tex.Status, ImTextureStatus_OK);
+    EXPECT_GT(updated->rgba8(34, 34).r, 200) << "the updated corner is red";
+    EXPECT_LT(updated->rgba8(34, 34).g, 50);
+    EXPECT_GT(updated->rgba8(48 + 8, 48 + 8).g, 200) << "texel (12, 12) was not in the update";
+    EXPECT_LT(updated->rgba8(32 + 20, 32 + 20).b, 50) << "texels outside the rectangle stay as uploaded";
+    EXPECT_EQ(cache.texture_count(), 2U) << "updated in place, no new page";
+
+    // 3. Destroyed: held until the texture has been unused for the frames in
+    // flight (ImGui counts the frames for its own textures; the application
+    // does for its own), then the GPU copy is retired.
+    tex.SetStatus(ImTextureStatus_WantDestroy);
+    for (int frame = 1; frame < r::ImGuiTextures::unused_frames_before_destroy; ++frame) {
+        tex.UnusedFrames = frame;
+        ASSERT_OK(draw(false));
+        EXPECT_EQ(cache.texture_count(), 2U) << "still in use by a frame in flight (" << frame << ")";
+    }
+    tex.UnusedFrames = r::ImGuiTextures::unused_frames_before_destroy;
+    ASSERT_OK(draw(false));
+    EXPECT_EQ(cache.texture_count(), 1U) << "the application texture is gone";
+    EXPECT_EQ(tex.Status, ImTextureStatus_Destroyed);
+    EXPECT_EQ(tex.TexID, ImTextureID_Invalid);
+    EXPECT_GT(cache.retired_count(), 0U) << "its image waits for the frames in flight";
+
+    // 4. The retired image and every staging buffer drain after the frames
+    // in flight have been recorded.
+    for (int frame = 0; frame < 4; ++frame) ASSERT_OK(draw(false));
+    EXPECT_EQ(cache.retired_count(), 0U);
+
+    ImGui::UnregisterUserTexture(&tex);
 }
 
 TEST(GpuImGuiPass, AReplacedPassUploadsTheAtlasAgain) {

@@ -74,8 +74,13 @@ ImGuiTextures::~ImGuiTextures() {
     // SetStatus(Destroyed) turns into WantCreate).
     if (ImGui::GetCurrentContext() == nullptr) return;
     for (ImTextureData* tex : ImGui::GetPlatformIO().Textures) {
-        if (tex == nullptr || tex->TexID == ImTextureID_Invalid) continue;
-        if (entries_.find(static_cast<std::uint64_t>(tex->TexID)) == entries_.end()) continue;
+        if (tex == nullptr || tex->BackendUserData == nullptr) continue;
+        // Matched by identity, not by id: ids restart at 16 in every cache, and
+        // another renderer's textures (a second context) are not ours to reset.
+        const bool ours = std::any_of(entries_.begin(), entries_.end(), [&](const auto& kv) {
+            return kv.second.get() == tex->BackendUserData;
+        });
+        if (!ours) continue;
         tex->SetTexID(ImTextureID_Invalid);
         tex->BackendUserData = nullptr;
         tex->SetStatus(ImTextureStatus_Destroyed);
@@ -84,7 +89,6 @@ ImGuiTextures::~ImGuiTextures() {
 
 std::expected<void, core::Error> ImGuiTextures::sync(const ImDrawData* draw_data) {
     if (draw_data == nullptr || draw_data->Textures == nullptr) return {};
-    retired_.collect(++frame_);
     for (ImTextureData* tex : *draw_data->Textures) {
         if (tex == nullptr) continue;
         switch (tex->Status) {
@@ -210,6 +214,8 @@ void ImGuiTextures::destroy_texture(ImTextureData& tex) {
     tex.BackendUserData = nullptr;
     tex.SetStatus(ImTextureStatus_Destroyed);
 }
+
+void ImGuiTextures::advance_frame() { retired_.collect(++frame_); }
 
 std::vector<ImGuiTextures::Upload> ImGuiTextures::take_uploads() {
     // The staging buffers live until the frame these copies are recorded

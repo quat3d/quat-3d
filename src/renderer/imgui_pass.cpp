@@ -272,18 +272,20 @@ std::expected<void, core::Error> ImGuiPass::add_to_graph(rhi::RenderGraph& graph
     frame_translate_[0] = -1.0F - draw_data->DisplayPos.x * frame_scale_[0];
     frame_translate_[1] = -1.0F - draw_data->DisplayPos.y * frame_scale_[1];
 
-    // The texture copies ImGui asked for since the last drawn frame go into
-    // this frame's command buffer, before the UI samples them.
-    auto uploads = std::make_shared<std::vector<ImGuiTextures::Upload>>(textures_->take_uploads());
-
     auto pass = graph.add_pass("imgui", rhi::PassType::graphics);
     pass.writes(ui, rhi::ResourceUsage::color_attachment);
     if (viewport.valid()) {
         pass.reads(viewport, rhi::ResourceUsage::sampled);
     }
-    pass.execute([this, ui, extent, viewport, clear, uploads](rhi::PassContext& ctx) {
+    pass.execute([this, ui, extent, viewport, clear](rhi::PassContext& ctx) {
             const VkCommandBuffer cmd = ctx.cmd();
-            ImGuiTextures::record(cmd, *uploads); // outside the rendering scope below
+            // The texture copies ImGui asked for since the last recorded frame
+            // go into this frame's command buffer, before the UI samples them.
+            // Taken here, not when the graph is built: a graph that never runs
+            // leaves them queued, and the frame count that ages the staging
+            // buffers is the count of recorded frames.
+            textures_->advance_frame();
+            ImGuiTextures::record(cmd, textures_->take_uploads()); // outside the rendering scope below
             const rhi::ResourceBinding t = ctx.resolve(ui);
 
             // The viewport panel's scene image: rebind every frame, the view
