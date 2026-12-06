@@ -1523,6 +1523,9 @@ the engine.
     grass, terrain, ocean and other GPU systems that do not read the draw
     lists, `enabled == false` simulation (scripts, behaviours, physics
     bodies).
+    ImGui 1.92 dynamic font textures (E8.4c) are in `ImGuiPass`
+    (`ImGuiTextures`): glyphs bake on demand, any font size, no atlas rebuild
+    on a DPI change.
     Done in the #52 follow-up PR: a forced `QUAT_EDITOR_THEME` is not saved;
     re-parenting under a zero-scaled parent is refused; scene paths must be
     valid UTF-8; escaping file symlinks are not listed; snap steps are

@@ -166,6 +166,13 @@ TEST_F(EditorPanelSweep, RealPanelsHaveNoDuplicateIds) {
         emitter.size_keys = engine::renderer::particle_curve_keys;
     }
     const engine::renderer::ParticleEmitterSettings emitter_before = r.get<s::ParticleEmitter>(e).settings;
+    // A script with one override of each type (no runtime: they stay editable).
+    ASSERT_OK(s::apply_component(
+        r, e, "script",
+        json{{"path", "demo/player.lua"},
+             {"properties", {{"speed", 2.5}, {"alive", true}, {"label", "hero"}, {"spawn", {1, 2, 3}}}}},
+        false));
+    const std::uint32_t script_revision = r.get<s::Script>(e).revision;
     // The Animation panel scrubs an Animator (no clip: length 0 s).
     r.emplace<s::Animator>(e);
     p.selected = e;
@@ -199,6 +206,8 @@ TEST_F(EditorPanelSweep, RealPanelsHaveNoDuplicateIds) {
         EXPECT_EQ(after.collide, emitter_before.collide);
         EXPECT_EQ(after.rate, emitter_before.rate);
     }
+    EXPECT_EQ(r.get<s::Script>(e).revision, script_revision) << "hovering never edits a script property";
+    EXPECT_EQ(r.get<s::Script>(e).properties.size(), 4U);
 }
 
 } // namespace

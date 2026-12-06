@@ -203,8 +203,7 @@ std::expected<UiFrame, Error> render(quat::test::GpuContext& g, Target kind, Mod
 
     const VkFormat format =
         kind == Target::unorm ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8G8B8A8_SRGB;
-    auto pass = r::ImGuiPass::create(g.device, g.allocator, g.cache, g.transfer, g.shader_dir,
-                                     format);
+    auto pass = r::ImGuiPass::create(g.device, g.allocator, g.cache, g.shader_dir, format);
     if (!pass) return std::unexpected(pass.error());
     build_frame(fonts, out);
 
@@ -442,8 +441,7 @@ TEST(GpuImGuiSrgb, EditorModeClearsBehindTheUi) {
 TEST(GpuImGuiSrgb, AnSrgbViewportWithoutAUnormViewIsRefused) {
     QUAT_REQUIRE_GPU(g);
     const ScopedImGuiContext scoped;
-    auto pass = r::ImGuiPass::create(g->device, g->allocator, g->cache, g->transfer,
-                                     g->shader_dir, VK_FORMAT_R8G8B8A8_UNORM);
+    auto pass = r::ImGuiPass::create(g->device, g->allocator, g->cache, g->shader_dir, VK_FORMAT_R8G8B8A8_UNORM);
     ASSERT_OK(pass);
     ImGui::GetIO().DisplaySize = ImVec2(64.0F, 64.0F);
     ImGui::NewFrame();
