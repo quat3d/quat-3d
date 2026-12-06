@@ -218,15 +218,16 @@ static_assert(sizeof(GpuProbeVolume) == 272, "must match lib/probe_volume.slang"
 
 // Amortised updates (GiSettings::update_period): the probe at absolute
 // lattice coordinate `lattice` (its level's base + local) updates this frame
-// when it has no history (`restart`, also when it scrolled in) or its phase
-// (x + 11 y + 13 z) mod period equals this frame's (frame mod period).
+// when its phase (x + 11 y + 13 z) mod period equals this frame's (frame mod
+// period). A probe without history (scrolled in, or after a restart) waits
+// for its phase too, marked unset so lookups skip it (#670): no frame traces
+// more than 1 / period of the probes, which a restart used to burst through.
 // Neighbours along every axis differ in phase by 1, 11 or 13, none a
 // multiple of any period up to 8, so no two face neighbours update on the
 // same frame, and the phase of a probe does not change as the volume
 // scrolls. Mirrors probe_updates in lib/probe_volume.slang.
 [[nodiscard]] int probe_update_phase(const glm::ivec3& lattice, int period);
-[[nodiscard]] bool probe_updates(const glm::ivec3& lattice, int period, std::uint32_t frame,
-                                 bool restart);
+[[nodiscard]] bool probe_updates(const glm::ivec3& lattice, int period, std::uint32_t frame);
 
 // Constants for `cascade` this frame; `previous` holds last frame's bases.
 // `restart` drops every probe's history (first frame, settings change,

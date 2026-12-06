@@ -200,11 +200,14 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     if (ray >= probe_ray_columns(c) || index >= probe_total(c)) return;
     ProbeRef probe = probe_of_linear(c, index);
     int3 local = probe_local_of_slot(c, probe);
-    bool restart = probe_restarts(c, probe.level, local);
     // Not this frame's share of the probes: its rays stay unread.
-    if (!probe_updates(c, probe.level, local, restart)) return;
-    float4 data = restart ? float4(0.0, 0.0, 0.0, PROBE_ACTIVE)
-                          : g_probe_data.Load(int3(probe_tile(c, probe), 0));
+    if (!probe_updates(c, probe.level, local)) return;
+    // A probe without history (its slot holds the probe that left, or it
+    // waited for its phase) starts from its lattice point, active.
+    float4 stored = probe_restarts(c, probe.level, local)
+                        ? float4(0.0, 0.0, 0.0, PROBE_UNSET)
+                        : g_probe_data.Load(int3(probe_tile(c, probe), 0));
+    float4 data = probe_is_unset(stored) ? float4(0.0, 0.0, 0.0, PROBE_ACTIVE) : stored;
     int2 out_texel = probe_ray_texel(c, index, ray);
     // Inactive probes trace only the fixed rays their classification reads.
     if (data.a > 0.5 && ray >= uint(PROBE_FIXED_RAYS)) {

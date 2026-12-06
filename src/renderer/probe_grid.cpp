@@ -245,9 +245,9 @@ int probe_update_phase(const glm::ivec3& lattice, int period) {
     return wrap(wrap(lattice.x) + 11LL * wrap(lattice.y) + 13LL * wrap(lattice.z));
 }
 
-bool probe_updates(const glm::ivec3& lattice, int period, std::uint32_t frame, bool restart) {
+bool probe_updates(const glm::ivec3& lattice, int period, std::uint32_t frame) {
     const int p = std::max(period, 1);
-    return restart || p == 1 ||
+    return p == 1 ||
            probe_update_phase(lattice, p) == static_cast<int>(frame % static_cast<std::uint32_t>(p));
 }
 

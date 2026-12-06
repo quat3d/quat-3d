@@ -19,7 +19,10 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/asset/asset_kind.hpp"
+#include "engine/core/json_fields.hpp"
 #include "engine/core/path_confine.hpp"
+#include "engine/scene/asset_manifest.hpp"
+#include "engine/scene/scene.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "asset_sniff.hpp"
 #include "internal.hpp"
@@ -237,9 +240,56 @@ RpcResult asset_list(Context& ctx, const Json& params) {
     return out;
 }
 
+// asset.missing (#667): which files the loaded scene names that an asset
+// manifest (assets.json) produces are absent now, grouped by manifest with its
+// fetch command. Read-only: it never runs the fetch.
+RpcResult assets_missing(Context& ctx, const Json& params) {
+    // JsonFields keeps a reference, so the object it reads must outlive it: a
+    // named local, not the temporary a `cond ? Json::object() : params` makes.
+    const Json fields = params.is_null() ? Json::object() : params;
+    core::JsonFields f(fields, "asset.missing");
+    if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
+    if (!ctx.services.project_root) return unavailable("project file access");
+    const fs::path root = ctx.services.project_root();
+    const auto& refs = ctx.scene->manifest_refs();
+    const auto missing = scene::missing_refs(root, refs);
+    // Tally per manifest in typed form (first-seen order); the JSON is built from it
+    // once, so nothing is read back out of a Json value.
+    struct Tally {
+        std::string manifest, fetch;
+        int referenced = 0;
+        Json missing = Json::array();
+    };
+    std::vector<Tally> tallies;
+    const auto tally_for = [&](const scene::ManifestRef& r) -> Tally& {
+        const auto it = std::find_if(tallies.begin(), tallies.end(),
+                                     [&](const Tally& t) { return t.manifest == r.manifest; });
+        if (it != tallies.end()) return *it;
+        tallies.push_back({r.manifest, r.fetch, 0, Json::array()});
+        return tallies.back();
+    };
+    for (const scene::ManifestRef& r : refs) ++tally_for(r).referenced;
+    for (const scene::ManifestRef& r : missing) {
+        tally_for(r).missing.push_back({{"asset", r.asset_id}, {"path", r.path}});
+    }
+    Json manifests = Json::array();
+    for (Tally& t : tallies) {
+        manifests.push_back({{"manifest", t.manifest}, {"fetch", t.fetch},
+                             {"referenced", t.referenced}, {"missing", std::move(t.missing)}});
+    }
+    return Json{{"manifests", std::move(manifests)}, {"missing_total", missing.size()},
+                {"referenced_total", refs.size()}};
+}
+
 } // namespace
 
 void register_asset_list_commands(RpcServer& server, const ContextPtr& ctx) {
+    server.add_method("asset.missing",
+                      "Files the loaded scene names that an assets.json manifest produces and that "
+                      "are not on disk: {} -> {manifests: [{manifest, fetch, referenced, missing: "
+                      "[{asset, path}]}], missing_total, referenced_total}. Read-only; run `fetch` "
+                      "to get them.",
+                      [ctx](const Json& p) { return assets_missing(*ctx, p); });
     server.add_method("asset.list",
                       "Project assets by kind: {kind?: model|animation|texture|hdri|audio|scene|data|"
                       "shader|script|lut|font|text|other|any, under?, glob?, limit?=1000} -> "
