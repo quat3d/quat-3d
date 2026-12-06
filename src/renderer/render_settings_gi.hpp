@@ -16,6 +16,12 @@ inline constexpr std::array k_gi_fields = {
     RenderSettingDesc{"gi", "enabled", "enabled", T::boolean, 0.0F, 1.0F, 0.0F, "",
                       "Bounced diffuse light from a probe volume that follows the camera",
                       &field_ref<&S::gi, &Gi::enabled>},
+    RenderSettingDesc{"gi", "quality", "quality", T::choice, 0.0F,
+                      static_cast<float>(gi_quality_names.size() - 1), 0.0F, "",
+                      "Preset for the probe counts, rays, cascades and update period: low, "
+                      "medium, high (the defaults) or apple (Apple silicon laptops); custom "
+                      "uses the rows below as set, a preset overrides them",
+                      &field_ref<&S::gi, &Gi::quality>, gi_quality_names},
     RenderSettingDesc{"gi", "probe_spacing_m", "probe spacing", T::number, 0.0F,
                       Gi::k_spacing_m.max, Gi{}.probe_spacing_m, "m",
                       "Distance between probes; 0 = auto, picked from the room's free height "
