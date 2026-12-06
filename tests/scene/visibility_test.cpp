@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include "app/frame_views.hpp"
 #include "app/grass_runtime.hpp"
 #include "engine/renderer/draw_batching.hpp"
 #include "engine/scene/ocean.hpp"
@@ -225,7 +226,7 @@ TEST(Visibility, TheOtherRenderSystemsSkipHiddenEntities) {
     r.emplace<s::Ocean>(sea);
     scene.tick(0.016F);
     EXPECT_EQ(count(s::visible_particle_emitters(r)), 1U);
-    EXPECT_EQ(count(s::visible_fog_volumes(r)), 1U);
+    EXPECT_EQ(count(quat::app::visible_fog_volumes(r)), 1U);
     EXPECT_TRUE(quat::app::active_grass(r).has_value());
     EXPECT_TRUE(s::frame_ocean(r).has_value());
 
@@ -234,7 +235,7 @@ TEST(Visibility, TheOtherRenderSystemsSkipHiddenEntities) {
     r.emplace<s::Visibility>(sea, s::Visibility{.visible = false});
     scene.tick(0.016F);
     EXPECT_EQ(count(s::visible_particle_emitters(r)), 0U) << "hidden through the parent";
-    EXPECT_EQ(count(s::visible_fog_volumes(r)), 0U);
+    EXPECT_EQ(count(quat::app::visible_fog_volumes(r)), 0U);
     EXPECT_FALSE(quat::app::active_grass(r).has_value());
     EXPECT_FALSE(s::frame_ocean(r).has_value());
     EXPECT_TRUE(s::find_ocean(r) != entt::null) << "buoyancy still finds the sea";
