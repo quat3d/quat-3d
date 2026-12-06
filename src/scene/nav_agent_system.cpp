@@ -72,7 +72,7 @@ void attempt_failed(NavAgent& agent, float cooldown) {
 // not paused — after a commanded move, a failed walk, a late first point —
 // the route (re)sends it to the current point.
 void feed_patrol_routes(entt::registry& registry) {
-    for (auto [e, route, agent] : registry.view<PatrolRoute, NavAgent>().each()) {
+    for (auto [e, route, agent] : registry.view<PatrolRoute, NavAgent>(entt::exclude<Disabled>).each()) {
         if (route.points.empty() || agent.paused || agent.active) continue;
         route.next = route.next % route.points.size();
         const bool at_point = glm::distance(agent.target, route.points[route.next]) < 0.01F;
@@ -187,7 +187,8 @@ void nav_agent_system(entt::registry& registry, const nav::NavMesh& navmesh, flo
 
     feed_patrol_routes(registry);
 
-    const auto view = registry.view<Transform, NavAgent>();
+    // Disabled agents (E8.4b) neither steer nor join the separation grid.
+    const auto view = registry.view<Transform, NavAgent>(entt::exclude<Disabled>);
 
     // Separation neighbours: every agent (active or not) filed into the grid
     // once per tick, indexed in view order — the order the loop below visits.
