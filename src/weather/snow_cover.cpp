@@ -28,7 +28,7 @@ float snow_slope_cover(float normal_y, float cover, float noise) {
 
 float snow_burial(float bed_height, float depth) {
     return (1.0F - smooth_step(0.6F * depth, depth, bed_height)) *
-           smooth_step(-0.1F, -0.02F, bed_height);
+           smooth_step(-0.14F, -0.05F, bed_height);
 }
 
 float snow_burial_filtered(std::span<const float, 16> bed_height, glm::vec2 frac, float depth) {
@@ -40,7 +40,7 @@ float snow_burial_filtered(std::span<const float, 16> bed_height, glm::vec2 frac
             sum += snow_burial(bed_height[static_cast<std::size_t>(y * 4 + x)], depth) * wx[x] * wy[y];
         }
     }
-    return sum / 9.0F;
+    return saturate(sum / (9.0F * k_snow_burial_full));
 }
 
 float snow_coverage(const SnowCoverInput& in) {

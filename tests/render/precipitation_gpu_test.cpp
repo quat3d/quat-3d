@@ -372,11 +372,11 @@ TEST(GpuPrecipitation, DrawsLitStreaksIntoTheHdr) {
 }
 
 // #669: falling snow is a scatter of small lit dots, not a white veil: no
-// flake is bigger than a few pixels (the draw clamps them to 4 px, and the
+// flake is bigger than a few pixels (the draw clamps them to 6 px, and the
 // layer is thin enough that dots rarely touch), the flakes are lit (they
 // brighten with the sun: not a constant colour), and the far haze stays
-// transparent. The near fade (transparent inside 0.5 m) is pinned by
-// SnowFlake.IsTransparentInsideHalfAMetreAndOpaqueBeyondTwoAndAHalf: the
+// transparent. The near fade (transparent inside 0.3 m) is pinned by
+// SnowFlake.IsTransparentInsideThirtyCentimetresAndOpaqueBeyondOneAndAHalf: the
 // pass cannot place a particle, and its draw uses that function's constants.
 TEST(GpuPrecipitation, SnowFlakesAreSmallLitDotsNotAVeil) {
     QUAT_REQUIRE_GPU(g);
@@ -438,9 +438,11 @@ TEST(GpuPrecipitation, SnowFlakesAreSmallLitDotsNotAVeil) {
     RecordProperty("flakes", std::to_string(sides.size()));
     RecordProperty("median_side_px", std::to_string(median));
     RecordProperty("p95_side_px", std::to_string(p95));
-    EXPECT_LE(median, 4) << "a typical flake is a dot";
-    EXPECT_LE(p95, 8) << "even a near flake is only a few pixels (clamped to 4 px)";
-    EXPECT_LT(lit_px, static_cast<int>(w_px * h_px) / 4) << "not a veil over the frame";
+    EXPECT_LE(median, 6) << "a typical flake is a dot";
+    EXPECT_LE(p95, 10) << "even a near flake is only a few pixels (clamped to 6 px)";
+    // This 96x64 frame is tiny, so a 6 px flake cap is large: master lit 47 % of
+    // it (unclamped flakes), this draws about 28 %.
+    EXPECT_LT(lit_px, static_cast<int>(w_px * h_px) / 3) << "not a veil over the frame";
     float haze = 1e9F; // the dimmest pixel is the haze floor between flakes
     for (std::uint32_t y = 0; y < h_px; ++y) {
         for (std::uint32_t x = 0; x < w_px; ++x) haze = std::min(haze, brightness(sunlit->rgba16f(x, y)));

@@ -96,6 +96,26 @@ TEST(SnowCover, TheFilteredBedRampsOverMoreThanOneTexel) {
     EXPECT_GT(last - first, 1.5F);
 }
 
+// A kerb's foot: a few texels of the window are the step's top, 3 cm above
+// the ground the point stands on. The point is buried all the same: the
+// verdict must not dip there (a thin dark line of the covered material ran
+// along the snowfall scene's path edge when it did, #669).
+TEST(SnowCover, AKerbsFootIsFullyBuried) {
+    const float depth = 0.225F; // the snowfall scene's 0.75 of 0.3 m
+    for (int stepped = 0; stepped <= 8; ++stepped) {
+        std::array<float, 16> bed{};
+        for (std::size_t i = 0; i < 16; ++i) bed[i] = i < static_cast<std::size_t>(stepped) ? -0.03F : 0.0F;
+        for (float f : {0.0F, 0.37F, 0.5F, 1.0F}) {
+            EXPECT_FLOAT_EQ(w::snow_burial_filtered(bed, {f, f}, depth), 1.0F)
+                << stepped << " step texels of 16, sub-texel " << f;
+        }
+    }
+    // A roof is still no snowpack: texels 2 m above bury nothing.
+    std::array<float, 16> roof{};
+    roof.fill(-2.0F);
+    EXPECT_FLOAT_EQ(w::snow_burial_filtered(roof, {0.5F, 0.5F}, depth), 0.0F);
+}
+
 TEST(SnowCover, FilteredBedIsContinuousInTheSubTexelPosition) {
     std::array<float, 16> bed{};
     for (std::size_t i = 0; i < 16; ++i) bed[i] = (i % 4 < 2) ? -1.0F : 0.0F;
@@ -232,30 +252,30 @@ TEST(SnowSparkle, IsBoundedAndStableInWorldSpace) {
 
 // ---- Falling flakes --------------------------------------------------------------------
 
-TEST(SnowFlake, IsDrawnBetweenOnePointTwoAndFourPixels) {
+TEST(SnowFlake, IsDrawnBetweenOnePointFiveAndSixPixels) {
     const float px = 0.004F;
-    EXPECT_FLOAT_EQ(w::flake_drawn_size(0.0001F, px), 1.2F * px); // sub-pixel: a pixel-sized dot
-    EXPECT_FLOAT_EQ(w::flake_drawn_size(0.5F, px), 4.0F * px);    // a near flake is a dot, not a disc
-    EXPECT_FLOAT_EQ(w::flake_drawn_size(2.5F * px, px), 2.5F * px);
+    EXPECT_FLOAT_EQ(w::flake_drawn_size(0.0001F, px), 1.5F * px); // sub-pixel: a small dot
+    EXPECT_FLOAT_EQ(w::flake_drawn_size(0.5F, px), 6.0F * px);    // a near flake is a dot, not a disc
+    EXPECT_FLOAT_EQ(w::flake_drawn_size(3.0F * px, px), 3.0F * px);
 }
 
 TEST(SnowFlake, CoverageTheClampRemovesMovesIntoAlpha) {
     const float px = 0.004F;
     // Sub-pixel flake: alpha carries the lost area share (linear, not by area).
-    EXPECT_NEAR(w::flake_alpha(0.6F * px, px, 10.0F), 0.9F * 0.6F / 1.2F, 1e-5F);
+    EXPECT_NEAR(w::flake_alpha(0.75F * px, px, 10.0F), 0.9F * 0.75F / 1.5F, 1e-5F);
     // Resolved flake: full opacity (the 0.9 ceiling).
     EXPECT_NEAR(w::flake_alpha(3.0F * px, px, 10.0F), 0.9F, 1e-5F);
     EXPECT_LE(w::flake_alpha(1.0F, px, 10.0F), 0.9F) << "a huge flake is clamped, never brighter";
 }
 
-TEST(SnowFlake, IsTransparentInsideHalfAMetreAndOpaqueBeyondTwoAndAHalf) {
+TEST(SnowFlake, IsTransparentInsideThirtyCentimetresAndOpaqueBeyondOneAndAHalf) {
     const float px = 0.004F;
     EXPECT_FLOAT_EQ(w::flake_alpha(3.0F * px, px, 0.0F), 0.0F);
-    EXPECT_FLOAT_EQ(w::flake_alpha(3.0F * px, px, 0.5F), 0.0F);
-    EXPECT_NEAR(w::flake_alpha(3.0F * px, px, 2.5F), 0.9F, 1e-5F);
+    EXPECT_FLOAT_EQ(w::flake_alpha(3.0F * px, px, 0.3F), 0.0F);
+    EXPECT_NEAR(w::flake_alpha(3.0F * px, px, 1.5F), 0.9F, 1e-5F);
     EXPECT_NEAR(w::flake_alpha(3.0F * px, px, 40.0F), 0.9F, 1e-5F);
     float prev = 0.0F;
-    for (float d = 0.5F; d <= 2.5F; d += 0.05F) {
+    for (float d = 0.3F; d <= 1.5F; d += 0.05F) {
         const float a = w::flake_alpha(3.0F * px, px, d);
         EXPECT_GE(a, prev - 1e-6F);
         prev = a;

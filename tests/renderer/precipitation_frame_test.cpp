@@ -35,7 +35,7 @@ TEST(PrecipitationFrame, RainHazeIsUnchangedAndSnowIsNeverDenserThanBefore) {
     }
 }
 
-TEST(PrecipitationFrame, FlakesAreDrawnAtTwiceTheirSizeAndTheHazeIsPacked) {
+TEST(PrecipitationFrame, FlakesKeepTheirSizeMultiplierAndTheHazeIsPacked) {
     r::PrecipitationFrame f;
     f.camera = {0.0F, 1.7F, 0.0F};
     f.extent = {96, 64};
@@ -43,7 +43,7 @@ TEST(PrecipitationFrame, FlakesAreDrawnAtTwiceTheirSizeAndTheHazeIsPacked) {
     f.snow_share = 1.0F;
     f.temperature_c = -5.0F;
     const r::PrecipitationFrameGpu g = r::pack_precipitation_frame(f, 0);
-    EXPECT_FLOAT_EQ(g.look.y, 2.0F) << "flake size multiplier (was 5)";
+    EXPECT_FLOAT_EQ(g.look.y, 5.0F) << "flake size multiplier: true-size flakes vanish at third-person distances";
     EXPECT_FLOAT_EQ(g.far.x, r::precipitation_extinction(1.0F, 1.0F));
 }
 

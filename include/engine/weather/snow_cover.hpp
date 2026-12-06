@@ -33,6 +33,10 @@ inline constexpr float k_snow_slope_ramp = 0.12F;
 inline constexpr float k_snow_depth_m = 0.3F;
 // The wrap-diffuse width of snow: how far past the terminator light reaches.
 inline constexpr float k_snow_wrap = 0.35F;
+// The share of a full window of buried texels from which a point counts as
+// fully buried: the tent average saturates there, so a kerb's foot (where a
+// few texels are not buried) shows no thin line of the covered material.
+inline constexpr float k_snow_burial_full = 0.8F;
 // Reflectance of snow (mean of the RGB albedo): high, but never 1.
 inline constexpr glm::vec3 k_snow_albedo{0.83F, 0.86F, 0.90F};
 
@@ -101,13 +105,13 @@ inline constexpr float k_snow_sparkle_strength = 0.5F; // radiance factor of a f
                                  const glm::vec3& v, const glm::vec3& l, float pixel_m);
 
 // ---- Falling flakes (precipitation_draw.slang's vertex_particles) ---------------------
-// A flake is drawn at 1.2..4 pixels (a dot, not a white disc next to the
+// A flake is drawn at 1.5..6 pixels (a dot, not a white disc next to the
 // camera); coverage that the clamp removes moves into alpha. Its opacity
-// fades in from 0.5 m to 2.5 m from the camera.
-inline constexpr float k_flake_min_px = 1.2F;
-inline constexpr float k_flake_max_px = 4.0F;
-inline constexpr float k_flake_fade_near_m = 0.5F;
-inline constexpr float k_flake_fade_far_m = 2.5F;
+// fades in from 0.3 m to 1.5 m from the camera.
+inline constexpr float k_flake_min_px = 1.5F;
+inline constexpr float k_flake_max_px = 6.0F;
+inline constexpr float k_flake_fade_near_m = 0.3F;
+inline constexpr float k_flake_fade_far_m = 1.5F;
 inline constexpr float k_flake_opacity = 0.9F;
 
 // The drawn size (m) of a flake of true (scaled) size `size_m` where a pixel

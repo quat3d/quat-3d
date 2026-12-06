@@ -201,10 +201,10 @@ PrecipitationFrameGpu pack_precipitation_frame(const PrecipitationFrame& f,
                      static_cast<int>(w::k_splash_slots)};
     g.splash = {wrapped(f.time_s / w::k_rain_splash_life_s, kSplashCycleWrap),
                 wrapped(f.time_s / w::k_snow_puff_life_s, kSplashCycleWrap), rate, p0.snow_share};
-    // Look: drop opacity, flake size (drawn 2x true size, never above a few
+    // Look: drop opacity, flake size (drawn 5x true size, as before, but never above a few
     // pixels: true-size flakes vanish at third-person distances, #669), splash
     // opacity, far sheets.
-    g.look = {0.6F, 2.0F, 0.8F, f.far_layer ? 1.0F : 0.0F};
+    g.look = {0.6F, 5.0F, 0.8F, f.far_layer ? 1.0F : 0.0F};
     const float mean_fall = w::mean_fall_speed(intensity, p0.snow_share, p0.melt);
     // Far: haze extinction and ramp start, each sheet's opacity (nine sheets
     // a factor 1.37 apart, precipitation_draw.slang), the mean fall speed.

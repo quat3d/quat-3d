@@ -101,6 +101,9 @@ public static const float SNOW_DEPTH_M = 0.3;
 // engine::weather::k_snow_slope_ramp / k_snow_wrap.
 public static const float SNOW_SLOPE_RAMP = 0.12;
 public static const float SNOW_WRAP = 0.35;
+// The share of a full 4x4 window of buried texels from which a point counts
+// as fully buried (engine::weather::k_snow_burial_full).
+public static const float SNOW_BURIAL_FULL = 0.8;
 // Strength of the snow surface's low-frequency relief (slope scale).
 public static const float SNOW_RELIEF = 1.0;
 // A bed height meaning "no bed known": nothing is buried.
@@ -278,7 +281,7 @@ public float snow_bed_height(Texture2D<float> map, float4 origin, float4 u, floa
 // roof (the bed above the point) and on tall tops.
 float snow_burial_of(float bed_height, float depth) {
     return (1.0 - smoothstep(0.6 * depth, depth, bed_height)) *
-           smoothstep(-0.1, -0.02, bed_height);
+           smoothstep(-0.14, -0.05, bed_height);
 }
 
 // The burial filtered over the map's texels (#311): each of the 4x4 texels
@@ -316,7 +319,11 @@ public float snow_bed_burial(Texture2D<float> map, float4 origin, float4 u, floa
             sum += snow_burial_of(bed, depth) * wx[x] * wy[y];
         }
     }
-    return sum / 9.0;
+    // The tent's average is below 1 wherever any texel of the window is not
+    // buried (a kerb's foot, a step's edge), which let the covered material
+    // show through as a thin dark line: the verdict saturates at
+    // SNOW_BURIAL_FULL of a full window instead.
+    return saturate(sum / (9.0 * SNOW_BURIAL_FULL));
 }
 
 // Energy-normalised wrap diffuse, (n.l + w) / (1 + w)^2 on n.l >= -w (McAuley,

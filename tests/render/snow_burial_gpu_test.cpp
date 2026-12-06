@@ -184,7 +184,9 @@ TEST(GpuSnowBurial, ABuriedStepLeavesNoLine) {
     auto snowy = render(*g, *scene, Variant{});
     ASSERT_OK(snowy);
     const float ratio = worst_edge_ratio(*snowy, scene->cam);
-    EXPECT_GT(ratio, 0.97F) << "the snow over the buried step's edge is as bright as open snow";
+    // 0.985: the snowfall capture showed a thin dark line (about -9 %) along
+    // the path's buried edge when the kerb's foot was not fully buried (#669).
+    EXPECT_GT(ratio, 0.985F) << "the snow over the buried step's edge is as bright as open snow";
     RecordProperty("worst_edge_ratio", std::to_string(ratio));
 }
 

@@ -500,12 +500,24 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         exposure = rain_exposure(g_rain_occlusion, g_frame.rain_origin, g_frame.rain_u,
                                  g_frame.rain_v, g_frame.rain_fall, world_pos, surface.normal);
     }
+    // #669: the snow's share of the fall reaching the point is judged at the
+    // top of the snowpack (0.6 of its depth above the surface, where the snow
+    // surface lies), not at the buried geometry: a 3 cm step in 22 cm of snow
+    // is no cover, and judged at its own height the filter read the step's
+    // top as a roof and drew a dark line along every kerb.
+    float snow_exposure = exposure;
+    if (g_frame.rain_misc.x > 0.5 && g_frame.snow.x > 0.0) {
+        snow_exposure = rain_exposure(g_rain_occlusion, g_frame.rain_origin, g_frame.rain_u,
+                                      g_frame.rain_v, g_frame.rain_fall,
+                                      world_pos + float3(0.0, 1.0, 0.0) * (0.6 * g_frame.snow.x * SNOW_DEPTH_M),
+                                      surface.normal);
+    }
     SnowLayer snow;
-    snow.amount = g_frame.snow.x * exposure;
+    snow.amount = g_frame.snow.x * snow_exposure;
     snow.snowline = g_frame.snow.y;
     snow.bed_height = NO_SNOW_BED;
     snow.burial = 0.0;
-    snow.open = exposure;
+    snow.open = snow_exposure;
     snow.geometric_normal = surface.normal;
     if (snow.amount > 0.0) {
         // #669: snow fills the normal map's relief toward the depth buffer's
