@@ -93,6 +93,7 @@ class ShaderHotReload;
 namespace engine::scene {
 class MaterialOverrideStore;
 class DynamicMeshStore;
+class EditHistory;
 }
 namespace engine::script {
 class ScriptRuntime;
@@ -124,6 +125,7 @@ struct RemoteBridgeTargets {
     engine::rhi::GpuAllocator*  allocator = nullptr;
     engine::asset::AssetManager* assets = nullptr;
     engine::scene::Scene*       scene = nullptr;
+    engine::scene::EditHistory* history = nullptr; // undo history remote edits record into (E1.3)
     const std::uint64_t*        frame_counter = nullptr; // presented frames
 
     // The view (free-fly) camera; yaw/pitch/fov in radians.

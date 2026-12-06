@@ -1458,7 +1458,7 @@ the engine.
 
 ## E — Editor (production readiness)
 
-- [ ] **E1 — Undo/redo.** Command stack covering every editor and remote edit.
+- [x] **E1 — Undo/redo.** Command stack covering every editor and remote edit.
   The stack is an engine library (`core::CommandStack` in `engine_core`:
   apply / revert, drag merging, transactions, memory budget, clean marker)
   that games use at runtime too (G16), not editor-only code. Three PRs:
@@ -1471,9 +1471,11 @@ the engine.
     transforms, create / delete / re-parent / rename, add / remove
     component, through the stack; Edit > Undo / Redo and Ctrl+Z / Ctrl+Y /
     Ctrl+Shift+Z in the E8 command registry; a dirty marker.
-  - [ ] **E1.3 Remote:** engine_remote handlers that mutate the scene record
-    commands too; `edit.undo`, `edit.redo`, `edit.history` and the matching
-    quat-mcp tools.
+  - [x] **E1.3 Remote:** `scene.create` / `update` / `remove_components` /
+    `destroy` / `set_parent` / `duplicate` / `clear` / `batch` record into the
+    editor's history (a recording call filter on the RPC server); `edit.undo`,
+    `edit.redo`, `edit.history` and the quat-mcp tools `edit_undo`,
+    `edit_redo`, `edit_history`.
 - [ ] **E2 — Project + asset database.** Project file, stable asset GUIDs
   instead of paths, import settings.
 - [ ] **E3 — Prefabs.**

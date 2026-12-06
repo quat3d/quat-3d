@@ -234,6 +234,10 @@ RpcResult scene_batch(Context& ctx, const Json& params) {
         if (auto ok = finish(c); !ok) return std::unexpected(ok.error());
         if (cmd.method.empty()) return bad_params(ctx_name + ".method: required");
         if (cmd.method == "scene.batch") return bad_params(ctx_name + ": batches cannot nest");
+        if (cmd.method.starts_with("edit.")) {
+            return bad_params(ctx_name + ".method: '" + cmd.method +
+                              "' cannot run in a batch (the batch is one undo step)");
+        }
         if (atomic && std::ranges::find(k_atomic_methods, cmd.method) == k_atomic_methods.end()) {
             return bad_params(ctx_name + ".method: '" + cmd.method +
                               "' cannot run in an atomic batch, which can only undo scene edits "

@@ -45,6 +45,7 @@ orchestrator's docs PR.
 | Shaders, scripts, BT | 20 | `shader.*`, `script.*`, `bt.*` |
 | Assets (server side) | 3 | `asset_search`, `asset_fetch`, `asset_import` |
 | Project, editor | 5 | `project.*`, `editor.select`, `editor.selection.get` |
+| Undo history | 3 | `edit.undo`, `edit.redo`, `edit.history` |
 
 ## What a model can observe today
 

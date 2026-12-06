@@ -99,6 +99,7 @@ tool_groups! {
     crash_tools,
     debug_tools,
     decal_tools,
+    edit_tools,
     editor_tools,
     geometry_tools,
     import_tools,

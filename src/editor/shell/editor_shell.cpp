@@ -151,7 +151,7 @@ void EditorShell::open_scene(std::string relative) {
         return;
     }
     *ctx->load_request = resolve_scene_path(relative);
-    undo.reset();
+    history->reset();
     scene_path = relative;
     push_recent(recent_scenes, std::move(relative));
 }
@@ -192,7 +192,7 @@ void EditorShell::register_commands() {
                *ctx->new_scene_request = true;
                selected = entt::null;
                scene_path = "scenes/untitled.json";
-               undo.reset();
+               history->reset();
            }});
     c.add({.id = "file.open", .label = "Open Scene...", .category = "File",
            .icon = icon::folder_open, .shortcut = ImGuiMod_Ctrl | ImGuiKey_O,
@@ -227,13 +227,13 @@ void EditorShell::register_commands() {
     c.add({.id = "edit.undo", .label = "Undo", .category = "Edit", .icon = icon::undo_2,
            .shortcut = ImGuiMod_Ctrl | ImGuiKey_Z, .text_field_owns_chord = true,
            .hint = "Revert the last edit",
-           .enabled = [this] { return has_scene() && undo.can_undo(); },
+           .enabled = [this] { return has_scene() && history->can_undo(); },
            .action = [this] { run_undo(/*redo=*/false); }});
     c.add({.id = "edit.redo", .label = "Redo", .category = "Edit", .icon = icon::redo_2,
            .shortcut = ImGuiMod_Ctrl | ImGuiKey_Y,
            .alt_shortcut = ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z,
            .text_field_owns_chord = true, .hint = "Apply the edit that was undone",
-           .enabled = [this] { return has_scene() && undo.can_redo(); },
+           .enabled = [this] { return has_scene() && history->can_redo(); },
            .action = [this] { run_undo(/*redo=*/true); }});
     c.add({.id = "edit.rename", .label = "Rename", .category = "Edit", .icon = icon::type,
            .shortcut = ImGuiKey_F2, .scope = ShortcutScope::selection, .enabled = selection_ok,
@@ -244,13 +244,13 @@ void EditorShell::register_commands() {
     c.add({.id = "edit.duplicate", .label = "Duplicate", .category = "Edit", .icon = icon::copy,
            .shortcut = ImGuiMod_Ctrl | ImGuiKey_D, .scope = ShortcutScope::selection,
            .enabled = selection_ok, .action = [this] {
-               const entt::entity copy = duplicate_entity_of(*ctx->scene, selected, &undo);
+               const entt::entity copy = duplicate_entity_of(*ctx->scene, selected, history);
                if (copy != entt::null) selected = copy;
            }});
     c.add({.id = "edit.delete", .label = "Delete", .category = "Edit", .icon = icon::trash_2,
            .shortcut = ImGuiKey_Delete, .scope = ShortcutScope::selection,
            .enabled = selection_ok,
-           .action = [this] { delete_entity_tree(*ctx->scene, selected, selected, &undo); }});
+           .action = [this] { delete_entity_tree(*ctx->scene, selected, selected, history); }});
     c.add({.id = "edit.deselect", .label = "Deselect", .category = "Edit",
            .icon = icon::mouse_pointer_2, .enabled = selection_ok,
            .action = [this] { selected = entt::null; }});
@@ -377,7 +377,7 @@ void EditorShell::register_create_commands() {
                       .enabled = [this] { return has_scene(); },
                       .action = [this, k] {
                           const entt::entity e = create_entity_of(
-                              *ctx->scene, *k, entt::null, spawn_point(ctx->view), &undo);
+                              *ctx->scene, *k, entt::null, spawn_point(ctx->view), history);
                           if (e != entt::null) selected = e;
                       }});
     }
@@ -455,17 +455,17 @@ void EditorShell::draw_panels() {
     const auto open = [this](Panel p) { return &panel_open[static_cast<std::size_t>(p)]; };
     if (c.save_done != nullptr && *c.save_done) { // the requested save reached the disk
         *c.save_done = false;
-        undo.mark_saved();
+        history->mark_saved();
     }
     // The selected entity's values around everything the panels draw: an
     // inspector field, the gizmo, add / remove component, ... become one undo
     // step. A run of edits ends when no widget or gizmo holds the input.
-    if (GImGui->ActiveId == 0 && !ImGuizmo::IsUsing()) undo.seal();
-    PendingPropertyEdit property_edit;
+    if (GImGui->ActiveId == 0 && !ImGuizmo::IsUsing()) history->seal();
+    scene::PendingPropertyEdit property_edit;
     if (c.scene != nullptr) {
-        property_edit = undo.begin_property_edit(*c.scene, selected, edit_possible_frame());
+        property_edit = history->begin_property_edit(*c.scene, selected, edit_possible_frame());
     }
-    hierarchy.undo = &undo;
+    hierarchy.undo = history;
     draw_viewport(*this);
     inspector.scripts = c.scripts; // a Script's declared properties (G7)
     // The sun's owner, for the Directional Light's note (issue #121).
@@ -505,13 +505,13 @@ void EditorShell::draw_panels() {
     if (!profiler->frozen) profiler->resolution = ui::resolution_text(c.resolution);
     panels::draw_profiler(c.profiler, *profiler, panel_window_name(Panel::profiler).c_str(),
                           open(Panel::profiler));
-    undo.end_property_edit(property_edit, edit_merge_target());
+    history->end_property_edit(property_edit, edit_merge_target());
 }
 
 void EditorShell::run_undo(bool redo) {
     if (!has_scene()) return;
-    const std::string what = redo ? undo.redo_label() : undo.undo_label();
-    const auto result = redo ? undo.redo(*ctx->scene) : undo.undo(*ctx->scene);
+    const std::string what = redo ? history->redo_label() : history->undo_label();
+    const auto result = redo ? history->redo(*ctx->scene) : history->undo(*ctx->scene);
     if (!result) {
         notify(NoticeKind::warning, std::string(redo ? "Cannot redo" : "Cannot undo") +
                                         (what.empty() ? "" : " \"" + what + "\"") + ": " +
@@ -530,8 +530,8 @@ void EditorShell::refresh_edit_commands() {
             c->label = what.empty() ? std::string(verb) : std::string(verb) + " " + what;
         }
     };
-    relabel("edit.undo", "Undo", undo.undo_label());
-    relabel("edit.redo", "Redo", undo.redo_label());
+    relabel("edit.undo", "Undo", history->undo_label());
+    relabel("edit.redo", "Redo", history->redo_label());
 }
 
 // The selection, as seen by remote readers (events.poll, MCP subscriptions):
@@ -549,10 +549,17 @@ void EditorShell::draw(const EditorContext& context) {
     ctx = &context;
     last_dt_ = context.dt;
     {
-        // Edits are recorded while editing; a swap of the scene that Play or
-        // Stop made is not a foreign load.
+        // The application's history (shared with the remote endpoint) begins
+        // its own frame; a shell without one keeps its own. Edits are recorded
+        // while editing; a swap of the scene that Play or Stop made is not a
+        // foreign load.
         const SimState now = sim_state();
-        undo.begin_frame(context.scene, now == SimState::editing, now != last_sim_state_);
+        if (context.history != nullptr) {
+            history = context.history;
+        } else {
+            history = &own_history_;
+            history->begin_frame(context.scene, now == SimState::editing, now != last_sim_state_);
+        }
         last_sim_state_ = now;
     }
     if (has_scene() && selected != entt::null && !ctx->scene->registry().valid(selected)) {
