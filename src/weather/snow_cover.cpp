@@ -1,6 +1,9 @@
 #include "engine/weather/snow_cover.hpp"
 
 #include <algorithm>
+#include <cmath>
+
+#include "engine/core/pcg.hpp"
 
 namespace engine::weather {
 
@@ -52,6 +55,34 @@ float snow_coverage(const SnowCoverInput& in) {
 float wrap_diffuse(float n_dot_l, float wrap) {
     const float w = std::max(wrap, 0.0F);
     return saturate((n_dot_l + w) / (1.0F + w)) / (1.0F + w);
+}
+
+glm::vec3 snow_sparkle_facet(const glm::vec3& world_pos, const glm::vec3& n) {
+    const glm::ivec3 cell = glm::ivec3(glm::floor(world_pos / k_snow_sparkle_cell_m));
+    const glm::uvec3 h = core::pcg3d(glm::uvec3(cell));
+    const glm::vec3 r{core::unit_float(h.x) * 2.0F - 1.0F, core::unit_float(h.y) * 2.0F - 1.0F,
+                      core::unit_float(h.z) * 2.0F - 1.0F};
+    return glm::normalize(n + r * 0.9F);
+}
+
+float snow_sparkle(const glm::vec3& world_pos, const glm::vec3& n, const glm::vec3& v,
+                   const glm::vec3& l, float pixel_m) {
+    const float fade = saturate((k_snow_sparkle_cell_m / std::max(pixel_m, 1e-5F) - 1.0F) * 0.5F);
+    if (fade <= 0.0F) return 0.0F;
+    const glm::vec3 facet = snow_sparkle_facet(world_pos, n);
+    const glm::vec3 h = glm::normalize(l + v);
+    const float glint = smooth_step(0.994F, 1.0F, glm::dot(facet, h));
+    return glint * saturate(glm::dot(n, l)) * k_snow_sparkle_strength * fade;
+}
+
+float flake_drawn_size(float size_m, float pixel_m) {
+    return std::clamp(size_m, pixel_m * k_flake_min_px, pixel_m * k_flake_max_px);
+}
+
+float flake_alpha(float size_m, float pixel_m, float dist_m) {
+    const float size = flake_drawn_size(size_m, pixel_m);
+    return k_flake_opacity * std::min(size_m / size, 1.0F) *
+           smooth_step(k_flake_fade_near_m, k_flake_fade_far_m, dist_m);
 }
 
 } // namespace engine::weather

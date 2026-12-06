@@ -39,9 +39,9 @@
 //              filtered over the occlusion map's texels (the tent of
 //              rain_exposure: no stair-stepped edge, #311), and the edge has
 //              a smoothstep thickness profile. The shaded normal keeps the
-//              geometry's shading (the depth buffer's geometric normal fills
-//              the normal map's relief) (lit and shadowed faces differ) and gains a
-//              low-frequency snow-surface relief. The snow BRDF is a wrap
+//              geometry's shading, so lit and shadowed faces differ, and gains
+//              a low-frequency snow-surface relief; the depth buffer's
+//              geometric normal fills the normal map's relief. The snow BRDF is a wrap
 //              diffuse (Green, GPU Gems ch. 16, 2004; energy normalised) with
 //              albedo 0.83-0.90 and a sparkle term (snow_sparkle).
 //              Snow is optically thick next to a leaf or a grass blade: where
@@ -49,7 +49,8 @@
 //              (its diffuse transmission falls with the cover) and the snow's
 //              albedo is what reflects. Water films do not change it.
 
-__exported import standing_water; // puddle depth, shared with the grass (R14.1)
+__exported import standing_water;
+import pcg; // pcg3d, unit_floats (bit-identical to engine::core::pcg3d) // puddle depth, shared with the grass (R14.1)
 
 // The surface the lighting pass shades.
 public struct ShadingSurface {
@@ -330,12 +331,6 @@ float snow_ramp(float x) {
     return t * t * (3.0 - 2.0 * t); // the edge's thickness profile
 }
 
-float3 snow_hash3(float3 p) {
-    p = frac(p * float3(0.1031, 0.1030, 0.0973));
-    p += dot(p, p.yxz + 33.33);
-    return frac((p.xxy + p.yxx) * p.zyx);
-}
-
 // Low-frequency relief of the snow surface: the gradient (dh/dx, dh/dz) of
 // two octaves of value noise, ~0.6 m and ~1.5 m across.
 float2 snow_relief_slope(float2 xz) {
@@ -360,13 +355,15 @@ float2 snow_relief_slope(float2 xz) {
 // smaller than a pixel (`pixel_m`), so distance does not alias. After the
 // idea of Jakob et al., "Discrete Stochastic Microfacet Models" (2014) and
 // Zirr & Kaplanyan, "Real-time Rendering of Procedural Multiscale
-// Materials" (I3D 2016). Returns the radiance factor to multiply the sun's by.
+// Materials" (I3D 2016); the hash is pcg3d (Jarzynski & Olano 2020).
+// Returns the radiance factor to multiply the sun's by.
+// engine::weather::snow_sparkle is the CPU reference.
 public float snow_sparkle(float3 world_pos, float3 n, float3 v, float3 l, float pixel_m) {
     const float cell = 0.02;
     float fade = saturate((cell / max(pixel_m, 1e-5) - 1.0) * 0.5);
     if (fade <= 0.0) return 0.0;
-    float3 c = floor(world_pos / cell);
-    float3 r = snow_hash3(c) * 2.0 - 1.0;
+    int3 c = int3(floor(world_pos / cell));
+    float3 r = unit_floats(pcg3d(uint3(c))) * 2.0 - 1.0;
     float3 facet = normalize(n + r * 0.9);
     float3 h = normalize(l + v);
     float glint = smoothstep(0.994, 1.0, dot(facet, h));

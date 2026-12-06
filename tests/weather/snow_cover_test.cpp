@@ -149,4 +149,117 @@ TEST(SnowCover, AlbedoIsHighButNotWhite) {
     EXPECT_LT(mean, 0.9F);
 }
 
+
+// ---- Sparkle ---------------------------------------------------------------------------
+
+// The light and eye directions that make a cell's facet the mirror: h = facet.
+struct Mirror {
+    glm::vec3 v, l;
+};
+Mirror mirror_of(const glm::vec3& facet) {
+    const glm::vec3 v = glm::normalize(glm::vec3(0.3F, 0.8F, 0.5F));
+    return {v, glm::reflect(-v, facet)};
+}
+
+TEST(SnowSparkle, GlintsWhereAFacetMirrorsTheLightToTheEye) {
+    const glm::vec3 p{1.234F, 0.0F, -2.5F};
+    const glm::vec3 n{0.0F, 1.0F, 0.0F};
+    const glm::vec3 facet = w::snow_sparkle_facet(p, n);
+    EXPECT_NEAR(glm::length(facet), 1.0F, 1e-5F);
+    const Mirror m = mirror_of(facet);
+    const float s = w::snow_sparkle(p, n, m.v, m.l, 0.001F);
+    EXPECT_GT(s, 0.0F);
+    EXPECT_LE(s, w::k_snow_sparkle_strength);
+    // A light below the horizon of the surface gives none.
+    EXPECT_FLOAT_EQ(w::snow_sparkle(p, n, m.v, -m.l, 0.001F), 0.0F);
+}
+
+TEST(SnowSparkle, IsZeroAwayFromTheMirrorDirection) {
+    const glm::vec3 n{0.0F, 1.0F, 0.0F};
+    int lit = 0;
+    int total = 0;
+    // Light and eye both along the normal: h = n; only facets within ~6
+    // degrees of n glint, a small share of the lattice.
+    for (int i = 0; i < 40; ++i) {
+        for (int j = 0; j < 40; ++j) {
+            const glm::vec3 p{static_cast<float>(i) * 0.0213F, 0.0F, static_cast<float>(j) * 0.0217F};
+            const glm::vec3 facet = w::snow_sparkle_facet(p, n);
+            const float s = w::snow_sparkle(p, n, n, n, 0.001F);
+            if (glm::dot(facet, n) < 0.99F) EXPECT_FLOAT_EQ(s, 0.0F);
+            lit += s > 0.0F;
+            ++total;
+        }
+    }
+    EXPECT_GT(lit, 0);
+    EXPECT_LT(lit, total / 20) << "glints are sparse";
+}
+
+TEST(SnowSparkle, FadesToZeroBelowPixelSize) {
+    const glm::vec3 p{1.234F, 0.0F, -2.5F};
+    const glm::vec3 n{0.0F, 1.0F, 0.0F};
+    const Mirror m = mirror_of(w::snow_sparkle_facet(p, n));
+    const float cell = w::k_snow_sparkle_cell_m;
+    EXPECT_FLOAT_EQ(w::snow_sparkle(p, n, m.v, m.l, cell), 0.0F) << "a pixel as big as a cell";
+    EXPECT_FLOAT_EQ(w::snow_sparkle(p, n, m.v, m.l, 4.0F * cell), 0.0F);
+    // Monotone: the smaller the pixel the stronger, up to the full glint.
+    float prev = 0.0F;
+    for (float px = cell; px > cell / 8.0F; px *= 0.9F) {
+        const float s = w::snow_sparkle(p, n, m.v, m.l, px);
+        EXPECT_GE(s, prev - 1e-6F);
+        prev = s;
+    }
+    EXPECT_GT(prev, 0.0F);
+}
+
+TEST(SnowSparkle, IsBoundedAndStableInWorldSpace) {
+    const glm::vec3 n = glm::normalize(glm::vec3(0.2F, 1.0F, 0.1F));
+    float most = 0.0F;
+    for (int i = 0; i < 2000; ++i) {
+        const glm::vec3 p{static_cast<float>(i % 50) * 0.011F, 0.0F, static_cast<float>(i / 50) * 0.013F};
+        const Mirror m = mirror_of(w::snow_sparkle_facet(p, n));
+        const float s = w::snow_sparkle(p, n, m.v, m.l, 0.0005F);
+        EXPECT_GE(s, 0.0F);
+        EXPECT_LE(s, w::k_snow_sparkle_strength + 1e-6F);
+        most = std::max(most, s);
+        // The same point gives the same glint (no time or view dependence in the cell).
+        EXPECT_EQ(s, w::snow_sparkle(p, n, m.v, m.l, 0.0005F));
+    }
+    EXPECT_GT(most, 0.0F);
+    // Points inside one cell share a facet.
+    const glm::vec3 a{0.405F, 0.0F, 0.205F};
+    EXPECT_EQ(w::snow_sparkle_facet(a, n), w::snow_sparkle_facet(a + glm::vec3(0.005F, 0.0F, 0.005F), n));
+}
+
+// ---- Falling flakes --------------------------------------------------------------------
+
+TEST(SnowFlake, IsDrawnBetweenOnePointTwoAndFourPixels) {
+    const float px = 0.004F;
+    EXPECT_FLOAT_EQ(w::flake_drawn_size(0.0001F, px), 1.2F * px); // sub-pixel: a pixel-sized dot
+    EXPECT_FLOAT_EQ(w::flake_drawn_size(0.5F, px), 4.0F * px);    // a near flake is a dot, not a disc
+    EXPECT_FLOAT_EQ(w::flake_drawn_size(2.5F * px, px), 2.5F * px);
+}
+
+TEST(SnowFlake, CoverageTheClampRemovesMovesIntoAlpha) {
+    const float px = 0.004F;
+    // Sub-pixel flake: alpha carries the lost area share (linear, not by area).
+    EXPECT_NEAR(w::flake_alpha(0.6F * px, px, 10.0F), 0.9F * 0.6F / 1.2F, 1e-5F);
+    // Resolved flake: full opacity (the 0.9 ceiling).
+    EXPECT_NEAR(w::flake_alpha(3.0F * px, px, 10.0F), 0.9F, 1e-5F);
+    EXPECT_LE(w::flake_alpha(1.0F, px, 10.0F), 0.9F) << "a huge flake is clamped, never brighter";
+}
+
+TEST(SnowFlake, IsTransparentInsideHalfAMetreAndOpaqueBeyondTwoAndAHalf) {
+    const float px = 0.004F;
+    EXPECT_FLOAT_EQ(w::flake_alpha(3.0F * px, px, 0.0F), 0.0F);
+    EXPECT_FLOAT_EQ(w::flake_alpha(3.0F * px, px, 0.5F), 0.0F);
+    EXPECT_NEAR(w::flake_alpha(3.0F * px, px, 2.5F), 0.9F, 1e-5F);
+    EXPECT_NEAR(w::flake_alpha(3.0F * px, px, 40.0F), 0.9F, 1e-5F);
+    float prev = 0.0F;
+    for (float d = 0.5F; d <= 2.5F; d += 0.05F) {
+        const float a = w::flake_alpha(3.0F * px, px, d);
+        EXPECT_GE(a, prev - 1e-6F);
+        prev = a;
+    }
+}
+
 } // namespace

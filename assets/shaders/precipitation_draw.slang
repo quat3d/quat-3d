@@ -419,7 +419,11 @@ VsOut vertex_particles() {
         float size_m = p.diameter_mm * 1e-3 * g_frame.look.y * scale;
         // Pixel-sized (#669): never below 1.2 px (coverage then moves into
         // alpha), never above 4 px, so a flake next to the camera is a dot,
-        // not a white disc. It fades out within 2.5 m of the camera.
+        // not a white disc. It fades in between 0.5 m and 2.5 m from the
+        // camera (on top of the layer's own 0.3..1 m fade: the two stack,
+        // which only thins flakes already inside a dot). Constants and the
+        // CPU reference: engine/weather/snow_cover.hpp (flake_drawn_size,
+        // flake_alpha).
         float size = clamp(size_m, px * 1.2, px * 4.0);
         float gen = float(precip_generation(p) & 1023u);
         float phase = precip_random01(7u, instance_index(), uint(gen), 0u) * PRECIP_TWO_PI;

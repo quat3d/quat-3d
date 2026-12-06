@@ -80,4 +80,40 @@ struct SnowCoverInput {
 // integral over the sphere is pi (Lambert's), whatever w.
 [[nodiscard]] float wrap_diffuse(float n_dot_l, float wrap);
 
+// ---- Sparkle -------------------------------------------------------------------------
+// Sunlight glinting off ice facets (lib/weather_surface.slang's snow_sparkle).
+// A lattice of k_snow_sparkle_cell_m cells in world space, each holding one
+// facet whose normal is a pcg3d-hashed tilt of the surface normal (Jarzynski &
+// Olano 2020, bit-identical to the shader's); a cell glints when its facet
+// mirrors the light toward the eye. After the idea of Jakob et al.,
+// "Discrete Stochastic Microfacet Models" (2014) and Zirr & Kaplanyan,
+// "Real-time Rendering of Procedural Multiscale Materials" (I3D 2016).
+inline constexpr float k_snow_sparkle_cell_m = 0.02F;
+inline constexpr float k_snow_sparkle_strength = 0.5F; // radiance factor of a full glint
+
+// The unit facet normal of the lattice cell holding `world_pos`.
+[[nodiscard]] glm::vec3 snow_sparkle_facet(const glm::vec3& world_pos, const glm::vec3& n);
+// The radiance factor (times the light's) of the glint: 0 where a cell is
+// smaller than a pixel (`pixel_m`, world size of a pixel there), 0 away from
+// the mirror direction, at most k_snow_sparkle_strength. `v` and `l` point
+// from the surface to the eye and to the light.
+[[nodiscard]] float snow_sparkle(const glm::vec3& world_pos, const glm::vec3& n,
+                                 const glm::vec3& v, const glm::vec3& l, float pixel_m);
+
+// ---- Falling flakes (precipitation_draw.slang's vertex_particles) ---------------------
+// A flake is drawn at 1.2..4 pixels (a dot, not a white disc next to the
+// camera); coverage that the clamp removes moves into alpha. Its opacity
+// fades in from 0.5 m to 2.5 m from the camera.
+inline constexpr float k_flake_min_px = 1.2F;
+inline constexpr float k_flake_max_px = 4.0F;
+inline constexpr float k_flake_fade_near_m = 0.5F;
+inline constexpr float k_flake_fade_far_m = 2.5F;
+inline constexpr float k_flake_opacity = 0.9F;
+
+// The drawn size (m) of a flake of true (scaled) size `size_m` where a pixel
+// is `pixel_m` across.
+[[nodiscard]] float flake_drawn_size(float size_m, float pixel_m);
+// Its opacity at view distance `dist_m`, before the layer fade.
+[[nodiscard]] float flake_alpha(float size_m, float pixel_m, float dist_m);
+
 } // namespace engine::weather

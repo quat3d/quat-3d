@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstring>
 #include <span>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -297,7 +299,8 @@ TEST(GpuPrecipitation, NothingFallsUnderATerrainRoof) {
 [[nodiscard]] std::expected<quat::test::HostImage, Error>
 render_precipitation(quat::test::GpuContext& g, r::PrecipitationPass& pass, float intensity,
                      std::span<const w::BoltSegment> bolt, bool reactive,
-                     float scene_depth = 1.0F, float pre_exposure = 1.0F, bool far_layer = false) {
+                     float scene_depth = 1.0F, float pre_exposure = 1.0F, bool far_layer = false,
+                     float snow_share = 0.0F, float sun_intensity = 3.0F) {
     rhi::TransientImagePool pool(g.device, g.allocator);
     rhi::RenderGraph graph(pool);
     const rhi::ResourceHandle hdr = graph.create_transient_image(
@@ -323,6 +326,9 @@ render_precipitation(quat::test::GpuContext& g, r::PrecipitationPass& pass, floa
         });
     r::PrecipitationFrame f = rain_frame(0.0F, intensity);
     f.far_layer = far_layer;
+    f.snow_share = snow_share;
+    f.temperature_c = snow_share > 0.5F ? -5.0F : 12.0F;
+    f.sun.color.w = sun_intensity;
     f.bolt = bolt;
     f.bolt_flash = bolt.empty() ? 0.0F : 1.0F;
     f.pre_exposure = pre_exposure;
@@ -363,6 +369,85 @@ TEST(GpuPrecipitation, DrawsLitStreaksIntoTheHdr) {
     EXPECT_EQ(lit_dry, 0) << "no precipitation draws nothing";
     EXPECT_GT(lit_wet, static_cast<int>(kExtent.width * kExtent.height / 20));
     EXPECT_GT(brightest, 0.01F);
+}
+
+// #669: falling snow is a scatter of small lit dots, not a white veil: no
+// flake is bigger than a few pixels (the draw clamps them to 4 px, and the
+// layer is thin enough that dots rarely touch), the flakes are lit (they
+// brighten with the sun: not a constant colour), and the far haze stays
+// transparent. The near fade (transparent inside 0.5 m) is pinned by
+// SnowFlake.IsTransparentInsideHalfAMetreAndOpaqueBeyondTwoAndAHalf: the
+// pass cannot place a particle, and its draw uses that function's constants.
+TEST(GpuPrecipitation, SnowFlakesAreSmallLitDotsNotAVeil) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::PrecipitationPass::create(g->device, g->allocator, g->cache, g->shader_dir, 1);
+    ASSERT_OK(pass);
+    auto sunlit = render_precipitation(*g, *pass, 1.0F, {}, false, 0.99F, 1.0F, false, 1.0F, 3.0F);
+    ASSERT_OK(sunlit);
+    auto shaded = render_precipitation(*g, *pass, 1.0F, {}, false, 0.99F, 1.0F, false, 1.0F, 0.0F);
+    ASSERT_OK(shaded);
+    const std::uint32_t w_px = kExtent.width;
+    const std::uint32_t h_px = kExtent.height;
+    std::vector<int> label(static_cast<std::size_t>(w_px) * h_px, -1);
+    const auto at = [&](std::uint32_t x, std::uint32_t y) -> int& { return label[y * w_px + x]; };
+    // The haze ramps in faintly in front of a wall 10 m away (about 0.004);
+    // a flake's pixels are far above it.
+    constexpr float k_lit = 0.02F;
+    std::vector<int> sides; // the larger side of each blob's bounding box
+    int lit_px = 0;
+    double sum_sun = 0.0;
+    double sum_shade = 0.0;
+    for (std::uint32_t y = 0; y < h_px; ++y) {
+        for (std::uint32_t x = 0; x < w_px; ++x) {
+            const glm::vec4 c = sunlit->rgba16f(x, y);
+            ASSERT_TRUE(std::isfinite(c.r) && std::isfinite(c.g) && std::isfinite(c.b));
+            if (brightness(c) <= k_lit || at(x, y) >= 0) continue;
+            // Flood fill (4-connected) over lit pixels.
+            std::vector<std::pair<std::uint32_t, std::uint32_t>> stack{{x, y}};
+            const int id = static_cast<int>(sides.size());
+            at(x, y) = id;
+            std::uint32_t x0 = x, x1 = x, y0 = y, y1 = y;
+            while (!stack.empty()) {
+                const auto [cx, cy] = stack.back();
+                stack.pop_back();
+                x0 = std::min(x0, cx); x1 = std::max(x1, cx);
+                y0 = std::min(y0, cy); y1 = std::max(y1, cy);
+                ++lit_px;
+                sum_sun += brightness(sunlit->rgba16f(cx, cy));
+                sum_shade += brightness(shaded->rgba16f(cx, cy));
+                const int dx[4] = {1, -1, 0, 0};
+                const int dy[4] = {0, 0, 1, -1};
+                for (int k = 0; k < 4; ++k) {
+                    const auto nx = static_cast<std::int64_t>(cx) + dx[k];
+                    const auto ny = static_cast<std::int64_t>(cy) + dy[k];
+                    if (nx < 0 || ny < 0 || nx >= w_px || ny >= h_px) continue;
+                    const auto ux = static_cast<std::uint32_t>(nx);
+                    const auto uy = static_cast<std::uint32_t>(ny);
+                    if (at(ux, uy) >= 0 || brightness(sunlit->rgba16f(ux, uy)) <= k_lit) continue;
+                    at(ux, uy) = id;
+                    stack.emplace_back(ux, uy);
+                }
+            }
+            sides.push_back(static_cast<int>(std::max(x1 - x0, y1 - y0)) + 1);
+        }
+    }
+    ASSERT_GT(sides.size(), 5U) << "snow draws flakes";
+    std::sort(sides.begin(), sides.end());
+    const int median = sides[sides.size() / 2];
+    const int p95 = sides[sides.size() * 95 / 100];
+    RecordProperty("flakes", std::to_string(sides.size()));
+    RecordProperty("median_side_px", std::to_string(median));
+    RecordProperty("p95_side_px", std::to_string(p95));
+    EXPECT_LE(median, 4) << "a typical flake is a dot";
+    EXPECT_LE(p95, 8) << "even a near flake is only a few pixels (clamped to 4 px)";
+    EXPECT_LT(lit_px, static_cast<int>(w_px * h_px) / 4) << "not a veil over the frame";
+    float haze = 1e9F; // the dimmest pixel is the haze floor between flakes
+    for (std::uint32_t y = 0; y < h_px; ++y) {
+        for (std::uint32_t x = 0; x < w_px; ++x) haze = std::min(haze, brightness(sunlit->rgba16f(x, y)));
+    }
+    EXPECT_LT(haze, 0.01F) << "the haze between flakes is a faint trace, not a milky veil";
+    EXPECT_GT(sum_sun, 1.2 * sum_shade) << "flakes are lit by the sun, not a constant colour";
+    EXPECT_GT(sum_shade, 0.0) << "and by the sky";
 }
 
 TEST(GpuPrecipitation, MarksItsPixelsReactiveForTaa) {
