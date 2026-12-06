@@ -157,6 +157,13 @@ TEST_F(EditorPanelSweep, RealPanelsHaveNoDuplicateIds) {
         ASSERT_OK(s::apply_component(r, e, c, json::object(), false)) << c;
     }
     ASSERT_OK(s::apply_component(r, e, "material", json{{"roughness", 0.3}}, false));
+    // A script with one override of each type (no runtime: they stay editable).
+    ASSERT_OK(s::apply_component(
+        r, e, "script",
+        json{{"path", "demo/player.lua"},
+             {"properties", {{"speed", 2.5}, {"alive", true}, {"label", "hero"}, {"spawn", {1, 2, 3}}}}},
+        false));
+    const std::uint32_t script_revision = r.get<s::Script>(e).revision;
     // The Animation panel scrubs an Animator (no clip: length 0 s).
     r.emplace<s::Animator>(e);
     p.selected = e;
@@ -183,6 +190,8 @@ TEST_F(EditorPanelSweep, RealPanelsHaveNoDuplicateIds) {
     EXPECT_FALSE(p.navmesh_request) << "hovering never presses Build navmesh";
     EXPECT_FALSE(p.overlays.colliders) << "hovering never toggles an overlay";
     EXPECT_FALSE(p.overlays.joints) << "hovering never flips the joints overlay";
+    EXPECT_EQ(r.get<s::Script>(e).revision, script_revision) << "hovering never edits a script property";
+    EXPECT_EQ(r.get<s::Script>(e).properties.size(), 4U);
 }
 
 } // namespace
