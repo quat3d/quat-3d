@@ -179,7 +179,7 @@ void BehaviorPanel::draw_canvas(const scene::BehaviorTree& bt, float height) {
         for (const std::uint32_t c : n.children) {
             const bool hot = running.contains(c);
             ned::Link(link_id(c), out_pin(n.id), in_pin(c),
-                      hot ? kRunningColor : ImVec4(0.75F, 0.77F, 0.80F, 1.0F), hot ? 3.0F : 2.0F);
+                      hot ? running_color() : neutral_link_color(), hot ? 3.0F : 2.0F);
         }
     }
 
@@ -213,8 +213,8 @@ void BehaviorPanel::draw_canvas(const scene::BehaviorTree& bt, float height) {
 
 void BehaviorPanel::draw_node(BtGraphNode& node, bool running, bool has_issue, int order) {
     const ImVec4 accent = kind_color(node.kind);
-    const ImVec4 border = running     ? kRunningColor
-                          : has_issue ? kErrorColor
+    const ImVec4 border = running     ? running_color()
+                          : has_issue ? error_color()
                                       : ImVec4(accent.x, accent.y, accent.z, 0.55F);
     ned::PushStyleColor(ned::StyleColor_NodeBorder, border);
     ned::PushStyleVar(ned::StyleVar_NodeBorderWidth, running || has_issue ? 3.0F : 1.5F);
@@ -246,7 +246,7 @@ void BehaviorPanel::draw_node(BtGraphNode& node, bool running, bool has_issue, i
     }
     if (running) {
         ImGui::SameLine();
-        ImGui::TextColored(kRunningColor, "running");
+        ImGui::TextColored(running_color(), "running");
     }
 
     if (leaf) {
@@ -270,7 +270,7 @@ void BehaviorPanel::draw_leaf_params(BtGraphNode& node) {
     ImGui::PushItemWidth(kLeafWidth - label_room);
     const scene::BtLeafInfo* info = scene::bt_find_leaf_info(node.leaf);
     if (info == nullptr) {
-        ImGui::TextColored(kErrorColor, "unknown leaf");
+        ImGui::TextColored(error_color(), "unknown leaf");
     } else {
         for (const scene::BtParamInfo& p : info->params) {
             const std::string name(p.name);
@@ -321,7 +321,7 @@ void BehaviorPanel::draw_leaf_params(BtGraphNode& node) {
             break;
         }
         ImGui::SameLine();
-        ImGui::TextColored(kErrorColor, "%s = %g", p.name.c_str(), static_cast<double>(p.value));
+        ImGui::TextColored(error_color(), "%s = %g", p.name.c_str(), static_cast<double>(p.value));
         if (ImGui::IsItemHovered()) tooltip_ = "Not a parameter of this leaf: remove it.";
         ImGui::PopID();
     }
@@ -336,19 +336,19 @@ void BehaviorPanel::handle_create() {
             const std::uintptr_t ta = widget_tag(a.Get());
             const std::uintptr_t tb = widget_tag(b.Get());
             if (ta == tb) {
-                ned::RejectNewItem(kErrorColor, 2.0F);
+                ned::RejectNewItem(error_color(), 2.0F);
                 tooltip_ = "Link a parent's bottom pin to a child's top pin.";
             } else {
                 const std::uint32_t parent = graph_id(ta == kTagOut ? a.Get() : b.Get());
                 const std::uint32_t child = graph_id(ta == kTagOut ? b.Get() : a.Get());
                 if (auto ok = scene::bt_graph_can_link(graph_, parent, child); !ok) {
-                    ned::RejectNewItem(kErrorColor, 2.0F);
+                    ned::RejectNewItem(error_color(), 2.0F);
                     tooltip_ = ok.error().message;
                 } else {
                     if (scene::bt_graph_parent(graph_, child) != 0) {
                         tooltip_ = "Moves the node under this parent.";
                     }
-                    if (ned::AcceptNewItem(kRunningColor, 3.0F)) {
+                    if (ned::AcceptNewItem(running_color(), 3.0F)) {
                         (void)scene::bt_graph_link(graph_, parent, child);
                         note(Change::structure);
                     }
