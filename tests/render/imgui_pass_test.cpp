@@ -349,7 +349,9 @@ TEST(GpuImGuiPass, AnApplicationTextureIsCreatedUpdatedInPlaceAndDestroyed) {
     tex.UnusedFrames = r::ImGuiTextures::unused_frames_before_destroy;
     ASSERT_OK(draw(false));
     EXPECT_EQ(cache.texture_count(), 1U) << "the application texture is gone";
-    EXPECT_EQ(tex.Status, ImTextureStatus_Destroyed);
+    // ImGui re-arms a destroyed texture that still has pixels as WantCreate;
+    // nothing draws it, so it is not created again.
+    EXPECT_EQ(tex.Status, ImTextureStatus_WantCreate);
     EXPECT_EQ(tex.TexID, ImTextureID_Invalid);
     EXPECT_GT(cache.retired_count(), 0U) << "its image waits for the frames in flight";
 
