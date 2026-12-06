@@ -157,7 +157,11 @@ bool set_visibility_flag(scene::Scene& scene, entt::entity e, bool value, bool s
     const auto* current = r.try_get<scene::Visibility>(e);
     if ((current != nullptr ? current->*flag : true) == value) return false;
     scene::PendingSceneEdit pending;
-    if (undo != nullptr) pending = undo->begin_scene_edit(scene);
+    if (undo != nullptr) {
+        // Only this entity's Visibility changes.
+        const std::array<entt::entity, 1> affected{e};
+        pending = undo->begin_scene_edit(scene, affected);
+    }
     const std::string label = std::string(value ? on_verb : off_verb) + " " + name_of(r, e);
     scene::Visibility& v = r.get_or_emplace<scene::Visibility>(e);
     v.*flag = value;
