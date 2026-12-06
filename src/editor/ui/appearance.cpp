@@ -51,19 +51,20 @@ void Appearance::set_theme(ThemeId id) { pending_theme_ = id; }
 void Appearance::rebuild_fonts() {
     ImGuiIO& io = ImGui::GetIO();
     (void)load_fonts(*io.Fonts, font_dir_, dpi_);
-    // The renderer does not implement ImGuiBackendFlags_RendererHasTextures,
-    // so Dear ImGui 1.92 runs its atlas in legacy mode: NewFrame() locks it
-    // and only finds glyphs baked before the frame. A freshly cleared and
-    // re-filled atlas must therefore be built HERE, before NewFrame(): left
-    // unbuilt until the renderer's re-upload (which runs after NewFrame), the
-    // first text measured — the implicit Debug window in NewFrame — got a
-    // null ImFontBaked and crashed on a display-scale change (#320). This is
-    // the build the renderer's GetTexDataAsRGBA32 would do (same format, so
-    // its later call returns these pixels without rebuilding).
-    unsigned char* pixels = nullptr;
-    int width = 0;
-    int height = 0;
-    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    if ((io.BackendFlags & ImGuiBackendFlags_RendererHasTextures) == 0) {
+        // Without a renderer that follows ImGui 1.92's texture requests (the
+        // headless editor tests) the atlas runs in legacy mode: NewFrame()
+        // locks it and only finds glyphs baked before the frame. A freshly
+        // cleared and re-filled atlas must then be built HERE, before
+        // NewFrame(), or the first text measured — the implicit Debug window
+        // in NewFrame — gets a null ImFontBaked and crashes (#320). With the
+        // renderer's ImGuiTextures (E8.4c) ImGui builds the atlas lazily and
+        // the renderer uploads it as requested.
+        unsigned char* pixels = nullptr;
+        int width = 0;
+        int height = 0;
+        io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    }
     // The base size every PushFont(nullptr, 0) falls back to is the body
     // font's baked size.
     ImGui::GetStyle().FontSizeBase = 0.0F;
