@@ -162,6 +162,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     s.transmission = 0.0;
     s.hidden = 0.0;
     s.hidden_lift = 0.0;
+    s.snow = 0.0;
     s.water = 0.0;
 
     const float level = g_frame.weather.y;

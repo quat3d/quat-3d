@@ -34,6 +34,16 @@
 //              under snow instead of drawing a bare line along the edge. The
 //              bed comes from the rain-occlusion map, the depth-map view of
 //              the top surfaces a snowpack lies on (Tatarchuk 2006).
+//              Coverage is slope x bed x noise (engine/weather/snow_cover.hpp
+//              is its CPU reference): slope is judged on the GEOMETRIC normal
+//              (the depth buffer's, not the normal map's), the bed term is
+//              filtered over the occlusion map's texels (the tent of
+//              rain_exposure: no stair-stepped edge, #311), and the edge has
+//              a smoothstep thickness profile. The shaded normal keeps the
+//              geometry's shading (lit and shadowed faces differ) and gains a
+//              low-frequency snow-surface relief. The snow BRDF is a wrap
+//              diffuse (Green, GPU Gems ch. 16, 2004; energy normalised) with
+//              albedo 0.83-0.90 and a sparkle term (snow_sparkle).
 //              Snow is optically thick next to a leaf or a grass blade: where
 //              it covers a thin surface, that surface stops transmitting
 //              (its diffuse transmission falls with the cover) and the snow's
@@ -65,6 +75,9 @@ public struct ShadingSurface {
     // flat (or rippled) surface replaces the ground's for the specular
     // occlusion terms. The GBuffer carries it to the lighting pass.
     public float  water;
+    // #669: share of snow cover on the surface (SnowLayer): the lighting pass
+    // gives it the wrap diffuse and the sparkle.
+    public float  snow;
 }
 
 public interface ISurfaceLayer {
@@ -83,6 +96,12 @@ public static const float  SNOW_ROUGHNESS = 0.55;
 public static const float SNOWLINE_DROP_M = 400.0;
 // Depth of lying snow at full accumulation (m): a deep snowpack.
 public static const float SNOW_DEPTH_M = 0.3;
+// Width of the slope ramp (a normal's y) and the snow's wrap-diffuse width:
+// engine::weather::k_snow_slope_ramp / k_snow_wrap.
+public static const float SNOW_SLOPE_RAMP = 0.12;
+public static const float SNOW_WRAP = 0.35;
+// Strength of the snow surface's low-frequency relief (slope scale).
+public static const float SNOW_RELIEF = 1.0;
 // A bed height meaning "no bed known": nothing is buried.
 public static const float NO_SNOW_BED = 1.0e6;
 
@@ -253,10 +272,119 @@ public float snow_bed_height(Texture2D<float> map, float4 origin, float4 u, floa
     return lowest * u.w - dot(world_pos - origin.xyz, fall.xyz);
 }
 
+// How buried one occlusion-map texel says a point is (engine::weather::
+// snow_burial): 1 within the snowpack's depth `depth` of its bed, 0 under a
+// roof (the bed above the point) and on tall tops.
+float snow_burial_of(float bed_height, float depth) {
+    return (1.0 - smoothstep(0.6 * depth, depth, bed_height)) *
+           smoothstep(-0.1, -0.02, bed_height);
+}
+
+// The burial filtered over the map's texels (#311): each of the 4x4 texels
+// around the point is judged on its own and the results are blended with the
+// bilinear tent of rain_exposure (Castano 2013), so a bare patch's edge ramps
+// over about three texels instead of stepping at every texel boundary. The
+// bed *height* (snow_bed_height) keeps the lowest-of-2x2 rule; only the
+// verdict is filtered, so a tall wall's top still does not raise the bed.
+// engine::weather::snow_burial_filtered is the CPU reference. 0 outside the map.
+public float snow_bed_burial(Texture2D<float> map, float4 origin, float4 u, float4 v, float4 fall,
+                             float3 world_pos, float3 normal, float depth) {
+    float3 q = world_pos;
+    float side = length(normal.xz);
+    if (side > 1e-3) q.xz += normal.xz / side * 0.15;
+    float3 d = q - origin.xyz;
+    float inv = 0.5 / origin.w;
+    float2 m = float2(dot(d, u.xyz) * inv + 0.5, dot(d, v.xyz) * inv + 0.5);
+    if (any(m < 0.0) || any(m >= 1.0)) {
+        return 0.0;
+    }
+    int res = int(fall.w);
+    float2 st = m * float(res) - 0.5;
+    int2 base = int2(floor(st));
+    float2 f = st - float2(base);
+    float wx[4] = { 1.0 - f.x, 1.0, 1.0, f.x };
+    float wy[4] = { 1.0 - f.y, 1.0, 1.0, f.y };
+    float along = dot(world_pos - origin.xyz, fall.xyz);
+    float sum = 0.0;
+    [unroll]
+    for (int y = 0; y < 4; ++y) {
+        [unroll]
+        for (int x = 0; x < 4; ++x) {
+            int2 t = clamp(base + int2(x - 1, y - 1), int2(0, 0), int2(res - 1, res - 1));
+            float bed = map.Load(int3(t, 0)) * u.w - along;
+            sum += snow_burial_of(bed, depth) * wx[x] * wy[y];
+        }
+    }
+    return sum / 9.0;
+}
+
+// Energy-normalised wrap diffuse, (n.l + w) / (1 + w)^2 on n.l >= -w (McAuley,
+// "Energy-Conserving Wrapped Diffuse", 2011; wrap lighting: Green, GPU Gems ch. 16)
+// (engine::weather::wrap_diffuse); its integral over the sphere is Lambert's.
+public float wrap_diffuse(float n_dot_l, float wrap) {
+    return saturate((n_dot_l + wrap) / (1.0 + wrap)) / (1.0 + wrap);
+}
+
+float snow_ramp(float x) {
+    float t = saturate(x);
+    return t * t * (3.0 - 2.0 * t); // the edge's thickness profile
+}
+
+float3 snow_hash3(float3 p) {
+    p = frac(p * float3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return frac((p.xxy + p.yxx) * p.zyx);
+}
+
+// Low-frequency relief of the snow surface: the gradient (dh/dx, dh/dz) of
+// two octaves of value noise, ~0.6 m and ~1.5 m across.
+float2 snow_relief_slope(float2 xz) {
+    const float e = 0.05;
+    float2 g = float2(0.0, 0.0);
+    [unroll]
+    for (int o = 0; o < 2; ++o) {
+        float f = o == 0 ? 1.7 : 0.7;
+        float a = o == 0 ? 0.35 : 0.65;
+        float2 p = xz * f;
+        float h0 = weather_noise(p);
+        g += a * float2(weather_noise(p + float2(e, 0.0)) - h0, weather_noise(p + float2(0.0, e)) - h0) * (f / e) * 0.1;
+    }
+    return g;
+}
+
+// Snow sparkle: sunlight glinting off ice facets. A lattice of 2 cm cells in
+// world space, each holding one facet whose normal is a hashed tilt of the
+// surface normal; a cell glints when its facet mirrors the sun toward the
+// eye. World-space cells keep the glints still in space (they twinkle only as
+// the view moves, and are stable under TAA); they fade out where a cell is
+// smaller than a pixel (`pixel_m`), so distance does not alias. After the
+// idea of Jakob et al., "Discrete Stochastic Microfacet Models" (2014) and
+// Zirr & Kaplanyan, "Real-time Rendering of Procedural Multiscale
+// Materials" (I3D 2016). Returns the radiance factor to multiply the sun's by.
+public float snow_sparkle(float3 world_pos, float3 n, float3 v, float3 l, float pixel_m) {
+    const float cell = 0.02;
+    float fade = saturate((cell / max(pixel_m, 1e-5) - 1.0) * 0.5);
+    if (fade <= 0.0) return 0.0;
+    float3 c = floor(world_pos / cell);
+    float3 r = snow_hash3(c) * 2.0 - 1.0;
+    float3 facet = normalize(n + r * 0.9);
+    float3 h = normalize(l + v);
+    float glint = smoothstep(0.994, 1.0, dot(facet, h));
+    return glint * saturate(dot(n, l)) * 0.5 * fade;
+}
+
 public struct SnowLayer : ISurfaceLayer {
     public float amount;     // 0..1 accumulated snow
     public float snowline;   // the terrain's snowline (m); very high without terrain
     public float bed_height; // m above the snow bed beside the point (snow_bed_height)
+    public float burial;     // 0..1 filtered burial under the snowpack (snow_bed_burial)
+    // 0..1 share of the snowfall reaching the point (rain_exposure's filtered
+    // cover): scales the coverage, so the edge of a bare patch ramps over the
+    // filter's width instead of snapping on once a third of the snow arrives.
+    public float open;
+    // The geometric (depth-buffer) normal: slope is judged on it, not on the
+    // normal-mapped one, so a bumpy texture does not break the cover up.
+    public float3 geometric_normal;
 
     public void apply(inout ShadingSurface s, float3 world_pos) {
         if (amount <= 0.0) return;
@@ -269,15 +397,14 @@ public struct SnowLayer : ISurfaceLayer {
         float threshold = 1.0 - 0.8 * cover;
         float noise = (n - 0.5) * 0.8;
         float settle = saturate(cover * 3.0);
-        float mask = saturate((s.normal.y - threshold) / 0.12 + noise) * settle;
+        float mask = snow_ramp((geometric_normal.y - threshold) / SNOW_SLOPE_RAMP + noise) * settle;
         // Buried below the snowpack's surface: the point shows that surface,
         // which lies flat on the bed and has the cover of flat ground here,
         // so a buried riser matches the ground in front of it.
         float depth = amount * SNOW_DEPTH_M;
-        float surface = saturate((1.0 - threshold) / 0.12 + noise) * settle;
-        float buried = (1.0 - smoothstep(0.6 * depth, depth, bed_height)) *
-                       smoothstep(-0.1, -0.02, bed_height) * surface;
-        mask = max(mask, buried);
+        float surface = snow_ramp((1.0 - threshold) / SNOW_SLOPE_RAMP + noise) * settle;
+        float buried = burial * surface * open;
+        mask = max(mask * open, buried);
         if (mask <= 0.0) return;
         s.albedo = lerp(s.albedo, SNOW_ALBEDO, mask);
         s.roughness = lerp(s.roughness, SNOW_ROUGHNESS, mask);
@@ -285,10 +412,17 @@ public struct SnowLayer : ISurfaceLayer {
         s.dielectric_f0 = lerp(s.dielectric_f0, 0.04, mask);
         s.transmission *= 1.0 - mask;
         s.water *= 1.0 - mask; // snow lies over the puddle
+        s.snow = max(s.snow, mask);
         s.hidden = max(s.hidden, buried);
         if (buried > 0.0) s.hidden_lift = max(s.hidden_lift, depth - max(bed_height, 0.0));
-        // Snow fills the surface's small relief; where it buries the face,
-        // the snow surface's (flat) normal replaces it.
-        s.normal = normalize(lerp(s.normal, float3(0.0, 1.0, 0.0), max(0.5 * mask, buried)));
+        // The snow surface keeps the geometry's own normal, so lit and
+        // shadowed faces differ (flattening toward +y made every face
+        // shade alike), plus a low-frequency relief. Snow fills the normal
+        // map's small relief; where it buries the face, the snow surface
+        // (lying flat on the bed) replaces it.
+        float2 slope = snow_relief_slope(world_pos.xz);
+        float3 base = normalize(lerp(geometric_normal, float3(0.0, 1.0, 0.0), buried));
+        float3 snow_n = normalize(base + float3(-slope.x, 0.0, -slope.y) * SNOW_RELIEF);
+        s.normal = normalize(lerp(s.normal, snow_n, max(0.6 * mask, buried)));
     }
 }
