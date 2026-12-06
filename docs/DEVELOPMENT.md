@@ -1447,6 +1447,14 @@ Check a new row with `python3 scripts/screenshot_rows.py table` and
 
 ### Look targets
 
+**Tonemapper (#367).** The default operator is Khronos PBR Neutral
+(`k_default_tonemap_operator`); a scene's `render_settings.tonemap.operator`
+overrides it, and `QUAT_TONEMAP=aces|agx|neutral` forces one for a whole run
+(comparison captures). Switching the default from ACES moved every look
+target; comparison sheets (ACES, AgX, Neutral per row) are on `scratch/367-tonemap-sheet`.
+Neutral has no filmic toe, so tests that calibrate against the ACES curve pin
+`TonemapLook::op = aces` explicitly.
+
 **Editor rows are pinned (`QUAT_EDITOR_CAPTURE=1`).** The editor-* rows set
 it: fps and frame-time text shows a fixed 60 fps / 16.67 ms, and the Assets
 panel lists the fixture project `tests/fixtures/editor-capture` instead of the

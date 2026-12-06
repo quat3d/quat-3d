@@ -2,43 +2,43 @@
   "scene": "clouds-sunset",
   "note": "Cumulus at sunset: warm-lit cloud tops against a blue-grey sky over dark land.",
   "reference": {
-    "run": "runs/pr-636/0b83a673",
-    "sha256": "a0aa307172f689222f60a773fc5af4b343a9f3f38303794df359436e9399b773",
+    "run": "runs/pr-553/af7b042d",
+    "sha256": "9e0f125607e6e105ea57d87ed7889eacb40a89c7970429eb9f2171348b968d98",
     "flip_mean": {"max": 0.015},
     "flip_p99": {"max": 0.12}
   },
   "global": {
-    "mean_luma": {"value": 114.6, "tol": 3.53},
-    "median_luma": {"value": 108.84, "tol": 3.97},
-    "p5_luma": {"value": 53.24, "tol": 2.4},
-    "p95_luma": {"value": 218.68, "tol": 6.06},
+    "mean_luma": {"value": 90.09, "tol": 3.53},
+    "median_luma": {"value": 77.18, "tol": 3.97},
+    "p5_luma": {"value": 45.42, "tol": 2.4},
+    "p95_luma": {"value": 185.83, "tol": 6.06},
     "clipped": {"value": 0.0, "tol": 0.006},
     "crushed": {"value": 0.0, "tol": 0.006},
-    "contrast": {"value": 0.2123, "tol": 0.014},
-    "chroma": {"value": 23.93, "tol": 0.9},
-    "noise": {"value": 1.8447, "tol": 0.309}
+    "contrast": {"value": 0.1775, "tol": 0.014},
+    "chroma": {"value": 25.55, "tol": 0.9},
+    "noise": {"value": 1.6123, "tol": 0.309}
   },
   "regions": {
     "sky": {
       "rect": [0, 0, 1, 0.2],
-      "mean_luma": {"value": 105.3, "tol": 5.52},
-      "chroma": {"value": 20.9, "tol": 2.0},
-      "colour": {"lab": [44.79, 2.89, -20.68], "max_delta_e": 3.0},
+      "mean_luma": {"value": 74.26, "tol": 5.52},
+      "chroma": {"value": 18.99, "tol": 2.0},
+      "colour": {"lab": [31.86, 2.69, -18.79], "max_delta_e": 3.0},
       "hue": {"min": 260, "max": 290}
     },
     "lit_clouds": {
       "rect": [0.42, 0.33, 0.55, 0.45],
-      "mean_luma": {"value": 223.69, "tol": 7.08},
-      "chroma": {"value": 38.47, "tol": 1.66},
-      "colour": {"lab": [89.54, -2.98, 38.27], "max_delta_e": 4.0},
+      "mean_luma": {"value": 189.65, "tol": 7.08},
+      "chroma": {"value": 42.36, "tol": 1.66},
+      "colour": {"lab": [78.31, 20.28, 37.18], "max_delta_e": 4.0},
       "hue": {"min": 20, "max": 100},
       "note": "Sun-lit tops: HDR colour 2.58:1:0.25, the sunlight's at cloud altitude (2.53:1:0.21); the per-channel ACES fit shifts that orange toward yellow on its shoulder (h 65 linear -> 94 at L 89). Narrow the hue back to orange once the tonemapper preserves hue (#367). #316's PR body, 'Look targets'."
     },
     "ground": {
       "rect": [0, 0.8, 1, 1],
-      "mean_luma": {"value": 56.99, "tol": 2.0},
-      "chroma": {"value": 24.34, "tol": 1.5},
-      "colour": {"lab": [24.6, 2.91, 23.94], "max_delta_e": 3.0}
+      "mean_luma": {"value": 49.48, "tol": 2.0},
+      "chroma": {"value": 27.92, "tol": 1.5},
+      "colour": {"lab": [21.39, 0.83, 27.74], "max_delta_e": 3.0}
     }
   },
   "relations": [
@@ -55,8 +55,8 @@
       "b": "ground",
       "metric": "mean_luma",
       "op": ">=",
-      "by": 30,
-      "note": "The ground lies in the clouds' shadow (2.5 deg sun: CPU shadow transmittance 0.0000) and is lit by the sky plus the sun-lit clouds' fill through the IBL (~2x the sky's irradiance, #316), so it is darker than the sky but not dark. Tighten once #368 confirms the fill."
+      "by": 15,
+      "note": "#367: PBR Neutral default, owner-approved look: the gap measures 20.9 (was >= 30 under ACES); 15 still fails a ground as bright as the sky. The ground lies in the clouds' shadow (2.5 deg sun) and is lit by the sky plus the sun-lit clouds' fill through the IBL (#316): darker than the sky but not dark. Tighten once #368 confirms the fill."
     }
   ]
 }

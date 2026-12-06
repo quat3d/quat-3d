@@ -2,41 +2,41 @@
   "scene": "clouds-cumulus",
   "note": "A cumulus field: bright, less saturated clouds against a blue zenith.",
   "reference": {
-    "run": "runs/pr-636/0b83a673",
-    "sha256": "0fdcddb676423b4937d90314b487d8103c9a716e4e6386c56473f39b64cedac2",
+    "run": "runs/pr-553/af7b042d",
+    "sha256": "6fd40610cef6451e460ce42cd284b0a5e8bd2e06851b625bd625d38b39375a90",
     "flip_mean": {"max": 0.015},
     "flip_p99": {"max": 0.12}
   },
   "global": {
-    "mean_luma": {"value": 135.48, "tol": 4.14},
-    "median_luma": {"value": 137.13, "tol": 4.24},
-    "p5_luma": {"value": 71.53, "tol": 2.56},
-    "p95_luma": {"value": 220.35, "tol": 5.69},
+    "mean_luma": {"value": 106.55, "tol": 4.14},
+    "median_luma": {"value": 101.56, "tol": 4.24},
+    "p5_luma": {"value": 52.53, "tol": 2.56},
+    "p95_luma": {"value": 213.7, "tol": 5.69},
     "clipped": {"value": 0.0, "tol": 0.006},
     "crushed": {"value": 0.0, "tol": 0.006},
-    "contrast": {"value": 0.1752, "tol": 0.00816},
-    "chroma": {"value": 25.45, "tol": 1.68},
-    "noise": {"value": 2.2806, "tol": 0.425}
+    "contrast": {"value": 0.1832, "tol": 0.00816},
+    "chroma": {"value": 23.67, "tol": 1.68},
+    "noise": {"value": 2.264, "tol": 0.425}
   },
   "regions": {
     "zenith": {
       "rect": [0, 0, 1, 0.25],
-      "mean_luma": {"value": 86.97, "tol": 4.14},
-      "chroma": {"value": 34.05, "tol": 3.43},
-      "colour": {"lab": [38.36, 4.13, -33.73], "max_delta_e": 3.0},
+      "mean_luma": {"value": 62.89, "tol": 4.14},
+      "chroma": {"value": 29.39, "tol": 3.43},
+      "colour": {"lab": [28.3, 2.32, -29.29], "max_delta_e": 3.0},
       "hue": {"min": 260, "max": 290}
     },
     "clouds": {
       "rect": [0.42, 0.35, 0.78, 0.47],
-      "mean_luma": {"value": 193.72, "tol": 5.92},
-      "chroma": {"value": 8.3144, "tol": 2.08},
-      "colour": {"lab": [78.1, 0.55, -6.01], "max_delta_e": 4.0}
+      "mean_luma": {"value": 181.69, "tol": 5.92},
+      "chroma": {"value": 9.8587, "tol": 2.08},
+      "colour": {"lab": [73.43, 0.94, -3.32], "max_delta_e": 4.0}
     },
     "ground": {
       "rect": [0, 0.8, 1, 1],
-      "mean_luma": {"value": 148.78, "tol": 6.49},
-      "chroma": {"value": 39.19, "tol": 4.0},
-      "colour": {"lab": [62.19, -18.97, 34.15], "max_delta_e": 3.0},
+      "mean_luma": {"value": 112.26, "tol": 6.49},
+      "chroma": {"value": 36.12, "tol": 4.0},
+      "colour": {"lab": [47.95, -17.44, 31.47], "max_delta_e": 3.0},
       "hue": {"min": 100, "max": 140},
       "note": "hue: the calibrated meadow matches the grass blades (h_ab 114 deg tip to 126 deg base, #636 / #192); same green band as cinematic's foreground. Was 95-115 around the old yellow-olive meadow."
     }

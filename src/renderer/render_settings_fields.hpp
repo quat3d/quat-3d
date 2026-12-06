@@ -82,9 +82,10 @@ inline constexpr std::array k_post_fields = {
                       &field_ref<&S::motion_blur, &Mb::scale>},
     // ---- tonemap ----
     RenderSettingDesc{"tonemap", "operator", "operator", T::choice, 0.0F,
-                      static_cast<float>(tonemap_operator_names.size() - 1), 0.0F, "",
-                      "aces (filmic, saturated), agx (Blender 4, natural highlight desaturation), "
-                      "pbr_neutral (Khronos, keeps base colours)",
+                      static_cast<float>(tonemap_operator_names.size() - 1),
+                      static_cast<float>(k_default_tonemap_operator), "",
+                      "pbr_neutral (Khronos, keeps base colours; default), aces (filmic, "
+                      "saturated), agx (Blender 4, natural highlight desaturation)",
                       &field_ref<&S::tonemap, &TonemapSettings::op>, tonemap_operator_names},
     // ---- grading ----
     RenderSettingDesc{"grading", "temperature_k", "white balance", T::number, 1500.0F, 15000.0F,

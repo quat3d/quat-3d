@@ -114,6 +114,7 @@ std::expected<HostImage, Error> tonemap(quat::test::GpuContext& g, const Uniform
         "ldr", k_ldr_format, k_extent,
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     r::TonemapLook look;
+    look.op = r::TonemapOperator::aces; // reference() is the ACES curve
     look.pre_exposure = pre;
     look.physical_exposure = physical_exposure;
     if (auto a = pass->add_to_graph(graph, in, out, k_extent, exposure_buffer, settings, look);

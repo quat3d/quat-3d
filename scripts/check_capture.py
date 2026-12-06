@@ -252,8 +252,13 @@ def glare_share(width, height, data, box):
     return bright / max((x1 - x0) * (y1 - y0), 1)
 
 
-NEAR_WHITE_MIN = 185      # brightest channel (8-bit, display-referred)
-NEAR_WHITE_FLAT = 0.78    # darkest channel at least this share of the brightest
+# Sunlit snow under the default PBR Neutral tonemapper (#367) keeps the warm
+# colour of a low sun (cream to peach, darkest/brightest channel ~0.5-0.6; ACES
+# desaturated it to white), so "near-white" is bright and not too saturated, not
+# neutral: a sunlit rock face (hi ~170) stays below NEAR_WHITE_MIN, sky blue
+# fails NEAR_WHITE_MAX_BLUE.
+NEAR_WHITE_MIN = 200      # brightest channel (8-bit, display-referred)
+NEAR_WHITE_FLAT = 0.45    # darkest channel at least this share of the brightest
 NEAR_WHITE_MAX_BLUE = 25  # blue above red by at most this much (sky is bluer)
 # Still water reflecting the sky (--standing-water): a blue sky's reflection
 # (blue >= green, brightest channel >= WATER_MIN) or an overcast one (chroma

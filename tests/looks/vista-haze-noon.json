@@ -2,43 +2,43 @@
   "scene": "vista-haze-noon",
   "note": "Open ranges receding into blue haze at midday (R27.4).",
   "reference": {
-    "run": "runs/pr-636/0b83a673",
-    "sha256": "aff9c4f880421abeeb310c99ad48fa9c96cd36a29afb77e84f944dbaddad3006",
+    "run": "runs/pr-553/af7b042d",
+    "sha256": "a133dad5c440f8ac4acc242bea1ac16c1f8a2a0d61c780d6e780229b3ff2eb6b",
     "flip_mean": {"max": 0.015},
     "flip_p99": {"max": 0.12}
   },
   "global": {
-    "mean_luma": {"value": 139.99, "tol": 4.12},
-    "median_luma": {"value": 119.74, "tol": 4.02},
-    "p5_luma": {"value": 89.6, "tol": 2.92},
-    "p95_luma": {"value": 208.07, "tol": 5.38},
+    "mean_luma": {"value": 108.76, "tol": 4.12},
+    "median_luma": {"value": 86.4, "tol": 4.02},
+    "p5_luma": {"value": 63.39, "tol": 2.92},
+    "p95_luma": {"value": 185.07, "tol": 5.38},
     "clipped": {"value": 0.0, "tol": 0.006},
     "crushed": {"value": 0.0, "tol": 0.006},
-    "contrast": {"value": 0.1626, "tol": 0.006},
-    "chroma": {"value": 12.27, "tol": 0.9},
-    "noise": {"value": 1.3198, "tol": 0.3},
+    "contrast": {"value": 0.1651, "tol": 0.006},
+    "chroma": {"value": 11.65, "tol": 0.9},
+    "noise": {"value": 1.2484, "tol": 0.3},
     "horizon_step": {"max": 40, "note": "#222: no band over the horizon (19 on master)"}
   },
   "regions": {
     "sky": {
       "rect": [0.3, 0, 0.6, 0.1],
-      "mean_luma": {"value": 139.19, "tol": 4.54},
-      "chroma": {"value": 15.54, "tol": 2.2},
-      "colour": {"lab": [57.62, 2.45, -15.13], "max_delta_e": 3.0},
+      "mean_luma": {"value": 113.3, "tol": 4.54},
+      "chroma": {"value": 13.35, "tol": 2.2},
+      "colour": {"lab": [47.54, 1.1, -12.92], "max_delta_e": 3.0},
       "hue": {"min": 260, "max": 290}
     },
     "far_haze": {
       "rect": [0, 0.42, 1, 0.52],
-      "mean_luma": {"value": 158.08, "tol": 6.56},
-      "chroma": {"value": 11.84, "tol": 1.5},
-      "colour": {"lab": [65.08, -1.63, -11.49], "max_delta_e": 3.0},
+      "mean_luma": {"value": 123.42, "tol": 6.56},
+      "chroma": {"value": 13.18, "tol": 1.5},
+      "colour": {"lab": [51.71, -1.15, -12.96], "max_delta_e": 3.0},
       "hue": {"min": 245, "max": 275}
     },
     "near_ground": {
       "rect": [0, 0.8, 1, 1],
-      "mean_luma": {"value": 105.37, "tol": 5.0},
-      "chroma": {"value": 17.04, "tol": 1.5},
-      "colour": {"lab": [44.89, -14.26, 8.13], "max_delta_e": 4.0},
+      "mean_luma": {"value": 74.14, "tol": 5.0},
+      "chroma": {"value": 15.76, "tol": 1.5},
+      "colour": {"lab": [31.88, -13.19, 7.53], "max_delta_e": 4.0},
       "hue": {"min": 110, "max": 165},
       "note": "hue: the grass blades (h_ab 114-126 deg, #636 / #192) pulled toward the noon haze; above about 165 deg it would read teal (CIELAB cyan is near 180-196 deg). Was 110-145 around the old yellow-olive meadow."
     }
