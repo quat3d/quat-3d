@@ -2,7 +2,9 @@
 
 // Asset manager skeleton (Phase 3, Slice 3.1).
 //
-// Provides stable content identity (AssetId = xxHash64 of a relative path),
+// Provides stable content identity (AssetId = xxHash64 of the asset's GUID, plus
+// a `#sub` key for a glTF's parts, when an asset database is attached and the
+// file has a `.meta`; else xxHash64 of the relative path, ROADMAP E2.2),
 // ref-counted nullable handles (AssetHandle<T>), and a synchronous load path
 // with per-type default fallback assets. Async loading and hot-reload are
 // deferred to Phase 6 — for now `load()` runs the supplied loader inline.
@@ -22,7 +24,12 @@
 #include <unordered_map>
 #include <utility>
 
+#include "engine/asset_db/guid.hpp"
 #include "engine/core/error.hpp"
+
+namespace engine::asset_db {
+class AssetDatabase;
+}
 
 namespace engine::asset {
 
@@ -37,6 +44,10 @@ struct AssetId {
 // xxHash64 (seed 0) of the lexically-normalised, forward-slash form of the
 // path so the same logical asset hashes identically across platforms.
 [[nodiscard]] AssetId asset_id_from_path(std::string_view relative_path);
+// The id of an asset by identity (docs/design/asset-db.md D5): xxHash64 of the
+// GUID's 16 bytes followed by `sub` (a glTF's `#mesh0`, `#anim1`, ...; empty for
+// the file itself). A move or rename keeps the GUID, so it keeps the id.
+[[nodiscard]] AssetId asset_id_from_guid(const asset_db::Guid& guid, std::string_view sub = {});
 // The canonical key the id hashes: lexically normal, forward slashes.
 [[nodiscard]] std::string canonical_asset_key(std::string_view relative_path);
 
@@ -54,6 +65,7 @@ enum class AssetState : std::uint8_t { not_loaded, loading, loaded, failed };
 template <typename T>
 struct AssetSlot {
     AssetId id{};
+    asset_db::Guid guid; // of the file this slot's asset comes from; null: identified by path
     std::string key; // canonical_asset_key of the path it was loaded as (invalidate)
     std::atomic<AssetState> state{AssetState::not_loaded};
     T value{};
@@ -107,6 +119,8 @@ public:
     // Forgets the slots whose key is `key` or `key#...` (a file's sub-assets:
     // a glTF's meshes, textures, clips). Handles keep their slot.
     virtual std::size_t forget(std::string_view key) = 0;
+    // Forgets the slots whose asset comes from the file with this GUID.
+    virtual std::size_t forget_guid(const asset_db::Guid& guid) = 0;
 
 protected:
     AssetCacheBase(AssetCacheBase&&) = default;
@@ -144,14 +158,37 @@ public:
         });
     }
 
+    std::size_t forget_guid(const asset_db::Guid& guid) override {
+        return std::erase_if(slots_, [&guid](const auto& entry) { return entry.second->guid == guid; });
+    }
+
 private:
     std::unordered_map<std::uint64_t, std::shared_ptr<AssetSlot<T>>> slots_;
     std::shared_ptr<const T> default_;
 };
 
+// What an asset path resolves to: its id, and the GUID when the database knows it.
+struct ResolvedId {
+    AssetId        id;
+    asset_db::Guid guid;
+};
+
 class AssetManager {
 public:
     AssetManager() = default;
+
+    // Identity from the asset database (ROADMAP E2.2): a path with a `.meta` gets
+    // the id of its GUID, so a move or rename keeps it; a path outside the
+    // database (generated `dynamic/<id>#<version>` meshes, engine data shipped
+    // without metas) keeps the path hash. Without a database every id is the
+    // path hash, as before. Attach before the first load.
+    void attach_database(std::shared_ptr<asset_db::AssetDatabase> database);
+    [[nodiscard]] const std::shared_ptr<asset_db::AssetDatabase>& database() const noexcept { return database_; }
+
+    // The id (and GUID) a load of `relative_path` uses; lookups by id (`get`)
+    // go through this too, so a caller holds the key it loaded with.
+    [[nodiscard]] ResolvedId resolve_id(std::string_view relative_path) const;
+    [[nodiscard]] AssetId id_for(std::string_view relative_path) const { return resolve_id(relative_path).id; }
 
     // Root that relative paths resolve against when handed to a loader. The
     // AssetId is computed from the relative path, independent of this root.
@@ -177,7 +214,8 @@ public:
     template <typename T, typename Loader>
     AssetHandle<T> load(std::string_view relative_path, Loader&& loader) {
         AssetCache<T>& cache = cache_for<T>();
-        const AssetId id = asset_id_from_path(relative_path);
+        const ResolvedId resolved = resolve_id(relative_path);
+        const AssetId    id = resolved.id;
         std::shared_ptr<AssetSlot<T>> slot = cache.find(id);
         if (slot && slot->state.load(std::memory_order_acquire) != AssetState::failed) {
             return AssetHandle<T>(std::move(slot));
@@ -185,6 +223,7 @@ public:
         if (!slot) {
             slot = std::make_shared<AssetSlot<T>>();
             slot->id = id;
+            slot->guid = resolved.guid;
             slot->key = canonical_asset_key(relative_path);
             slot->fallback = cache.default_ptr();
             cache.insert(slot);
@@ -225,6 +264,20 @@ public:
         return n;
     }
 
+    // The same by identity: forgets every cached asset that comes from the file
+    // with this GUID, wherever it was loaded from (it may have moved since).
+    std::size_t invalidate(const asset_db::Guid& guid) {
+        std::size_t n = 0;
+        for (auto& [tag, cache] : caches_) n += cache->forget_guid(guid);
+        return n;
+    }
+
+    // A watched file changed (editor hot reload, asset.reload): the database
+    // index is refreshed first, so the file's GUID is current (it may be new, or
+    // the file may have moved), then everything cached from it is forgotten by
+    // GUID and by path. Returns how many slots were forgotten.
+    std::size_t source_changed(std::string_view path);
+
     // Records `file`'s size and modification time as the source of the
     // assets cached under `key`; when they differ from what the previous
     // call for `key` recorded, first forgets those assets (invalidate), so
@@ -232,6 +285,9 @@ public:
     // it, so a model overwritten on disk shows its new content when spawned
     // or loaded again (#305). Returns the number of slots forgotten.
     std::size_t refresh_source(std::string_view key, const std::filesystem::path& file);
+    // The same keyed by GUID: a changed file forgets everything cached from the
+    // asset, however it was loaded.
+    std::size_t refresh_source(const asset_db::Guid& guid, const std::filesystem::path& file);
 
 private:
     // Stable, RTTI-free per-type tag: the address of a unique static is distinct
@@ -258,6 +314,7 @@ private:
     };
 
     std::filesystem::path asset_root_;
+    std::shared_ptr<asset_db::AssetDatabase> database_;
     std::unordered_map<const void*, std::shared_ptr<AssetCacheBase>> caches_;
     std::unordered_map<std::string, SourceStamp> sources_; // by canonical key
 };

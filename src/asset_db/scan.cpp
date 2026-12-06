@@ -38,6 +38,7 @@ struct Loaded {
 struct ScanState {
     const std::filesystem::path& root;
     const ScanOptions&           options;
+    const std::vector<std::string>& roots; // the folders scanned in each data root
     GuidSource                   source;
     CacheFile                    cache;
     WalkResult                   walk;
@@ -85,17 +86,23 @@ struct ScanState {
 // ---- Phases ----------------------------------------------------------------------
 
 // Asset files, and folders that carry a meta (Q2), by path.
-void pick_candidates(ScanState& s) {
-    s.candidates.reserve(s.walk.files.size());
-    for (std::string& f : s.walk.files) {
+[[nodiscard]] std::vector<Candidate> list_candidates(WalkResult& walk) {
+    std::vector<Candidate> out;
+    out.reserve(walk.files.size());
+    for (std::string& f : walk.files) {
         const AssetType type{asset::asset_kind_from_extension(core::path_from_utf8(f)), false};
-        s.candidates.push_back({std::move(f), type});
+        out.push_back({std::move(f), type});
     }
-    const FileExists has_meta = [&s](std::string_view p) { return s.walk.metas.contains(std::string(p)); };
-    for (std::string& d : s.walk.folders) {
-        if (is_asset_folder(d, has_meta)) s.candidates.push_back({std::move(d), AssetType{asset::AssetKind::other, true}});
+    const FileExists has_meta = [&walk](std::string_view p) { return walk.metas.contains(std::string(p)); };
+    for (std::string& d : walk.folders) {
+        if (is_asset_folder(d, has_meta)) out.push_back({std::move(d), AssetType{asset::AssetKind::other, true}});
     }
-    std::sort(s.candidates.begin(), s.candidates.end(), [](const Candidate& a, const Candidate& b) { return a.path < b.path; });
+    std::sort(out.begin(), out.end(), [](const Candidate& a, const Candidate& b) { return a.path < b.path; });
+    return out;
+}
+
+void pick_candidates(ScanState& s) {
+    s.candidates = list_candidates(s.walk);
     s.stats.files = s.candidates.size();
     s.every_path.reserve(s.candidates.size());
     for (const Candidate& c : s.candidates) s.every_path.insert(c.path);
@@ -284,6 +291,42 @@ void mint_missing(ScanState& s, std::vector<IndexEntry>& entries) {
     s.unmanaged = std::move(still);
 }
 
+// The engine's data root (docs/design/asset-db.md D5, Q4): its assets carry
+// committed metas with fixed GUIDs. Read-only: nothing is minted, repaired or
+// cached, and an asset without a meta there simply has no identity (callers use
+// its path). A GUID that a project asset already has (a built-in copied into the
+// project with its meta) is an error naming both files; the built-in is left out.
+void add_builtins(ScanState& s, std::vector<IndexEntry>& entries) {
+    std::unordered_map<Guid, std::string, GuidHash> owner;
+    owner.reserve(entries.size());
+    for (const IndexEntry& e : entries) owner.emplace(e.guid, "project '" + e.path + "'");
+    const std::filesystem::path& root = s.options.builtin_root;
+    WalkResult                   walk = walk_roots(root, s.roots);
+    for (Diagnostic& d : walk.diagnostics) s.diagnostics.push_back(std::move(d));
+    for (const Candidate& c : list_candidates(walk)) {
+        const std::string meta_path = meta_path_for(c.path);
+        if (!walk.metas.contains(meta_path)) continue;
+        auto bytes = core::read_confined(root, meta_path, k_meta_max_bytes);
+        if (!bytes) {
+            s.diagnostics.push_back({Severity::error, "engine:" + meta_path, read_failure(bytes.error())});
+            continue;
+        }
+        auto meta = parse_meta(*bytes, c.type);
+        if (!meta) {
+            s.diagnostics.push_back({Severity::error, "engine:" + meta_path, meta.error().message});
+            continue;
+        }
+        const auto [it, fresh] = owner.emplace(meta->guid, "engine '" + c.path + "'");
+        if (!fresh) {
+            s.diagnostics.push_back({Severity::error, "engine:" + meta_path,
+                                     "GUID " + guid_to_string(meta->guid) + " is used by " + it->second + " and by the engine's '" +
+                                         c.path + "'; the built-in is left out of the index"});
+            continue;
+        }
+        entries.push_back({c.path, meta->guid, meta->type, false, true});
+    }
+}
+
 // Entries whose meta changed within the racy window are left out (a rewrite
 // with the same size in the same tick would look unchanged), as git does for
 // racily-clean entries. An unchanged cache is not rewritten.
@@ -307,15 +350,26 @@ std::expected<ScanStats, core::Error> AssetDatabase::scan(const ScanOptions& opt
     return scan_locked(options);
 }
 
+std::expected<ScanStats, core::Error> AssetDatabase::rescan() {
+    const std::scoped_lock lock(writers_);
+    ScanOptions            options;
+    options.roots = roots_;
+    options.builtin_root = builtin_root_;
+    options.write_cache = false;
+    options.duplicates = DuplicateRepair::in_memory;
+    return scan_locked(options);
+}
+
 std::expected<ScanStats, core::Error> AssetDatabase::scan_locked(const ScanOptions& options) {
     const auto started = std::chrono::steady_clock::now();
+    builtin_root_ = options.builtin_root;
     if (!options.roots.empty()) {
         roots_ = options.roots;
     } else {
         roots_.clear();
         for (const std::string_view r : asset::k_asset_roots) roots_.emplace_back(r);
     }
-    ScanState s{root_, options, options.guid_source ? options.guid_source : GuidSource(random_guid),
+    ScanState s{root_, options, roots_, options.guid_source ? options.guid_source : GuidSource(random_guid),
                 options.use_cache ? load_cache(root_) : CacheFile{}, walk_roots(root_, roots_), {}, {}, {}, {}, {}, {}, {}};
     s.diagnostics = std::move(s.walk.diagnostics);
 
@@ -333,9 +387,17 @@ std::expected<ScanStats, core::Error> AssetDatabase::scan_locked(const ScanOptio
         entries.push_back(std::move(item.entry));
     }
     if (options.mint_missing) mint_missing(s, entries);
+    std::filesystem::path builtin_root;
+    if (!options.builtin_root.empty()) {
+        std::error_code same_ec;
+        if (!std::filesystem::equivalent(options.builtin_root, root_, same_ec) && std::filesystem::is_directory(options.builtin_root, same_ec)) {
+            builtin_root = options.builtin_root;
+            add_builtins(s, entries);
+        }
+    }
     if (options.write_cache) refresh_cache(s, records);
 
-    publish(Index::build(std::move(entries), std::move(s.unmanaged), std::move(s.diagnostics)));
+    publish(Index::build(std::move(entries), std::move(s.unmanaged), std::move(s.diagnostics), std::move(builtin_root)));
     s.stats.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     return s.stats;
 }

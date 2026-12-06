@@ -78,12 +78,11 @@ std::shared_ptr<AssetDatabase> shared_database(const fs::path& project_root) {
 }
 
 std::expected<void, ApiError> refresh(AssetDatabase& db) {
-    // Read-only: nothing is written (no meta, no cache), duplicates are reported
-    // under provisional GUIDs. Writers are asset.mint and the editor's own scan.
-    ScanOptions options;
-    options.write_cache = false;
-    options.duplicates = DuplicateRepair::in_memory;
-    if (auto ok = db.scan(options); !ok) return std::unexpected(ApiError{ApiError::Kind::failed, ok.error().message});
+    // Read-only (AssetDatabase::rescan): nothing is written (no meta, no cache),
+    // duplicates are reported under provisional GUIDs. Writers are asset.mint and
+    // the editor's own scan; the roots and the built-in root are those of the
+    // last scan (the application's start-up scan sets them).
+    if (auto ok = db.rescan(); !ok) return std::unexpected(ApiError{ApiError::Kind::failed, ok.error().message});
     return {};
 }
 

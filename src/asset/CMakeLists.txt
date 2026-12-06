@@ -38,7 +38,7 @@ add_library(engine_asset STATIC
     ktx2_validate.cpp
     ktx2_transcode.cpp
     texture_upload.cpp)
-target_link_libraries(engine_asset PUBLIC engine_flags engine_rhi engine_image glm::glm)
+target_link_libraries(engine_asset PUBLIC engine_flags engine_rhi engine_image engine_asset_db glm::glm)
 target_link_libraries(engine_asset PRIVATE
     $<IF:$<BOOL:$<TARGET_PROPERTY:QUAT_KTX_FULL>>,KTX::ktx,KTX::ktx_read>)
 target_include_directories(engine_asset PUBLIC ${ENGINE_PUBLIC_INCLUDE})

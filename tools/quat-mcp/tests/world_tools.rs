@@ -170,6 +170,15 @@ async fn asset_reload_and_input_mouse_forward_their_parameters() {
         Some(json!({"path": "assets/models/hero.glb"}))
     );
 
+    // By identity (E2.2): the GUID reaches the engine as given.
+    let guid = "5f0c3e9a4b7d4c2e8a1d6b93f27e40c1";
+    let r = call(&client, "asset_reload", json!({"guid": guid})).await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(
+        engine.last_params("asset.reload"),
+        Some(json!({"guid": guid}))
+    );
+
     let r = call(&client, "input_mouse", json!({"release": true})).await;
     assert_eq!(r.is_error, Some(false), "{}", text(&r));
     assert_eq!(

@@ -400,11 +400,11 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
             // cannot leave a permanently failed entry behind (audit C16).
             MeshRenderer mr;
             if (!src.mesh_key.empty()) {
-                mr.mesh = assets.get<asset::MeshAsset>(asset::asset_id_from_path(src.mesh_key));
+                mr.mesh = assets.get<asset::MeshAsset>(assets.id_for(src.mesh_key));
             }
             if (!src.material_key.empty()) {
                 mr.material =
-                    assets.get<asset::MaterialAsset>(asset::asset_id_from_path(src.material_key));
+                    assets.get<asset::MaterialAsset>(assets.id_for(src.material_key));
             }
             if (!mr.mesh.valid() || !mr.mesh.is_loaded()) {
                 std::fprintf(stderr, "[scene] mesh key '%s' not resolvable; entity is mesh-less\n",

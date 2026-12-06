@@ -120,7 +120,9 @@ Resolution AssetDatabase::resolve(const AssetRef& ref) const {
 }
 
 std::expected<AssetMeta, core::Error> AssetDatabase::read_meta(const IndexEntry& entry) const {
-    auto bytes = core::read_confined(root_, meta_path_for(entry.path), k_meta_max_bytes);
+    const std::shared_ptr<const Index> index = snapshot();
+    const std::filesystem::path&       root = entry.builtin ? index->builtin_root() : root_;
+    auto bytes = core::read_confined(root, meta_path_for(entry.path), k_meta_max_bytes);
     if (!bytes) return std::unexpected(core::Error{"cannot read the meta of '" + entry.path + "': " + bytes.error().message});
     auto meta = parse_meta(*bytes, entry.type);
     if (!meta) return std::unexpected(core::Error{entry.path + ".meta: " + meta.error().message});
@@ -146,6 +148,7 @@ std::expected<Guid, core::Error> AssetDatabase::reassign(const IndexEntry& entry
     }
     ScanOptions options;
     options.roots = roots_;
+    options.builtin_root = builtin_root_;
     if (auto ok = scan_locked(options); !ok) return std::unexpected(ok.error());
     return guid;
 }
@@ -201,7 +204,7 @@ std::expected<Guid, core::Error> AssetDatabase::mint(std::string_view path, Guid
     entries.push_back({*normal, guid, type, false});
     std::vector<std::string> unmanaged = index->unmanaged();
     std::erase_if(unmanaged, [&](const std::string& u) { return path_key(u) == path_key(*normal); });
-    publish(Index::build(std::move(entries), std::move(unmanaged), index->diagnostics()));
+    publish(Index::build(std::move(entries), std::move(unmanaged), index->diagnostics(), index->builtin_root()));
     return guid;
 }
 

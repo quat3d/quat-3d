@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -22,6 +23,7 @@ constexpr const char* k_guid_m = "00000000000000000000000000000002";
 class AssetDbCommands : public WorldCommands {
 protected:
     TempDir project{"asset-db"};
+    std::vector<fs::path> reloaded; // asset.reload's cache work, recorded
 
     void put(const std::string& relative, const std::string& content) {
         const fs::path p = project.path() / relative;
@@ -36,6 +38,10 @@ protected:
 
     void SetUp() override {
         services.project_root = [this] { return project.path(); };
+        services.reload_model = [this](const fs::path& p) {
+            reloaded.push_back(p);
+            return std::size_t{2};
+        };
         register_commands();
         put("assets/a.png", "png");
         put("assets/a.png.meta", std::string(R"({"format":1,"guid":")") + k_guid_a + R"(","kind":"texture"})");
@@ -125,6 +131,25 @@ TEST_F(AssetDbCommands, ReadMethodsLeaveTheProjectUntouched) {
     EXPECT_EQ(project_text("assets/copy/a.png.meta"), copy);
     EXPECT_FALSE(fs::exists(project.path() / ".quat"));
     EXPECT_FALSE(fs::exists(project.path() / "assets/bare.wav.meta"));
+}
+
+TEST_F(AssetDbCommands, ReloadFindsAModelByGuidWhereverItIsNow) {
+    put("assets/hero.glb", "glb");
+    put("assets/hero.glb.meta", R"({"format":1,"guid":"00000000000000000000000000000077","kind":"model"})");
+    fs::create_directories(project.path() / "assets" / "props");
+    fs::rename(project.path() / "assets/hero.glb", project.path() / "assets/props/hero.glb");
+    fs::rename(project.path() / "assets/hero.glb.meta", project.path() / "assets/props/hero.glb.meta");
+    const Json out = ok("asset.reload", {{"guid", "00000000000000000000000000000077"}});
+    EXPECT_EQ(out["path"], "assets/props/hero.glb");
+    EXPECT_EQ(out["guid"], "00000000000000000000000000000077");
+    EXPECT_EQ(out["dropped"], 2);
+    ASSERT_EQ(reloaded.size(), 1U);
+    EXPECT_EQ(reloaded[0].filename(), "hero.glb");
+    // By path still works, and reports the GUID; both together, or an unknown GUID, are errors.
+    EXPECT_EQ(ok("asset.reload", {{"path", "assets/props/hero.glb"}})["guid"], "00000000000000000000000000000077");
+    err("asset.reload", {{"path", "assets/props/hero.glb"}, {"guid", "00000000000000000000000000000077"}}, rc::invalid_params);
+    err("asset.reload", {{"guid", "00000000000000000000000000000099"}}, rc::not_found);
+    err("asset.reload", {{"guid", "zz"}}, rc::invalid_params);
 }
 
 } // namespace

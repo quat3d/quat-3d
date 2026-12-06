@@ -95,6 +95,7 @@ set(QUAT_APP_SOURCES
     game_startup.cpp
     input_sampler.cpp
     model_reload.cpp
+    asset_identity.cpp
     present_mode.cpp
     module_methods.cpp
     pick_readback.cpp
