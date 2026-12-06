@@ -144,6 +144,12 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## Build and CI
 
+- **A clean merge-tree is not a clean build** (#654, 2026-12-06). #654's CI
+  ran before #649 merged; #649 renamed the type #654's new code used, and the
+  queue build failed although `git merge-tree` was clean. → Before queueing,
+  run `git log $(git merge-base origin/master <pr>)..origin/master -- $(git
+  diff --name-only <base> <pr>)`; if a merged PR touched the same files, ask for
+  master merged in and a fresh green run first.
 - **Size job timeouts for a cold dependency build** (#357). Merge-queue runs restore only master's cache, so they build vcpkg ports cold after any bump; a timeout sized on warm runs strands the bump in the queue (a re-run only continues within the same run). Use ~2× p95 per job (DEVELOPMENT.md table) and re-measure when a job grows.
 - **A screenshot row that fails must be visible outside the red job** (#357, #355). It used to show as "—" on the ci-screenshots table and read as "no change". Rows carry their timeout, rows at ≥ 80 % of it warn, and `entry.md` lists every scene without an image on a "Not rendered" line.
 
