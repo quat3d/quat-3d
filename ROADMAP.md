@@ -1480,7 +1480,7 @@ the engine.
   instead of paths, import settings. Design and staging:
   `docs/design/asset-db.md` (owner decisions in its §12).
   - [x] **E2.0 Design** (#646).
-  - [ ] **E2.1 Asset database core**: `.meta` format, GUIDs, scan + index +
+  - [x] **E2.1 Asset database core**: `.meta` format, GUIDs, scan + index +
     cache, duplicate handling, `core::rename_confined`; `asset.info`,
     `asset.resolve`, `guid` on `asset.list`.
   - [ ] **E2.2 GUID-keyed `AssetId`**: manager invalidation by GUID, built-in

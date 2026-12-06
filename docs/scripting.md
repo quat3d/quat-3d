@@ -623,6 +623,19 @@ local status = rts.map.status({ path = "maps/skirmish.rtsmap" })
 if status.stale then rts.map.bake({ path = "maps/skirmish.rtsmap" }) end
 ```
 
+## `assets` (E2.1)
+
+Asset identity, through the same surface as the remote `asset.info`, `asset.mint`
+and `asset.resolve` methods ([`remote-control.md`](remote-control.md), design in
+[`design/asset-db.md`](design/asset-db.md)): every asset file has a `.meta` sidecar
+with a GUID that survives rename and move. Failures raise a Lua error.
+
+| Call | Returns |
+|---|---|
+| `assets.info{path}` or `assets.info{guid}` | `{guid, path, kind, managed, import, folder?, warnings?}`; a file without a `.meta` is `{managed = false, path, kind}` (`guid` is nil). |
+| `assets.mint{path}` | `{guid, path, kind, created}`; writes the `.meta` (idempotent). |
+| `assets.resolve{refs = {"assets/a.png", "guid:<hex>", {guid = "...", path = "..."}}}` | `{resolved = {{guid, path, state, managed, kind}, ...}}`; `state` is `"ok"`, `"stale_hint"` (found, the path hint is out of date) or `"missing"`. |
+
 ## `ocean`
 
 The scene's FFT ocean (R16.1): the same surface as the remote `ocean.*`
