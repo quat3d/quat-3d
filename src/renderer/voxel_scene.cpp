@@ -349,33 +349,12 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
         Impl::Level& lv = s.level[i];
         const VoxelVolume& vol = now[i];
         const std::uint64_t whole = level_signature(vol, in);
-        std::vector<VoxelRegion> boxes;
-        if (!lv.voxelised || whole != lv.signature) {
-            lv.pending = {};
-            boxes.push_back(full_region(vol));
-        } else {
-            boxes = scroll_slabs(lv.volume, vol);
-            // Changes inside the slabs are rebuilt with them.
-            std::vector<VoxelBox> covered;
-            for (const VoxelRegion& r : boxes) covered.push_back({r.lo + vol.base, r.hi + vol.base});
-            // What changed joins what is still waiting from earlier frames
-            // (kept to the volume: a part that scrolled out is rebuilt with
-            // the slab that brings its place back), and at most the voxel
-            // budget of it is rebuilt now; the rest waits (#670).
-            VoxelBox pending = box_union(lv.pending, detail::dirty_box(changed, vol, covered));
-            pending = {glm::max(pending.lo, vol.base), glm::min(pending.hi, vol.base + vol.dims - 1)};
-            if (pending.empty()) pending = {};
-            const VoxelBudgetSplit split = split_voxel_budget(pending, k_voxel_dirty_budget);
-            lv.pending = split.later;
-            const VoxelRegion region = region_in(vol, split.now);
-            if (!region.empty()) boxes.push_back(region);
-        }
-        // Compacted once: the GPU's boxes and the dispatches index this list
-        // by position (clip_boxes).
-        boxes = clip_boxes(std::move(boxes), vol);
-        lv.volume = vol;
-        lv.signature = whole;
-        lv.voxelised = true;
+        // Compacted once by voxel_level_boxes: the GPU's boxes and the
+        // dispatches index this list by position (clip_boxes).
+        std::vector<VoxelRegion> boxes = voxel_level_boxes(
+            lv, vol, whole, [&](std::span<const VoxelBox> covered) {
+                return detail::dirty_box(changed, vol, covered);
+            });
         lv.last_regions = boxes;
         any = any || !boxes.empty();
         clips[i] = std::move(boxes);

@@ -13,6 +13,31 @@ namespace {
     return m < 0 ? m + n : m;
 }
 
+[[nodiscard]] std::int64_t box_voxels(const VoxelBox& b) {
+    if (b.empty()) return 0;
+    const glm::ivec3 n = b.hi - b.lo + 1;
+    return static_cast<std::int64_t>(n.x) * n.y * n.z;
+}
+
+[[nodiscard]] VoxelBox clip_to(const VoxelBox& b, const VoxelBox& bounds) {
+    const VoxelBox r{glm::max(b.lo, bounds.lo), glm::min(b.hi, bounds.hi)};
+    return r.empty() || b.empty() ? VoxelBox{} : r;
+}
+
+// The parts of `box` that lie in none of `cuts`.
+[[nodiscard]] std::vector<VoxelBox> without(const VoxelBox& box, std::span<const VoxelBox> cuts) {
+    std::vector<VoxelBox> pieces;
+    if (!box.empty()) pieces.push_back(box);
+    for (const VoxelBox& cut : cuts) {
+        std::vector<VoxelBox> next;
+        for (const VoxelBox& p : pieces) {
+            for (const VoxelBox& q : box_subtract(p, cut)) next.push_back(q);
+        }
+        pieces = std::move(next);
+    }
+    return pieces;
+}
+
 [[nodiscard]] bool contains(const VoxelRegion& r, const glm::ivec3& p) {
     return !r.empty() && glm::all(glm::lessThanEqual(r.lo, p)) &&
            glm::all(glm::lessThanEqual(p, r.hi));
@@ -70,6 +95,98 @@ VoxelBudgetSplit split_voxel_budget(const VoxelBox& pending, std::int64_t max_vo
     now.hi[axis] = pending.lo[axis] + thick - 1;
     later.lo[axis] = pending.lo[axis] + thick;
     return {now, later};
+}
+
+std::vector<VoxelBox> box_subtract(const VoxelBox& box, const VoxelBox& cut) {
+    if (box.empty()) return {};
+    const VoxelBox inter{glm::max(box.lo, cut.lo), glm::min(box.hi, cut.hi)};
+    if (cut.empty() || inter.empty()) return {box};
+    std::vector<VoxelBox> out;
+    VoxelBox rest = box; // shrinks to `inter`, which is dropped
+    for (int a = 0; a < 3; ++a) {
+        if (rest.lo[a] < inter.lo[a]) {
+            VoxelBox piece = rest;
+            piece.hi[a] = inter.lo[a] - 1;
+            out.push_back(piece);
+            rest.lo[a] = inter.lo[a];
+        }
+        if (rest.hi[a] > inter.hi[a]) {
+            VoxelBox piece = rest;
+            piece.lo[a] = inter.hi[a] + 1;
+            out.push_back(piece);
+            rest.hi[a] = inter.hi[a];
+        }
+    }
+    return out;
+}
+
+std::vector<VoxelBox> voxel_pending_step(VoxelPending& pending, const VoxelBox& changed,
+                                         std::span<const VoxelBox> covered, const VoxelBox& bounds,
+                                         std::int64_t max_voxels, int max_boxes) {
+    // What still waits, kept to the volume (a part that scrolled out comes
+    // back in a slab) and minus the slabs this frame rebuilds anyway.
+    std::vector<VoxelBox> kept;
+    for (const VoxelBox& b : pending.boxes) {
+        for (const VoxelBox& p : without(clip_to(b, bounds), covered)) kept.push_back(p);
+    }
+    // The new change queues behind it, minus what already waits.
+    std::vector<VoxelBox> added;
+    for (const VoxelBox& f : without(clip_to(changed, bounds), covered)) {
+        for (const VoxelBox& p : without(f, kept)) added.push_back(p);
+    }
+    kept.insert(kept.end(), added.begin(), added.end());
+    if (kept.size() > k_voxel_pending_max) {
+        VoxelBox all = kept.front();
+        for (const VoxelBox& b : kept) all = box_union(all, b);
+        kept = without(all, covered);
+    }
+    // Oldest first, until the voxel or box allowance is used.
+    std::vector<VoxelBox> now;
+    std::int64_t left = max_voxels;
+    const auto room = static_cast<std::size_t>(std::max(max_boxes, 1));
+    while (!kept.empty() && now.size() < room && left > 0) {
+        const VoxelBudgetSplit s = split_voxel_budget(kept.front(), left);
+        now.push_back(s.now);
+        left -= box_voxels(s.now);
+        if (s.later.empty()) {
+            kept.erase(kept.begin());
+        } else {
+            kept.front() = s.later;
+            break;
+        }
+    }
+    pending.boxes = std::move(kept);
+    return now;
+}
+
+std::vector<VoxelRegion>
+voxel_level_boxes(VoxelLevelState& state, const VoxelVolume& now, std::uint64_t signature,
+                  const std::function<VoxelBox(std::span<const VoxelBox>)>& dirty_of,
+                  std::int64_t budget) {
+    std::vector<VoxelRegion> boxes;
+    if (!state.voxelised || signature != state.signature) {
+        state.pending.boxes.clear();
+        boxes.push_back(full_region(now));
+    } else {
+        boxes = scroll_slabs(state.volume, now);
+        // Changes inside the slabs are rebuilt with them.
+        std::vector<VoxelBox> covered;
+        for (const VoxelRegion& r : boxes) covered.push_back({r.lo + now.base, r.hi + now.base});
+        const VoxelBox bounds{now.base, now.base + now.dims - 1};
+        // The slabs take clip slots (at most k_voxel_clip_slots in all, or
+        // clip_boxes falls back to the whole volume): the carry-over gets
+        // the rest, one at least.
+        const int slots = std::max(1, k_voxel_clip_slots - static_cast<int>(boxes.size()));
+        for (const VoxelBox& b : voxel_pending_step(state.pending, dirty_of(covered), covered,
+                                                    bounds, budget, slots)) {
+            const VoxelRegion region = region_in(now, b);
+            if (!region.empty()) boxes.push_back(region);
+        }
+    }
+    state.volume = now;
+    state.signature = signature;
+    state.voxelised = true;
+    return clip_boxes(std::move(boxes), now);
 }
 
 glm::ivec3 voxel_storage(const VoxelVolume& volume, const glm::ivec3& p) {

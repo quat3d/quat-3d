@@ -19,9 +19,15 @@
 // texture and rebuilding each direction (the visibility tile has 196 interior
 // texels, each of which walked every ray), and a ray whose cosine to the texel
 // is below DISTANCE_COSINE_CUTOFF is skipped before any weight is computed:
-// its cos^50 weight is under 2e-8, so the 160 rays together move a moment by
-// less than 3e-6 of the nearest ray's weight (>= 0.5). The weights are
-// unchanged otherwise; cos^50 is formed by repeated squaring.
+// its cos^50 weight is under 2e-8 (0.7^50 = 1.8e-8). The nearest ray of a
+// texel has a cosine of about 0.97 with 128+ rays, a weight of about 0.2 to
+// 0.4 (with only the 32 fixed rays of an inactive probe it is often under
+// 1e-3), so the up to 288 skipped rays together move a moment by under 2e-3
+// of the weight sum in the worst case, in the direction of slightly smaller
+// moments. The weights are unchanged otherwise; cos^50 is formed by
+// repeated squaring. DISTANCE_SHARPNESS, DISTANCE_COSINE_CUTOFF and pow50
+// encode one constant (the exponent 50, DDGI's cos^k weight) and must
+// change together.
 //
 // blend_ambient (R15.2) keeps each probe's mean incident radiance over the
 // whole sphere, the L0 term participating media read (lib/gi_lookup.slang):
@@ -45,8 +51,9 @@ Texture2D                               g_probe_data; // this frame's states (re
 static const float DISTANCE_SHARPNESS = 50.0;
 // cos^50 below this cosine is under 2e-8: skipped without a weight.
 static const float DISTANCE_COSINE_CUTOFF = 0.7;
-// The most rays a probe traces: PROBE_FIXED_RAYS plus the setting's maximum
-// (GiSettings::k_rays).
+// The most rays a probe traces: PROBE_FIXED_RAYS (32) plus the setting's
+// maximum (GiSettings::k_rays.max, 256); a static_assert in
+// tests/renderer/probe_grid_test.cpp keeps them together.
 static const int RAY_STAGE_MAX = 288;
 // A texel whose new value differs from its history by more than this
 // fraction blends with less history.

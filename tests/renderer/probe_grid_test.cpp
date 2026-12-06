@@ -332,7 +332,9 @@ TEST(ProbeGrid, FrameBudgetNeverExceedsItsShareAndIsEven) {
                 // every window exactly (a 16 x 8 x 16 level at period 6 puts
                 // 343 of 2048 on one frame, not 342), and an exact split by
                 // linear index would give face neighbours the same frame at
-                // period 4. One probe is 0.3% of a frame's work.
+                // period 4. One probe is 0.3% of a frame's work. The +1 is what
+                // these shapes, bases and periods measure (checked here, not
+                // proved for every shape).
                 const int budget = (n + period - 1) / period + 1;
                 std::vector<int> per_frame;
                 std::vector<int> times(static_cast<std::size_t>(n), 0);
