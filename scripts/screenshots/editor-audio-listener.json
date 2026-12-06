@@ -1,0 +1,13 @@
+{
+  "order": 236,
+  "frames": 30,
+  "env": {
+    "QUAT_WINDOW_SIZE": "1600x900",
+    "QUAT_EDITOR_LAYOUT": "default",
+    "QUAT_EDITOR_CAPTURE": "1",
+    "QUAT_SCENE": "assets/scenes/editor_audio.json",
+    "QUAT_EDITOR_SELECT": "ears"
+  },
+  "caption": "Editor with the Audio Listener inspector section (the ears selected)",
+  "editor": true
+}
