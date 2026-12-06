@@ -2,11 +2,14 @@
 // BRDF LUT, irradiance and prefiltered cubes, and the incrementally refreshed
 // DynamicIbl probe responding to a sun move.
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <string>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -288,4 +291,42 @@ TEST(GpuDynamicIbl, NightSkyKeepsItsPrecision) {
     const float zenith = glm::dot(night->zenith, glm::vec3(0.2126F, 0.7152F, 0.0722F));
     EXPECT_GT(zenith, dome * 0.3F);
     EXPECT_LT(zenith, dome * 4.0F);
+}
+
+// #673: wall time of each step of one probe cycle (run one step per graph, as
+// at runtime), to see which steps are the bursts. Disabled: it measures, it
+// asserts nothing (run with --gtest_also_run_disabled_tests; the numbers mean
+// something on a real GPU, and only relative sizes on a software rasteriser).
+TEST(GpuDynamicIbl, DISABLED_StepTimings) {
+    QUAT_REQUIRE_GPU(g);
+    auto atmos = r::AtmospherePass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(atmos);
+    auto noon = lut_sky(*atmos, glm::vec3(0.3F, 1.0F, 0.3F));
+    ASSERT_OK(noon);
+    auto probe = r::DynamicIbl::create(g->device, g->allocator, g->cache, g->shader_dir, *noon);
+    ASSERT_OK(probe);
+    auto dusk = lut_sky(*atmos, glm::vec3(0.95F, 0.12F, 0.0F));
+    ASSERT_OK(dusk);
+    const std::uint32_t steps = r::DynamicIbl::cycle_step_count();
+    std::vector<double> ms;
+    for (int cycle = 0; cycle < 3; ++cycle) {
+        for (std::uint32_t i = 0; i < steps; ++i) {
+            rhi::RenderGraph graph;
+            ASSERT_OK(probe->add_step_to_graph(graph, *dusk));
+            ASSERT_OK(graph.compile());
+            const auto t0 = std::chrono::steady_clock::now();
+            auto ran = quat::test::submit_and_wait(g->device,
+                                                   [&](VkCommandBuffer cmd) { graph.execute(cmd); });
+            ASSERT_OK(ran);
+            ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        }
+    }
+    std::string line;
+    for (std::uint32_t i = 0; i < steps; ++i) {
+        // the cycle's steps, the best of the three (the first cycle compiles pipelines)
+        const double best = std::min({ms[i], ms[steps + i], ms[2 * steps + i]});
+        line += std::to_string(i) + ":" + std::to_string(best).substr(0, 6) + " ";
+    }
+    RecordProperty("step_ms", line);
+    std::printf("ibl step ms: %s\n", line.c_str());
 }
