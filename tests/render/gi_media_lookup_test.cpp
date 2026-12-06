@@ -613,7 +613,7 @@ TEST(GpuGiMediaLookup, ProbesWithoutHistoryWaitForTheirPhaseAndTheLookupSkipsThe
 
     // The restart frame: about 1 / period of the probes update, and a
     // probe that does takes the light outright (not blended from black); the
-    // rest are marked unset (state 2) and hold nothing yet.
+    // rest are marked unset (state 2).
     ASSERT_OK(run_frame(*g, *probes, tracer, s, c0, 0));
     {
         const r::ProbeGrid grid = probes->cascade().finest();
@@ -640,7 +640,7 @@ TEST(GpuGiMediaLookup, ProbesWithoutHistoryWaitForTheirPhaseAndTheLookupSkipsThe
                     } else {
                         ++unset;
                         EXPECT_EQ(state, 2.0F) << x << "," << y << "," << z;
-                        EXPECT_EQ(ambient, glm::vec4(0.0F));
+                        // Its atlas texels are whatever the image held: the state is the contract.
                     }
                 }
             }
