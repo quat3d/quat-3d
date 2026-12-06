@@ -19,6 +19,7 @@
 #include "engine/core/error.hpp"
 #include "engine/scene/animation_system.hpp"
 #include "engine/scene/components.hpp"
+#include "engine/scene/fog_volume.hpp"
 #include "engine/scene/navigation.hpp"
 #include "engine/terrain/edits.hpp"
 
@@ -129,6 +130,15 @@ void visibility_system(entt::registry& registry);
 }
 [[nodiscard]] inline auto lighting_point_light_view(const entt::registry& registry) {
     return registry.view<const Transform, const PointLight>(entt::exclude<Hidden>);
+}
+
+// Particle emitters and fog volumes the frame draws (E8.4b3): Hidden ones
+// are left out. Shared by the runtimes and the tests.
+[[nodiscard]] inline auto visible_particle_emitters(const entt::registry& registry) {
+    return registry.view<const Transform, const ParticleEmitter>(entt::exclude<Hidden>);
+}
+[[nodiscard]] inline auto visible_fog_volumes(const entt::registry& registry) {
+    return registry.view<const Transform, const FogVolume>(entt::exclude<Hidden>);
 }
 
 // Whether `e` is drawn / simulated, answered from the derived tags: they are

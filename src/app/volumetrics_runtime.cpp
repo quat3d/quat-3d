@@ -12,6 +12,7 @@
 #include "engine/renderer/photometry.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/fog_volume.hpp"
+#include "engine/scene/scene.hpp"
 #include "engine/scene/weather_frame.hpp"
 #include "engine/weather/weather_state.hpp"
 
@@ -30,8 +31,7 @@ gather_fog_volumes(const entt::registry* registry, const glm::mat4& view_proj,
                    const glm::vec3& camera, float max_distance_m) {
     if (registry == nullptr) return {};
     std::vector<engine::renderer::FogVolumeCandidate> candidates;
-    for (const auto [e, t, v] :
-         registry->view<const engine::scene::Transform, const engine::scene::FogVolume>().each()) {
+    for (const auto [e, t, v] : engine::scene::visible_fog_volumes(*registry).each()) {
         if (!(v.density > 0.0F) || glm::abs(glm::determinant(glm::mat3(t.world))) < 1e-9F) {
             continue;
         }
