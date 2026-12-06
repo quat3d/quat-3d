@@ -1,0 +1,121 @@
+#pragma once
+
+// AssetDatabase (ROADMAP E2.1, docs/design/asset-db.md §5): the project's asset
+// identities. Sidecar `.meta` files decide; the index is derived by scanning
+// them and cached in `<project>/.quat/assetdb.cache` (gitignored: path, size,
+// mtime, guid), so a warm start re-reads only the metas that changed. Deleting
+// the cache loses nothing.
+//
+// Threading (D8): snapshot() is safe from any thread and never blocks; scan()
+// and mint() mutate and are serialised by an internal mutex (call them from the
+// main thread; they publish a new snapshot atomically).
+
+#include <chrono>
+#include <cstddef>
+#include <expected>
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "engine/asset_db/asset_index.hpp"
+#include "engine/asset_db/guid.hpp"
+#include "engine/core/error.hpp"
+
+namespace engine::asset_db {
+
+inline constexpr std::string_view k_cache_path = ".quat/assetdb.cache";
+
+struct ScanOptions {
+    // Folders below the project root to scan; empty: asset::k_asset_roots that exist.
+    std::vector<std::string> roots;
+    // Create a `.meta` for every asset file that has none.
+    bool mint_missing = false;
+    // D7: a GUID found on two assets goes to one of them; the other gets a fresh
+    // GUID written into its meta. Off: the loser is left out of the index.
+    bool repair_duplicates = true;
+    bool use_cache = true;   // trust cached (size, mtime) instead of re-reading a meta
+    bool write_cache = true;
+    // A cached meta changed less than this long ago is read again next time: a
+    // rewrite of the same size within one file-system clock tick would look
+    // unchanged (git's "racily clean" rule). Tests that generate thousands of
+    // files lower it.
+    std::chrono::milliseconds cache_racy_window{2000};
+    GuidSource guid_source;  // empty: random_guid
+};
+
+struct ScanStats {
+    std::size_t files = 0;        // asset files and folders seen
+    std::size_t metas_read = 0;   // parsed from disk
+    std::size_t metas_cached = 0; // taken from the cache
+    std::size_t minted = 0;
+    std::size_t repaired = 0;     // duplicate GUIDs replaced
+    double      milliseconds = 0;
+};
+
+// What a request names: a GUID, a path hint, or both (docs §4.2).
+struct AssetRef {
+    std::optional<Guid> guid;
+    std::string         path; // may be empty
+};
+
+struct Resolution {
+    enum class State : std::uint8_t {
+        ok,         // found (the GUID, or a path-only reference to an existing asset)
+        stale_hint, // found by GUID, the path hint names another (or no longer an) asset
+        missing,    // neither the GUID nor the path is an asset
+    };
+    State               state = State::missing;
+    std::optional<Guid> guid; // empty for a file that has no meta yet
+    std::string         path; // the asset's current path (the hint when missing)
+    bool                managed = false;
+    AssetType           type;
+};
+[[nodiscard]] std::string_view state_name(Resolution::State state);
+
+class AssetDatabase {
+public:
+    explicit AssetDatabase(std::filesystem::path project_root);
+    ~AssetDatabase();
+    AssetDatabase(const AssetDatabase&) = delete;
+    AssetDatabase& operator=(const AssetDatabase&) = delete;
+
+    [[nodiscard]] const std::filesystem::path& project_root() const { return root_; }
+
+    // The latest index; never null (empty before the first scan).
+    [[nodiscard]] std::shared_ptr<const Index> snapshot() const;
+
+    // Walks the roots, builds a new index and publishes it. Problems with single
+    // files are diagnostics in the index, not failures.
+    [[nodiscard]] std::expected<ScanStats, core::Error> scan(const ScanOptions& options = {});
+
+    // Gives the asset file or folder at `path` a `.meta` (idempotent: an existing
+    // valid meta's GUID is returned). The file must exist and be an asset kind.
+    [[nodiscard]] std::expected<Guid, core::Error> mint(std::string_view path, GuidSource source = {});
+
+    [[nodiscard]] Resolution resolve(const AssetRef& ref) const;
+    [[nodiscard]] std::optional<Guid> guid_of(std::string_view path) const;
+    [[nodiscard]] std::optional<std::string> path_of(const Guid& guid) const;
+
+    // The parsed meta of an indexed asset, read from disk (import settings live
+    // there, the index keeps none).
+    [[nodiscard]] std::expected<AssetMeta, core::Error> read_meta(const IndexEntry& entry) const;
+
+private:
+    void publish(std::shared_ptr<const Index> index);
+    [[nodiscard]] bool in_roots(std::string_view path) const; // call with writers_ held
+
+    std::vector<std::string> roots_; // those of the last scan (default roots before the first)
+
+    std::filesystem::path root_;
+    mutable std::mutex    writers_;
+    // std::atomic<std::shared_ptr> where the standard library has it; otherwise
+    // a tiny mutex around the pointer copy (never held while scanning).
+    struct Cell;
+    std::unique_ptr<Cell> cell_;
+};
+
+} // namespace engine::asset_db

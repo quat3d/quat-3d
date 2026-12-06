@@ -155,6 +155,24 @@ remove_confined(const std::filesystem::path& root, std::string_view relative) {
     return remove_confined(ConfinedRoot{root, {}}, relative);
 }
 
+// Renames the file (or symlink, never followed) `from` to `to`, both confined
+// to the same root: each is walked as write_confined / remove_confined walk
+// theirs, and the rename is relative to the two walked directories, so
+// neither path can be swapped for a link between the walk and the rename.
+// Missing directories above `to` are created. A target that exists is
+// refused (message "the target already exists") unless `replace`; a
+// directory source or target is refused (`not_regular`). The refusal is
+// atomic where the OS has a no-replace rename (renameat2 RENAME_NOREPLACE,
+// renameatx_np RENAME_EXCL, NtSetInformationFile without ReplaceIfExists).
+// Used by the asset database to move a file and its `.meta`.
+[[nodiscard]] std::expected<void, ConfinedError>
+rename_confined(const ConfinedRoot& at, std::string_view from, std::string_view to, bool replace = false);
+[[nodiscard]] inline std::expected<void, ConfinedError>
+rename_confined(const std::filesystem::path& root, std::string_view from, std::string_view to,
+                bool replace = false) {
+    return rename_confined(ConfinedRoot{root, {}}, from, to, replace);
+}
+
 namespace detail {
 // Test hook: called with a step counter before each component is opened, so
 // a test can swap a directory for a symlink between the steps. Not

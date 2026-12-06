@@ -1,0 +1,167 @@
+#include "engine/asset_db/asset_database.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <version>
+
+#include "engine/asset_db/meta_layout.hpp"
+#include "engine/core/confined_file.hpp"
+#include "engine/core/path_confine.hpp"
+#include "engine/core/utf8_path.hpp"
+
+namespace engine::asset_db {
+
+namespace fs = std::filesystem;
+
+struct AssetDatabase::Cell {
+#if defined(__cpp_lib_atomic_shared_ptr)
+    std::atomic<std::shared_ptr<const Index>> index;
+    [[nodiscard]] std::shared_ptr<const Index> load() const { return index.load(); }
+    void store(std::shared_ptr<const Index> next) { index.store(std::move(next)); }
+#else
+    mutable std::mutex                        mutex;
+    std::shared_ptr<const Index>              index;
+    [[nodiscard]] std::shared_ptr<const Index> load() const {
+        const std::scoped_lock lock(mutex);
+        return index;
+    }
+    void store(std::shared_ptr<const Index> next) {
+        const std::scoped_lock lock(mutex);
+        index = std::move(next);
+    }
+#endif
+};
+
+std::string_view state_name(Resolution::State state) {
+    switch (state) {
+    case Resolution::State::ok: return "ok";
+    case Resolution::State::stale_hint: return "stale_hint";
+    case Resolution::State::missing: return "missing";
+    }
+    return "missing";
+}
+
+AssetDatabase::AssetDatabase(fs::path project_root) : root_(std::move(project_root)), cell_(std::make_unique<Cell>()) {
+    for (const std::string_view r : asset::k_asset_roots) roots_.emplace_back(r);
+    cell_->store(Index::build({}, {}, {}));
+}
+
+AssetDatabase::~AssetDatabase() = default;
+
+std::shared_ptr<const Index> AssetDatabase::snapshot() const { return cell_->load(); }
+
+void AssetDatabase::publish(std::shared_ptr<const Index> index) { cell_->store(std::move(index)); }
+
+bool AssetDatabase::in_roots(std::string_view path) const {
+    const std::string_view first = path.substr(0, path.find('/'));
+    return std::any_of(roots_.begin(), roots_.end(), [&](const std::string& r) { return r == first; });
+}
+
+std::optional<Guid> AssetDatabase::guid_of(std::string_view path) const {
+    const auto normal = normalize_asset_path(path);
+    if (!normal) return std::nullopt;
+    const IndexEntry* e = snapshot()->find_path(*normal);
+    return e ? std::optional<Guid>(e->guid) : std::nullopt;
+}
+
+std::optional<std::string> AssetDatabase::path_of(const Guid& guid) const {
+    const IndexEntry* e = snapshot()->find_guid(guid);
+    return e ? std::optional<std::string>(e->path) : std::nullopt;
+}
+
+Resolution AssetDatabase::resolve(const AssetRef& ref) const {
+    const std::shared_ptr<const Index> index = snapshot();
+    Resolution                         out;
+    out.guid = ref.guid;
+    out.path = ref.path;
+    std::string hint;
+    if (!ref.path.empty()) {
+        if (auto normal = normalize_asset_path(ref.path)) hint = std::move(*normal);
+    }
+    const auto found = [&](const IndexEntry& e, Resolution::State state) {
+        out.state = state;
+        out.guid = e.guid;
+        out.path = e.path;
+        out.managed = true;
+        out.type = e.type;
+        return out;
+    };
+    if (ref.guid) {
+        if (const IndexEntry* e = index->find_guid(*ref.guid)) {
+            const bool hint_ok = ref.path.empty() || (!hint.empty() && path_key(hint) == path_key(e->path));
+            return found(*e, hint_ok ? Resolution::State::ok : Resolution::State::stale_hint);
+        }
+    }
+    // No (known) GUID: the path hint, adopting the GUID of the file it names.
+    const Resolution::State on_hint = ref.guid ? Resolution::State::stale_hint : Resolution::State::ok;
+    if (!hint.empty()) {
+        if (const IndexEntry* e = index->find_path(hint)) return found(*e, on_hint);
+        if (index->is_unmanaged(hint)) {
+            out.state = on_hint;
+            out.guid = std::nullopt;
+            out.path = hint;
+            out.type = AssetType{asset::asset_kind_from_extension(core::path_from_utf8(hint)), false};
+            return out;
+        }
+    }
+    out.state = Resolution::State::missing;
+    return out;
+}
+
+std::expected<AssetMeta, core::Error> AssetDatabase::read_meta(const IndexEntry& entry) const {
+    auto bytes = core::read_confined(root_, meta_path_for(entry.path), k_meta_max_bytes);
+    if (!bytes) return std::unexpected(core::Error{"cannot read the meta of '" + entry.path + "': " + bytes.error().message});
+    auto meta = parse_meta(*bytes, entry.type);
+    if (!meta) return std::unexpected(core::Error{entry.path + ".meta: " + meta.error().message});
+    return meta;
+}
+
+std::expected<Guid, core::Error> AssetDatabase::mint(std::string_view path, GuidSource source) {
+    const auto normal = normalize_asset_path(path);
+    if (!normal) return std::unexpected(core::Error{"path: " + normal.error()});
+    const std::scoped_lock lock(writers_);
+    const std::shared_ptr<const Index> index = snapshot();
+    if (const IndexEntry* e = index->find_path(*normal)) return e->guid; // idempotent
+    if (is_hidden_path(*normal) || is_meta_path(*normal) || !in_roots(*normal)) {
+        return std::unexpected(core::Error{"path: '" + *normal + "' is not under an asset root, or is hidden or a meta file"});
+    }
+    const auto absolute = core::confine_to_root(root_, *normal);
+    if (!absolute) return std::unexpected(core::Error{"path: " + absolute.error().message});
+    std::error_code ec;
+    AssetType       type;
+    if (fs::is_directory(*absolute, ec)) {
+        type = AssetType{asset::AssetKind::other, true};
+    } else if (fs::is_regular_file(*absolute, ec)) {
+        type = AssetType{asset::asset_kind_from_extension(*absolute), false};
+        if (type.kind == asset::AssetKind::other) {
+            return std::unexpected(core::Error{"path: '" + *normal + "' is not a file type the engine knows as an asset"});
+        }
+    } else {
+        return std::unexpected(core::Error{"path: no file or folder '" + *normal + "' in the project"});
+    }
+    const std::string meta_path = meta_path_for(*normal);
+    if (fs::exists(root_ / core::path_from_utf8(meta_path), ec)) {
+        return std::unexpected(core::Error{"'" + meta_path + "' exists but is not valid; fix or delete it (see the scan diagnostics)"});
+    }
+    if (!source) source = random_guid;
+    Guid guid;
+    do {
+        guid = source();
+    } while (guid.is_null() || index->find_guid(guid) != nullptr);
+    AssetMeta meta;
+    meta.guid = guid;
+    meta.type = type;
+    const std::string text = serialize_meta(meta);
+    if (auto ok = core::write_confined(root_, meta_path, std::as_bytes(std::span<const char>(text.data(), text.size()))); !ok) {
+        return std::unexpected(core::Error{"cannot write '" + meta_path + "': " + ok.error().message});
+    }
+    std::vector<IndexEntry> entries = index->entries();
+    entries.push_back({*normal, guid, type});
+    std::vector<std::string> unmanaged = index->unmanaged();
+    std::erase_if(unmanaged, [&](const std::string& u) { return path_key(u) == path_key(*normal); });
+    publish(Index::build(std::move(entries), std::move(unmanaged), index->diagnostics()));
+    return guid;
+}
+
+} // namespace engine::asset_db
