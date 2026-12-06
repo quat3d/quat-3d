@@ -235,6 +235,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `view_record` | `view.record` | Record `count` rendered frames (every `stride`th) as numbered PNG or PPM files in a folder under the project root; replies with the file list, frame size and total bytes when the last file is written |
 | `view_record_cancel` | `view.record_cancel` | Stop the running `view_record` early (files already written stay) |
 | `asset_list` | `asset.list` | List the project's assets by kind (model, animation, texture, hdri, audio, scene, data, script, ...), folder or glob |
+| `asset_info` / `asset_mint` / `asset_resolve` | `asset.info` / `asset.mint` / `asset.resolve` | An asset's stable GUID, current path and import settings; give a file a `.meta`; resolve references (GUID + path hint) to current paths |
 | `asset_list_models` / `asset_spawn_model` | `asset.*` | Find and spawn glTF models (`asset_list_models` is the models-only form of `asset_list`) |
 | `asset_reload` | `asset.reload` | Forget a model's cached data so the next spawn reads the file again (overwritten files reload on their own) |
 | `asset_search` / `asset_fetch` | — (Poly Haven API) | Search CC0 models on Poly Haven (or, with `source`, ambientCG, Sketchfab or Poly Pizza); download a Poly Haven model (glTF + includes, size-capped, checksummed, with `LICENSE.md` / `polyhaven.json`) into `assets/meshes/polyhaven/<id>/`, cooked with `quat-cook` when it is on PATH |

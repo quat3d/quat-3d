@@ -1,0 +1,46 @@
+//! Asset identity tools (ROADMAP E2.1, docs/design/asset-db.md §7): an asset's
+//! stable GUID, its current path and import settings, and the resolution of
+//! references that name an asset by GUID and path hint. Descriptions live in
+//! `content/tools/<tool>.md`; the engine methods are documented in
+//! docs/remote-control.md ("Asset database").
+
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::CallToolResult;
+use rmcp::{tool, tool_router};
+
+use super::QuatServer;
+use super::results::to_params;
+use crate::params::{AssetInfoParams, AssetMintParams, AssetResolveParams};
+
+#[tool_router(router = asset_db_tools, vis = "pub(super)")]
+impl QuatServer {
+    #[doc = include_str!("../../content/tools/asset_info.md")]
+    #[tool]
+    async fn asset_info(&self, params: Parameters<AssetInfoParams>) -> CallToolResult {
+        self.run("asset.info", Some(to_params(&params.0))).await
+    }
+
+    #[doc = include_str!("../../content/tools/asset_mint.md")]
+    #[tool]
+    async fn asset_mint(&self, params: Parameters<AssetMintParams>) -> CallToolResult {
+        self.run("asset.mint", Some(to_params(&params.0))).await
+    }
+
+    #[doc = include_str!("../../content/tools/asset_resolve.md")]
+    #[tool]
+    async fn asset_resolve(&self, params: Parameters<AssetResolveParams>) -> CallToolResult {
+        self.run("asset.resolve", Some(to_params(&params.0))).await
+    }
+}
+
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::Asset;
+use super::policy::{Policy, read, write};
+
+/// The policy row of every tool in this group.
+pub(super) const POLICIES: &[Policy] = &[
+    read("asset_info", "Asset identity", Asset),
+    write("asset_mint", "Give asset a GUID", Asset, true),
+    read("asset_resolve", "Resolve asset references", Asset).large(),
+];

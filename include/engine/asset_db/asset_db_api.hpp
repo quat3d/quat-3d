@@ -33,10 +33,15 @@ struct ApiError {
 // disk. Does not mint; D7's duplicate repair applies.
 [[nodiscard]] std::expected<void, ApiError> refresh(AssetDatabase& db);
 
-// {path | guid, mint?} -> {guid, path, kind, managed, import, folder?, warnings?}.
-// A file without a meta is {path, kind, managed: false, guid: null} unless
-// `mint` is true, which writes its `.meta` first.
+// {path | guid} -> {guid, path, kind, managed, import, folder?, warnings?}.
+// A file without a meta is {path, kind, managed: false, guid: null}. Read-only
+// apart from the refresh (cache, duplicate repair).
 [[nodiscard]] std::expected<nlohmann::json, ApiError> asset_info(AssetDatabase& db, const nlohmann::json& params);
+
+// {path} -> {guid, path, kind, created}: gives an asset file (or a folder, which
+// makes it an asset folder) a `.meta`. Idempotent: `created` is false when it
+// already had one.
+[[nodiscard]] std::expected<nlohmann::json, ApiError> asset_mint(AssetDatabase& db, const nlohmann::json& params);
 
 // {refs: [ref...]} -> {resolved: [{guid, path, state, managed, kind?}]}. A ref is
 // a path string, "guid:<hex>", or {guid?, path?}; `state` is ok, stale_hint or

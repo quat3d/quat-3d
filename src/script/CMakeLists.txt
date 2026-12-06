@@ -19,6 +19,7 @@ add_library(engine_script STATIC
     script_files.cpp
     script_camera.cpp)
 target_link_libraries(engine_script PUBLIC engine_flags engine_core engine_input engine_scene engine_physics)
+target_link_libraries(engine_script PRIVATE engine_asset_db)
 target_link_libraries(engine_script PRIVATE sol2::sol2 quat3d_deps::lua)
 # SYSTEM: the vcpkg include directory holds every dependency's headers.
 target_include_directories(engine_script SYSTEM PRIVATE ${LUA_INCLUDE_DIR})

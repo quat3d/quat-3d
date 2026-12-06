@@ -42,7 +42,7 @@ TEST(AssetDbApi, InfoByPathAndByGuid) {
     EXPECT_EQ((*by_guid)["path"], "assets/a.png");
 }
 
-TEST(AssetDbApi, InfoOnAFileWithoutAMetaOffersToMintIt) {
+TEST(AssetDbApi, InfoOnAFileWithoutAMetaNeverMintsMintDoes) {
     Fixture f;
     auto    bare = asset_info(f.db, json{{"path", "assets/bare.png"}});
     ASSERT_TRUE(bare.has_value()) << bare.error().message;
@@ -50,11 +50,20 @@ TEST(AssetDbApi, InfoOnAFileWithoutAMetaOffersToMintIt) {
     EXPECT_TRUE((*bare)["guid"].is_null());
     EXPECT_EQ((*bare)["kind"], "texture");
     EXPECT_FALSE(f.p.exists("assets/bare.png.meta")) << "info alone never writes";
-    auto minted = asset_info(f.db, json{{"path", "assets/bare.png"}, {"mint", true}});
+    auto minted = asset_mint(f.db, json{{"path", "assets/bare.png"}});
     ASSERT_TRUE(minted.has_value()) << minted.error().message;
-    EXPECT_EQ((*minted)["managed"], true);
+    EXPECT_EQ((*minted)["created"], true);
     EXPECT_EQ((*minted)["guid"].get<std::string>().size(), 32U);
     EXPECT_TRUE(f.p.exists("assets/bare.png.meta"));
+    auto info = asset_info(f.db, json{{"guid", (*minted)["guid"]}});
+    ASSERT_TRUE(info.has_value()) << info.error().message;
+    EXPECT_EQ((*info)["path"], "assets/bare.png");
+    auto again = asset_mint(f.db, json{{"path", "assets/bare.png"}});
+    ASSERT_TRUE(again.has_value());
+    EXPECT_EQ((*again)["created"], false);
+    EXPECT_EQ((*again)["guid"], (*minted)["guid"]);
+    EXPECT_FALSE(asset_mint(f.db, json::object()).has_value());
+    EXPECT_FALSE(asset_mint(f.db, json{{"path", "assets/none.png"}}).has_value());
 }
 
 TEST(AssetDbApi, InfoErrorsNameTheProblem) {
@@ -72,7 +81,7 @@ TEST(AssetDbApi, InfoErrorsNameTheProblem) {
     auto unknown_guid = asset_info(f.db, json{{"guid", guid_to_string(guid_n(99))}});
     ASSERT_FALSE(unknown_guid.has_value());
     EXPECT_EQ(unknown_guid.error().kind, ApiError::Kind::not_found);
-    EXPECT_FALSE(asset_info(f.db, json{{"guid", guid_to_string(guid_n(1))}, {"mint", true}}).has_value());
+    EXPECT_FALSE(asset_info(f.db, json{{"guid", guid_to_string(guid_n(1))}, {"mint", true}}).has_value()) << "mint is asset_mint";
 }
 
 TEST(AssetDbApi, ResolveReportsEveryState) {

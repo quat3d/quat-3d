@@ -82,8 +82,7 @@ std::expected<Json, ApiError> asset_info(AssetDatabase& db, const Json& params) 
     core::JsonFields f(params, "");
     std::string      path;
     std::string      guid_text;
-    bool             mint = false;
-    f.string("path", path, 4096).string("guid", guid_text, 64).boolean("mint", mint);
+    f.string("path", path, 4096).string("guid", guid_text, 64);
     if (auto ok = f.finish(); !ok) return invalid(ok.error().message);
     if (path.empty() == guid_text.empty()) return invalid("give exactly one of 'path' and 'guid'");
 
@@ -91,25 +90,19 @@ std::expected<Json, ApiError> asset_info(AssetDatabase& db, const Json& params) 
     if (!guid_text.empty()) {
         guid = guid_from_string(guid_text, true);
         if (!guid) return invalid("guid: expected 32 hex digits");
-        if (mint) return invalid("mint: needs a 'path' (a GUID names an asset that already has a meta)");
     } else {
         auto normal = normalize_asset_path(path);
         if (!normal) return invalid("path: " + normal.error());
         path = std::move(*normal);
     }
     if (auto ok = refresh(db); !ok) return std::unexpected(ok.error());
-    if (mint) {
-        if (auto minted = db.mint(path); !minted) {
-            return std::unexpected(ApiError{ApiError::Kind::failed, minted.error().message});
-        }
-    }
     const std::shared_ptr<const Index> index = db.snapshot();
     const IndexEntry*                  entry = guid ? index->find_guid(*guid) : index->find_path(path);
     if (entry == nullptr) {
         if (!guid && index->is_unmanaged(path)) {
             const AssetType type{asset::asset_kind_from_extension(core::path_from_utf8(path)), false};
             return Json{{"guid", nullptr}, {"path", path}, {"kind", kind_json(type)}, {"managed", false},
-                        {"note", "the file has no .meta yet; call again with mint: true to give it a GUID"}};
+                        {"note", "the file has no .meta yet; use asset.mint to give it a GUID"}};
         }
         if (guid) return std::unexpected(ApiError{ApiError::Kind::not_found, "guid: no asset has GUID " + guid_to_string(*guid)});
         return std::unexpected(ApiError{ApiError::Kind::not_found, "path: no asset '" + path + "' under the asset roots"});
@@ -129,6 +122,24 @@ std::expected<Json, ApiError> asset_info(AssetDatabase& db, const Json& params) 
             out["warnings"].push_back(d.message);
         }
     }
+    return out;
+}
+
+std::expected<Json, ApiError> asset_mint(AssetDatabase& db, const Json& params) {
+    core::JsonFields f(params, "");
+    std::string      path;
+    f.string("path", path, 4096);
+    if (auto ok = f.finish(); !ok) return invalid(ok.error().message);
+    if (path.empty()) return invalid("path: required (a file, or a folder to make an asset folder)");
+    auto normal = normalize_asset_path(path);
+    if (!normal) return invalid("path: " + normal.error());
+    if (auto ok = refresh(db); !ok) return std::unexpected(ok.error());
+    const bool created = db.snapshot()->find_path(*normal) == nullptr;
+    auto       guid = db.mint(*normal);
+    if (!guid) return std::unexpected(ApiError{ApiError::Kind::failed, guid.error().message});
+    const IndexEntry* entry = db.snapshot()->find_guid(*guid);
+    Json              out{{"guid", guid_to_string(*guid)}, {"path", *normal}, {"created", created}};
+    if (entry != nullptr) out["kind"] = kind_json(entry->type);
     return out;
 }
 
