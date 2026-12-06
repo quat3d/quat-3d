@@ -1,5 +1,6 @@
 #include "engine/renderer/dynamic_ibl.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -342,24 +343,69 @@ DynamicIbl::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
 
     // --- initial blocking cycle so views() is complete from frame one ---------
     out.cycle_params_ = initial;
+    out.prev_frame_params_ = initial;
+    out.has_prev_frame_ = true;
     out.last_cycle_start_s_ = initial.clouds.time_s;
     if (auto w = out.write_layer(initial); !w) return std::unexpected(w.error());
-    std::vector<rhi::DescriptorBuffer> dbs;
-    dbs.reserve(out.steps_in_cycle());
-    for (std::uint32_t step = 0; step < out.steps_in_cycle(); ++step) {
-        auto db = out.make_step_db(step, /*back=*/1, initial);
-        if (!db) return std::unexpected(db.error());
-        dbs.push_back(std::move(*db));
+    if (auto baked = out.bake_blocking(initial, /*back=*/1); !baked) {
+        return std::unexpected(baked.error());
     }
-    auto baked = submit_blocking(device, [&](VkCommandBuffer cmd) {
-        for (std::uint32_t step = 0; step < out.steps_in_cycle(); ++step) {
-            out.record_step(cmd, step, /*back=*/1, initial, dbs[step]);
-        }
-    });
-    if (!baked) return std::unexpected(baked.error());
     out.front_ = 1; // the cycle wrote set 1; set 0 becomes the first runtime back set
 
     return out;
+}
+
+std::expected<void, core::Error> DynamicIbl::bake_blocking(const IblCycleParams& params,
+                                                           std::uint32_t back) {
+    std::vector<rhi::DescriptorBuffer> dbs;
+    dbs.reserve(steps_in_cycle());
+    for (std::uint32_t step = 0; step < steps_in_cycle(); ++step) {
+        auto db = make_step_db(step, back, params);
+        if (!db) return std::unexpected(db.error());
+        dbs.push_back(std::move(*db));
+    }
+    const bool close_irr = irr_open_;
+    const bool close_pre = pre_open_;
+    irr_open_ = false;
+    pre_open_ = false;
+    return submit_blocking(*device_, [&](VkCommandBuffer cmd) {
+        constexpr auto cs = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        constexpr auto w = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        constexpr auto r = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+        // A cycle abandoned mid-way left its back maps open (GENERAL): put them
+        // back to the layout the full bake starts from.
+        if (close_irr) {
+            transition(cmd, sets_[back].irradiance.handle(), kGen, kRo, cs, w, kSampleStages, r, 1,
+                       6);
+        }
+        if (close_pre) {
+            transition(cmd, sets_[back].prefiltered.handle(), kGen, kRo, cs, w, kSampleStages, r,
+                       prefilter_mip_count, 6);
+        }
+        for (std::uint32_t step = 0; step < steps_in_cycle(); ++step) {
+            record_step(cmd, step, back, params, dbs[step]);
+        }
+    });
+}
+
+bool ibl_sky_jumped(const IblCycleParams& before, const IblCycleParams& now) {
+    const float cos_limit = std::cos(glm::radians(k_ibl_jump_sun_degrees));
+    if (glm::dot(glm::normalize(before.sun_to), glm::normalize(now.sun_to)) < cos_limit) return true;
+    if (probe_clouds(before) != probe_clouds(now)) return true;
+    if (before.skyview != now.skyview || before.transmittance != now.transmittance) return true;
+    if (!probe_clouds(now)) return false;
+    // The cloud layer's values (not its drift offsets): a relative change past
+    // the limit in one frame is a snap, a weather blend moves them a little.
+    const auto changed = [](const glm::vec4& a, const glm::vec4& b) {
+        for (int i = 0; i < 4; ++i) {
+            const float scale = std::max({std::abs(a[i]), std::abs(b[i]), 0.05F});
+            if (std::abs(a[i] - b[i]) > k_ibl_jump_layer_change * scale) return true;
+        }
+        return false;
+    };
+    const CloudLayerGpu& a = before.layer;
+    const CloudLayerGpu& b = now.layer;
+    return changed(a.shell, b.shell) || changed(a.medium, b.medium) || changed(a.cirrus, b.cirrus);
 }
 
 IblViewSet DynamicIbl::views() const {
@@ -474,6 +520,7 @@ void DynamicIbl::record_step(VkCommandBuffer cmd, std::uint32_t step, std::uint3
             // two cycles ago) are in the src scope.
             transition(cmd, env_.handle(), kGen, kGen, cs, w, cs, r, 1, 6);
             transition(cmd, back.irradiance.handle(), kRo, kGen, kSampleStages, r, cs, w, 1, 6);
+            irr_open_ = true;
         }
         IrradianceParams ip{};
         ip.face_size = kIrradianceSize;
@@ -482,6 +529,7 @@ void DynamicIbl::record_step(VkCommandBuffer cmd, std::uint32_t step, std::uint3
                                       groups(kIrradianceSize), conv.face_count);
         if (last_of_kind) {
             transition(cmd, back.irradiance.handle(), kGen, kRo, cs, w, kSampleStages, r, 1, 6);
+            irr_open_ = false;
         }
         return;
     }
@@ -491,6 +539,7 @@ void DynamicIbl::record_step(VkCommandBuffer cmd, std::uint32_t step, std::uint3
     if (first_of_kind) {
         transition(cmd, back.prefiltered.handle(), kRo, kGen, kSampleStages, r, cs, w,
                    prefilter_mip_count, 6);
+        pre_open_ = true;
     }
     PrefilterParams pp{};
     pp.roughness = static_cast<float>(conv.mip) / static_cast<float>(prefilter_mip_count - 1);
@@ -501,11 +550,29 @@ void DynamicIbl::record_step(VkCommandBuffer cmd, std::uint32_t step, std::uint3
     if (last_of_kind) {
         transition(cmd, back.prefiltered.handle(), kGen, kRo, cs, w, kSampleStages, r,
                    prefilter_mip_count, 6);
+        pre_open_ = false;
     }
 }
 
 std::expected<void, core::Error> DynamicIbl::add_step_to_graph(rhi::RenderGraph& graph,
                                                                const IblCycleParams& params) {
+    // A sky that jumped (a weather or season set at load or snapped, clouds
+    // toggled, the LUTs replaced): bake the whole cycle now, whatever cycle is
+    // under way, so this frame's lookups light with the new sky (#673).
+    const bool jumped = has_prev_frame_ && ibl_sky_jumped(prev_frame_params_, params);
+    prev_frame_params_ = params;
+    has_prev_frame_ = true;
+    if (jumped) {
+        ++cycle_;
+        if (auto w = write_layer(params); !w) return std::unexpected(w.error());
+        cycle_params_ = params;
+        last_cycle_start_s_ = params.clouds.time_s;
+        const std::uint32_t back = front_ ^ 1U;
+        if (auto baked = bake_blocking(params, back); !baked) return std::unexpected(baked.error());
+        front_ = back; // this frame's consumers pick up the freshly baked set
+        step_ = 0;
+        return {};
+    }
     if (step_ == 0) {
         // Between cycles: only start a new one when the inputs changed (sun or
         // cloud settings) or the clouds have drifted long enough to warrant a

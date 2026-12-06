@@ -64,6 +64,19 @@ struct IblCycleParams {
     const CloudNoisePass* noise = nullptr; // non-owning; null: no clouds in the probe
 };
 
+// A sky that changed too much in one frame for the sliced refresh to follow
+// (#673): the first frames of a scene whose weather or season is set at load,
+// a weather or season snap, clouds switched on or off, the sky LUTs replaced,
+// the sun jumping. DynamicIbl then bakes the whole cycle at once (as at
+// creation) so the first frame that shows the new sky lights with it, instead
+// of the old sky for a whole cycle. Smooth changes (the sun's motion, a
+// weather blend, the drift) change little a frame and keep the sliced cycle.
+// Compares two consecutive frames' params; the cloud layer's drift offsets
+// are not part of it.
+inline constexpr float k_ibl_jump_sun_degrees = 1.0F;    // sun angle between two frames
+inline constexpr float k_ibl_jump_layer_change = 0.15F;  // relative change of a layer value
+[[nodiscard]] bool ibl_sky_jumped(const IblCycleParams& before, const IblCycleParams& now);
+
 class DynamicIbl {
 public:
     // Builds pipelines + both map sets, bakes the BRDF LUT, and runs one full
@@ -129,6 +142,10 @@ private:
     make_step_db(std::uint32_t step, std::uint32_t back, const IblCycleParams& params);
     // The cycle's cloud layer into layer_buffers_[cycle_ % 2].
     [[nodiscard]] std::expected<void, core::Error> write_layer(const IblCycleParams& params);
+    // Bakes the whole cycle for `params` into probe set `back` in one blocking
+    // submission (creation, and a sky that jumped: ibl_sky_jumped).
+    [[nodiscard]] std::expected<void, core::Error> bake_blocking(const IblCycleParams& params,
+                                                                 std::uint32_t back);
     // Barriers + bind + dispatch for `step`, writing probe set `back`. The
     // back index is latched at record time — front_ flips before the cycle's
     // last lambda executes, so it must not be re-read here.
@@ -164,6 +181,13 @@ private:
     std::uint32_t           step_  = 0; // next step of the current cycle
     IblCycleParams          cycle_params_{};
     float                   last_cycle_start_s_ = 0.0F; // clouds.time_s clock
+    // The last frame's params, to tell a jump from a change a cycle can follow.
+    IblCycleParams          prev_frame_params_{};
+    bool                    has_prev_frame_ = false;
+    // Whether the back set's irradiance / prefiltered maps are open (GENERAL,
+    // mid-cycle): a rebuild that abandons the cycle closes them first.
+    bool                    irr_open_ = false;
+    bool                    pre_open_ = false;
 
     // Per-frame step descriptors, ring-buffered past frames-in-flight (2).
     std::array<rhi::DescriptorBuffer, 3> db_ring_;

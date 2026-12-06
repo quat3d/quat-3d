@@ -363,3 +363,89 @@ TEST(GpuDynamicIbl, SlicedStepsNeverShowAHalfUpdatedMapAndCompleteTheWholeSet) {
         }
     }
 }
+
+// #673: a scene whose sky is set at load (weather, season) or snaps must not
+// show the old sky until a sliced cycle completes: the frame that sees the
+// jump bakes the whole probe, so its lookups equal a probe created with the
+// new sky. A smooth change keeps the sliced cycle (the front set stays).
+TEST(GpuDynamicIbl, ASkyThatJumpsIsBakedWholeOnTheFrameThatSeesItAndASmoothOneIsNot) {
+    QUAT_REQUIRE_GPU(g);
+    auto atmos = r::AtmospherePass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(atmos);
+    auto noise = r::CloudNoisePass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(noise);
+    const auto params = [&](float coverage, const glm::vec3& sun) {
+        auto p = lut_sky(*atmos, sun);
+        p->clouds.enabled = true;
+        r::CloudSettings c;
+        c.coverage = coverage;
+        p->layer = r::make_cloud_layer(c, false, glm::vec3(0.0F), r::CloudLights{.sun_to = p->sun_to});
+        p->noise = &*noise;
+        return *p;
+    };
+    using Maps = std::vector<std::vector<glm::vec4>>;
+    const auto read_maps = [&](const r::DynamicIbl& p) -> std::expected<Maps, Error> {
+        Maps out;
+        for (std::uint32_t face = 0; face < 6; ++face) {
+            auto irr = quat::test::read_rgba16f(*g, p.front_irradiance_image(), 0, face,
+                                                r::ibl_irradiance_size, r::ibl_irradiance_size);
+            if (!irr) return std::unexpected(irr.error());
+            out.push_back(std::move(*irr));
+        }
+        for (std::uint32_t mip = 0; mip < r::prefilter_mip_count; ++mip) {
+            for (std::uint32_t face = 0; face < 6; ++face) {
+                const std::uint32_t size = r::ibl_prefilter_size >> mip;
+                auto pre = quat::test::read_rgba16f(*g, p.front_prefiltered_image(), mip, face,
+                                                    size, size);
+                if (!pre) return std::unexpected(pre.error());
+                out.push_back(std::move(*pre));
+            }
+        }
+        return out;
+    };
+    const glm::vec3 noon(0.3F, 1.0F, 0.3F);
+    const auto run_frame = [&](r::DynamicIbl& probe, const r::IblCycleParams& p) {
+        rhi::RenderGraph graph;
+        ASSERT_OK(probe.add_step_to_graph(graph, p));
+        ASSERT_OK(graph.compile());
+        ASSERT_OK(quat::test::submit_and_wait(g->device,
+                                              [&](VkCommandBuffer cmd) { graph.execute(cmd); }));
+    };
+
+    // The reference: a probe created with the overcast sky.
+    const r::IblCycleParams overcast = params(1.0F, noon);
+    auto reference = r::DynamicIbl::create(g->device, g->allocator, g->cache, g->shader_dir, overcast);
+    ASSERT_OK(reference);
+    auto want = read_maps(*reference);
+    ASSERT_OK(want);
+
+    // The probe starts with the clear sky (what the renderer creates it with)
+    // and the scene's overcast sky arrives on its first frame.
+    const r::IblCycleParams clear = params(0.0F, noon);
+    auto probe = r::DynamicIbl::create(g->device, g->allocator, g->cache, g->shader_dir, clear);
+    ASSERT_OK(probe);
+    auto before = read_maps(*probe);
+    ASSERT_OK(before);
+    ASSERT_NE(*before, *want) << "clear and overcast must differ for the check to mean anything";
+    run_frame(*probe, overcast);
+    auto first = read_maps(*probe);
+    ASSERT_OK(first);
+    EXPECT_EQ(*first, *want) << "the first frame after the jump does not light with the new sky";
+
+    // A smooth change (the sun a fraction of a degree) refreshes sliced: the
+    // front set does not move on that frame.
+    r::IblCycleParams drift = overcast;
+    drift.sun_to = glm::normalize(overcast.sun_to + glm::vec3(0.002F, 0.0F, 0.0F));
+    run_frame(*probe, drift);
+    auto after = read_maps(*probe);
+    ASSERT_OK(after);
+    EXPECT_EQ(*after, *first) << "a smooth change must not rebuild the whole probe";
+
+    // A jump while a sliced cycle is under way abandons it: the next frame is whole.
+    run_frame(*probe, drift); // a few sliced steps of the drift cycle
+    run_frame(*probe, drift);
+    run_frame(*probe, clear);
+    auto back = read_maps(*probe);
+    ASSERT_OK(back);
+    EXPECT_EQ(*back, *before) << "a jump mid-cycle does not rebuild the whole probe";
+}
