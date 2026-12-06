@@ -170,6 +170,37 @@ TEST(Visibility, TheSceneDrawListSkipsHiddenEntities) {
     EXPECT_EQ(scene.draw_list().size(), 3U);
 }
 
+// The views FrameRenderer::gather draws and lights with leave out Hidden
+// entities: meshes (colour, shadows, skinning, picking derive from them) and
+// point lights.
+TEST(Visibility, TheGatherViewsSkipHiddenEntities) {
+    s::Scene scene;
+    entt::registry& r = scene.registry();
+    const entt::entity group = scene.create_entity("Group");
+    const entt::entity lamp = scene.create_entity("Lamp");
+    const entt::entity crate = scene.create_entity("Crate");
+    const entt::entity free_lamp = scene.create_entity("FreeLamp");
+    ASSERT_TRUE(scene.set_parent(lamp, group));
+    r.emplace<s::PointLight>(lamp);
+    r.emplace<s::PointLight>(free_lamp);
+    r.emplace<s::MeshRenderer>(crate);
+    r.emplace<s::MeshRenderer>(lamp);
+    const auto count = [&] {
+        std::size_t meshes = 0;
+        std::size_t lights = 0;
+        for (auto it : s::drawable_mesh_view(r).each()) { (void)it; ++meshes; }
+        for (auto it : s::lighting_point_light_view(r).each()) { (void)it; ++lights; }
+        return std::pair{meshes, lights};
+    };
+    scene.tick(0.016F);
+    EXPECT_EQ(count(), (std::pair<std::size_t, std::size_t>{2U, 2U}));
+    r.emplace<s::Visibility>(group, s::Visibility{.visible = false});
+    r.emplace<s::Visibility>(crate, s::Visibility{.enabled = false});
+    scene.tick(0.016F);
+    EXPECT_EQ(count(), (std::pair<std::size_t, std::size_t>{0U, 1U}))
+        << "the hidden group's lamp and the disabled crate are gone; the free lamp stays";
+}
+
 // A scene file round trip: encode, re-apply strictly to a fresh entity.
 TEST(Visibility, TheCodecRoundTrips) {
     entt::registry r;
