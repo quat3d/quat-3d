@@ -26,6 +26,12 @@ fn handler(method: &str, params: &Value) -> Action {
         "asset.list" => Action::Reply(json!({
             "assets": [{"path": "assets/audio/hit.wav", "kind": "audio", "bytes": 100}],
             "searched": ["assets"]})),
+        "assets.missing" => Action::Reply(json!({
+            "manifests": [{"manifest": "assets/showcase/x/assets.json",
+                           "fetch": "python3 scripts/fetch-polyhaven.py assets/showcase/x/assets.json",
+                           "referenced": 2,
+                           "missing": [{"asset": "oak", "path": "assets/meshes/polyhaven/oak/oak.glb"}]}],
+            "missing_total": 1, "referenced_total": 2})),
         _ => Action::Error(-32601, format!("unknown method '{method}'")),
     }
 }
@@ -69,6 +75,7 @@ async fn parity_tools_are_listed_with_descriptions() {
         "input_inject_device",
         "asset_list",
         "asset_list_models",
+        "asset_missing",
     ] {
         let tool = tools
             .iter()
@@ -150,5 +157,18 @@ async fn asset_list_forwards_filters() {
     let r = call(&client, "asset_list", json!({})).await;
     assert_eq!(r.is_error, Some(false), "{}", text(&r));
     assert_eq!(engine.last_params("asset.list"), Some(json!({})));
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn asset_missing_reports_the_manifest_and_its_fetch_command() {
+    let engine = MockEngine::start(None, handler).await;
+    let client = connect(&engine.addr_string()).await;
+
+    let r = call(&client, "asset_missing", json!({})).await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert!(text(&r).contains("fetch-polyhaven.py"), "{}", text(&r));
+    assert!(text(&r).contains("oak.glb"), "{}", text(&r));
+    assert_eq!(engine.last_params("assets.missing"), None);
     client.cancel().await.unwrap();
 }

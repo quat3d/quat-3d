@@ -24,6 +24,11 @@ python3 scripts/fetch-polyhaven.py assets/showcase/cinematic/assets.json \
   --cook-with build/release/quat-cook
 ```
 
+Open the scene before this step and the editor shows a banner naming the
+manifest and this command, and the log carries one warning per missing asset
+(the `asset_missing` MCP tool / `assets.missing` method returns the same
+list); the banner disappears once the files are there.
+
 About 560 MB is downloaded (480 MB of it the full fir tree's geometry) into
 `assets/meshes/polyhaven/`, `assets/textures/polyhaven/` and
 `assets/hdri/polyhaven/`, exactly where quat-mcp's `asset_fetch` puts

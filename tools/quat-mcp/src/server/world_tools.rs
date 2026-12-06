@@ -180,6 +180,12 @@ impl QuatServer {
         self.run("asset.list", Some(to_params(&params.0))).await
     }
 
+    #[doc = include_str!("../../content/tools/asset_missing.md")]
+    #[tool]
+    async fn asset_missing(&self) -> CallToolResult {
+        self.run("assets.missing", None).await
+    }
+
     #[doc = include_str!("../../content/tools/asset_list_models.md")]
     #[tool]
     async fn asset_list_models(&self) -> CallToolResult {
@@ -227,6 +233,7 @@ pub(super) const POLICIES: &[Policy] = &[
     write("view_record_cancel", "Cancel recording", Camera, true),
     read("asset_list", "List assets", Asset).large(),
     read("asset_list_models", "List models", Asset),
+    read("asset_missing", "Missing scene assets", Asset),
     write("asset_reload", "Reload model from disk", Asset, true),
     write("asset_spawn_model", "Spawn model", Asset, false)
         .link(Link::Entity),

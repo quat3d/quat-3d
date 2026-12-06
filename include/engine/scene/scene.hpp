@@ -18,6 +18,7 @@
 
 #include "engine/core/error.hpp"
 #include "engine/scene/animation_system.hpp"
+#include "engine/scene/asset_manifest.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/navigation.hpp"
 #include "engine/terrain/edits.hpp"
@@ -97,9 +98,18 @@ public:
         return draw_list_;
     }
 
+    // The files this scene names that an asset manifest produces (#667),
+    // present or not: load_scene fills them; missing_manifest_refs() checks
+    // which are absent now (a fetch since the load is seen).
+    [[nodiscard]] const std::vector<ManifestRef>& manifest_refs() const noexcept {
+        return manifest_refs_;
+    }
+    void set_manifest_refs(std::vector<ManifestRef> refs) { manifest_refs_ = std::move(refs); }
+
 private:
     entt::registry                  registry_;
     std::vector<renderer::DrawItem> draw_list_;
+    std::vector<ManifestRef>        manifest_refs_;
 };
 
 // ---------------------------------------------------------------------------

@@ -19,7 +19,10 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/asset/asset_kind.hpp"
+#include "engine/core/json_fields.hpp"
 #include "engine/core/path_confine.hpp"
+#include "engine/scene/asset_manifest.hpp"
+#include "engine/scene/scene.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "asset_sniff.hpp"
 #include "internal.hpp"
@@ -237,9 +240,46 @@ RpcResult asset_list(Context& ctx, const Json& params) {
     return out;
 }
 
+// assets.missing (#667): which files the loaded scene names that an asset
+// manifest (assets.json) produces are absent now, grouped by manifest with its
+// fetch command. Read-only: it never runs the fetch.
+RpcResult assets_missing(Context& ctx, const Json& params) {
+    core::JsonFields f(params.is_null() ? Json::object() : params, "assets.missing");
+    if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
+    if (!ctx.services.project_root) return unavailable("project file access");
+    const fs::path root = ctx.services.project_root();
+    const auto& refs = ctx.scene->manifest_refs();
+    const auto missing = scene::missing_refs(root, refs);
+    Json manifests = Json::array();
+    for (const scene::ManifestRef& r : refs) {
+        const auto same = [&](const Json& m) { return m["manifest"] == r.manifest; };
+        const auto it = std::find_if(manifests.begin(), manifests.end(), same);
+        if (it == manifests.end()) {
+            manifests.push_back({{"manifest", r.manifest}, {"fetch", r.fetch}, {"referenced", 0},
+                                 {"missing", Json::array()}});
+        }
+    }
+    for (Json& m : manifests) {
+        for (const scene::ManifestRef& r : refs) {
+            if (r.manifest == m["manifest"]) m["referenced"] = m["referenced"].get<int>() + 1;
+        }
+        for (const scene::ManifestRef& r : missing) {
+            if (r.manifest == m["manifest"]) m["missing"].push_back({{"asset", r.asset_id}, {"path", r.path}});
+        }
+    }
+    return Json{{"manifests", std::move(manifests)}, {"missing_total", missing.size()},
+                {"referenced_total", refs.size()}};
+}
+
 } // namespace
 
 void register_asset_list_commands(RpcServer& server, const ContextPtr& ctx) {
+    server.add_method("assets.missing",
+                      "Files the loaded scene names that an assets.json manifest produces and that "
+                      "are not on disk: {} -> {manifests: [{manifest, fetch, referenced, missing: "
+                      "[{asset, path}]}], missing_total, referenced_total}. Read-only; run `fetch` "
+                      "to get them.",
+                      [ctx](const Json& p) { return assets_missing(*ctx, p); });
     server.add_method("asset.list",
                       "Project assets by kind: {kind?: model|animation|texture|hdri|audio|scene|data|"
                       "shader|script|lut|font|text|other|any, under?, glob?, limit?=1000} -> "
