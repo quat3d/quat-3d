@@ -114,7 +114,6 @@ public:
     [[nodiscard]] bool active() const { return editor_.active(); }
     // True once after the editor rebuilt its font atlas (display scale
     // change); the frame renderer must re-upload it.
-    [[nodiscard]] bool take_font_atlas_changed() { return editor_.take_font_atlas_changed(); }
 
     // ---- Input -------------------------------------------------------------
     void process_event(const SDL_Event& event);

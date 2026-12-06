@@ -4,8 +4,9 @@
 // theme, the DPI scale and the fonts built for it. Once per frame, before
 // ImGui::NewFrame, update() compares the window's SDL3 display scale with
 // the one the fonts were built for and rebuilds fonts + style on a change
-// (window moved to another monitor, OS scale changed); the renderer then
-// re-uploads the atlas (EditorLayer::take_font_atlas_changed).
+// (window moved to another monitor, OS scale changed); the renderer follows
+// ImGui's texture requests (ImGuiBackendFlags_RendererHasTextures), so the
+// rebuilt atlas needs no further call.
 
 #include <filesystem>
 
@@ -26,8 +27,8 @@ public:
     void init(DpiScale dpi, const std::filesystem::path& project_root, ThemeId theme);
 
     // Rebuilds fonts and style when the window's scale changed; returns true
-    // when the font atlas was rebuilt (the renderer must re-upload it). The
-    // rebuilt atlas is already built for the next NewFrame().
+    // when the font atlas was rebuilt (without a texture-following renderer
+    // it is already built for the next NewFrame(); see rebuild_fonts).
     [[nodiscard]] bool update();
     // The same with the scale given instead of read from the window.
     [[nodiscard]] bool update(DpiScale now);

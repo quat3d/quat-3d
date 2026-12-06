@@ -144,6 +144,8 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## Build and CI
 
+- **An installed header may not include a private one** (#660). `scene.hpp` is installed with the SDK; including the non-installed `fog_volume.hpp` from it failed CI's `layering_check`. → After touching anything under `include/engine/`, run `cmake -DROOT=$PWD -P cmake/CheckLayering.cmake` (about a second); views over private components go in a private header (`src/app/frame_views.hpp`).
+- **Local test binaries without vcpkg** (#657, #661). A GPU test binary can be linked from the check-compile libraries with `lld --unresolved-symbols=ignore-all`, compiling fastgltf + simdjson + Lua from source and cooking shaders with the real slangc into `QUAT_COOKED_SHADER_DIR` (about 15 min the first time). Jolt builds from the header clone in about 5 min with the engine's check-compile flags (`-std=c++17 -O1 -fno-exceptions -fno-rtti`), so physics tests run too. A container restart loses this harness: rebuild it before claiming a local `--validation` run (#666).
 - **A clean merge-tree is not a clean build** (#654, 2026-12-06). #654's CI
   ran before #649 merged; #649 renamed the type #654's new code used, and the
   queue build failed although `git merge-tree` was clean. → Before queueing,
@@ -978,6 +980,9 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 - **GoogleTest macros and commas:** `ASSERT_OK(f<a, b>())` breaks a
   non-variadic macro — the expected-result macros in `tests/support/` are
   variadic and stream extra context.
+- **`entt` view `size_hint()` ignores `exclude`** (#660): it is the leading pool's size. Count by iterating when a test needs the filtered number.
+- **Snapshot undo declares what an edit touches** (#656). Restore only the entities an edit names, plus the parents whose `Children` change; a whole-scene restore overwrites what the history never saw and rebuilds physics and audio. Cache before-values by a change counter if you like, but always read the after-values: a writer that forgets to mark a change would otherwise go unrecorded.
+- **Override-with-default rows drop the override at the default** (#663): when a kit row's value returns to the default, remove the stored override so the reset arrow and the data agree.
 - **GoogleTest can't print `entt::null`.** Compare against a typed
   `constexpr entt::entity k_none = entt::null;`.
 - **`std::span` deduction:** a template taking `std::span<const T<E>>`
