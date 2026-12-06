@@ -127,6 +127,17 @@ void row_context_menu(RowContext& ctx, entt::entity e) {
         }
         ctx.mutated = true;
     }
+    {
+        const auto* vis = ctx.scene.registry().try_get<scene::Visibility>(e);
+        const bool visible = vis == nullptr || vis->visible;
+        const bool enabled = vis == nullptr || vis->enabled;
+        if (ImGui::MenuItem(ui::label(visible ? icon::eye_off : icon::eye, visible ? "Hide" : "Show").c_str())) {
+            shell::set_entity_visible(ctx.scene, e, !visible, ctx.state.undo);
+        }
+        if (ImGui::MenuItem(enabled ? "Disable" : "Enable")) {
+            shell::set_entity_enabled(ctx.scene, e, !enabled, ctx.state.undo);
+        }
+    }
     if (ctx.scene.registry().all_of<scene::Parent>(e) &&
         ImGui::MenuItem(ui::label(icon::arrow_up, "Unparent").c_str())) {
         reparent(ctx.scene, e, entt::null, ctx.state.undo);
@@ -165,6 +176,23 @@ void drag_and_drop(RowContext& ctx, entt::entity e, const std::string& label) {
     }
 }
 
+// The eye at the row's right edge: shown while the row is hovered or selected
+// and always when the entity is hidden, so a hidden entity is easy to find.
+// It shows the entity's own flag; a row hidden only by an ancestor shows a
+// dim open eye (clicking it hides the entity itself).
+void visibility_toggle(RowContext& ctx, entt::entity e, bool row_hovered, bool hidden) {
+    const entt::registry& r = ctx.scene.registry();
+    const auto* vis = r.try_get<scene::Visibility>(e);
+    const bool own_visible = vis == nullptr || vis->visible;
+    if (own_visible && !hidden && !row_hovered && e != ctx.selected) return;
+    const float w = ImGui::GetFrameHeight();
+    ImGui::SameLine(ImGui::GetContentRegionMax().x - w);
+    const char* tip = own_visible ? "Hide (not drawn, children too)" : "Show";
+    if (ui::icon_button("vis", own_visible ? icon::eye : icon::eye_off, tip)) {
+        shell::set_entity_visible(ctx.scene, e, !own_visible, ctx.state.undo);
+    }
+}
+
 void draw_row(RowContext& ctx, entt::entity e, bool flat) {
     entt::registry& r = ctx.scene.registry();
     const auto* children = r.try_get<scene::Children>(e);
@@ -174,7 +202,7 @@ void draw_row(RowContext& ctx, entt::entity e, bool flat) {
     ImGui::PushID(static_cast<int>(static_cast<std::uint32_t>(e)));
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick |
                                ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_DefaultOpen |
-                               ImGuiTreeNodeFlags_FramePadding;
+                               ImGuiTreeNodeFlags_FramePadding | ImGuiTreeNodeFlags_AllowOverlap;
     if (leaf) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
     if (e == ctx.selected) flags |= ImGuiTreeNodeFlags_Selected;
     const bool renaming = ctx.state.renaming == e;
@@ -183,6 +211,10 @@ void draw_row(RowContext& ctx, entt::entity e, bool flat) {
     // it so the icon can carry its own tint.
     const bool open = ImGui::TreeNodeEx("##node", flags);
     const bool toggled = ImGui::IsItemToggledOpen();
+    // The row's rectangle rather than the item's hover state: the eye overlaps
+    // the node (AllowOverlap) and takes the hover while the pointer is on it.
+    const bool row_hovered = ImGui::IsWindowHovered() &&
+                             ImGui::IsMouseHoveringRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
     if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !toggled) ctx.selected = e;
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && leaf) {
         begin_rename(ctx.state, ctx.scene, e);
@@ -196,11 +228,19 @@ void draw_row(RowContext& ctx, entt::entity e, bool flat) {
         ui::text_colored(icon_tint(r, e), glyph);
         ImGui::SameLine(0.0F, ui::scaled(ui::Spacing::xs));
     }
+    const bool hidden = r.all_of<scene::Hidden>(e);
+    const bool disabled = r.all_of<scene::Disabled>(e);
     if (renaming && !ctx.mutated) {
         rename_field(ctx, e);
+    } else if (hidden || disabled) {
+        // Hidden / disabled (own or inherited): a dimmed name, disabled also struck-through-grey.
+        ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(ui::tokens().text_secondary));
+        ImGui::TextUnformatted(label.c_str());
+        ImGui::PopStyleColor();
     } else {
         ImGui::TextUnformatted(label.c_str());
     }
+    visibility_toggle(ctx, e, row_hovered, hidden);
 
     if (open && !leaf) {
         if (!ctx.mutated) {

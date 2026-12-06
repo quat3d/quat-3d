@@ -67,6 +67,44 @@ TEST(SceneActionsUndo, DuplicateUndoesAndRedoes) {
     EXPECT_EQ(f.reg().view<s::Transform>().size(), before + 1);
 }
 
+// E8.4b4: the hierarchy's hide / disable toggles are undo steps and keep the
+// Visibility component minimal.
+TEST(SceneActionsUndo, HidingAnEntityIsAnUndoStep) {
+    Fixture f;
+    const entt::entity e = f.scene.create_entity("lamp");
+    EXPECT_FALSE(f.reg().all_of<s::Visibility>(e));
+    ASSERT_TRUE(sh::set_entity_visible(f.scene, e, false, &f.undo));
+    ASSERT_TRUE(f.reg().all_of<s::Visibility>(e));
+    EXPECT_FALSE(f.reg().get<s::Visibility>(e).visible);
+    EXPECT_TRUE(f.reg().get<s::Visibility>(e).enabled);
+    EXPECT_EQ(f.undo.undo_label(), "Hide lamp");
+    ASSERT_TRUE(f.undo.undo(f.scene).has_value());
+    EXPECT_FALSE(f.reg().all_of<s::Visibility>(f.reg().view<s::Name>().front())) << "back to the default";
+    ASSERT_TRUE(f.undo.redo(f.scene).has_value());
+    const entt::entity again = f.reg().view<s::Visibility>().front();
+    EXPECT_FALSE(f.reg().get<s::Visibility>(again).visible);
+}
+
+TEST(SceneActionsUndo, ShowingTheLastFlagDropsTheComponent) {
+    Fixture f;
+    const entt::entity e = f.scene.create_entity("lamp");
+    ASSERT_TRUE(sh::set_entity_enabled(f.scene, e, false, &f.undo));
+    ASSERT_TRUE(sh::set_entity_visible(f.scene, e, false, &f.undo));
+    ASSERT_TRUE(sh::set_entity_enabled(f.scene, e, true, &f.undo));
+    ASSERT_TRUE(f.reg().all_of<s::Visibility>(e)) << "still hidden";
+    ASSERT_TRUE(sh::set_entity_visible(f.scene, e, true, &f.undo));
+    EXPECT_FALSE(f.reg().all_of<s::Visibility>(e)) << "both default again: no component";
+}
+
+TEST(SceneActionsUndo, AnUnchangedOrInvalidToggleChangesNothing) {
+    Fixture f;
+    const entt::entity e = f.scene.create_entity("lamp");
+    EXPECT_FALSE(sh::set_entity_visible(f.scene, e, true, &f.undo)) << "already visible";
+    EXPECT_FALSE(sh::set_entity_enabled(f.scene, entt::null, false, &f.undo));
+    EXPECT_EQ(f.undo.stack.undo_count(), 0U);
+    EXPECT_FALSE(f.reg().all_of<s::Visibility>(e));
+}
+
 TEST(SceneActionsUndo, ReparentKeepsParentAndChildrenConsistentThroughUndoAndRedo) {
     Fixture f;
     const entt::entity a = f.scene.create_entity("a");
