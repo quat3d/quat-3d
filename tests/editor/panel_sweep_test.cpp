@@ -153,10 +153,19 @@ TEST_F(EditorPanelSweep, RealPanelsHaveNoDuplicateIds) {
     const entt::entity e = p.scene.create_entity("Everything");
     for (const char* c : {"primitive", "point_light", "camera", "collider", "rigidbody",
                           "audio_source", "audio_listener", "nav_agent", "patrol", "behavior",
-                          "grass", "dir_light"}) {
+                          "grass", "dir_light", "particle_emitter"}) {
         ASSERT_OK(s::apply_component(r, e, c, json::object(), false)) << c;
     }
     ASSERT_OK(s::apply_component(r, e, "material", json{{"roughness", 0.3}}, false));
+    // An emitter with a collision block (drawn only while collide is on) and
+    // every curve at its maximum length.
+    {
+        auto& emitter = r.get<s::ParticleEmitter>(e).settings;
+        emitter.collide = true;
+        emitter.shape = engine::renderer::ParticleShape::cone;
+        emitter.size_keys = engine::renderer::particle_curve_keys;
+    }
+    const engine::renderer::ParticleEmitterSettings emitter_before = r.get<s::ParticleEmitter>(e).settings;
     // The Animation panel scrubs an Animator (no clip: length 0 s).
     r.emplace<s::Animator>(e);
     p.selected = e;
@@ -183,6 +192,13 @@ TEST_F(EditorPanelSweep, RealPanelsHaveNoDuplicateIds) {
     EXPECT_FALSE(p.navmesh_request) << "hovering never presses Build navmesh";
     EXPECT_FALSE(p.overlays.colliders) << "hovering never toggles an overlay";
     EXPECT_FALSE(p.overlays.joints) << "hovering never flips the joints overlay";
+    {
+        const auto& after = r.get<s::ParticleEmitter>(e).settings;
+        EXPECT_EQ(after.seed, emitter_before.seed) << "hovering never edits an emitter";
+        EXPECT_EQ(after.size_keys, emitter_before.size_keys);
+        EXPECT_EQ(after.collide, emitter_before.collide);
+        EXPECT_EQ(after.rate, emitter_before.rate);
+    }
 }
 
 } // namespace
