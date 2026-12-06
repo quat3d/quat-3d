@@ -122,6 +122,9 @@ std::optional<OceanFrame> frame_ocean(const entt::registry& r) {
     if (e == entt::null) return std::nullopt;
     const Ocean& o = r.get<Ocean>(e);
     if (!o.enabled) return std::nullopt;
+    // A hidden ocean (E8.4b) is not drawn; its waves still drive buoyancy
+    // (find_ocean) until it is disabled.
+    if (r.all_of<Hidden>(e)) return std::nullopt;
     OceanFrame f;
     f.surface = ocean_surface(o, weather_wind(r));
     if (!water::valid_layout(f.surface.layout)) return std::nullopt;
