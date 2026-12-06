@@ -166,8 +166,8 @@ void ParticleRuntime::add_to_graph(engine::rhi::RenderGraph& graph, const entt::
     // CPU side of the particle simulation: emitter bookkeeping (spawn
     // budget, pool ranges, flipbooks) before the GPU passes simulate.
     QUAT_ZONE_C("particle_emitters", engine::core::ProfileCategory::system);
-    const auto view =
-        registry.view<const engine::scene::Transform, const engine::scene::ParticleEmitter>();
+    // Hidden emitters (E8.4b) leave the table like deleted ones: no spawns, no draw.
+    const auto view = engine::scene::visible_particle_emitters(registry);
     if (table_.size() == 0 && view.begin() == view.end()) return;
     if (in.gbuffer == nullptr || in.camera == nullptr || !ensure_pass()) return;
 

@@ -210,7 +210,8 @@ void bind_nodes(const entt::registry& registry, entt::entity root, const ModelNo
 } // namespace
 
 void node_animation_system(entt::registry& registry, float dt) {
-    for (auto [e, anim] : registry.view<Animator>().each()) {
+    // A disabled model (E8.4b) holds its pose: its clock does not advance.
+    for (auto [e, anim] : registry.view<Animator>(entt::exclude<Disabled>).each()) {
         playback::advance_clock(anim, dt);
 
         const auto* model = registry.try_get<ModelNode>(e);

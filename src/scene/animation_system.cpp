@@ -279,7 +279,8 @@ void skin_animation_system(entt::registry& registry, float dt, const FootGroundP
         if (std::find(models.begin(), models.end(), m) == models.end()) models.push_back(m);
     };
 
-    for (const entt::entity e : registry.view<SkinnedMesh, Transform>()) {
+    // A disabled skin (E8.4b) keeps its last pose.
+    for (const entt::entity e : registry.view<SkinnedMesh, Transform>(entt::exclude<Disabled>)) {
         const SkinnedMesh& skinned = registry.get<SkinnedMesh>(e);
         if (!skinned.skeleton.valid() || !skinned.skeleton.is_loaded()) continue;
         const animation::SkeletonAsset& skeleton = *skinned.skeleton;
