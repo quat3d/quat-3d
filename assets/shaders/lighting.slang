@@ -508,9 +508,10 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     snow.open = exposure;
     snow.geometric_normal = surface.normal;
     if (snow.amount > 0.0) {
-        // #669: slope is judged on the depth buffer's geometric normal.
-        snow.geometric_normal = geometric_normal(coord, width, height, depth, world_pos, v,
-                                                 surface.normal);
+        // #669: snow fills the normal map's relief toward the depth buffer's
+        // geometric normal, where the two agree (not across a silhouette).
+        float3 ng = geometric_normal(coord, width, height, depth, world_pos, v, surface.normal);
+        snow.geometric_normal = dot(ng, surface.normal) > 0.7 ? ng : surface.normal;
     }
     if (g_frame.rain_misc.x > 0.5 && snow.amount > 0.0) {
         snow.bed_height = snow_bed_height(g_rain_occlusion, g_frame.rain_origin, g_frame.rain_u,

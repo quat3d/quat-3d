@@ -110,9 +110,9 @@ TEST(SnowCover, FilteredBedIsContinuousInTheSubTexelPosition) {
 TEST(SnowCover, CoverageIsSlopeTimesBedTimesNoise) {
     w::SnowCoverInput in;
     in.amount = 0.75F;
-    in.geometric_normal_y = 1.0F;
+    in.normal_y = 1.0F;
     EXPECT_GT(w::snow_coverage(in), 0.95F);          // open flat ground
-    in.geometric_normal_y = 0.0F;
+    in.normal_y = 0.0F;
     EXPECT_NEAR(w::snow_coverage(in), 0.0F, 1e-6F);  // a wall, nothing buries it
     in.burial = 1.0F;
     EXPECT_GT(w::snow_coverage(in), 0.95F);          // a buried riser shows the pack

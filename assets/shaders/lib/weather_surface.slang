@@ -35,12 +35,12 @@
 //              bed comes from the rain-occlusion map, the depth-map view of
 //              the top surfaces a snowpack lies on (Tatarchuk 2006).
 //              Coverage is slope x bed x noise (engine/weather/snow_cover.hpp
-//              is its CPU reference): slope is judged on the GEOMETRIC normal
-//              (the depth buffer's, not the normal map's), the bed term is
+//              is its CPU reference): slope is judged on the GBuffer normal, the bed term is
 //              filtered over the occlusion map's texels (the tent of
 //              rain_exposure: no stair-stepped edge, #311), and the edge has
 //              a smoothstep thickness profile. The shaded normal keeps the
-//              geometry's shading (lit and shadowed faces differ) and gains a
+//              geometry's shading (the depth buffer's geometric normal fills
+//              the normal map's relief) (lit and shadowed faces differ) and gains a
 //              low-frequency snow-surface relief. The snow BRDF is a wrap
 //              diffuse (Green, GPU Gems ch. 16, 2004; energy normalised) with
 //              albedo 0.83-0.90 and a sparkle term (snow_sparkle).
@@ -382,8 +382,8 @@ public struct SnowLayer : ISurfaceLayer {
     // cover): scales the coverage, so the edge of a bare patch ramps over the
     // filter's width instead of snapping on once a third of the snow arrives.
     public float open;
-    // The geometric (depth-buffer) normal: slope is judged on it, not on the
-    // normal-mapped one, so a bumpy texture does not break the cover up.
+    // The geometric (depth-buffer) normal, where it agrees with the GBuffer's
+    // (else the GBuffer's): snow fills the normal map's small relief toward it.
     public float3 geometric_normal;
 
     public void apply(inout ShadingSurface s, float3 world_pos) {
@@ -397,7 +397,7 @@ public struct SnowLayer : ISurfaceLayer {
         float threshold = 1.0 - 0.8 * cover;
         float noise = (n - 0.5) * 0.8;
         float settle = saturate(cover * 3.0);
-        float mask = snow_ramp((geometric_normal.y - threshold) / SNOW_SLOPE_RAMP + noise) * settle;
+        float mask = snow_ramp((s.normal.y - threshold) / SNOW_SLOPE_RAMP + noise) * settle;
         // Buried below the snowpack's surface: the point shows that surface,
         // which lies flat on the bed and has the cover of flat ground here,
         // so a buried riser matches the ground in front of it.

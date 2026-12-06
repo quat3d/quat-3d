@@ -17,8 +17,8 @@ float snow_slope_threshold(float cover) { return 1.0F - 0.8F * saturate(cover); 
 
 float snow_settle(float cover) { return saturate(cover * 3.0F); }
 
-float snow_slope_cover(float geometric_normal_y, float cover, float noise) {
-    const float x = (geometric_normal_y - snow_slope_threshold(cover)) / k_snow_slope_ramp + noise;
+float snow_slope_cover(float normal_y, float cover, float noise) {
+    const float x = (normal_y - snow_slope_threshold(cover)) / k_snow_slope_ramp + noise;
     const float t = saturate(x);
     return t * t * (3.0F - 2.0F * t) * snow_settle(cover);
 }
@@ -42,7 +42,7 @@ float snow_burial_filtered(std::span<const float, 16> bed_height, glm::vec2 frac
 
 float snow_coverage(const SnowCoverInput& in) {
     const float cover = saturate(in.amount + in.high * saturate(in.amount * 4.0F) * 0.6F);
-    const float slope = snow_slope_cover(in.geometric_normal_y, cover, in.noise);
+    const float slope = snow_slope_cover(in.normal_y, cover, in.noise);
     // A buried point shows the snow surface lying flat on the bed: the cover
     // flat ground has here.
     const float surface = snow_slope_cover(1.0F, cover, in.noise);

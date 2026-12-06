@@ -187,7 +187,7 @@ TEST(GpuSnowCover, CoverageFollowsTheSlopeLikeTheCpuReference) {
     const float ny40 = std::cos(glm::radians(40.0F));
     w::SnowCoverInput in;
     in.amount = 1.0F;
-    in.geometric_normal_y = ny40;
+    in.normal_y = ny40;
     EXPECT_GT(w::snow_coverage(in), 0.95F);
     auto full = render(*g, *scene, 1.0F, k_to_sun, nullptr);
     auto dusting = render(*g, *scene, 0.08F, k_to_sun, nullptr);
