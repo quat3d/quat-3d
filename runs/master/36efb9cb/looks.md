@@ -4,8 +4,8 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 
 | Scene | Look | Checks | FLIP mean | Failed |
 |---|---|---|---|---|
-| `showcase-editor` | pass | 11/11 | 0.0007 | - |
-| `editor-inspector` | pass | 11/11 | 0.0008 | - |
+| `showcase-editor` | pass | 11/11 | 0.0015 | - |
+| `editor-inspector` | pass | 11/11 | 0.0016 | - |
 | `showcase` | pass | 11/11 | 0.0018 | - |
 | `terrain` | pass | 11/11 | 0.0019 | - |
 | `physics` | pass | 11/11 | 0.0037 | - |
@@ -15,7 +15,7 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 | `sunset` | pass | 11/11 | 0.0042 | - |
 | `twilight` | pass | 15/15 | 0.0017 | - |
 | `night` | pass | 12/12 | 0.0020 | - |
-| `editor-time-of-day` | pass | 11/11 | 0.0015 | - |
+| `editor-time-of-day` | pass | 11/11 | 0.0023 | - |
 | `showcase-hdri` | pass | 11/11 | 0.0028 | - |
 | `mountain-forest` | pass | 12/12 | 0.0000 | - |
 | `clouds-clear` | pass | 24/24 | 0.0040 | - |
@@ -32,6 +32,7 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 | `ocean-sunset` | pass | 11/11 | 0.0059 | - |
 | `terrain-materials` | pass | 13/13 | 0.0050 | - |
 | `terrain-forest` | pass | 11/11 | 0.0116 | - |
+| `biome-forest` | no target | 0/0 | - | - |
 | `gi-room` | no target | 0/0 | - | - |
 | `decals-courtyard` | pass | 38/38 | 0.0243 | - |
 | `gi-room-off` | no target | 0/0 | - | - |
@@ -63,17 +64,17 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0007 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0128 | <= 0.2500 | ok |
+| `reference.flip_mean` | 0.0015 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0161 | <= 0.2500 | ok |
 | `global.mean_luma` | 68.16 | [64.79, 71.53] | ok |
 | `global.median_luma` | 28.08 | [26.58, 29.58] | ok |
 | `global.p5_luma` | 20.00 | [16.00, 24.00] | ok |
 | `global.p95_luma` | 143.99 | [136.34, 151.64] | ok |
 | `global.clipped` | 0.0000 | [-0.0100, 0.0100] | ok |
 | `global.crushed` | 0.0000 | [-0.0100, 0.0100] | ok |
-| `global.contrast` | 0.2172 | [0.1959, 0.2385] | ok |
+| `global.contrast` | 0.2173 | [0.1959, 0.2385] | ok |
 | `global.chroma` | 4.10 | [2.60, 5.60] | ok |
-| `global.noise` | 8.72 | [6.48, 10.96] | ok |
+| `global.noise` | 8.76 | [6.48, 10.96] | ok |
 
 </details>
 
@@ -81,17 +82,17 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0008 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0130 | <= 0.2500 | ok |
-| `global.mean_luma` | 70.93 | [67.42, 74.46] | ok |
+| `reference.flip_mean` | 0.0016 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0165 | <= 0.2500 | ok |
+| `global.mean_luma` | 70.94 | [67.42, 74.46] | ok |
 | `global.median_luma` | 28.08 | [26.58, 29.58] | ok |
 | `global.p5_luma` | 20.00 | [16.00, 24.00] | ok |
 | `global.p95_luma` | 144.14 | [136.49, 151.79] | ok |
 | `global.clipped` | 0.0022 | [-0.0078, 0.0122] | ok |
 | `global.crushed` | 0.0020 | [-0.0080, 0.0120] | ok |
-| `global.contrast` | 0.2198 | [0.1982, 0.2414] | ok |
+| `global.contrast` | 0.2199 | [0.1982, 0.2414] | ok |
 | `global.chroma` | 4.59 | [3.09, 6.09] | ok |
-| `global.noise` | 10.78 | [8.03, 13.53] | ok |
+| `global.noise` | 10.83 | [8.03, 13.53] | ok |
 
 </details>
 
@@ -282,17 +283,17 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0015 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0165 | <= 0.2500 | ok |
-| `global.mean_luma` | 62.71 | [59.51, 65.91] | ok |
+| `reference.flip_mean` | 0.0023 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0219 | <= 0.2500 | ok |
+| `global.mean_luma` | 62.72 | [59.51, 65.91] | ok |
 | `global.median_luma` | 28.08 | [26.58, 29.58] | ok |
 | `global.p5_luma` | 20.00 | [16.00, 24.00] | ok |
-| `global.p95_luma` | 153.41 | [144.75, 162.09] | ok |
+| `global.p95_luma` | 154.08 | [144.75, 162.09] | ok |
 | `global.clipped` | 0.0001 | [-0.0099, 0.0101] | ok |
 | `global.crushed` | 0.0000 | [-0.0100, 0.0100] | ok |
-| `global.contrast` | 0.1963 | [0.1758, 0.2168] | ok |
+| `global.contrast` | 0.1964 | [0.1758, 0.2168] | ok |
 | `global.chroma` | 9.78 | [8.28, 11.28] | ok |
-| `global.noise` | 10.26 | [7.63, 12.89] | ok |
+| `global.noise` | 10.31 | [7.63, 12.89] | ok |
 
 </details>
 
