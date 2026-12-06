@@ -1,0 +1,51 @@
+// asset.info, asset.mint and asset.resolve (ROADMAP E2.1, docs/design/asset-db.md §7): an
+// asset's identity — GUID, current path, kind, import settings — and the
+// resolution of references (GUID + path hint) to current paths. The logic is
+// engine/asset_db/asset_db_api.hpp, shared with the Lua `assets` table; this
+// file only maps its errors to RPC codes.
+
+#include "engine/asset_db/asset_db_api.hpp"
+#include "internal.hpp"
+
+namespace engine::remote::world {
+
+namespace {
+
+[[nodiscard]] std::unexpected<RpcError> rpc_error(const asset_db::ApiError& e) {
+    using Kind = asset_db::ApiError::Kind;
+    switch (e.kind) {
+    case Kind::invalid_params: return rpc_fail(rpc_code::invalid_params, e.message);
+    case Kind::not_found: return rpc_fail(rpc_code::not_found, e.message);
+    case Kind::failed: break;
+    }
+    return rpc_fail(rpc_code::failed, e.message);
+}
+
+using Api = std::expected<Json, asset_db::ApiError> (*)(asset_db::AssetDatabase&, const Json&);
+
+[[nodiscard]] RpcResult call(Context& ctx, Api api, const Json& params) {
+    if (!ctx.services.project_root) return unavailable("project file access");
+    const auto db = asset_db::shared_database(ctx.services.project_root());
+    auto       out = api(*db, params);
+    if (!out) return rpc_error(out.error());
+    return std::move(*out);
+}
+
+} // namespace
+
+void register_asset_db_commands(RpcServer& server, const ContextPtr& ctx) {
+    server.add_method("asset.info",
+                      "An asset's identity: {path | guid} -> {guid, path, kind, managed, import, folder?, warnings?}. "
+                      "A file without a .meta answers {managed: false, guid: null}; asset.mint gives it one.",
+                      [ctx](const Json& p) { return call(*ctx, &asset_db::asset_info, p); });
+    server.add_method("asset.mint",
+                      "Gives an asset file a .meta (a stable GUID): {path} -> {guid, path, kind, created}. "
+                      "Idempotent; a folder becomes an asset folder.",
+                      [ctx](const Json& p) { return call(*ctx, &asset_db::asset_mint, p); });
+    server.add_method("asset.resolve",
+                      "Resolves references to current paths: {refs: [path | \"guid:<hex>\" | {guid?, path?}]} -> "
+                      "{resolved: [{guid, path, state: ok|stale_hint|missing, managed, kind?}]}.",
+                      [ctx](const Json& p) { return call(*ctx, &asset_db::asset_resolve, p); });
+}
+
+} // namespace engine::remote::world
