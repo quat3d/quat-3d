@@ -48,6 +48,7 @@ if(ENGINE_EDITOR)
         shell/prefs.cpp
         shell/scene_actions.cpp
         shell/stats_panel.cpp
+        shell/asset_banner.cpp
         shell/status_bar.cpp
         shell/toolbar.cpp
         shell/viewport.cpp

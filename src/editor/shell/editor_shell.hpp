@@ -22,6 +22,7 @@
 #include <entt/entity/entity.hpp>
 #include <imgui.h>
 
+#include "asset_banner.hpp"
 #include "capture_mode.hpp"
 #include "../asset_browser.hpp"
 #include "../panels/inspector_parts.hpp"
@@ -115,6 +116,7 @@ public:
     // ---- State shared with the shell's own files ----------------------------
     // (public so menu.cpp / toolbar.cpp / ... stay free functions over it)
     CommandRegistry          commands;
+    AssetBanner              asset_banner; // #667: missing manifest assets
     const EditorContext*     ctx = nullptr; // valid during draw()
     std::filesystem::path    project_root;
     CaptureMode              capture;       // pinned timing text and Assets listing
