@@ -2,6 +2,7 @@
 // adding and removing components) and a structural edit (the whole scene
 // before and after, entity ids intact). CPU only.
 
+#include <array>
 #include <memory>
 #include <string>
 
@@ -11,6 +12,7 @@
 
 #include "engine/core/command_stack.hpp"
 #include "engine/scene/component_json.hpp"
+#include "engine/scene/component_registry.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/entity_edit.hpp"
 #include "engine/scene/scene.hpp"
@@ -271,6 +273,89 @@ TEST(SceneEdit, CreatingAnEntityUndoesAndRedoesWithTheSameId) {
     ASSERT_TRUE(r.valid(made)) << "redo brings the entity back under its own id";
     EXPECT_EQ(r.get<s::Name>(made).value, "made");
     EXPECT_TRUE(r.all_of<s::PointLight>(made));
+}
+
+TEST(SceneEdit, CapturingEntitiesRestoresEveryComponentExactly) {
+    s::Scene scene;
+    entt::registry& r = scene.registry();
+    const entt::entity parent = scene.create_entity("parent");
+    const entt::entity e = scene.create_entity("subject");
+    scene.set_parent(e, parent);
+    r.emplace<s::PointLight>(e).lumens = 321.0F;
+    r.emplace<s::Collider>(e, s::ColliderShape::sphere, glm::vec3(0.5F), glm::vec3(0.0F));
+    r.emplace<s::RigidBody>(e, s::BodyMotion::dynamic, 3.0F);
+    r.get<s::Transform>(e).local = glm::translate(glm::mat4(1.0F), glm::vec3(1.0F, 2.0F, 3.0F));
+    const entt::entity other = scene.create_entity("other");
+    const s::EntityValues before = s::capture_entity_values(scene, e);
+    const s::EntityValues other_before = s::capture_entity_values(scene, other);
+
+    const std::array<entt::entity, 2> touched{parent, e};
+    const s::EntitySnapshot snap = s::capture_entities(scene, touched);
+    EXPECT_EQ(snap.entities.size(), 2U);
+    r.get<s::PointLight>(e).lumens = 1.0F; // changes after the capture
+    r.destroy(e);
+    r.get<s::Name>(other).value = "edited elsewhere";
+
+    ASSERT_TRUE(s::restore_entities(scene, snap, touched).has_value());
+    ASSERT_TRUE(r.valid(e)) << "the same id comes back";
+    EXPECT_EQ(s::capture_entity_values(scene, e), before);
+    EXPECT_EQ(r.get<s::Parent>(e).entity, parent);
+    ASSERT_EQ(r.get<s::Children>(parent).entities.size(), 1U);
+    EXPECT_EQ(r.get<s::Name>(other).value, "edited elsewhere") << "outside the set: untouched";
+    EXPECT_NE(s::capture_entity_values(scene, other), other_before);
+}
+
+TEST(SceneEdit, EveryRegisteredCodecCanBeCapturedPerEntity) {
+    const s::ComponentRegistry& components = s::component_registry();
+    ASSERT_GT(components.size(), 0U);
+    for (std::size_t i = 0; i < components.size(); ++i) {
+        EXPECT_TRUE(static_cast<bool>(components.at(i).copy_entity))
+            << components.at(i).name << " has no copy_entity: undoing a structural edit would drop it";
+    }
+}
+
+TEST(SceneEdit, ARestoreFailsWhenTheIdentifierWasTakenInTheMeantime) {
+    s::Scene scene;
+    entt::registry& r = scene.registry();
+    const entt::entity e = scene.create_entity("e");
+    const std::array<entt::entity, 1> touched{e};
+    const s::EntitySnapshot snap = s::capture_entities(scene, touched);
+    r.destroy(e);
+    const entt::entity squatter = scene.create_entity("squatter"); // reuses the freed slot
+    ASSERT_TRUE(squatter != e);
+    const auto result = s::restore_entities(scene, snap, touched);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_NE(result.error().message.find("identifier"), std::string::npos);
+    EXPECT_TRUE(r.valid(squatter)) << "what took the slot is left alone";
+}
+
+TEST(SceneEdit, LinkedEntitiesAreRelinkedInPlaceNotRebuilt) {
+    s::Scene scene;
+    entt::registry& r = scene.registry();
+    const entt::entity parent = scene.create_entity("parent");
+    r.emplace<s::PointLight>(parent).lumens = 10.0F;
+    const std::array<entt::entity, 1> linked{parent};
+    const s::EntitySnapshot before = s::capture_entities(scene, {}, linked);
+    const entt::entity kid = scene.create_entity("kid");
+    ASSERT_TRUE(scene.set_parent(kid, parent));
+    r.get<s::PointLight>(parent).lumens = 77.0F; // not part of the edit: must survive
+
+    // Only the child is destroyed; the parent is relinked.
+    const std::array<entt::entity, 1> only_kid{kid};
+    ASSERT_TRUE(s::restore_entities(scene, before, only_kid).has_value());
+    EXPECT_FALSE(r.valid(kid));
+    EXPECT_TRUE(!r.all_of<s::Children>(parent) || r.get<s::Children>(parent).entities.empty());
+    EXPECT_FLOAT_EQ(r.get<s::PointLight>(parent).lumens, 77.0F);
+}
+
+TEST(SceneEdit, CapturingSkipsDeadAndRepeatedEntities) {
+    s::Scene scene;
+    const entt::entity a = scene.create_entity("a");
+    const entt::entity gone = scene.create_entity("gone");
+    scene.registry().destroy(gone);
+    const std::array<entt::entity, 4> list{a, gone, a, entt::entity{entt::null}};
+    const s::EntitySnapshot snap = s::capture_entities(scene, list);
+    EXPECT_EQ(snap.entities.size(), 1U);
 }
 
 TEST(SceneEdit, TheEntryReportsABudgetSizeThatGrowsWithTheScene) {
