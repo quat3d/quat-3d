@@ -3,14 +3,16 @@
 // DynamicIbl — incrementally refreshed environment probe (Phase 11, Slice 11.3).
 //
 // Replaces blocking IblBaker rebakes for the live scene: the probe re-renders
-// one small compute step per frame inside the render graph (env-cube faces in
-// 128x128 tiles to bound the per-frame cloud-march cost, the irradiance
-// convolution, then one prefiltered-specular mip per frame — 30 steps per
-// cycle), into the back set of two ping-ponged map sets. The front set is what
-// lighting samples; it flips when a cycle completes, so ambient/reflections
-// track the moving sun and drifting clouds with zero pipeline stalls. Between
-// cycles the probe idles unless its inputs changed or the cloud-drift cadence
-// is due. The BRDF LUT is sun-independent and baked once.
+// one small compute step per frame inside the render graph (the env cube in
+// 24 interleaved block phases, so every step marches the same mix of sky,
+// horizon and ground; the irradiance convolution a face a step and the
+// prefiltered-specular mips in slices of bounded work, ibl_schedule.hpp: 37
+// steps per cycle, none more than about 1.6x the mean, #673), into the back
+// set of two ping-ponged map sets. The front set is what lighting samples; it
+// flips when a cycle completes, so ambient/reflections track the moving sun
+// and drifting clouds with zero pipeline stalls. Between cycles the probe
+// idles unless its inputs changed or the cloud-drift cadence is due. The BRDF
+// LUT is sun-independent and baked once.
 //
 // Synchronisation: each step's pass carries its own sync2 barriers (the maps
 // are multi-mip/layer persistent images, outside the graph's resource
