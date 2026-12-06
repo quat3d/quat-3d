@@ -504,8 +504,12 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
     // and that are not on disk say so, with the manifest's fetch command,
     // instead of the scene silently drawing only what is procedural.
     {
-        const auto manifests = find_asset_manifests(options.project_root);
-        auto refs = manifest_refs(manifests, scene_asset_paths(root));
+        // A scene that names no `assets/...` path cannot use a manifest asset:
+        // skip the directory scan (find_asset_manifests walks the project).
+        const auto paths = scene_asset_paths(root);
+        const auto manifests = paths.empty() ? std::vector<AssetManifest>{}
+                                             : find_asset_manifests(options.project_root);
+        auto refs = manifest_refs(manifests, paths);
         const auto missing = missing_refs(options.project_root, refs);
         for (const ManifestRef& m : missing) {
             std::fprintf(stderr, "[scene] load_scene: '%s': missing asset '%s' (%s): %s\n",

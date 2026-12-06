@@ -99,8 +99,8 @@ public:
     }
 
     // The files this scene names that an asset manifest produces (#667),
-    // present or not: load_scene fills them; missing_manifest_refs() checks
-    // which are absent now (a fetch since the load is seen).
+    // present or not: load_scene fills them; scene::missing_refs() (asset_manifest.hpp)
+    // checks which are absent now (a fetch since the load is seen).
     [[nodiscard]] const std::vector<ManifestRef>& manifest_refs() const noexcept {
         return manifest_refs_;
     }

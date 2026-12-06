@@ -38,6 +38,11 @@ constexpr std::size_t   k_max_scan_entries = 50000; // a huge assets tree stops 
     return !s.empty() && s.find_first_of("/\\") == std::string::npos && s != "." && s != "..";
 }
 
+// Only strings that start with exactly `assets/` count: load_scene resolves
+// every asset path through core::resolve_project_path and the scene writers
+// (save_scene, the editor, the remote handlers) emit project-relative,
+// '/'-separated paths, so a `./assets/...` or backslash spelling is not a form
+// the loader accepts either, and is not tied to a manifest here.
 void collect_paths(const json& v, std::vector<std::string>& out, std::set<std::string>& seen,
                    std::size_t depth) {
     if (depth > 64) return;
