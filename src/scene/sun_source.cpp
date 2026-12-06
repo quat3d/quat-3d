@@ -43,7 +43,10 @@ SceneSun resolve_sun(const entt::registry& registry,
                                      sun.found ? sun.intensity : 0.0F};
         return out;
     }
-    if (const entt::entity e = sun_light_entity(registry); e != entt::null) {
+    // A hidden sun (E8.4b) puts the light out; other readers of
+    // sun_light_entity still find it, so it stays editable.
+    if (const entt::entity e = sun_light_entity(registry);
+        e != entt::null && !registry.all_of<Hidden>(e)) {
         out.light = registry.get<const DirectionalLight>(e);
     }
     return out;

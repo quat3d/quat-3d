@@ -303,7 +303,9 @@ void FrameRenderer::create_environment(engine::scene::Scene& scene,
     // procedural sky remains the fallback if creation fails.
     {
         glm::vec3 sun_to = glm::normalize(glm::vec3(0.4F, 1.0F, 0.3F));
-        const auto dlv = scene.registry().view<const engine::scene::DirectionalLight>();
+        // A hidden sun (E8.4b) is dark: the first visible light seeds the bake.
+        const auto dlv = scene.registry().view<const engine::scene::DirectionalLight>(
+            entt::exclude<engine::scene::Hidden>);
         for (const entt::entity e : dlv) {
             sun_to = -glm::normalize(dlv.get<const engine::scene::DirectionalLight>(e).direction);
             break;
@@ -345,7 +347,9 @@ void FrameRenderer::create_environment(engine::scene::Scene& scene,
     // failure.
     {
         glm::vec3 sun_to = glm::normalize(glm::vec3(0.4F, 1.0F, 0.3F));
-        const auto dlv = scene.registry().view<const engine::scene::DirectionalLight>();
+        // A hidden sun (E8.4b) is dark: the first visible light seeds the bake.
+        const auto dlv = scene.registry().view<const engine::scene::DirectionalLight>(
+            entt::exclude<engine::scene::Hidden>);
         for (const entt::entity e : dlv) {
             sun_to = -glm::normalize(dlv.get<const engine::scene::DirectionalLight>(e).direction);
             break;
