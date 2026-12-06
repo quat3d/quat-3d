@@ -85,8 +85,10 @@ struct ConstantTextures {
 }
 
 // A decal over the table's (-1, 0) with the three constant textures.
-[[nodiscard]] r::DecalGpu textured_decal(std::uint32_t channels) {
+[[nodiscard]] r::DecalGpu textured_decal(std::uint32_t channels,
+                                         glm::vec3 emissive = {0.0F, 0.0F, 0.0F}) {
     r::DecalLook look;
+    look.emissive = emissive;
     look.color = {1.0F, 0.6F, 0.3F, 0.8F};
     look.channels = channels;
     look.roughness = 0.8F;
@@ -151,6 +153,7 @@ struct PlainSurface {
     p.roughness_factor = s.roughness;
     p.metallic_factor = s.metallic;
     p.flags = asset::material_blend | asset::material_double_sided;
+    p.emissive_factor = {s.emission, 0.0F}; // R24.3: what the decals' emission stands for
     auto mat = asset::upload_material(p, asset::MaterialTextures{}, g.allocator, g.transfer);
     if (!mat) return std::unexpected(mat.error());
     auto mesh = quad(g, s.normal);
@@ -545,4 +548,108 @@ TEST(GpuTransparentDecals, TextureLevelFollowsTheSurfacesFootprint) {
                  std::to_string(minor) + " .. " + std::to_string(major));
     EXPECT_GE(lod, minor - 0.5F) << "a footprint too small samples a sharper level";
     EXPECT_LE(lod, major + 0.5F) << "a footprint too large samples a blurrier one";
+}
+
+// ---- R24.3: emissive decals and the receiver flag ------------------------------
+
+// The emissive channel adds light to a blended surface exactly as the same
+// radiance in the material's own emissive factor does (the reference's
+// `emission`, then a plain surface that emits it), and shows in the pixel.
+TEST(GpuTransparentDecals, EmissiveDecalAddsLightAsTheMaterialsEmissionDoes) {
+    QUAT_REQUIRE_GPU(g);
+    auto rig = make_rig(*g);
+    ASSERT_OK(rig);
+    auto textures = constant_textures(*g);
+    ASSERT_OK(textures);
+    auto mat = material(*g, false);
+    ASSERT_OK(mat);
+    const r::DecalGpu d = textured_decal(r::decal_channel_emissive, {3.0F, 1.5F, 0.5F});
+    const Reference ref = cpu_reference(d, {0.0F, 1.0F, 0.0F}, true);
+    ASSERT_GT(ref.surface.emission.x, 0.5F) << "the reference emits";
+    ASSERT_EQ(ref.surface.albedo, k_base_albedo) << "no albedo channel: the colour stays";
+
+    DrawOptions options;
+    options.to_light = mirror_light();
+    options.textures = textures->views;
+    auto got = draw(*g, *rig, *mat, std::span(&d, 1), options);
+    ASSERT_OK(got);
+    options.textures = {};
+    auto want = draw_plain(*g, *rig, ref.surface, options);
+    ASSERT_OK(want);
+    r::ForwardDecalSurface dark = ref.surface;
+    dark.emission = glm::vec3(0.0F);
+    auto unlit = draw_plain(*g, *rig, dark, options);
+    ASSERT_OK(unlit);
+    const glm::uvec2 c = pixel_of({-1.0F, k_top, 0.0F});
+    EXPECT_LT(patch_error(*got, *want, c), k_match);
+    EXPECT_GT(patch_error(*got, *unlit, c), k_sensitive) << "the glow shows in the pixel";
+}
+
+// Glass: the decal's light is the glass's own (it takes the media with the
+// reflection, like the material's emission) and is not part of the
+// transmitted scene colour, so it appears once: the same radiance as the
+// pane's emissive factor matches; twice the radiance does not.
+TEST(GpuTransparentDecals, EmissiveDecalOnGlassIsNotCountedTwiceWithTheTransmission) {
+    QUAT_REQUIRE_GPU(g);
+    auto rig = make_rig(*g);
+    ASSERT_OK(rig);
+    auto textures = constant_textures(*g);
+    ASSERT_OK(textures);
+    const r::DecalGpu d = textured_decal(r::decal_channel_emissive, {3.0F, 1.5F, 0.5F});
+    const Reference ref = cpu_reference(d, {0.0F, 1.0F, 0.0F}, true);
+    auto plain_glass = material(*g, true);
+    auto emitting = material(*g, true, true, 0, ref.surface.emission);
+    auto doubled = material(*g, true, true, 0, ref.surface.emission * 2.0F);
+    ASSERT_OK(plain_glass);
+    ASSERT_OK(emitting);
+    ASSERT_OK(doubled);
+    DrawOptions options;
+    options.to_light = mirror_light();
+    options.textures = textures->views;
+    auto got = draw(*g, *rig, *plain_glass, std::span(&d, 1), options);
+    auto once = draw(*g, *rig, *emitting, {}, options);
+    auto twice = draw(*g, *rig, *doubled, {}, options);
+    auto none = draw(*g, *rig, *plain_glass, {}, options);
+    ASSERT_OK(got);
+    ASSERT_OK(once);
+    ASSERT_OK(twice);
+    ASSERT_OK(none);
+    const glm::uvec2 c = pixel_of({-1.0F, k_top, 0.0F});
+    EXPECT_LT(patch_error(*got, *once, c), k_match);
+    EXPECT_GT(patch_error(*got, *twice, c), k_sensitive) << "counted once, not twice";
+    EXPECT_GT(patch_error(*got, *none, c), k_sensitive) << "the glass glows";
+}
+
+// A material flagged no_decals takes none: blended or glass, painting or
+// glowing, it draws as without the decal; the same material without the flag
+// is changed.
+TEST(GpuTransparentDecals, NoDecalsMaterialsAreLeftAlone) {
+    QUAT_REQUIRE_GPU(g);
+    auto rig = make_rig(*g);
+    ASSERT_OK(rig);
+    auto textures = constant_textures(*g);
+    ASSERT_OK(textures);
+    const r::DecalGpu d = textured_decal(k_all_channels | r::decal_channel_emissive,
+                                         {3.0F, 1.5F, 0.5F});
+    DrawOptions options;
+    options.to_light = mirror_light();
+    options.textures = textures->views;
+    const glm::uvec2 c = pixel_of({-1.0F, k_top, 0.0F});
+    for (const bool glass : {false, true}) {
+        SCOPED_TRACE(glass ? "glass" : "blended");
+        auto skipping = material(*g, glass, true, asset::material_no_decals);
+        auto receiving = material(*g, glass);
+        ASSERT_OK(skipping);
+        ASSERT_OK(receiving);
+        auto skipped = draw(*g, *rig, *skipping, std::span(&d, 1), options);
+        auto skipped_plain = draw(*g, *rig, *skipping, {}, options);
+        auto painted = draw(*g, *rig, *receiving, std::span(&d, 1), options);
+        auto painted_plain = draw(*g, *rig, *receiving, {}, options);
+        ASSERT_OK(skipped);
+        ASSERT_OK(skipped_plain);
+        ASSERT_OK(painted);
+        ASSERT_OK(painted_plain);
+        EXPECT_EQ(patch_error(*skipped, *skipped_plain, c), 0.0F);
+        EXPECT_GT(patch_error(*painted, *painted_plain, c), k_sensitive);
+    }
 }

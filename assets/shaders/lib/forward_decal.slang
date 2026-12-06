@@ -17,6 +17,7 @@ public struct ForwardDecalSurface {
     public float  metallic;
     public float3 normal;       // unit, world space, as the geometry faces
     public float  transmission; // KHR_materials_transmission factor
+    public float3 emission;     // light the decals add (R24.3), HDR units
 }
 
 // What a decal's textures return at the fragment (ForwardDecalSamples).
@@ -93,6 +94,9 @@ public void forward_decal_apply(inout ForwardDecalSurface s, DecalGpu d, float o
         }
         s.alpha = coverage;
         s.transmission *= 1.0 - a;
+    }
+    if ((channels & DECAL_EMISSIVE) != 0u) {
+        s.emission += d.emissive.rgb * samples.albedo.rgb * a;
     }
     if ((channels & DECAL_ROUGHNESS) != 0u) {
         s.roughness = lerp(s.roughness, d.surface.x * samples.orm.g, a);

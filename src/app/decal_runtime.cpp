@@ -7,6 +7,7 @@
 
 #include <entt/entity/registry.hpp>
 
+#include "engine/core/photometric_units.hpp"
 #include "engine/core/profile.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/scene/components.hpp"
@@ -26,6 +27,7 @@ namespace sc = engine::scene;
     look.roughness = d.roughness;
     look.metallic = d.metallic;
     look.normal_strength = d.normal_strength;
+    look.emissive = d.emissive_nits / engine::core::photometry::k_nits_per_unit;
     look.channels = d.channels & r::decal_channel_mask;
     look.angle_fade_start_deg = d.angle_fade_start;
     look.angle_fade_end_deg = d.angle_fade_end;
