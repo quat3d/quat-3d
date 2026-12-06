@@ -11,6 +11,7 @@ struct ComponentInspector<scene::Grass> {
     static constexpr const char* title = "Grass";
     static constexpr const char* codec = "grass";
     static constexpr const char* icon = icon::sprout;
+    static constexpr bool property_grid = true;
     static void draw(entt::registry&, entt::entity, scene::Grass& grass) { draw_grass(grass); }
 };
 
