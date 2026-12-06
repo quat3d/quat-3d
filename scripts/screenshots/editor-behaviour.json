@@ -1,0 +1,14 @@
+{
+  "order": 240,
+  "frames": 30,
+  "env": {
+    "QUAT_WINDOW_SIZE": "1600x900",
+    "QUAT_EDITOR_LAYOUT": "default",
+    "QUAT_EDITOR_CAPTURE": "1",
+    "QUAT_SCENE": "assets/scenes/editor_behaviour.json",
+    "QUAT_EDITOR_SELECT": "guard",
+    "QUAT_EDITOR_FOCUS": "Behaviour"
+  },
+  "caption": "Editor with the Behaviour panel in front (a guard's tree on the canvas)",
+  "editor": true
+}
