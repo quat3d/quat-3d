@@ -5,23 +5,23 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 | Scene | Look | Checks | FLIP mean | Failed |
 |---|---|---|---|---|
 | `showcase-editor` | pass | 11/11 | 0.0007 | - |
-| `editor-inspector` | pass | 11/11 | 0.0008 | - |
+| `editor-inspector` | pass | 11/11 | 0.0009 | - |
 | `showcase` | pass | 11/11 | 0.0018 | - |
 | `terrain` | pass | 11/11 | 0.0019 | - |
 | `physics` | pass | 11/11 | 0.0037 | - |
-| `cinematic` | pass | 27/27 | 0.0045 | - |
+| `cinematic` | pass | 27/27 | 0.0000 | - |
 | `sunrise` | pass | 11/11 | 0.0022 | - |
 | `noon` | pass | 11/11 | 0.0016 | - |
 | `sunset` | pass | 11/11 | 0.0042 | - |
 | `twilight` | pass | 15/15 | 0.0017 | - |
 | `night` | pass | 12/12 | 0.0020 | - |
-| `editor-time-of-day` | pass | 11/11 | 0.0015 | - |
+| `editor-time-of-day` | pass | 11/11 | 0.0016 | - |
 | `showcase-hdri` | pass | 11/11 | 0.0028 | - |
 | `mountain-forest` | pass | 12/12 | 0.0000 | - |
-| `clouds-clear` | pass | 24/24 | 0.0037 | - |
-| `clouds-cumulus` | pass | 24/24 | 0.0039 | - |
-| `clouds-overcast` | pass | 21/21 | 0.0036 | - |
-| `clouds-sunset` | pass | 24/24 | 0.0032 | - |
+| `clouds-clear` | pass | 24/24 | 0.0040 | - |
+| `clouds-cumulus` | pass | 24/24 | 0.0045 | - |
+| `clouds-overcast` | pass | 21/21 | 0.0037 | - |
+| `clouds-sunset` | pass | 24/24 | 0.0033 | - |
 | `clouds-inside-layer` | pass | 19/19 | 0.0029 | - |
 | `foggy-valley` | pass | 11/11 | 0.0034 | - |
 | `vista-haze-noon` | pass | 26/26 | 0.0035 | - |
@@ -31,9 +31,10 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 | `ocean-coast` | pass | 11/11 | 0.0049 | - |
 | `ocean-sunset` | pass | 11/11 | 0.0059 | - |
 | `terrain-materials` | pass | 13/13 | 0.0050 | - |
-| `terrain-forest` | pass | 11/11 | 0.0034 | - |
+| `terrain-forest` | pass | 11/11 | 0.0116 | - |
+| `biome-forest` | no target | 0/0 | - | - |
 | `gi-room` | no target | 0/0 | - | - |
-| `decals-courtyard` | pass | 38/38 | 0.0281 | - |
+| `decals-courtyard` | pass | 38/38 | 0.0243 | - |
 | `gi-room-off` | no target | 0/0 | - | - |
 | `gi-room-media` | no target | 0/0 | - | - |
 | `gi-room-media-off` | no target | 0/0 | - | - |
@@ -51,7 +52,7 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 | `scatter-curves` | pass | 11/11 | 0.0023 | - |
 | `morph-birds` | no target | 0/0 | - | - |
 | `foliage-backlit` | pass | 11/11 | 0.0000 | - |
-| `parallax-courtyard` | pass | 11/11 | 0.0122 | - |
+| `parallax-courtyard` | pass | 11/11 | 0.0125 | - |
 | `parallax-courtyard-off` | pass | 11/11 | 0.0035 | - |
 | `parallax-closeup` | pass | 11/11 | 0.0167 | - |
 | `parallax-closeup-off` | pass | 11/11 | 0.0031 | - |
@@ -81,9 +82,9 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0008 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0130 | <= 0.2500 | ok |
-| `global.mean_luma` | 70.93 | [67.42, 74.46] | ok |
+| `reference.flip_mean` | 0.0009 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0131 | <= 0.2500 | ok |
+| `global.mean_luma` | 70.94 | [67.42, 74.46] | ok |
 | `global.median_luma` | 28.08 | [26.58, 29.58] | ok |
 | `global.p5_luma` | 20.00 | [16.00, 24.00] | ok |
 | `global.p95_luma` | 144.14 | [136.49, 151.79] | ok |
@@ -91,7 +92,7 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 | `global.crushed` | 0.0020 | [-0.0080, 0.0120] | ok |
 | `global.contrast` | 0.2198 | [0.1982, 0.2414] | ok |
 | `global.chroma` | 4.59 | [3.09, 6.09] | ok |
-| `global.noise` | 10.78 | [8.03, 13.53] | ok |
+| `global.noise` | 10.79 | [8.03, 13.53] | ok |
 
 </details>
 
@@ -153,33 +154,33 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0045 | <= 0.0150 | ok |
-| `reference.flip_p99` | 0.0177 | <= 0.1200 | ok |
+| `reference.flip_mean` | 0.0000 | <= 0.0150 | ok |
+| `reference.flip_p99` | 0.0000 | <= 0.1200 | ok |
 | `global.mean_luma` | 117.10 | [113.63, 120.57] | ok |
 | `global.median_luma` | 90.91 | [88.28, 93.54] | ok |
-| `global.p5_luma` | 25.56 | [23.15, 27.95] | ok |
+| `global.p5_luma` | 25.55 | [23.15, 27.95] | ok |
 | `global.p95_luma` | 245.28 | [237.90, 252.66] | ok |
 | `global.clipped` | 0.0121 | [0.0061, 0.0181] | ok |
 | `global.crushed` | 0.0024 | [-0.0036, 0.0084] | ok |
 | `global.contrast` | 0.2870 | [0.2691, 0.3049] | ok |
 | `global.chroma` | 16.62 | [15.72, 17.52] | ok |
 | `global.noise` | 12.99 | [11.00, 14.98] | ok |
-| `regions.sun.mean_luma` | 191.47 | [183.29, 199.59] | ok |
+| `regions.sun.mean_luma` | 191.44 | [183.29, 199.59] | ok |
 | `regions.sun.chroma` | 10.12 | [8.62, 11.62] | ok |
-| `regions.sun.colour_delta_e` | 0.0089 | [0.0000, 3.00] | ok |
-| `regions.sky.mean_luma` | 123.52 | [118.55, 128.47] | ok |
+| `regions.sun.colour_delta_e` | 0.0041 | [0.0000, 3.00] | ok |
+| `regions.sky.mean_luma` | 123.51 | [118.55, 128.47] | ok |
 | `regions.sky.chroma` | 12.95 | [11.45, 14.45] | ok |
-| `regions.sky.colour_delta_e` | 0.0078 | [0.0000, 4.00] | ok |
-| `regions.treeline.mean_luma` | 182.36 | [174.82, 189.92] | ok |
+| `regions.sky.colour_delta_e` | 0.0010 | [0.0000, 4.00] | ok |
+| `regions.treeline.mean_luma` | 182.37 | [174.82, 189.92] | ok |
 | `regions.treeline.chroma` | 7.79 | [6.29, 9.29] | ok |
-| `regions.treeline.colour_delta_e` | 0.0079 | [0.0000, 4.00] | ok |
+| `regions.treeline.colour_delta_e` | 0.0058 | [0.0000, 4.00] | ok |
 | `regions.foreground.mean_luma` | 56.02 | [54.01, 58.03] | ok |
 | `regions.foreground.chroma` | 22.70 | [20.83, 24.57] | ok |
-| `regions.foreground.colour_delta_e` | 0.0024 | [0.0000, 3.00] | ok |
+| `regions.foreground.colour_delta_e` | 0.0032 | [0.0000, 3.00] | ok |
 | `regions.foreground.hue` | 108.74 | [100.00, 140.00] | ok |
-| `relations[0] (sun - foreground mean_luma)` | 135.45 | >= 100.00 | ok |
-| `relations[1] (treeline - foreground mean_luma)` | 126.35 | >= 80.00 | ok |
-| `relations[2] (sun - sky lab_b)` | 5.28 | >= 4.00 | ok |
+| `relations[0] (sun - foreground mean_luma)` | 135.42 | >= 100.00 | ok |
+| `relations[1] (treeline - foreground mean_luma)` | 126.34 | >= 80.00 | ok |
+| `relations[2] (sun - sky lab_b)` | 5.27 | >= 4.00 | ok |
 
 </details>
 
@@ -282,17 +283,17 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0015 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0165 | <= 0.2500 | ok |
-| `global.mean_luma` | 62.71 | [59.51, 65.91] | ok |
+| `reference.flip_mean` | 0.0016 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0167 | <= 0.2500 | ok |
+| `global.mean_luma` | 62.72 | [59.51, 65.91] | ok |
 | `global.median_luma` | 28.08 | [26.58, 29.58] | ok |
 | `global.p5_luma` | 20.00 | [16.00, 24.00] | ok |
-| `global.p95_luma` | 153.41 | [144.75, 162.09] | ok |
+| `global.p95_luma` | 153.50 | [144.75, 162.09] | ok |
 | `global.clipped` | 0.0001 | [-0.0099, 0.0101] | ok |
 | `global.crushed` | 0.0000 | [-0.0100, 0.0100] | ok |
 | `global.contrast` | 0.1963 | [0.1758, 0.2168] | ok |
 | `global.chroma` | 9.78 | [8.28, 11.28] | ok |
-| `global.noise` | 10.26 | [7.63, 12.89] | ok |
+| `global.noise` | 10.27 | [7.63, 12.89] | ok |
 
 </details>
 
@@ -337,10 +338,10 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0037 | <= 0.0150 | ok |
-| `reference.flip_p99` | 0.0134 | <= 0.1200 | ok |
+| `reference.flip_mean` | 0.0040 | <= 0.0150 | ok |
+| `reference.flip_p99` | 0.0141 | <= 0.1200 | ok |
 | `global.mean_luma` | 138.98 | [134.86, 143.12] | ok |
-| `global.median_luma` | 140.89 | [136.65, 145.13] | ok |
+| `global.median_luma` | 140.88 | [136.65, 145.13] | ok |
 | `global.p5_luma` | 83.61 | [81.07, 86.15] | ok |
 | `global.p95_luma` | 203.90 | [198.17, 209.63] | ok |
 | `global.clipped` | 0.0000 | [-0.0060, 0.0060] | ok |
@@ -350,15 +351,15 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 | `global.noise` | 2.54 | [2.13, 2.96] | ok |
 | `regions.zenith.mean_luma` | 101.31 | [97.18, 105.44] | ok |
 | `regions.zenith.chroma` | 34.33 | [30.90, 37.76] | ok |
-| `regions.zenith.colour_delta_e` | 0.0046 | [0.0000, 3.00] | ok |
+| `regions.zenith.colour_delta_e` | 0.0042 | [0.0000, 3.00] | ok |
 | `regions.zenith.hue` | 274.31 | [260.00, 290.00] | ok |
 | `regions.horizon.mean_luma` | 182.90 | [175.52, 190.28] | ok |
 | `regions.horizon.chroma` | 17.73 | [15.98, 19.48] | ok |
-| `regions.horizon.colour_delta_e` | 0.0090 | [0.0000, 3.00] | ok |
-| `regions.horizon.hue` | 244.81 | [230.00, 260.00] | ok |
+| `regions.horizon.colour_delta_e` | 0.0052 | [0.0000, 3.00] | ok |
+| `regions.horizon.hue` | 244.82 | [230.00, 260.00] | ok |
 | `regions.ground.mean_luma` | 159.52 | [153.11, 165.93] | ok |
 | `regions.ground.chroma` | 38.70 | [34.82, 42.58] | ok |
-| `regions.ground.colour_delta_e` | 0.0036 | [0.0000, 3.00] | ok |
+| `regions.ground.colour_delta_e` | 0.0040 | [0.0000, 3.00] | ok |
 | `regions.ground.hue` | 105.22 | [95.00, 115.00] | ok |
 | `relations[0] (horizon - zenith mean_luma)` | 81.59 | >= 50.00 | ok |
 
@@ -368,8 +369,8 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0039 | <= 0.0150 | ok |
-| `reference.flip_p99` | 0.0155 | <= 0.1200 | ok |
+| `reference.flip_mean` | 0.0045 | <= 0.0150 | ok |
+| `reference.flip_p99` | 0.0165 | <= 0.1200 | ok |
 | `global.mean_luma` | 135.62 | [131.48, 139.76] | ok |
 | `global.median_luma` | 138.26 | [134.02, 142.50] | ok |
 | `global.p5_luma` | 70.46 | [67.90, 73.02] | ok |
@@ -378,17 +379,17 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 | `global.crushed` | 0.0000 | [-0.0060, 0.0060] | ok |
 | `global.contrast` | 0.1771 | [0.1689, 0.1853] | ok |
 | `global.chroma` | 25.81 | [24.13, 27.49] | ok |
-| `global.noise` | 2.47 | [2.05, 2.90] | ok |
-| `regions.zenith.mean_luma` | 85.83 | [81.69, 89.97] | ok |
+| `global.noise` | 2.48 | [2.05, 2.90] | ok |
+| `regions.zenith.mean_luma` | 85.84 | [81.69, 89.97] | ok |
 | `regions.zenith.chroma` | 33.99 | [30.56, 37.42] | ok |
-| `regions.zenith.colour_delta_e` | 0.0048 | [0.0000, 3.00] | ok |
+| `regions.zenith.colour_delta_e` | 0.0039 | [0.0000, 3.00] | ok |
 | `regions.zenith.hue` | 277.17 | [260.00, 290.00] | ok |
 | `regions.clouds.mean_luma` | 192.82 | [186.90, 198.74] | ok |
 | `regions.clouds.chroma` | 8.35 | [6.27, 10.43] | ok |
-| `regions.clouds.colour_delta_e` | 0.0041 | [0.0000, 4.00] | ok |
-| `regions.ground.mean_luma` | 152.87 | [146.38, 159.36] | ok |
-| `regions.ground.chroma` | 40.67 | [36.67, 44.67] | ok |
-| `regions.ground.colour_delta_e` | 0.0018 | [0.0000, 3.00] | ok |
+| `regions.clouds.colour_delta_e` | 0.0035 | [0.0000, 4.00] | ok |
+| `regions.ground.mean_luma` | 152.86 | [146.38, 159.36] | ok |
+| `regions.ground.chroma` | 40.68 | [36.67, 44.67] | ok |
+| `regions.ground.colour_delta_e` | 0.0017 | [0.0000, 3.00] | ok |
 | `regions.ground.hue` | 104.40 | [95.00, 115.00] | ok |
 | `relations[0] (clouds - zenith mean_luma)` | 106.99 | >= 25.00 | ok |
 | `relations[1] (zenith - clouds chroma)` | 25.64 | >= 8.00 | ok |
@@ -399,8 +400,8 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0036 | <= 0.0150 | ok |
-| `reference.flip_p99` | 0.0138 | <= 0.1200 | ok |
+| `reference.flip_mean` | 0.0037 | <= 0.0150 | ok |
+| `reference.flip_p99` | 0.0142 | <= 0.1200 | ok |
 | `global.mean_luma` | 137.67 | [133.50, 141.84] | ok |
 | `global.median_luma` | 151.63 | [147.80, 155.46] | ok |
 | `global.p5_luma` | 62.07 | [59.67, 64.47] | ok |
@@ -412,13 +413,13 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 | `global.noise` | 1.58 | [1.18, 1.98] | ok |
 | `regions.clouds.mean_luma` | 201.95 | [193.63, 210.27] | ok |
 | `regions.clouds.chroma` | 2.92 | [1.42, 4.42] | ok |
-| `regions.clouds.colour_delta_e` | 0.0062 | [0.0000, 4.00] | ok |
+| `regions.clouds.colour_delta_e` | 0.0044 | [0.0000, 4.00] | ok |
 | `regions.zenith.mean_luma` | 194.75 | [190.73, 198.77] | ok |
 | `regions.zenith.chroma` | 2.26 | <= 8.00 | ok |
-| `regions.zenith.colour_delta_e` | 0.0049 | [0.0000, 3.00] | ok |
+| `regions.zenith.colour_delta_e` | 0.0059 | [0.0000, 3.00] | ok |
 | `regions.ground.mean_luma` | 75.62 | [72.16, 79.08] | ok |
 | `regions.ground.chroma` | 23.80 | [21.92, 25.68] | ok |
-| `regions.ground.colour_delta_e` | 0.0040 | [0.0000, 3.00] | ok |
+| `regions.ground.colour_delta_e` | 0.0038 | [0.0000, 3.00] | ok |
 | `regions.ground.hue` | 107.74 | [100.00, 130.00] | ok |
 
 </details>
@@ -427,8 +428,8 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0032 | <= 0.0150 | ok |
-| `reference.flip_p99` | 0.0116 | <= 0.1200 | ok |
+| `reference.flip_mean` | 0.0033 | <= 0.0150 | ok |
+| `reference.flip_p99` | 0.0117 | <= 0.1200 | ok |
 | `global.mean_luma` | 114.74 | [111.21, 118.27] | ok |
 | `global.median_luma` | 107.84 | [103.87, 111.81] | ok |
 | `global.p5_luma` | 55.42 | [53.02, 57.82] | ok |
@@ -440,16 +441,16 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 | `global.noise` | 1.87 | [1.56, 2.18] | ok |
 | `regions.sky.mean_luma` | 104.30 | [98.78, 109.82] | ok |
 | `regions.sky.chroma` | 20.88 | [18.88, 22.88] | ok |
-| `regions.sky.colour_delta_e` | 0.0034 | [0.0000, 3.00] | ok |
+| `regions.sky.colour_delta_e` | 0.0037 | [0.0000, 3.00] | ok |
 | `regions.sky.hue` | 278.04 | [260.00, 290.00] | ok |
 | `regions.lit_clouds.mean_luma` | 223.14 | [216.06, 230.22] | ok |
-| `regions.lit_clouds.chroma` | 38.83 | [37.18, 40.50] | ok |
-| `regions.lit_clouds.colour_delta_e` | 0.0012 | [0.0000, 4.00] | ok |
+| `regions.lit_clouds.chroma` | 38.84 | [37.18, 40.50] | ok |
+| `regions.lit_clouds.colour_delta_e` | 0.0017 | [0.0000, 4.00] | ok |
 | `regions.lit_clouds.hue` | 94.32 | [20.00, 100.00] | ok |
 | `regions.ground.mean_luma` | 60.31 | [58.31, 62.31] | ok |
 | `regions.ground.chroma` | 29.74 | [28.24, 31.24] | ok |
-| `regions.ground.colour_delta_e` | 0.0047 | [0.0000, 3.00] | ok |
-| `relations[0] (lit_clouds - sky lab_b)` | 59.30 | >= 40.00 | ok |
+| `regions.ground.colour_delta_e` | 0.0050 | [0.0000, 3.00] | ok |
+| `relations[0] (lit_clouds - sky lab_b)` | 59.31 | >= 40.00 | ok |
 | `relations[1] (sky - ground mean_luma)` | 43.99 | >= 30.00 | ok |
 
 </details>
@@ -671,17 +672,17 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0034 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0150 | <= 0.2500 | ok |
+| `reference.flip_mean` | 0.0116 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0319 | <= 0.2500 | ok |
 | `global.mean_luma` | 141.82 | [134.90, 148.74] | ok |
-| `global.median_luma` | 154.85 | [146.98, 162.72] | ok |
+| `global.median_luma` | 154.84 | [146.98, 162.72] | ok |
 | `global.p5_luma` | 49.98 | [45.97, 53.97] | ok |
 | `global.p95_luma` | 233.07 | [223.10, 243.04] | ok |
 | `global.clipped` | 0.0000 | [-0.0100, 0.0100] | ok |
 | `global.crushed` | 0.0000 | [-0.0100, 0.0100] | ok |
-| `global.contrast` | 0.1964 | [0.1772, 0.2156] | ok |
-| `global.chroma` | 25.47 | [22.87, 28.07] | ok |
-| `global.noise` | 11.75 | [8.74, 14.76] | ok |
+| `global.contrast` | 0.1965 | [0.1772, 0.2156] | ok |
+| `global.chroma` | 25.52 | [22.87, 28.07] | ok |
+| `global.noise` | 11.80 | [8.74, 14.76] | ok |
 
 </details>
 
@@ -689,44 +690,44 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0281 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.1995 | <= 0.2500 | ok |
-| `global.mean_luma` | 144.77 | [137.68, 152.18] | ok |
+| `reference.flip_mean` | 0.0243 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.1996 | <= 0.2500 | ok |
+| `global.mean_luma` | 144.83 | [137.68, 152.18] | ok |
 | `global.median_luma` | 120.98 | [115.62, 127.78] | ok |
 | `global.p5_luma` | 117.98 | [112.77, 124.63] | ok |
 | `global.p95_luma` | 209.43 | [198.93, 219.93] | ok |
 | `global.clipped` | 0.0000 | [-0.0100, 0.0100] | ok |
 | `global.crushed` | 0.0000 | [-0.0100, 0.0100] | ok |
-| `global.contrast` | 0.1555 | [0.1391, 0.1701] | ok |
-| `global.chroma` | 6.63 | [5.16, 8.16] | ok |
-| `global.noise` | 2.81 | [2.02, 3.37] | ok |
-| `regions.moss.mean_luma` | 91.60 | [88.02, 95.36] | ok |
-| `regions.moss.colour_delta_e` | 0.0596 | [0.0000, 4.00] | ok |
+| `global.contrast` | 0.1554 | [0.1391, 0.1701] | ok |
+| `global.chroma` | 6.62 | [5.16, 8.16] | ok |
+| `global.noise` | 2.80 | [2.02, 3.37] | ok |
+| `regions.moss.mean_luma` | 91.73 | [88.02, 95.36] | ok |
+| `regions.moss.colour_delta_e` | 0.0373 | [0.0000, 4.00] | ok |
 | `regions.moss.hue` | 127.71 | [110.00, 145.00] | ok |
-| `regions.wall.mean_luma` | 187.53 | [180.08, 195.08] | ok |
-| `regions.wall.colour_delta_e` | 0.2033 | [0.0000, 3.00] | ok |
-| `regions.grate.mean_luma` | 72.49 | [69.64, 75.44] | ok |
-| `regions.grate.colour_delta_e` | 0.0968 | [0.0000, 4.00] | ok |
-| `regions.oil.mean_luma` | 90.39 | [86.93, 94.17] | ok |
-| `regions.oil.colour_delta_e` | 0.0863 | [0.0000, 4.00] | ok |
-| `regions.crate_side.mean_luma` | 121.75 | [117.10, 126.86] | ok |
-| `regions.crate_side.chroma` | 35.89 | >= 25.00 | ok |
-| `regions.crate_side.colour_delta_e` | 0.0852 | [0.0000, 3.00] | ok |
-| `regions.arrow_head.mean_luma` | 214.71 | [206.32, 223.52] | ok |
-| `regions.arrow_head.colour_delta_e` | 0.0641 | [0.0000, 3.00] | ok |
-| `regions.arrow_shaft.mean_luma` | 201.66 | [193.91, 210.07] | ok |
-| `regions.arrow_shaft.colour_delta_e` | 0.0914 | [0.0000, 3.00] | ok |
-| `regions.crack.mean_luma` | 100.55 | [96.46, 104.50] | ok |
-| `regions.crack.colour_delta_e` | 0.1772 | [0.0000, 4.00] | ok |
-| `regions.floor.mean_luma` | 120.41 | [115.85, 125.51] | ok |
-| `regions.floor.colour_delta_e` | 0.1154 | [0.0000, 3.00] | ok |
-| `relations[0] (moss - wall chroma)` | 15.22 | >= 10.00 | ok |
-| `relations[1] (floor - grate mean_luma)` | 47.92 | >= 30.00 | ok |
-| `relations[2] (floor - oil mean_luma)` | 30.02 | >= 18.00 | ok |
-| `relations[3] (crate_side - oil mean_luma)` | 31.36 | >= 20.00 | ok |
-| `relations[4] (arrow_head - floor mean_luma)` | 94.30 | >= 60.00 | ok |
-| `relations[5] (arrow_shaft - floor mean_luma)` | 81.25 | >= 55.00 | ok |
-| `relations[6] (floor - crack mean_luma)` | 19.86 | >= 12.00 | ok |
+| `regions.wall.mean_luma` | 187.55 | [180.08, 195.08] | ok |
+| `regions.wall.colour_delta_e` | 0.1482 | [0.0000, 3.00] | ok |
+| `regions.grate.mean_luma` | 72.69 | [69.64, 75.44] | ok |
+| `regions.grate.colour_delta_e` | 0.1793 | [0.0000, 4.00] | ok |
+| `regions.oil.mean_luma` | 90.50 | [86.93, 94.17] | ok |
+| `regions.oil.colour_delta_e` | 0.0691 | [0.0000, 4.00] | ok |
+| `regions.crate_side.mean_luma` | 121.82 | [117.10, 126.86] | ok |
+| `regions.crate_side.chroma` | 35.90 | >= 25.00 | ok |
+| `regions.crate_side.colour_delta_e` | 0.0686 | [0.0000, 3.00] | ok |
+| `regions.arrow_head.mean_luma` | 214.79 | [206.32, 223.52] | ok |
+| `regions.arrow_head.colour_delta_e` | 0.0750 | [0.0000, 3.00] | ok |
+| `regions.arrow_shaft.mean_luma` | 201.62 | [193.91, 210.07] | ok |
+| `regions.arrow_shaft.colour_delta_e` | 0.1171 | [0.0000, 3.00] | ok |
+| `regions.crack.mean_luma` | 100.83 | [96.46, 104.50] | ok |
+| `regions.crack.colour_delta_e` | 0.1759 | [0.0000, 4.00] | ok |
+| `regions.floor.mean_luma` | 120.49 | [115.85, 125.51] | ok |
+| `regions.floor.colour_delta_e` | 0.0859 | [0.0000, 3.00] | ok |
+| `relations[0] (moss - wall chroma)` | 15.31 | >= 10.00 | ok |
+| `relations[1] (floor - grate mean_luma)` | 47.80 | >= 30.00 | ok |
+| `relations[2] (floor - oil mean_luma)` | 29.99 | >= 18.00 | ok |
+| `relations[3] (crate_side - oil mean_luma)` | 31.32 | >= 20.00 | ok |
+| `relations[4] (arrow_head - floor mean_luma)` | 94.31 | >= 60.00 | ok |
+| `relations[5] (arrow_shaft - floor mean_luma)` | 81.13 | >= 55.00 | ok |
+| `relations[6] (floor - crack mean_luma)` | 19.65 | >= 12.00 | ok |
 
 </details>
 
@@ -1003,8 +1004,8 @@ Renderer `lavapipe`: each capture against `tests/looks/<scene>.json` (`scripts/l
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0122 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.1067 | <= 0.2500 | ok |
+| `reference.flip_mean` | 0.0125 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.1065 | <= 0.2500 | ok |
 | `global.mean_luma` | 132.74 | [126.03, 139.29] | ok |
 | `global.median_luma` | 122.68 | [116.56, 128.82] | ok |
 | `global.p5_luma` | 59.66 | [54.88, 62.88] | ok |
