@@ -209,6 +209,18 @@ TEST(SceneActionsUndo, ReparentUndoKeepsTheNewParentsOtherChildrenInOrder) {
     EXPECT_TRUE(again[0] == k1 && again[1] == k2 && again[2] == mover);
 }
 
+TEST(SceneActionsUndo, AVisibilityToggleUndoesWithoutTouchingOtherEntities) {
+    Fixture f;
+    const entt::entity e = f.scene.create_entity("e");
+    const entt::entity lamp = f.scene.create_entity("lamp");
+    f.reg().emplace<s::PointLight>(lamp).lumens = 1.0F;
+    ASSERT_TRUE(sh::set_entity_visible(f.scene, e, false, &f.undo));
+    f.reg().get<s::PointLight>(lamp).lumens = 9.0F; // an edit the history never saw
+    ASSERT_TRUE(f.undo.undo(f.scene).has_value());
+    EXPECT_TRUE(!f.reg().all_of<s::Visibility>(e) || f.reg().get<s::Visibility>(e).visible);
+    EXPECT_FLOAT_EQ(f.reg().get<s::PointLight>(lamp).lumens, 9.0F);
+}
+
 } // namespace
 
 #endif // ENGINE_EDITOR
