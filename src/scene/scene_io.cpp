@@ -22,6 +22,7 @@
 #include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/renderer/render_settings.hpp"
+#include "engine/scene/asset_manifest.hpp"
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/gltf_loader.hpp"
@@ -497,6 +498,30 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
             return fail("load_scene: '" + core::path_to_utf8(path) + "': entities[" + std::to_string(i) +
                         "]: " + ok.error().message);
         }
+    }
+
+    // #667: files the scene names that an asset manifest (assets.json) produces
+    // and that are not on disk say so, with the manifest's fetch command,
+    // instead of the scene silently drawing only what is procedural.
+    {
+        // A scene that names no `assets/...` path cannot use a manifest asset:
+        // skip the directory scan (find_asset_manifests walks the project).
+        const auto paths = scene_asset_paths(root);
+        const auto manifests = paths.empty() ? std::vector<AssetManifest>{}
+                                             : find_asset_manifests(options.project_root);
+        auto refs = manifest_refs(manifests, paths);
+        const auto missing = missing_refs(options.project_root, refs);
+        for (const ManifestRef& m : missing) {
+            std::fprintf(stderr, "[scene] load_scene: '%s': missing asset '%s' (%s): %s\n",
+                         core::path_to_utf8(path).c_str(), m.asset_id.c_str(), m.manifest.c_str(),
+                         m.path.c_str());
+        }
+        for (std::string& line : describe_missing(missing)) {
+            line = "load_scene: '" + core::path_to_utf8(path) + "': " + line;
+            std::fprintf(stderr, "[scene] %s\n", line.c_str());
+            if (options.warnings != nullptr) options.warnings->push_back(std::move(line));
+        }
+        staging.set_manifest_refs(std::move(refs));
     }
 
     staging.tick(0.0F); // world transforms valid on return

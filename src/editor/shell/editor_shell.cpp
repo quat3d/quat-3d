@@ -579,6 +579,7 @@ void EditorShell::draw(const EditorContext& context) {
     draw_panels();
     draw_command_palette(*this);
     draw_dialogs(*this);
+    draw_asset_banner(*this); // above the panels, under the toasts
 
     // Toasts sit above the status bar, inside the work area.
     const ImGuiViewport* vp = ImGui::GetMainViewport();

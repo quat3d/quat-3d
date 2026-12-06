@@ -714,6 +714,12 @@ QUAT_SCENE=assets/scenes/cinematic_forest.json QUAT_PLAY=1 QUAT_GAME_CAMERA=1 ./
 The assets, credits, stills and the MCP recipe for building scenes like it
 are in [`docs/cinematic-showcase.md`](docs/cinematic-showcase.md).
 
+If you open the scene (or `parallax_courtyard`, whose textures come from
+`assets/showcase/parallax/assets.json`) before fetching, the engine does not
+stay silent: the log has one warning per missing asset, and the editor shows
+a banner naming the manifest and its fetch command (with a button that copies
+it). MCP clients read the same list with `asset_missing`.
+
 ### Sample models
 
 Put glTF models under `sample-assets/` (not committed) and they show up in the
