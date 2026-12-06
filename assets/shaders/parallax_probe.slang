@@ -13,12 +13,18 @@
 // depth_codec_main runs the relief-depth codec (albedo alpha, #459): each
 // item is [depth_m, alpha, 0, 0] and writes
 // [encode(depth_m) x 255, decode(alpha), 0, 0].
+// shading_codec_main runs the shading-model byte's codec (R24.3,
+// lib/shading_model.slang): each item is [alpha, model, no_decals, 0] and
+// writes [model decoded from alpha, 1 if alpha takes decals, the byte alpha
+// holds, shading_alpha_encode(model, no_decals) x 255] (the constants
+// SHADING_MODEL_MASK and SHADING_NO_DECALS follow in the next float4).
 // fade_main runs the self-shadow's fade (relief_shadow_weight): each item is
 // 2 float4, [depth_m, cos_light, texel_world, pcf_radius] [shadow, 0, 0, 0],
 // and writes [weight, relief_self_shadow(shadow, weight), 0, 0].
 
 import parallax;
 import relief_shadow;
+import shading_model;
 
 // Mirrors engine::renderer::parallax_reference_bricks (parallax.cpp): bricks
 // of 4 x 8 per uv unit, offset every other row, with sloped mortar joints.
@@ -89,6 +95,20 @@ void depth_codec_main(uint3 tid: SV_DispatchThreadID) {
     const float4 in_item = pc.rays[i];
     pc.hits[i] = float4(relief_depth_encode(in_item.x) * 255.0, relief_depth_decode(in_item.y),
                         0.0, 0.0);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void shading_codec_main(uint3 tid: SV_DispatchThreadID) {
+    const uint i = tid.x;
+    if (i >= pc.count) return;
+    const float4 in_item = pc.rays[i];
+    const float4 target = float4(0.0, 0.0, 0.0, in_item.x);
+    pc.hits[i * 2] = float4(float(shading_model_decode(target)),
+                            shading_receives_decals(target) ? 1.0 : 0.0,
+                            float(shading_code_decode(target)),
+                            shading_alpha_encode(uint(in_item.y), in_item.z > 0.5) * 255.0);
+    pc.hits[i * 2 + 1] = float4(float(SHADING_MODEL_MASK), float(SHADING_NO_DECALS), 0.0, 0.0);
 }
 
 [shader("compute")]
