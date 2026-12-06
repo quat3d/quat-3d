@@ -297,6 +297,39 @@
           "albedo"
         ]
       }
+    },
+    {
+      "name": "glow_sign",
+      "parent": -1,
+      "transform": {
+        "position": [
+          3.6,
+          0.0,
+          3.8
+        ],
+        "scale": [
+          1.2,
+          0.4,
+          2.4
+        ],
+        "rotation": [
+          0,
+          25,
+          0
+        ]
+      },
+      "decal": {
+        "albedo": "assets/decals/arrow_albedo.png",
+        "channels": [
+          "emissive"
+        ],
+        "emissive_nits": [
+          60000.0,
+          12000.0,
+          0.0
+        ],
+        "sort_order": 2
+      }
     }
   ]
 }

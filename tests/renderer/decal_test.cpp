@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -85,6 +86,19 @@ TEST(Decal, ClampsLookAndRecordsChannelsAndMirroring) {
     EXPECT_EQ(d.textures.y, r::decal_no_texture);
     EXPECT_EQ(d.textures.w, r::decal_channel_mask | r::decal_flag_mirrored);
     EXPECT_EQ(decal(box({0, 0, 0}, {1, 1, 1})).textures.w & r::decal_flag_mirrored, 0U);
+}
+
+// R24.3: the emissive radiance is clamped non-negative, bad values become 0,
+// and the record is the 176 bytes the shader reads.
+TEST(Decal, RecordsEmissiveRadiance) {
+    static_assert(sizeof(r::DecalGpu) == 176);
+    r::DecalLook look;
+    look.channels = r::decal_channel_emissive;
+    look.emissive = {2.5F, -1.0F, std::numeric_limits<float>::quiet_NaN()};
+    const r::DecalGpu d = decal(box({0, 0, 0}, {1, 1, 1}), look);
+    EXPECT_EQ(d.emissive, glm::vec4(2.5F, 0.0F, 0.0F, 0.0F));
+    EXPECT_EQ(d.textures.w & r::decal_channel_emissive, r::decal_channel_emissive);
+    EXPECT_EQ(decal(box({0, 0, 0}, {1, 1, 1})).emissive, glm::vec4(0.0F));
 }
 
 TEST(Decal, ProjectsWorldPointsIntoTheBoxAndItsTexture) {
