@@ -440,7 +440,7 @@ also flat ground at `ground_y` where no terrain is loaded), `lod_start`
 radius, `min_blade_px` 0..8 projected width below which blades thin out and
 widen (0 = off); grass v2 look: `clump_size` m 0..8 (0 = no clumps),
 `clump_strength` 0..0.9, `color_variation` 0..1, `dry_color`, `dry_fraction`
-0..1, `root_tint` 0..1, `translucency` 0..1, `ground_cover_color`, `ground_cover` 0..1 near the
+0..1, `root_tint` 0..1, `translucency` 0..1, `receive_decals` (bool, default true: decals paint the blades standing in their box; false: only the ground, R24.3), `ground_cover_color`, `ground_cover` 0..1 near the
 camera and `far_ground_cover` 0..1 from the thinning start outwards; seasons
 (R25.2, while the scene has a `season`): `season_dryness` [spring, summer,
 autumn, winter] 0..1 (how far the field has dried at the middle of each
@@ -1128,7 +1128,9 @@ scene data: `environment.*`. Field types in the schema: `boolean`, `number`,
   [0, 1], and parallax occlusion (R28) `height_scale` [0, 0.25] (relief depth
   in texture units; 0 = off; drawn only when the material has a height map,
   listed as `"height"` in `textures`) and `height_reference` [0, 1] (the
-  height-map value on the surface). On a primitive,
+  height-map value on the surface), and `decal_receiver` [0, 1] (R24.3: 1,
+  the default, takes decals; 0 skips them, for characters and foliage; stored
+  as the material's `no_decals` flag). On a primitive,
   `base_color`, `metallic`, `roughness` and `emissive_nits` write the `primitive`
   component itself (and drop a `material` override of that field); every
   other field — and every field of a glTF / code-created material — is stored
@@ -2361,7 +2363,8 @@ the albedo's alpha is the decal's shape even when the albedo channel is off;
 the orm is glTF-packed: G roughness, B metallic), `color` (tint: `"#rrggbb"`
 or linear [r, g, b]), `opacity` (0..1), `roughness` / `metallic` (0..1:
 factors on the orm texture, or the values without one), `normal_strength`
-(0..4), `channels` (any of `albedo`, `normal`, `roughness`, `metallic`;
+(0..4), `emissive_nits` (cd/m² linear [r, g, b], 0..1e6; light the `emissive` channel adds,
+coloured by the albedo texture), `channels` (any of `albedo`, `normal`, `roughness`, `metallic`, `emissive`;
 default the first three), `angle_fade` ([start, end] degrees, 0..90,
 default [60, 80]: full opacity on surfaces tilted less than start from the
 projector, none past end), `edge_fade` (0..1 of the depth fading toward the

@@ -499,17 +499,20 @@ public GBufferOut gbuffer_pack(GBufferVsOut input, SurfaceSample s, bool front_f
 
     GBufferOut o;
     // Alpha: the relief depth code (lib/relief_shadow.slang), 1.0 = no
-    // relief; gbuffer_relief_output writes the relief's.
+    // relief; gbuffer_relief_output writes the relief's. A material flagged
+    // MATERIAL_NO_DECALS sets the shading-model byte's no-decals bit
+    // (R24.3, lib/shading_model.slang).
+    const bool no_decals = (g_material.params.flags & MATERIAL_NO_DECALS) != 0;
     o.albedo    = float4(saturate(s.albedo), 1.0);
     o.normal    = oct_encode(world_n);
     o.material  = float4(saturate(s.metallic), roughness, saturate(s.occlusion), 1.0);
-    o.clearcoat = shading_standard(s.clearcoat, coat_roughness);
+    o.clearcoat = shading_standard(s.clearcoat, coat_roughness, no_decals);
     // R14.2: foliage materials shade with the two-sided foliage model, its
     // back-lighting lobe and canopy extinction in place of the coat
     // (lib/shading_model.slang).
     if ((g_material.params.flags & MATERIAL_FOLIAGE) != 0) {
         o.clearcoat = shading_foliage(g_material.params.foliage.x, g_material.params.foliage.y,
-                                      g_material.params.foliage_canopy.x);
+                                      g_material.params.foliage_canopy.x, no_decals);
     }
     o.emissive  = float4(max(s.emissive, float3(0.0)), saturate(s.transmission));
     o.velocity  = surface_velocity(input.cur_clip, input.prev_clip, pc.jitter_ndc);

@@ -1,5 +1,6 @@
 #include "particle_inspector.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -7,9 +8,12 @@
 
 #include <glm/glm.hpp>
 #include <imgui.h>
-#include <imgui_stdlib.h>
 
 #include "engine/scene/components.hpp"
+#include "ui/icons.hpp"
+#include "ui/metrics.hpp"
+#include "ui/theme.hpp"
+#include "ui/widgets.hpp"
 
 namespace engine::editor {
 
@@ -26,138 +30,184 @@ namespace r = renderer;
 }
 
 // The picker shows sRGB (what artists pick); the component stores linear.
-void color_srgb_alpha(const char* label, glm::vec4& linear) {
+bool color_srgb_alpha(const char* id, glm::vec4& linear) {
     glm::vec4 srgb(to_srgb(linear.r), to_srgb(linear.g), to_srgb(linear.b), linear.a);
-    if (ImGui::ColorEdit4(label, &srgb.x)) {
-        linear = glm::vec4(to_linear(srgb.r), to_linear(srgb.g), to_linear(srgb.b), srgb.a);
-    }
+    if (!ui::color_field(id, &srgb.x, /*alpha=*/true)) return false;
+    linear = glm::vec4(to_linear(srgb.r), to_linear(srgb.g), to_linear(srgb.b), srgb.a);
+    return true;
 }
 
-template <typename E>
-void combo(const char* label, E& value, const char* const* names, int count) {
-    int i = static_cast<int>(value);
-    if (ImGui::Combo(label, &i, names, count)) value = static_cast<E>(i);
+constexpr ui::DragSpec drag(float speed, float min, float max, const char* format) {
+    return {.speed = speed, .min = min, .max = max, .format = format};
 }
 
-void range(const char* label, glm::vec2& v, float speed, float lo, float hi, const char* fmt) {
-    ImGui::DragFloatRange2(label, &v.x, &v.y, speed, lo, hi, fmt);
+// A [min, max] pair with a reset arrow.
+void range(const char* label, glm::vec2& v, const glm::vec2& def, float speed, float lo, float hi,
+           const char* format, const char* tooltip = nullptr) {
+    (void)ui::prop_range(label, v, drag(speed, lo, hi, format), {.reset = def, .tooltip = tooltip});
 }
 
-// Up to particle_curve_keys keys; `edit` draws one key's value.
+// Up to particle_curve_keys keys, one row each: the key's position (0 start,
+// 1 end of life) and `edit`'s value widget. A row of +/- buttons grows and
+// shrinks the curve.
 template <typename Key, typename Edit>
-void curve(const char* label, std::array<Key, r::particle_curve_keys>& keys, std::uint32_t& count,
+void curve(const char* title, std::array<Key, r::particle_curve_keys>& keys, std::uint32_t& count,
            Edit&& edit) {
-    if (!ImGui::TreeNode(label)) return;
+    ui::prop_separator(title);
     for (std::uint32_t i = 0; i < count; ++i) {
         ImGui::PushID(static_cast<int>(i));
-        ImGui::SetNextItemWidth(60.0F);
+        const std::string label = "Key " + std::to_string(i + 1);
+        ui::prop_begin(label.c_str(), "Position along the particle's life (0 start, 1 end) and the value there",
+                       false, false);
+        ImGui::SetNextItemWidth(ui::scaled(64.0F));
         ImGui::DragFloat("##t", &keys[i].t, 0.01F, 0.0F, 1.0F, "t %.2f");
         ImGui::SameLine();
+        ImGui::SetNextItemWidth(-1.0F);
         edit(keys[i]);
+        (void)ui::prop_end(false, false);
         ImGui::PopID();
     }
-    if (count < r::particle_curve_keys && ImGui::SmallButton("+ key")) {
+    ui::prop_begin("", nullptr, false, false);
+    ImGui::PushID(title);
+    if (count < r::particle_curve_keys &&
+        ui::button(ui::label(icon::plus, "Add key").c_str(), ui::ButtonKind::ghost)) {
         keys[count] = keys[count - 1];
         keys[count].t = 1.0F;
         ++count;
     }
     if (count > 1) {
         ImGui::SameLine();
-        if (ImGui::SmallButton("- key")) --count;
+        if (ui::button(ui::label(icon::trash_2, "Remove key").c_str(), ui::ButtonKind::ghost)) --count;
     }
-    ImGui::TreePop();
+    ImGui::PopID();
+    (void)ui::prop_end(false, false);
 }
+
+constexpr std::array<ui::EnumItem, 4> k_shapes{{{0, "Point"}, {1, "Sphere"}, {2, "Box"}, {3, "Cone"}}};
+constexpr std::array<ui::EnumItem, 2> k_blends{
+    {{0, "Additive", "Light-emitting: sparks, fire"}, {1, "Alpha (OIT)", "Smoke, dust"}}};
+constexpr std::array<ui::EnumItem, 2> k_lightings{{{0, "Unlit"}, {1, "Lit"}}};
+constexpr std::array<ui::EnumItem, 2> k_spaces{
+    {{0, "World", "Particles keep their world position when the emitter moves"},
+     {1, "Local", "Particles move with the emitter"}}};
 
 } // namespace
 
+// Draws the emitter's fields as property-grid rows: the caller opens the grid
+// (inspectors/particle_emitter.cpp sets property_grid).
 void draw_particle_emitter(scene::ParticleEmitter& emitter) {
     r::ParticleEmitterSettings& s = emitter.settings;
-    ImGui::Checkbox("enabled", &s.enabled);
-    ImGui::SetItemTooltip("Off: no new particles; live ones finish their lifetime");
-    int seed = static_cast<int>(s.seed & 0x7FFFFFFFU);
-    if (ImGui::DragInt("seed", &seed, 1.0F, 0, 0x7FFFFFFF)) s.seed = static_cast<std::uint32_t>(seed);
-    int max_particles = static_cast<int>(s.max_particles);
-    if (ImGui::DragInt("max particles", &max_particles, 8.0F, 1,
-                       static_cast<int>(r::particle_max_per_emitter))) {
-        s.max_particles = static_cast<std::uint32_t>(max_particles);
-    }
-    ImGui::SetItemTooltip("This emitter's share of the global particle pool (changing it restarts it)");
+    const r::ParticleEmitterSettings d{};
 
-    ImGui::SeparatorText("Emission");
-    ImGui::DragFloat("rate", &s.rate, 1.0F, 0.0F, 100000.0F, "%.1f / s");
-    int burst = static_cast<int>(s.burst_count);
-    if (ImGui::DragInt("burst count", &burst, 1.0F, 0, static_cast<int>(r::particle_max_per_emitter))) {
-        s.burst_count = static_cast<std::uint32_t>(burst);
-    }
-    ImGui::DragFloat("burst interval", &s.burst_interval, 0.05F, 0.0F, 3600.0F, "%.2f s");
-    ImGui::SetItemTooltip("0: a single burst when the emitter starts");
-    range("lifetime", s.lifetime, 0.05F, 0.01F, 600.0F, "%.2f s");
+    (void)ui::prop_bool("Enabled", s.enabled,
+                        {.reset = d.enabled,
+                         .tooltip = "Off: no new particles; live ones finish their lifetime"});
+    (void)ui::prop_u32("Seed", s.seed, {.speed = 1.0F, .min = 0, .max = 0x7FFFFFFF},
+                       {.reset = d.seed, .tooltip = "The same seed makes the same particles"});
+    s.seed &= 0x7FFFFFFFU;
+    (void)ui::prop_u32("Max particles", s.max_particles,
+                       {.speed = 8.0F, .min = 1, .max = static_cast<int>(r::particle_max_per_emitter)},
+                       {.reset = d.max_particles,
+                        .tooltip = "This emitter's share of the global particle pool (changing it "
+                                   "restarts it)"});
 
-    ImGui::SeparatorText("Shape");
-    static constexpr const char* shapes[] = {"point", "sphere", "box", "cone"};
-    combo("shape", s.shape, shapes, 4);
+    ui::prop_separator("Emission");
+    (void)ui::prop_float("Rate", s.rate, drag(1.0F, 0.0F, 100000.0F, "%.1f / s"),
+                         {.reset = d.rate, .tooltip = "Particles per second"});
+    (void)ui::prop_u32("Burst count", s.burst_count,
+                       {.speed = 1.0F, .min = 0, .max = static_cast<int>(r::particle_max_per_emitter)},
+                       {.reset = d.burst_count, .tooltip = "Particles per burst (0: none)"});
+    (void)ui::prop_float("Burst interval", s.burst_interval, drag(0.05F, 0.0F, 3600.0F, "%.2f s"),
+                         {.reset = d.burst_interval, .tooltip = "0: a single burst when the emitter starts"});
+    range("Lifetime", s.lifetime, d.lifetime, 0.05F, 0.01F, 600.0F, "%.2f s");
+
+    ui::prop_separator("Shape");
+    (void)ui::prop_enum("Shape", s.shape, k_shapes, {.reset = d.shape});
     if (s.shape == r::ParticleShape::sphere || s.shape == r::ParticleShape::cone) {
-        ImGui::DragFloat("radius", &s.radius, 0.01F, 0.0F, 1000.0F, "%.2f m");
+        (void)ui::prop_float("Radius", s.radius, drag(0.01F, 0.0F, 1000.0F, "%.2f m"),
+                             {.reset = d.radius});
     }
     if (s.shape == r::ParticleShape::box) {
-        ImGui::DragFloat3("half extents", &s.box_half_extents.x, 0.01F, 0.0F, 1000.0F, "%.2f");
+        (void)ui::prop_vec3("Half extents", s.box_half_extents, drag(0.01F, 0.0F, 1000.0F, "%.2f"),
+                            {.reset = d.box_half_extents});
     }
     if (s.shape == r::ParticleShape::cone) {
-        ImGui::SliderFloat("cone angle", &s.cone_angle_deg, 0.0F, 90.0F, "%.1f deg");
+        (void)ui::prop_float("Cone angle", s.cone_angle_deg,
+                             {.speed = 0.5F, .min = 0.0F, .max = 90.0F, .format = "%.1f°",
+                              .slider = true, .clamp = true},
+                             {.reset = d.cone_angle_deg, .tooltip = "Half angle of the cone"});
     } else if (s.shape != r::ParticleShape::sphere) {
-        ImGui::SliderFloat("spread", &s.spread_deg, 0.0F, 180.0F, "%.1f deg");
+        (void)ui::prop_float("Spread", s.spread_deg,
+                             {.speed = 0.5F, .min = 0.0F, .max = 180.0F, .format = "%.1f°",
+                              .slider = true, .clamp = true},
+                             {.reset = d.spread_deg, .tooltip = "Random deviation from the direction"});
     }
     if (s.shape != r::ParticleShape::sphere &&
-        ImGui::DragFloat3("direction", &s.direction.x, 0.01F, -1.0F, 1.0F, "%.2f") &&
+        ui::prop_vec3("Direction", s.direction, drag(0.01F, -1.0F, 1.0F, "%.2f"),
+                      {.reset = d.direction, .tooltip = "Emitter-local launch direction"}) &&
         glm::length(s.direction) > 1e-4F) {
         s.direction = glm::normalize(s.direction);
     }
-    range("speed", s.speed, 0.05F, 0.0F, 1000.0F, "%.2f m/s");
+    range("Speed", s.speed, d.speed, 0.05F, 0.0F, 1000.0F, "%.2f m/s");
 
-    ImGui::SeparatorText("Forces");
-    ImGui::DragFloat3("gravity", &s.gravity.x, 0.05F, -1000.0F, 1000.0F, "%.2f");
-    ImGui::DragFloat("drag", &s.drag, 0.01F, 0.0F, 100.0F, "%.2f / s");
+    ui::prop_separator("Forces");
+    (void)ui::prop_vec3("Gravity", s.gravity, drag(0.05F, -1000.0F, 1000.0F, "%.2f"),
+                        {.reset = d.gravity, .tooltip = "World space, m/s²"});
+    (void)ui::prop_float("Drag", s.drag, drag(0.01F, 0.0F, 100.0F, "%.2f / s"), {.reset = d.drag});
 
-    ImGui::SeparatorText("Appearance");
-    range("size", s.size, 0.01F, 0.001F, 1000.0F, "%.3f m");
-    range("rotation", s.rotation_deg, 1.0F, -3600.0F, 3600.0F, "%.0f deg");
-    range("spin", s.spin_deg, 1.0F, -3600.0F, 3600.0F, "%.0f deg/s");
-    curve("size over life", s.size_curve, s.size_keys, [](r::ParticleSizeKey& k) {
+    ui::prop_separator("Appearance");
+    range("Size", s.size, d.size, 0.01F, 0.001F, 1000.0F, "%.3f m", "Start width");
+    range("Rotation", s.rotation_deg, d.rotation_deg, 1.0F, -3600.0F, 3600.0F, "%.0f°",
+          "Start rotation");
+    range("Spin", s.spin_deg, d.spin_deg, 1.0F, -3600.0F, 3600.0F, "%.0f°/s", "Angular velocity");
+    curve("Size over life", s.size_curve, s.size_keys, [](r::ParticleSizeKey& k) {
         ImGui::DragFloat("##size", &k.size, 0.01F, 0.0F, 1000.0F, "x %.2f");
     });
-    curve("colour over life", s.color_curve, s.color_keys,
-          [](r::ParticleColorKey& k) { color_srgb_alpha("##color", k.color); });
-    ImGui::DragFloat("emissive", &s.emissive, 0.05F, 0.0F, 1000.0F, "%.2f");
-    ImGui::SetItemTooltip("Brightness multiplier of unlit particles (HDR)");
-    ImGui::InputText("texture", &s.texture);
-    ImGui::SetItemTooltip("Flipbook atlas under assets/ (empty: a soft disc)");
-    int grid[2] = {static_cast<int>(s.flipbook_grid.x), static_cast<int>(s.flipbook_grid.y)};
-    if (ImGui::DragInt2("flipbook", grid, 0.1F, 1, 64)) {
-        s.flipbook_grid = glm::uvec2(static_cast<std::uint32_t>(grid[0]),
-                                     static_cast<std::uint32_t>(grid[1]));
+    curve("Colour over life", s.color_curve, s.color_keys,
+          [](r::ParticleColorKey& k) { (void)color_srgb_alpha("##color", k.color); });
+    (void)ui::prop_float("Emissive", s.emissive, drag(0.05F, 0.0F, 1000.0F, "%.2f"),
+                         {.reset = d.emissive, .tooltip = "Brightness multiplier of unlit particles (HDR)"});
+    (void)ui::prop_text("Texture", s.texture,
+                        {.reset = d.texture,
+                         .tooltip = "Flipbook atlas under assets/ (empty: a soft disc)"});
+    glm::vec2 grid(static_cast<float>(s.flipbook_grid.x), static_cast<float>(s.flipbook_grid.y));
+    if (ui::prop_vec2("Flipbook", grid, drag(0.1F, 1.0F, 64.0F, "%.0f"),
+                      {.reset = glm::vec2(static_cast<float>(d.flipbook_grid.x),
+                                          static_cast<float>(d.flipbook_grid.y)),
+                       .tooltip = "Atlas columns x rows"})) {
+        s.flipbook_grid = glm::uvec2(
+            static_cast<std::uint32_t>(std::clamp(std::lround(grid.x), 1L, 64L)),
+            static_cast<std::uint32_t>(std::clamp(std::lround(grid.y), 1L, 64L)));
     }
-    int frames = static_cast<int>(s.flipbook_frames);
-    if (ImGui::DragInt("frames", &frames, 0.2F, 1, grid[0] * grid[1])) {
-        s.flipbook_frames = static_cast<std::uint32_t>(frames);
-    }
-    ImGui::DragFloat("fps", &s.flipbook_fps, 0.1F, 0.0F, 240.0F, "%.1f");
-    ImGui::SetItemTooltip("0: play the frames once over each particle's lifetime");
+    (void)ui::prop_u32("Frames", s.flipbook_frames,
+                       {.speed = 0.2F, .min = 1, .max = static_cast<int>(s.flipbook_grid.x * s.flipbook_grid.y)},
+                       {.reset = d.flipbook_frames, .tooltip = "Cells used, row by row"});
+    (void)ui::prop_float("FPS", s.flipbook_fps, drag(0.1F, 0.0F, 240.0F, "%.1f"),
+                         {.reset = d.flipbook_fps,
+                          .tooltip = "0: play the frames once over each particle's lifetime"});
 
-    ImGui::SeparatorText("Rendering");
-    static constexpr const char* blends[] = {"additive", "alpha (OIT)"};
-    combo("blend", s.blend, blends, 2);
-    static constexpr const char* lighting[] = {"unlit", "lit"};
-    combo("lighting", s.lighting, lighting, 2);
-    static constexpr const char* spaces[] = {"world", "local"};
-    combo("space", s.space, spaces, 2);
-    ImGui::DragFloat("soft distance", &s.soft_distance, 0.01F, 0.0F, 100.0F, "%.2f m");
-    ImGui::Checkbox("sort back to front", &s.sort);
+    ui::prop_separator("Rendering");
+    (void)ui::prop_enum("Blend", s.blend, k_blends, {.reset = d.blend});
+    (void)ui::prop_enum("Lighting", s.lighting, k_lightings, {.reset = d.lighting});
+    (void)ui::prop_enum("Space", s.space, k_spaces, {.reset = d.space});
+    (void)ui::prop_float("Soft distance", s.soft_distance, drag(0.01F, 0.0F, 100.0F, "%.2f m"),
+                         {.reset = d.soft_distance,
+                          .tooltip = "Depth fade near geometry (0: hard edges)"});
+    (void)ui::prop_bool("Sort back to front", s.sort, {.reset = d.sort, .tooltip = "Stable draw order"});
 
-    ImGui::SeparatorText("Collision");
-    ImGui::Checkbox("collide with depth buffer", &s.collide);
+    ui::prop_separator("Collision");
+    (void)ui::prop_bool("Collide with depth buffer", s.collide,
+                        {.reset = d.collide, .tooltip = "On-screen geometry only"});
     if (s.collide) {
-        ImGui::SliderFloat("bounce", &s.bounce, 0.0F, 1.0F);
-        ImGui::SliderFloat("friction", &s.friction, 0.0F, 1.0F);
+        (void)ui::prop_float("Bounce", s.bounce,
+                             {.speed = 0.01F, .min = 0.0F, .max = 1.0F, .format = "%.2f",
+                              .slider = true, .clamp = true},
+                             {.reset = d.bounce, .tooltip = "Restitution of the normal velocity"});
+        (void)ui::prop_float("Friction", s.friction,
+                             {.speed = 0.01F, .min = 0.0F, .max = 1.0F, .format = "%.2f",
+                              .slider = true, .clamp = true},
+                             {.reset = d.friction,
+                              .tooltip = "Fraction of tangential velocity lost per contact"});
     }
 }
 

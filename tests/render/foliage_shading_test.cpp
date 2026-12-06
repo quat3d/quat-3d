@@ -186,7 +186,7 @@ TEST(FoliageShading, ForwardLobeConservesTheTransmittedEnergy) {
     }
 }
 
-// The GBuffer's shading-model target marks foliage (a >= 0.5) and holds its
+// The GBuffer's shading-model target marks foliage (model bits = 1) and holds its
 // lobe and canopy extinction; standard materials keep a = 0 and their coat.
 // The albedo and material alphas stay the relief's (255: no relief).
 TEST(GpuFoliageShading, GBufferCarriesTheModelAndLobe) {
@@ -199,8 +199,10 @@ TEST(GpuFoliageShading, GBufferCarriesTheModelAndLobe) {
     const glm::uvec2 c = leaf->material.centre();
     const std::uint8_t* lobe_px = leaf->clearcoat.at(c.x, c.y);
     const std::uint8_t* plain_px = plain->clearcoat.at(c.x, c.y);
-    EXPECT_GE(lobe_px[3], 128) << "foliage";
-    EXPECT_LT(plain_px[3], 128) << "standard";
+    // The alpha byte: bits 0..1 the model, bit 2 no-decals (lib/shading_model.slang).
+    EXPECT_EQ(lobe_px[3] & r::gbuffer_shading_model_mask, 1) << "foliage";
+    EXPECT_EQ(plain_px[3] & r::gbuffer_shading_model_mask, 0) << "standard";
+    EXPECT_EQ(lobe_px[3] & r::gbuffer_shading_no_decals, 0) << "foliage takes decals unless flagged";
     EXPECT_LE(lobe_px[2], 1) << "a thin leaf: no canopy extinction";
     EXPECT_EQ(leaf->albedo.rgba8(c.x, c.y).a, 255); // no relief
     EXPECT_EQ(plain->albedo.rgba8(c.x, c.y).a, 255);

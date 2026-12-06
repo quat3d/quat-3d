@@ -50,10 +50,13 @@ inline constexpr std::uint32_t decal_channel_albedo = 1U << 0U;
 inline constexpr std::uint32_t decal_channel_normal = 1U << 1U;
 inline constexpr std::uint32_t decal_channel_roughness = 1U << 2U;
 inline constexpr std::uint32_t decal_channel_metallic = 1U << 3U;
-inline constexpr std::uint32_t decal_channel_mask = 0xFU;
+// R24.3: the decal adds light to the surface's emission (its `emissive` radiance
+// times the albedo texture's colour, weighted by the decal's opacity).
+inline constexpr std::uint32_t decal_channel_emissive = 1U << 4U;
+inline constexpr std::uint32_t decal_channel_mask = 0x1FU;
 inline constexpr std::uint32_t decal_flag_mirrored = 1U << 31U;
 
-// std430 mirror of DecalGpu in lib/decal.slang (160 bytes).
+// std430 mirror of DecalGpu in lib/decal.slang (176 bytes).
 struct DecalGpu {
     glm::vec4  box_to_world[3]{}; // rows of the 3x4 affine: world = row_i . (q, 1)
     glm::vec4  world_to_box[3]{}; // rows of its inverse: q = row_i . (p, 1)
@@ -62,8 +65,9 @@ struct DecalGpu {
     glm::vec4  fade{0.0F};        // x cos(angle start), y cos(angle end), z distance (0 none), w length
     glm::uvec4 textures{decal_no_texture, decal_no_texture, decal_no_texture, 0U};
     // textures: x albedo slot, y normal slot, z orm slot, w channels | decal_flag_mirrored
+    glm::vec4  emissive{0.0F};    // rgb emitted radiance in HDR units (the GBuffer emissive target's), w unused
 };
-static_assert(sizeof(DecalGpu) == 160, "must match lib/decal.slang DecalGpu");
+static_assert(sizeof(DecalGpu) == 176, "must match lib/decal.slang DecalGpu");
 
 // std430 mirror of DecalBoundsGpu (decal_cull.slang's output, 32 bytes):
 // the screen rectangle the box covers in pixels (empty when min > max: the
@@ -81,6 +85,7 @@ struct DecalLook {
     float         roughness = 1.0F;
     float         metallic = 0.0F;
     float         normal_strength = 1.0F;
+    glm::vec3     emissive{0.0F}; // radiance in HDR units (>= 0), used with decal_channel_emissive
     std::uint32_t channels = decal_channel_albedo | decal_channel_normal | decal_channel_roughness;
     float         angle_fade_start_deg = 60.0F;
     float         angle_fade_end_deg = 80.0F;
