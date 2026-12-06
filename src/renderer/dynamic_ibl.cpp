@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "engine/renderer/cloud_noise_pass.hpp"
+#include "engine/renderer/ibl_schedule.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
 #include "ibl_kernels.hpp"
@@ -32,15 +33,18 @@ constexpr std::uint32_t kBrdfSize       = ibl_brdf_lut_size;
 
 // Cycle layout: each env face is baked as four 128x128 tiles (the per-texel
 // cloud march makes a full 256x256 face too heavy for one frame's budget on
-// slow rasterizers), then 1 irradiance convolution, then one prefiltered mip
-// per step. A cycle therefore spans 30 frames at runtime.
+// slow rasterizers), then the convolution steps of ibl_convolution_schedule
+// (the irradiance a face a step, the prefiltered mips in slices of at most
+// k_ibl_slice_samples environment reads, #673). A cycle therefore spans 37
+// frames at runtime.
 constexpr std::uint32_t kEnvTile    = kEnvSize / 2;
 constexpr std::uint32_t kTilesEdge  = kEnvSize / kEnvTile;
 constexpr std::uint32_t kTilesFace  = kTilesEdge * kTilesEdge;
 constexpr std::uint32_t kEnvSteps   = 6 * kTilesFace;
-constexpr std::uint32_t kIrrStep    = kEnvSteps;
-constexpr std::uint32_t kPreFirst   = kIrrStep + 1;
-constexpr std::uint32_t kCycleSteps = kPreFirst + prefilter_mip_count;
+
+[[nodiscard]] std::uint32_t cycle_steps() {
+    return kEnvSteps + static_cast<std::uint32_t>(ibl_convolution_schedule().size());
+}
 
 // While nothing changes the probe idles; cloud drift alone re-triggers a cycle
 // at this cadence (the deck moves metres per second against km-scale features,
@@ -78,12 +82,14 @@ struct BakeParams {
 };
 struct IrradianceParams {
     std::uint32_t face_size = 0;
-    std::uint32_t pad0 = 0, pad1 = 0, pad2 = 0;
+    std::uint32_t face_offset = 0; // the first face this dispatch writes
+    std::uint32_t pad1 = 0, pad2 = 0;
 };
 struct PrefilterParams {
     float         roughness = 0.0F;
     std::uint32_t mip_size = 0;
-    std::uint32_t pad0 = 0, pad1 = 0;
+    std::uint32_t face_offset = 0;
+    std::uint32_t pad1 = 0;
 };
 struct LutParams {
     std::uint32_t size = 0;
@@ -336,14 +342,14 @@ DynamicIbl::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     out.last_cycle_start_s_ = initial.clouds.time_s;
     if (auto w = out.write_layer(initial); !w) return std::unexpected(w.error());
     std::vector<rhi::DescriptorBuffer> dbs;
-    dbs.reserve(kCycleSteps);
-    for (std::uint32_t step = 0; step < kCycleSteps; ++step) {
+    dbs.reserve(cycle_steps());
+    for (std::uint32_t step = 0; step < cycle_steps(); ++step) {
         auto db = out.make_step_db(step, /*back=*/1, initial);
         if (!db) return std::unexpected(db.error());
         dbs.push_back(std::move(*db));
     }
     auto baked = submit_blocking(device, [&](VkCommandBuffer cmd) {
-        for (std::uint32_t step = 0; step < kCycleSteps; ++step) {
+        for (std::uint32_t step = 0; step < cycle_steps(); ++step) {
             out.record_step(cmd, step, /*back=*/1, initial, dbs[step]);
         }
     });
@@ -363,8 +369,11 @@ DynamicIbl::make_step_db(std::uint32_t step, std::uint32_t back_index,
                          const IblCycleParams& params) {
     const ProbeSet& back = sets_[back_index];
     const detail::IblKernels& k = *kernels_;
+    const bool irradiance_step =
+        step >= kEnvSteps &&
+        ibl_convolution_schedule()[step - kEnvSteps].kind == IblConvKind::irradiance;
     const detail::ComputeKernel& kernel =
-        step < kEnvSteps ? k.env : (step == kIrrStep ? k.irradiance : k.prefilter);
+        step < kEnvSteps ? k.env : (irradiance_step ? k.irradiance : k.prefilter);
     auto db = rhi::DescriptorBuffer::create(*device_, *allocator_, db_fns_, kernel.layout);
     if (!db) return std::unexpected(db.error());
     if (step < kEnvSteps) {
@@ -398,15 +407,15 @@ DynamicIbl::make_step_db(std::uint32_t step, std::uint32_t back_index,
         db->write_sampler(slot(detail::ibl_env_noise_sampler),
                           clouds ? params.noise->sampler() : sampler_.handle());
     } else {
+        const IblConvStep& conv = ibl_convolution_schedule()[step - kEnvSteps];
         const auto slot = [&](detail::IblConvSlot s) {
-            return step == kIrrStep ? k.irradiance_slot(s) : k.prefilter_slot(s);
+            return irradiance_step ? k.irradiance_slot(s) : k.prefilter_slot(s);
         };
         db->write_sampled_image(slot(detail::ibl_conv_env), env_cube_.handle(),
                                 kGen); // env stays GENERAL
         db->write_sampler(slot(detail::ibl_conv_sampler), sampler_.handle());
-        const VkImageView target = step == kIrrStep
-                                       ? back.irr_store.handle()
-                                       : back.pre_store[step - kPreFirst].handle();
+        const VkImageView target = irradiance_step ? back.irr_store.handle()
+                                                   : back.pre_store[conv.mip].handle();
         db->write_storage_image(slot(detail::ibl_conv_out), target, kGen);
     }
     return db;
@@ -451,30 +460,45 @@ void DynamicIbl::record_step(VkCommandBuffer cmd, std::uint32_t step, std::uint3
         return;
     }
 
-    if (step == kIrrStep) {
-        // env: face writes -> convolution reads. The back irradiance leaves
-        // READ_ONLY; prior-frame samples of it (it was the front two cycles
-        // ago) are in the src scope.
-        transition(cmd, env_.handle(), kGen, kGen, cs, w, cs, r, 1, 6);
-        transition(cmd, back.irradiance.handle(), kRo, kGen, kSampleStages, r, cs, w, 1, 6);
+    const auto schedule = ibl_convolution_schedule();
+    const std::uint32_t index = step - kEnvSteps;
+    const IblConvStep& conv = schedule[index];
+    const bool first_of_kind = index == 0 || schedule[index - 1].kind != conv.kind;
+    const bool last_of_kind =
+        index + 1 == schedule.size() || schedule[index + 1].kind != conv.kind;
+
+    if (conv.kind == IblConvKind::irradiance) {
+        if (first_of_kind) {
+            // env: face writes -> convolution reads. The back irradiance
+            // leaves READ_ONLY; prior-frame samples of it (it was the front
+            // two cycles ago) are in the src scope.
+            transition(cmd, env_.handle(), kGen, kGen, cs, w, cs, r, 1, 6);
+            transition(cmd, back.irradiance.handle(), kRo, kGen, kSampleStages, r, cs, w, 1, 6);
+        }
         IrradianceParams ip{};
         ip.face_size = kIrradianceSize;
+        ip.face_offset = conv.face_first;
         kernels_->irradiance.dispatch(cmd, db, &ip, groups(kIrradianceSize),
-                                      groups(kIrradianceSize), 6);
-        transition(cmd, back.irradiance.handle(), kGen, kRo, cs, w, kSampleStages, r, 1, 6);
+                                      groups(kIrradianceSize), conv.face_count);
+        if (last_of_kind) {
+            transition(cmd, back.irradiance.handle(), kGen, kRo, cs, w, kSampleStages, r, 1, 6);
+        }
         return;
     }
 
-    const std::uint32_t mip = step - kPreFirst;
-    if (mip == 0) {
+    // Prefilter: the slices of a mip write disjoint faces and each mip its
+    // own level, so only the first step opens the set and the last closes it.
+    if (first_of_kind) {
         transition(cmd, back.prefiltered.handle(), kRo, kGen, kSampleStages, r, cs, w,
                    prefilter_mip_count, 6);
     }
     PrefilterParams pp{};
-    pp.roughness = static_cast<float>(mip) / static_cast<float>(prefilter_mip_count - 1);
-    pp.mip_size = kPrefilterSize >> mip;
-    kernels_->prefilter.dispatch(cmd, db, &pp, groups(pp.mip_size), groups(pp.mip_size), 6);
-    if (mip == prefilter_mip_count - 1) {
+    pp.roughness = static_cast<float>(conv.mip) / static_cast<float>(prefilter_mip_count - 1);
+    pp.mip_size = kPrefilterSize >> conv.mip;
+    pp.face_offset = conv.face_first;
+    kernels_->prefilter.dispatch(cmd, db, &pp, groups(pp.mip_size), groups(pp.mip_size),
+                                 conv.face_count);
+    if (last_of_kind) {
         transition(cmd, back.prefiltered.handle(), kGen, kRo, cs, w, kSampleStages, r,
                    prefilter_mip_count, 6);
     }
@@ -523,14 +547,14 @@ std::expected<void, core::Error> DynamicIbl::add_step_to_graph(rhi::RenderGraph&
         record_step(ctx.cmd(), step, back, p, db_ring_[slot]);
     });
 
-    if (++step_ == kCycleSteps) {
+    if (++step_ == cycle_steps()) {
         step_ = 0;
         front_ ^= 1U; // this frame's consumers pick up the freshly completed set
     }
     return {};
 }
 
-std::uint32_t DynamicIbl::cycle_step_count() { return kCycleSteps; }
+std::uint32_t DynamicIbl::cycle_step_count() { return cycle_steps(); }
 
 std::expected<void, core::Error> DynamicIbl::write_layer(const IblCycleParams& params) {
     rhi::GpuBuffer& buffer = layer_buffers_[cycle_ % 2];

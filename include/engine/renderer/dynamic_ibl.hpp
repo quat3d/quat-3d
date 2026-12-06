@@ -94,14 +94,18 @@ public:
     [[nodiscard]] std::expected<void, core::Error>
     add_step_to_graph(rhi::RenderGraph& graph, const IblCycleParams& params);
 
-    // Steps in one full refresh cycle (env tiles, irradiance, one per
-    // prefiltered mip).
+    // Steps in one full refresh cycle (env tiles, then the convolution
+    // slices of ibl_convolution_schedule).
     [[nodiscard]] static std::uint32_t cycle_step_count();
 
     // Raw front-set irradiance image (SHADER_READ_ONLY_OPTIMAL between
     // steps), for readback.
     [[nodiscard]] VkImage front_irradiance_image() const {
         return sets_[front_].irradiance.handle();
+    }
+    // Raw front-set prefiltered specular image (all mips, likewise).
+    [[nodiscard]] VkImage front_prefiltered_image() const {
+        return sets_[front_].prefiltered.handle();
     }
 
 private:

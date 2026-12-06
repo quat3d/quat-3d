@@ -289,3 +289,71 @@ TEST(GpuDynamicIbl, NightSkyKeepsItsPrecision) {
     EXPECT_GT(zenith, dome * 0.3F);
     EXPECT_LT(zenith, dome * 4.0F);
 }
+
+// #673: the cycle's convolution is cut into slices (ibl_schedule.hpp). Run one
+// step per frame as at runtime, the front set (what lighting samples) must not
+// change until the cycle completes (no half-updated map is ever visible), and
+// the completed set must be the whole of what one blocking bake of the same
+// sky gives: a slice that missed a face would leave the old sun's light there.
+TEST(GpuDynamicIbl, SlicedStepsNeverShowAHalfUpdatedMapAndCompleteTheWholeSet) {
+    QUAT_REQUIRE_GPU(g);
+    auto atmos = r::AtmospherePass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(atmos);
+    const glm::vec3 noon_dir(0.3F, 1.0F, 0.3F);
+    const glm::vec3 dusk_dir(0.95F, 0.12F, 0.0F);
+
+    // The reference: a blocking bake of the dusk sky (all steps in one command buffer).
+    auto dusk = lut_sky(*atmos, dusk_dir);
+    ASSERT_OK(dusk);
+    auto reference = r::DynamicIbl::create(g->device, g->allocator, g->cache, g->shader_dir, *dusk);
+    ASSERT_OK(reference);
+
+    using Maps = std::vector<std::vector<glm::vec4>>; // irradiance faces, then every (mip, face)
+    const auto read_maps = [&](const r::DynamicIbl& p) -> std::expected<Maps, Error> {
+        Maps out;
+        for (std::uint32_t face = 0; face < 6; ++face) {
+            auto irr = quat::test::read_rgba16f(*g, p.front_irradiance_image(), 0, face,
+                                                r::ibl_irradiance_size, r::ibl_irradiance_size);
+            if (!irr) return std::unexpected(irr.error());
+            out.push_back(std::move(*irr));
+        }
+        for (std::uint32_t mip = 0; mip < r::prefilter_mip_count; ++mip) {
+            for (std::uint32_t face = 0; face < 6; ++face) {
+                const std::uint32_t size = r::ibl_prefilter_size >> mip;
+                auto pre = quat::test::read_rgba16f(*g, p.front_prefiltered_image(), mip, face,
+                                                    size, size);
+                if (!pre) return std::unexpected(pre.error());
+                out.push_back(std::move(*pre));
+            }
+        }
+        return out;
+    };
+    auto want = read_maps(*reference);
+    ASSERT_OK(want);
+
+    // The probe under test starts at noon and steps to dusk a frame at a time.
+    auto noon = lut_sky(*atmos, noon_dir);
+    ASSERT_OK(noon);
+    auto probe = r::DynamicIbl::create(g->device, g->allocator, g->cache, g->shader_dir, *noon);
+    ASSERT_OK(probe);
+    auto before = read_maps(*probe);
+    ASSERT_OK(before);
+    ASSERT_NE(*before, *want) << "noon and dusk must differ for the check to mean anything";
+    auto sky = lut_sky(*atmos, dusk_dir);
+    ASSERT_OK(sky);
+    const std::uint32_t steps = r::DynamicIbl::cycle_step_count();
+    for (std::uint32_t i = 0; i < steps; ++i) {
+        rhi::RenderGraph graph;
+        ASSERT_OK(probe->add_step_to_graph(graph, *sky));
+        ASSERT_OK(graph.compile());
+        ASSERT_OK(quat::test::submit_and_wait(g->device,
+                                              [&](VkCommandBuffer cmd) { graph.execute(cmd); }));
+        auto now = read_maps(*probe);
+        ASSERT_OK(now);
+        if (i + 1 < steps) {
+            EXPECT_EQ(*now, *before) << "the front set changed at step " << i << " of " << steps;
+        } else {
+            EXPECT_EQ(*now, *want) << "the completed set is not the whole dusk bake";
+        }
+    }
+}
