@@ -117,23 +117,77 @@ inline constexpr std::uint32_t k_precipitation_capacity =
 // settings): linear in intensity, at least none, at most the capacity.
 [[nodiscard]] std::uint32_t active_particles(const PrecipitationLayer& layer, float intensity);
 
+// How far ahead of the camera a layer box's centre sits, as a share of its
+// half width.
+inline constexpr float k_layer_ahead = 1.0F / 3.0F;
+
 // The layer box's centre for a camera: ahead of it along its horizontal
-// view direction by a third of the box (more of the box is in view), at the
-// camera's height. `forward` need not be horizontal or unit.
+// view direction by k_layer_ahead of its half width (more of the box is in
+// view), at the camera's height. `forward` need not be horizontal or unit.
 [[nodiscard]] glm::vec3 layer_centre(const PrecipitationLayer& layer, const glm::vec3& camera,
                                      const glm::vec3& forward);
 
-// A box's normalised Chebyshev distance: 0 at its centre, 1 on its faces.
-[[nodiscard]] float box_edge(const glm::vec3& p, const glm::vec3& centre, const glm::vec3& half);
+// Each layer's particles fill its box (the toroidal wrap), but are drawn
+// only inside the box's inscribed cylinder, fading out radially: a square
+// box's edge, or any edge at all, would show as a line where the streaks
+// stop (#668). The volume is camera-relative rain after Tatarchuk, "Artist-
+// Directable Real-Time Rain Rendering in City Environments" (ToyShop, SIGGRAPH
+// 2006 course): nested particle volumes that fade out well before their
+// boundary, with distant rain drawn as layered sheets and haze instead.
+//
+// A layer volume's normalised cylindrical distance: the horizontal distance
+// from the box's vertical axis over its half width, or the height off its
+// centre over its half height, whichever is larger (0 at the centre, 1 on
+// the inscribed cylinder). Layer boxes are square in plan (half x == half z).
+[[nodiscard]] float layer_edge(const glm::vec3& p, const glm::vec3& centre, const glm::vec3& half);
 
-// A particle's draw opacity from the layer boxes (mirrored by
-// precipitation_draw.slang): the near layer (0) fades out over its box's
-// outer 20 %; the mid layer (1) fades in over exactly that band, so the two
-// sum to 1 across the hand-over and the mid layer's larger drops never show
-// inside the near box, and fades out over its own box's outer 20 %.
+// The band of layer_edge() over which a layer fades out: opaque inside
+// k_layer_fade_start, gone at k_layer_fade_end (well inside the volume).
+inline constexpr float k_layer_fade_start = 0.7F;
+inline constexpr float k_layer_fade_end = 0.95F;
+
+// A particle's draw opacity from the layer volumes (mirrored by
+// precipitation_draw.slang): the near layer (0) fades out over its fade band;
+// the mid layer (1) fades in over exactly that band, so the two sum to 1
+// across the hand-over and the mid layer's larger drops never show inside
+// the near volume, and fades out over its own fade band. Both reach 0 before
+// their volume's edge.
 [[nodiscard]] float particle_layer_fade(std::uint32_t layer, const glm::vec3& p,
                                         const glm::vec3& near_centre, const glm::vec3& near_half,
                                         const glm::vec3& mid_centre, const glm::vec3& mid_half);
+
+// How much of the near layer's look a layer gives per metre of view: its
+// particle density times its drawn width, relative to the near layer's. The
+// mid layer is far sparser (about 6 %): where the near layer fades out, the
+// far sheets make up the rest (far_sheet_weight).
+[[nodiscard]] constexpr float layer_coverage(const PrecipitationLayer& layer) {
+    const auto density = [](const PrecipitationLayer& l) {
+        return static_cast<float>(l.capacity) /
+               (l.half_extents.x * l.half_extents.y * l.half_extents.z) * l.size_scale;
+    };
+    return density(layer) / density(k_near_layer);
+}
+
+// The far layer's sheets stand for the rain the particles do not draw: a
+// sheet point's weight is what the particle layers leave of the near layer's
+// coverage there, 1 - near fade - mid coverage x mid fade, clamped to
+// 0..1. It is 0 inside the near volume and rises continuously through the
+// hand-over, so the drawn rain neither stops nor doubles at any distance.
+[[nodiscard]] float far_sheet_weight(const glm::vec3& q, const glm::vec3& near_centre,
+                                     const glm::vec3& near_half, const glm::vec3& mid_centre,
+                                     const glm::vec3& mid_half, float mid_coverage);
+
+// Optical depth of the far layer's haze along a view ray to distance `d`
+// (m): extinction x the integral of smoothstep(start, end, s) over 0..d. The
+// haze is the rain beyond the particles, so it ramps in over the near
+// layer's fade instead of starting at a radius: a kink there would draw a
+// ring on flat ground (a Mach band). Continuous with a continuous slope.
+[[nodiscard]] float haze_optical_depth(float d, float extinction, float start, float end);
+
+// The haze ramp's start and end distances from the camera (m): the nearest
+// and farthest the near layer's fade band reaches (its centre sits ahead of
+// the camera, layer_centre).
+[[nodiscard]] glm::vec2 haze_ramp(const PrecipitationLayer& near_layer);
 
 // Camera speeds the streaks follow (m/s); a faster move is a cut.
 inline constexpr float k_streak_max_camera_speed_mps = 60.0F;

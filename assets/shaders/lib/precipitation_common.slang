@@ -34,7 +34,7 @@ public struct PrecipFrame {
     public float4 sun_direction;    // xyz toward the sun, w the HDR pre-exposure (R22.2.1)
     public float4 sun_color;        // rgb x intensity x cloud transmission
     public float4 screen;           // width, height, 1 / width, 1 / height
-    public float4 layer_centre[2];  // xyz box centre, w unused
+    public float4 layer_centre[2];  // xyz box centre; w: [0] haze ramp end m, [1] mid layer coverage
     public float4 layer_half[2];    // xyz half extents, w drawn size scale
     public uint4  layer_range;      // base 0, active 0, base 1, active 1
     public float4 micro;            // snow share, melt, rain lambda, snow lambda
@@ -49,7 +49,7 @@ public struct PrecipFrame {
     public int4   splash_cell;      // xy first world cell of the lattice window, z seed, w slots
     public float4 splash;           // rain cycles, snow cycles, rate, snow share
     public float4 look;             // rain opacity, snow size multiplier, splash opacity, far sheets
-    public float4 far;              // haze extinction /m, haze start m, sheet opacity, mean fall m/s
+    public float4 far;              // haze extinction /m, haze ramp start m, sheet opacity, mean fall m/s
     public float4 ambient;          // rgb sky irradiance / pi (fallback), w = 1: sample the cube
     public uint4  seeds;            // layer 0 seed, layer 1 seed, frame index, flags
 }
@@ -62,7 +62,7 @@ public static const float FLAKE_MIN_MM = 1.0;
 public static const float FLAKE_MAX_MM = 14.0;
 public static const float FLAKE_PER_MELTED = 4.0; // flake / melted-equivalent diameter
 public static const float SPLASH_CELL_M = 0.5;
-public static const uint  SPLASH_GRID = 64; // engine::weather::k_splash_grid
+public static const uint  SPLASH_GRID = 96; // engine::weather::k_splash_grid
 
 // A glm column-major matrix applied column by column.
 public float4 precip_cols(float4 c0, float4 c1, float4 c2, float4 c3, float4 v) {
@@ -196,19 +196,59 @@ int window_cell(int b, int s) {
     return b + euclid_mod(s - b, g); // s - b may be negative (lib/int_mod.slang)
 }
 
-// engine::weather::splash_window_fade: 1 inside, 0 before the window's edge.
+// engine::weather::splash_window_fade: the share of a cell's splashes shown,
+// 1 near the window's centre, falling radially to 0 before its edge.
+static const float SPLASH_FADE_START = 0.45; // engine::weather::k_splash_fade_start
+static const float SPLASH_FADE_END = 0.95;   // engine::weather::k_splash_fade_end
 public float splash_window_fade(int2 cell, int2 base) {
     float half = float(SPLASH_GRID) * 0.5;
     float2 c = float2(cell - base) + 0.5 - half;
-    return 1.0 - smoothstep(0.7, 0.95, max(abs(c.x), abs(c.y)) / half);
+    return 1.0 - smoothstep(SPLASH_FADE_START, SPLASH_FADE_END, length(c) / half);
 }
 
+// engine::weather::layer_edge: a layer's normalised cylindrical distance
+// (horizontal off its axis over the half width, or height off its centre
+// over the half height, whichever is larger).
+public float layer_edge(float3 p, float3 centre, float3 half) {
+    float3 d = p - centre;
+    return max(length(d.xz) / half.x, abs(d.y) / half.y);
+}
+
+static const float LAYER_FADE_START = 0.7;  // engine::weather::k_layer_fade_start
+static const float LAYER_FADE_END = 0.95;   // engine::weather::k_layer_fade_end
+
 // engine::weather::particle_layer_fade: the near layer (0) fades out over its
-// box's outer 20 %, the mid layer (1) fades in over that band and out over
-// its own box's outer 20 %.
-public float box_edge(float3 p, float3 centre, float3 half) {
-    float3 r = abs(p - centre) / half;
-    return max(max(r.x, r.z), r.y);
+// fade band, the mid layer (1) fades in over that band and out over its own.
+public float particle_layer_fade(uint layer, float3 p, float3 near_centre, float3 near_half,
+                                 float3 mid_centre, float3 mid_half) {
+    float in_near = smoothstep(LAYER_FADE_START, LAYER_FADE_END, layer_edge(p, near_centre, near_half));
+    if (layer == 0u) {
+        return 1.0 - in_near;
+    }
+    return in_near * (1.0 - smoothstep(LAYER_FADE_START, LAYER_FADE_END, layer_edge(p, mid_centre, mid_half)));
+}
+
+// engine::weather::far_sheet_weight: what the particle layers leave of the
+// near layer's coverage at a sheet point.
+public float far_sheet_weight(float3 q, float3 near_centre, float3 near_half, float3 mid_centre,
+                              float3 mid_half, float mid_coverage) {
+    float n = particle_layer_fade(0u, q, near_centre, near_half, mid_centre, mid_half);
+    float m = particle_layer_fade(1u, q, near_centre, near_half, mid_centre, mid_half);
+    return saturate(1.0 - n - mid_coverage * m);
+}
+
+// engine::weather::haze_optical_depth: extinction x the integral of
+// smoothstep(start, end, s) over s = 0..d.
+public float haze_optical_depth(float d, float extinction, float start, float end) {
+    if (!(d > start)) {
+        return 0.0;
+    }
+    float width = end - start;
+    if (d >= end) {
+        return extinction * (0.5 * width + (d - end));
+    }
+    float t = (d - start) / width;
+    return extinction * width * t * t * t * (1.0 - 0.5 * t);
 }
 
 public int2 splash_cell(uint slot, int2 base) {

@@ -13,6 +13,7 @@ struct ComponentInspector<scene::Script> {
     static constexpr const char* title = "Script";
     static constexpr const char* codec = "script";
     static constexpr const char* icon = icon::file_code;
+    static constexpr bool property_grid = true;
     static void draw(entt::registry&, entt::entity, scene::Script& script,
                      const panels::InspectorState& state) {
         draw_script_fields(script, state.scripts);
