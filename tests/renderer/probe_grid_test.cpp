@@ -316,7 +316,7 @@ TEST(ProbeGrid, AmortisedUpdatesVisitEveryProbeOncePerPeriod) {
 }
 
 // #670: the frame budget. Over one full cycle of `period` frames, no frame
-// updates more than ceil(N / period) probes of an N-probe level, and every
+// updates more than ceil(N / period) + 1 probes of an N-probe level, and every
 // probe updates exactly once; the per-frame cost (probes traced) is then flat.
 // Counted for the default shapes, several periods, and lattice offsets, since
 // the phase depends on the absolute lattice coordinate.
@@ -327,7 +327,13 @@ TEST(ProbeGrid, FrameBudgetNeverExceedsItsShareAndIsEven) {
         const int n = counts.x * counts.y * counts.z;
         for (const glm::ivec3& base : bases) {
             for (int period = 1; period <= r::GiSettings::k_update_period.max; ++period) {
-                const int budget = (n + period - 1) / period;
+                // ceil(N / period) plus one probe: the phase (x + 11 y + 13 z)
+                // mod period of an absolute lattice coordinate cannot split
+                // every window exactly (a 16 x 8 x 16 level at period 6 puts
+                // 343 of 2048 on one frame, not 342), and an exact split by
+                // linear index would give face neighbours the same frame at
+                // period 4. One probe is 0.3% of a frame's work.
+                const int budget = (n + period - 1) / period + 1;
                 std::vector<int> per_frame;
                 std::vector<int> times(static_cast<std::size_t>(n), 0);
                 for (std::uint32_t frame = 3; frame < 3U + static_cast<std::uint32_t>(period);
