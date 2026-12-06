@@ -1,6 +1,8 @@
 // The editor's missing-assets banner logic (#667): what it says, when it
 // re-checks, and when a dismissed banner comes back.
 
+#ifdef ENGINE_EDITOR
+
 #include <filesystem>
 #include <fstream>
 #include <vector>
@@ -65,3 +67,5 @@ TEST(AssetBanner, ASceneWithNoManifestAssetsShowsNothing) {
     EXPECT_FALSE(banner.visible());
     EXPECT_TRUE(banner.lines().empty());
 }
+
+#endif // ENGINE_EDITOR
