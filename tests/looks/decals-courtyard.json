@@ -1,69 +1,69 @@
 {
   "scene": "decals-courtyard",
   "reference": {
-    "run": "runs/pr-453/51058341",
-    "sha256": "2eb8c51dd6250511c1783eeccc2a122e7451385215765b8c5d11b2ed87c433fe",
+    "run": "runs/pr-612/f3a7b47a",
+    "sha256": "9574bd5f39a926830d2c65593cb41ecf0ebe5eda5397a320a3889d877c6ce0b6",
     "flip_mean": {"max": 0.03},
     "flip_p99": {"max": 0.25}
   },
   "global": {
     "mean_luma": {"value": 144.93, "tol": 7.25},
-    "median_luma": {"value": 121.7, "tol": 6.08},
-    "p5_luma": {"value": 118.7, "tol": 5.93},
-    "p95_luma": {"value": 209.43, "tol": 10.5},
+    "median_luma": {"value": 120.77, "tol": 6.08},
+    "p5_luma": {"value": 117.7, "tol": 5.93},
+    "p95_luma": {"value": 209.37, "tol": 10.5},
     "clipped": {"value": 0.0, "tol": 0.01},
     "crushed": {"value": 0.0, "tol": 0.01},
-    "contrast": {"value": 0.1546, "tol": 0.0155},
-    "chroma": {"value": 6.6564, "tol": 1.5},
-    "noise": {"value": 2.6988, "tol": 0.675}
+    "contrast": {"value": 0.1564, "tol": 0.0155},
+    "chroma": {"value": 7.0916, "tol": 1.5},
+    "noise": {"value": 2.8925, "tol": 0.675}
   },
   "regions": {
     "moss": {
       "rect": [0.35, 0.25, 0.43, 0.36],
-      "mean_luma": {"value": 91.69, "tol": 3.67},
-      "colour": {"lab": [39.23, -18.5, 23.87], "max_delta_e": 4.0},
+      "mean_luma": {"value": 91.09, "tol": 3.67},
+      "colour": {"lab": [38.96, -18.31, 23.68], "max_delta_e": 4.0},
       "hue": {"min": 110, "max": 145}
     },
     "wall": {
       "rect": [0.54, 0.2, 0.7, 0.36],
-      "mean_luma": {"value": 187.58, "tol": 7.5},
-      "colour": {"lab": [76.2, -0.24, 15.4], "max_delta_e": 3.0}
+      "mean_luma": {"value": 186.58, "tol": 7.5},
+      "colour": {"lab": [75.83, -0.23, 15.41], "max_delta_e": 3.0}
     },
     "grate": {
       "rect": [0.445, 0.49, 0.475, 0.515],
-      "mean_luma": {"value": 72.54, "tol": 2.9},
-      "colour": {"lab": [30.83, 1.87, 2.12], "max_delta_e": 4.0}
+      "mean_luma": {"value": 72.07, "tol": 2.9},
+      "colour": {"lab": [30.62, 1.86, 1.96], "max_delta_e": 4.0}
     },
     "oil": {
       "rect": [0.63, 0.6, 0.7, 0.625],
-      "mean_luma": {"value": 90.55, "tol": 3.62},
-      "colour": {"lab": [38.12, 3.87, 9.66], "max_delta_e": 4.0}
+      "mean_luma": {"value": 90.21, "tol": 3.62},
+      "colour": {"lab": [37.99, 3.94, 9.78], "max_delta_e": 4.0}
     },
     "crate_side": {
       "rect": [0.605, 0.55, 0.645, 0.595],
-      "mean_luma": {"value": 121.98, "tol": 4.88},
-      "colour": {"lab": [52.4, 13.29, 33.29], "max_delta_e": 3.0},
+      "mean_luma": {"value": 121.05, "tol": 4.88},
+      "colour": {"lab": [52.04, 13.36, 33.14], "max_delta_e": 3.0},
       "chroma": {"min": 25}
     },
     "arrow_head": {
       "rect": [0.425, 0.645, 0.44, 0.665],
-      "mean_luma": {"value": 214.92, "tol": 8.6},
-      "colour": {"lab": [85.93, -0.26, 3.87], "max_delta_e": 3.0}
+      "mean_luma": {"value": 214.24, "tol": 8.6},
+      "colour": {"lab": [85.69, -0.19, 3.93], "max_delta_e": 3.0}
     },
     "arrow_shaft": {
       "rect": [0.375, 0.73, 0.39, 0.75],
-      "mean_luma": {"value": 201.99, "tol": 8.08},
-      "colour": {"lab": [81.09, -0.1, 4.0], "max_delta_e": 3.0}
+      "mean_luma": {"value": 201.04, "tol": 8.08},
+      "colour": {"lab": [80.74, -0.03, 4.05], "max_delta_e": 3.0}
     },
     "crack": {
       "rect": [0.455, 0.685, 0.5, 0.74],
-      "mean_luma": {"value": 100.48, "tol": 4.02},
-      "colour": {"lab": [42.2, 1.05, 4.55], "max_delta_e": 4.0}
+      "mean_luma": {"value": 100.14, "tol": 4.02},
+      "colour": {"lab": [42.09, 1.04, 4.57], "max_delta_e": 4.0}
     },
     "floor": {
       "rect": [0.75, 0.66, 0.95, 0.92],
-      "mean_luma": {"value": 120.68, "tol": 4.83},
-      "colour": {"lab": [50.73, 1.0, 4.87], "max_delta_e": 3.0}
+      "mean_luma": {"value": 128.85, "tol": 4.83},
+      "colour": {"lab": [53.92, 2.44, 9.43], "max_delta_e": 3.0}
     }
   },
   "relations": [
