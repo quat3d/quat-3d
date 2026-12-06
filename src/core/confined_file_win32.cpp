@@ -262,9 +262,7 @@ std::expected<void, ConfinedError> rename_confined(const ConfinedRoot& at, std::
     if (!to_path) return std::unexpected(to_path.error());
     auto src = pin_parents(at.root, *from_path, /*create=*/false);
     if (!src) return std::unexpected(src.error());
-    auto dst = pin_parents(at.root, *to_path, /*create=*/true);
-    if (!dst) return std::unexpected(dst.error());
-    confined::step(detail::k_step_after_walk);
+    // The source is checked before the target walk may create folders.
     // The source is opened relative to its pinned parent (a link is renamed
     // itself) and renamed into the target's pinned parent.
     Handle leaf(INVALID_HANDLE_VALUE);
@@ -274,6 +272,9 @@ std::expected<void, ConfinedError> rename_confined(const ConfinedRoot& at, std::
     if (status == k_name_not_found || status == k_path_not_found) return fail(Kind::not_found, "no such file");
     if (status == k_is_a_directory) return fail(Kind::not_regular, "a directory, not a file");
     if (!nt_ok(status)) return fail(Kind::io, "cannot open for renaming: " + nt_error(status));
+    auto dst = pin_parents(at.root, *to_path, /*create=*/true);
+    if (!dst) return std::unexpected(dst.error());
+    confined::step(detail::k_step_after_walk);
     // A directory at the target is refused; an existing file only with `replace`.
     Handle existing(INVALID_HANDLE_VALUE);
     if (nt_ok(open_at(dst->dir(), dst->leaf, FILE_READ_ATTRIBUTES | SYNCHRONIZE,

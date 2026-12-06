@@ -1,7 +1,7 @@
-// AssetDatabase::scan (docs/design/asset-db.md D2, D7, D8): walk the roots,
-// pair every asset with its `.meta`, resolve case collisions and duplicate
-// GUIDs deterministically, optionally mint what is missing, publish the
-// snapshot and refresh the cache.
+// AssetDatabase::scan (docs/design/asset-db.md D2, D7, D8), in phases: walk the
+// roots, pick the candidates, drop case collisions, pair every asset with its
+// `.meta`, settle duplicate GUIDs deterministically, report orphan metas,
+// optionally mint what is missing, refresh the cache and publish the snapshot.
 
 #include <algorithm>
 #include <chrono>
@@ -12,6 +12,7 @@
 #include "engine/asset_db/meta_layout.hpp"
 #include "engine/core/confined_file.hpp"
 #include "engine/core/utf8_path.hpp"
+#include "engine/core/xxhash64.hpp"
 #include "scan_cache.hpp"
 #include "scan_walk.hpp"
 
@@ -25,6 +26,28 @@ using Clock = std::filesystem::file_time_type::clock;
 struct Candidate {
     std::string path;
     AssetType   type;
+};
+
+// An asset paired with its meta.
+struct Loaded {
+    IndexEntry  entry;
+    bool        has_record = false; // `record` describes the meta as it is on disk
+    CacheRecord record;
+};
+
+struct ScanState {
+    const std::filesystem::path& root;
+    const ScanOptions&           options;
+    GuidSource                   source;
+    CacheFile                    cache;
+    WalkResult                   walk;
+    std::vector<Candidate>       candidates;
+    std::unordered_set<std::string> every_path; // before case collisions are dropped
+    std::vector<Loaded>          loaded;
+    std::vector<std::string>     unmanaged;
+    std::vector<Diagnostic>      diagnostics;
+    std::unordered_set<Guid, GuidHash> taken;
+    ScanStats                    stats;
 };
 
 [[nodiscard]] std::span<const std::byte> bytes_of(const std::string& text) {
@@ -48,127 +71,120 @@ struct Candidate {
     }
 }
 
-} // namespace
-
-std::expected<ScanStats, core::Error> AssetDatabase::scan(const ScanOptions& options) {
-    const std::scoped_lock lock(writers_);
-    const auto             started = std::chrono::steady_clock::now();
-    ScanStats              stats;
-    const GuidSource       source = options.guid_source ? options.guid_source : GuidSource(random_guid);
-
-    if (!options.roots.empty()) {
-        roots_ = options.roots;
-    } else {
-        roots_.clear();
-        for (const std::string_view r : asset::k_asset_roots) roots_.emplace_back(r);
+// The GUID a copy is reported under when nothing may be written: a function of
+// the old GUID and the path, so repeated scans agree.
+[[nodiscard]] Guid provisional_guid(const Guid& old, std::string_view path, std::unordered_set<Guid, GuidHash>& taken) {
+    for (std::uint64_t salt = 0;; ++salt) {
+        const std::string key = guid_to_string(old) + '\0' + std::string(path) + '\0' + std::to_string(salt);
+        const auto        bytes = std::as_bytes(std::span<const char>(key.data(), key.size()));
+        const Guid        g{core::xxhash64(bytes, 1), core::xxhash64(bytes, 2)};
+        if (!g.is_null() && taken.insert(g).second) return g;
     }
-    std::vector<Diagnostic> diagnostics;
-    CacheFile               cache = options.use_cache ? load_cache(root_) : CacheFile{};
-    WalkResult              walk = walk_roots(root_, roots_);
-    diagnostics = std::move(walk.diagnostics);
+}
 
-    // ---- Candidates: asset files, and folders that carry a meta (Q2) ----------
-    std::vector<Candidate> candidates;
-    candidates.reserve(walk.files.size());
-    for (std::string& f : walk.files) {
+// ---- Phases ----------------------------------------------------------------------
+
+// Asset files, and folders that carry a meta (Q2), by path.
+void pick_candidates(ScanState& s) {
+    s.candidates.reserve(s.walk.files.size());
+    for (std::string& f : s.walk.files) {
         const AssetType type{asset::asset_kind_from_extension(core::path_from_utf8(f)), false};
-        candidates.push_back({std::move(f), type});
+        s.candidates.push_back({std::move(f), type});
     }
-    const FileExists has_meta = [&walk](std::string_view p) { return walk.metas.contains(std::string(p)); };
-    for (std::string& d : walk.folders) {
-        if (is_asset_folder(d, has_meta)) candidates.push_back({std::move(d), AssetType{asset::AssetKind::other, true}});
+    const FileExists has_meta = [&s](std::string_view p) { return s.walk.metas.contains(std::string(p)); };
+    for (std::string& d : s.walk.folders) {
+        if (is_asset_folder(d, has_meta)) s.candidates.push_back({std::move(d), AssetType{asset::AssetKind::other, true}});
     }
-    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.path < b.path; });
-    stats.files = candidates.size();
+    std::sort(s.candidates.begin(), s.candidates.end(), [](const Candidate& a, const Candidate& b) { return a.path < b.path; });
+    s.stats.files = s.candidates.size();
+    s.every_path.reserve(s.candidates.size());
+    for (const Candidate& c : s.candidates) s.every_path.insert(c.path);
+}
 
-    // ---- Case-only collisions: the first path (byte order) keeps the name ----
-    {
-        std::unordered_map<std::string, std::string> first_by_key;
-        first_by_key.reserve(candidates.size());
-        std::vector<Candidate> kept;
-        kept.reserve(candidates.size());
-        for (Candidate& c : candidates) {
-            const auto [it, inserted] = first_by_key.emplace(path_key(c.path), c.path);
-            if (inserted) {
-                kept.push_back(std::move(c));
-            } else {
-                diagnostics.push_back({Severity::error, c.path,
-                                       "path differs from '" + it->second + "' only in case; on a case-insensitive "
-                                       "volume they are one file. Left out of the index: rename one of them"});
-            }
+// Case-only collisions: the first path (byte order) keeps the name.
+void drop_case_collisions(ScanState& s) {
+    std::unordered_map<std::string, std::string> first_by_key;
+    first_by_key.reserve(s.candidates.size());
+    std::vector<Candidate> kept;
+    kept.reserve(s.candidates.size());
+    for (Candidate& c : s.candidates) {
+        const auto [it, inserted] = first_by_key.emplace(path_key(c.path), c.path);
+        if (inserted) {
+            kept.push_back(std::move(c));
+        } else {
+            s.diagnostics.push_back({Severity::error, c.path,
+                                     "path differs from '" + it->second + "' only in case; on a case-insensitive "
+                                     "volume they are one file. Left out of the index: rename one of them",
+                                     /*collision=*/true});
         }
-        candidates = std::move(kept);
     }
+    s.candidates = std::move(kept);
+}
 
-    // ---- Pair each candidate with its meta -------------------------------------
-    struct Loaded {
-        IndexEntry  entry;
-        bool        has_record = false;
-        CacheRecord record;
-    };
-    std::vector<Loaded>      loaded;
-    std::vector<std::string> unmanaged;
-    loaded.reserve(candidates.size());
-    for (const Candidate& c : candidates) {
+// Each candidate's meta: from the cache when its size and mtime still match,
+// else read and parsed.
+void pair_metas(ScanState& s) {
+    s.loaded.reserve(s.candidates.size());
+    for (const Candidate& c : s.candidates) {
         const std::string meta_path = meta_path_for(c.path);
-        const auto        meta_it = walk.metas.find(meta_path);
-        if (meta_it == walk.metas.end()) {
-            unmanaged.push_back(c.path);
+        const auto        meta_it = s.walk.metas.find(meta_path);
+        if (meta_it == s.walk.metas.end()) {
+            s.unmanaged.push_back(c.path);
             continue;
         }
         const MetaStat stat = meta_it->second;
         Loaded         item;
         item.entry.path = c.path;
-        const auto cached = cache.records.find(c.path);
-        if (cached != cache.records.end() && cached->second.size == stat.size && cached->second.mtime == stat.mtime &&
+        const auto cached = s.cache.records.find(c.path);
+        if (cached != s.cache.records.end() && cached->second.size == stat.size && cached->second.mtime == stat.mtime &&
             type_matches(c.type, cached->second.type)) {
             item.entry.guid = cached->second.guid;
             item.entry.type = cached->second.type;
-            ++stats.metas_cached;
+            ++s.stats.metas_cached;
         } else {
-            auto bytes = core::read_confined(root_, meta_path, k_meta_max_bytes);
+            auto bytes = core::read_confined(s.root, meta_path, k_meta_max_bytes);
             if (!bytes) {
-                diagnostics.push_back({Severity::error, meta_path, read_failure(bytes.error())});
+                s.diagnostics.push_back({Severity::error, meta_path, read_failure(bytes.error())});
                 continue;
             }
             auto meta = parse_meta(*bytes, c.type);
             if (!meta) {
-                diagnostics.push_back({Severity::error, meta_path, meta.error().message});
+                s.diagnostics.push_back({Severity::error, meta_path, meta.error().message});
                 continue;
             }
             item.entry.guid = meta->guid;
             item.entry.type = meta->type;
-            ++stats.metas_read;
+            ++s.stats.metas_read;
         }
         item.has_record = true;
         item.record = CacheRecord{stat.size, stat.mtime, item.entry.guid, item.entry.type};
-        loaded.push_back(std::move(item));
+        s.loaded.push_back(std::move(item));
     }
+}
 
-    // ---- Duplicate GUIDs (D7) ------------------------------------------------------
-    // The asset still at the path the cache knew for the GUID keeps it, else the
-    // earliest path; every other holder gets a fresh GUID, in path order, so the
-    // result does not depend on the walk order.
-    std::unordered_set<Guid, GuidHash> taken;
-    taken.reserve(loaded.size() * 2);
+// D7. The asset still at the path the cache knew for a GUID keeps it, else the
+// earliest path (byte order); every other holder is a "loser", handled in path
+// order so the result does not depend on the walk order. Without the cache the
+// earliest path wins: after `cp a/orig.glb* a/copy.glb*` and a lost cache, the
+// copy keeps the GUID (file mtimes are no reliable tiebreak: git resets them).
+void resolve_duplicates(ScanState& s) {
+    s.taken.reserve(s.loaded.size() * 2);
     std::unordered_set<Guid, GuidHash> repeated;
-    for (const Loaded& item : loaded) {
-        if (!taken.insert(item.entry.guid).second) repeated.insert(item.entry.guid);
+    for (const Loaded& item : s.loaded) {
+        if (!s.taken.insert(item.entry.guid).second) repeated.insert(item.entry.guid);
     }
+    if (repeated.empty()) return;
     std::unordered_map<Guid, std::vector<std::size_t>, GuidHash> groups; // in path order
-    if (!repeated.empty()) {
-        for (std::size_t i = 0; i < loaded.size(); ++i) {
-            if (repeated.contains(loaded[i].entry.guid)) groups[loaded[i].entry.guid].push_back(i);
-        }
+    for (std::size_t i = 0; i < s.loaded.size(); ++i) {
+        if (repeated.contains(s.loaded[i].entry.guid)) groups[s.loaded[i].entry.guid].push_back(i);
     }
-    std::vector<bool>        dropped(loaded.size(), false);
-    std::vector<std::size_t> losers;
+    std::vector<std::size_t>                     losers;
     std::unordered_map<std::size_t, std::string> winner_path;
     for (const auto& [guid, holders] : groups) {
         std::size_t winner = holders.front();
         for (const std::size_t h : holders) {
-            const auto c = cache.records.find(loaded[h].entry.path);
-            if (c != cache.records.end() && c->second.guid == guid) {
+            const auto c = s.cache.records.find(s.loaded[h].entry.path);
+            if (c != s.cache.records.end() && c->second.guid == guid) {
                 winner = h;
                 break;
             }
@@ -176,109 +192,152 @@ std::expected<ScanStats, core::Error> AssetDatabase::scan(const ScanOptions& opt
         for (const std::size_t h : holders) {
             if (h == winner) continue;
             losers.push_back(h);
-            winner_path[h] = loaded[winner].entry.path;
+            winner_path[h] = s.loaded[winner].entry.path;
         }
     }
     std::sort(losers.begin(), losers.end());
+    std::vector<bool> dropped(s.loaded.size(), false);
     for (const std::size_t i : losers) {
-        Loaded&           item = loaded[i];
-        const std::string meta_path = meta_path_for(item.entry.path);
+        Loaded&            item = s.loaded[i];
+        const std::string  meta_path = meta_path_for(item.entry.path);
         const std::string& other = winner_path[i];
         const std::string  old_guid = guid_to_string(item.entry.guid);
-        if (!options.repair_duplicates) {
+        const auto         give_up = [&](const std::string& why) {
             dropped[i] = true;
-            diagnostics.push_back({Severity::error, meta_path,
-                                   "GUID " + old_guid + " is also used by '" + other + "'; left out of the index "
-                                   "(scan with repair to give it a new GUID)"});
-            continue;
+            s.diagnostics.push_back({Severity::error, meta_path, why});
+        };
+        switch (s.options.duplicates) {
+        case DuplicateRepair::none:
+            give_up("GUID " + old_guid + " is also used by '" + other + "'; left out of the index");
+            break;
+        case DuplicateRepair::in_memory:
+            item.entry.guid = provisional_guid(item.entry.guid, item.entry.path, s.taken);
+            item.entry.provisional = true;
+            item.has_record = false;
+            s.diagnostics.push_back({Severity::warning, meta_path,
+                                     "GUID " + old_guid + " is also used by '" + other + "' (a copy?): this asset is reported "
+                                     "as " + guid_to_string(item.entry.guid) + ", which is not stored; asset_mint on it writes "
+                                     "a fresh GUID"});
+            break;
+        case DuplicateRepair::on_disk: {
+            auto bytes = core::read_confined(s.root, meta_path, k_meta_max_bytes);
+            auto meta = bytes ? parse_meta(*bytes, item.entry.type) : std::unexpected(core::Error{read_failure(bytes.error())});
+            if (!meta) {
+                give_up(meta.error().message);
+                break;
+            }
+            meta->guid = fresh_guid(s.source, s.taken);
+            const std::string text = serialize_meta(*meta);
+            if (auto ok = core::write_confined(s.root, meta_path, bytes_of(text)); !ok) {
+                give_up("GUID " + old_guid + " is also used by '" + other + "' and the meta cannot be rewritten: " +
+                        ok.error().message);
+                break;
+            }
+            item.entry.guid = meta->guid;
+            item.has_record = false; // the file just changed; the next scan stats it
+            ++s.stats.repaired;
+            s.diagnostics.push_back({Severity::warning, meta_path,
+                                     "copied meta: GUID " + old_guid + " belongs to '" + other + "'; this asset now has " +
+                                     guid_to_string(meta->guid)});
+            break;
         }
-        auto bytes = core::read_confined(root_, meta_path, k_meta_max_bytes);
-        auto meta = bytes ? parse_meta(*bytes, item.entry.type) : std::unexpected(core::Error{read_failure(bytes.error())});
-        if (!meta) {
-            dropped[i] = true;
-            diagnostics.push_back({Severity::error, meta_path, meta.error().message});
-            continue;
-        }
-        meta->guid = fresh_guid(source, taken);
-        const std::string text = serialize_meta(*meta);
-        if (auto ok = core::write_confined(root_, meta_path, bytes_of(text)); !ok) {
-            dropped[i] = true;
-            diagnostics.push_back({Severity::error, meta_path,
-                                   "GUID " + old_guid + " is also used by '" + other + "' and the meta cannot be "
-                                   "rewritten: " + ok.error().message});
-            continue;
-        }
-        item.entry.guid = meta->guid;
-        item.has_record = false; // the file just changed; the next scan stats it
-        ++stats.repaired;
-        diagnostics.push_back({Severity::warning, meta_path,
-                               "copied meta: GUID " + old_guid + " belongs to '" + other + "'; this asset now has " +
-                               guid_to_string(meta->guid)});
-    }
-
-    // ---- Orphan metas ----------------------------------------------------------------
-    {
-        std::unordered_set<std::string> candidate_paths;
-        candidate_paths.reserve(candidates.size());
-        for (const Candidate& c : candidates) candidate_paths.insert(c.path);
-        std::vector<const std::string*> orphans;
-        for (const auto& [meta_path, stat] : walk.metas) {
-            if (!candidate_paths.contains(asset_path_of_meta(meta_path))) orphans.push_back(&meta_path);
-        }
-        std::sort(orphans.begin(), orphans.end(), [](const auto* a, const auto* b) { return *a < *b; });
-        for (const std::string* m : orphans) {
-            diagnostics.push_back({Severity::warning, *m, "meta without its file (the file was deleted, or moved without its meta)"});
         }
     }
-
-    // ---- Mint what is missing ---------------------------------------------------------
-    std::vector<IndexEntry> entries;
-    entries.reserve(loaded.size() + (options.mint_missing ? unmanaged.size() : 0));
-    std::unordered_map<std::string, CacheRecord> records;
-    for (std::size_t i = 0; i < loaded.size(); ++i) {
+    std::size_t kept = 0;
+    for (std::size_t i = 0; i < s.loaded.size(); ++i) {
         if (dropped[i]) continue;
-        if (loaded[i].has_record) records.emplace(loaded[i].entry.path, loaded[i].record);
-        entries.push_back(std::move(loaded[i].entry));
+        if (kept != i) s.loaded[kept] = std::move(s.loaded[i]); // never self-move
+        ++kept;
     }
-    if (options.mint_missing) {
-        std::vector<std::string> still;
-        for (std::string& path : unmanaged) {
-            AssetMeta meta; // unmanaged candidates are files: a folder is a candidate only with a meta
-            meta.type = AssetType{asset::asset_kind_from_extension(core::path_from_utf8(path)), false};
-            meta.guid = fresh_guid(source, taken);
-            const std::string text = serialize_meta(meta);
-            if (auto ok = core::write_confined(root_, meta_path_for(path), bytes_of(text)); !ok) {
-                diagnostics.push_back({Severity::error, meta_path_for(path), "cannot mint: " + ok.error().message});
-                still.push_back(std::move(path));
-                continue;
-            }
-            entries.push_back({std::move(path), meta.guid, meta.type});
-            ++stats.minted;
-        }
-        unmanaged = std::move(still);
-    }
+    s.loaded.resize(kept);
+}
 
-    // ---- Cache: entries whose meta changed within the racy window are left out
-    // (a rewrite with the same size in the same tick would look unchanged), as
-    // git does for racily-clean entries.
-    if (options.write_cache) {
-        const auto now = Clock::now().time_since_epoch().count();
-        const auto slack = std::chrono::duration_cast<Clock::duration>(options.cache_racy_window).count();
-        std::erase_if(records, [&](const auto& r) { return r.second.mtime > now - slack; });
-        if (!records.empty() || !cache.bytes.empty()) {
-            const std::string text = serialize_cache(records);
-            if (text != cache.bytes) {
-                if (auto ok = core::write_confined(root_, k_cache_path, bytes_of(text)); !ok) {
-                    diagnostics.push_back({Severity::info, std::string(k_cache_path),
-                                           "cannot write the scan cache (the next scan reads every meta): " + ok.error().message});
-                }
-            }
-        }
+// A meta whose asset is gone (deleted, or moved without its meta). A path left
+// out as a case collision still has its file, so it is not an orphan.
+void report_orphans(ScanState& s) {
+    std::vector<const std::string*> orphans;
+    for (const auto& [meta_path, stat] : s.walk.metas) {
+        if (!s.every_path.contains(asset_path_of_meta(meta_path))) orphans.push_back(&meta_path);
     }
+    std::sort(orphans.begin(), orphans.end(), [](const auto* a, const auto* b) { return *a < *b; });
+    for (const std::string* m : orphans) {
+        s.diagnostics.push_back({Severity::warning, *m, "meta without its file (the file was deleted, or moved without its meta)"});
+    }
+}
 
-    publish(Index::build(std::move(entries), std::move(unmanaged), std::move(diagnostics)));
-    stats.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-    return stats;
+// Unmanaged candidates are files: a folder is a candidate only with a meta.
+void mint_missing(ScanState& s, std::vector<IndexEntry>& entries) {
+    std::vector<std::string> still;
+    for (std::string& path : s.unmanaged) {
+        AssetMeta meta;
+        meta.type = AssetType{asset::asset_kind_from_extension(core::path_from_utf8(path)), false};
+        meta.guid = fresh_guid(s.source, s.taken);
+        const std::string text = serialize_meta(meta);
+        if (auto ok = core::write_confined(s.root, meta_path_for(path), bytes_of(text)); !ok) {
+            s.diagnostics.push_back({Severity::error, meta_path_for(path), "cannot mint: " + ok.error().message});
+            still.push_back(std::move(path));
+            continue;
+        }
+        entries.push_back({std::move(path), meta.guid, meta.type, false});
+        ++s.stats.minted;
+    }
+    s.unmanaged = std::move(still);
+}
+
+// Entries whose meta changed within the racy window are left out (a rewrite
+// with the same size in the same tick would look unchanged), as git does for
+// racily-clean entries. An unchanged cache is not rewritten.
+void refresh_cache(ScanState& s, std::unordered_map<std::string, CacheRecord>& records) {
+    const auto now = Clock::now().time_since_epoch().count();
+    const auto slack = std::chrono::duration_cast<Clock::duration>(s.options.cache_racy_window).count();
+    std::erase_if(records, [&](const auto& r) { return r.second.mtime > now - slack; });
+    if (records.empty() && s.cache.bytes.empty()) return;
+    const std::string text = serialize_cache(records);
+    if (text == s.cache.bytes) return;
+    if (auto ok = core::write_confined(s.root, k_cache_path, bytes_of(text)); !ok) {
+        s.diagnostics.push_back({Severity::info, std::string(k_cache_path),
+                                 "cannot write the scan cache (the next scan reads every meta): " + ok.error().message});
+    }
+}
+
+} // namespace
+
+std::expected<ScanStats, core::Error> AssetDatabase::scan(const ScanOptions& options) {
+    const std::scoped_lock lock(writers_);
+    return scan_locked(options);
+}
+
+std::expected<ScanStats, core::Error> AssetDatabase::scan_locked(const ScanOptions& options) {
+    const auto started = std::chrono::steady_clock::now();
+    if (!options.roots.empty()) {
+        roots_ = options.roots;
+    } else {
+        roots_.clear();
+        for (const std::string_view r : asset::k_asset_roots) roots_.emplace_back(r);
+    }
+    ScanState s{root_, options, options.guid_source ? options.guid_source : GuidSource(random_guid),
+                options.use_cache ? load_cache(root_) : CacheFile{}, walk_roots(root_, roots_), {}, {}, {}, {}, {}, {}, {}};
+    s.diagnostics = std::move(s.walk.diagnostics);
+
+    pick_candidates(s);
+    drop_case_collisions(s);
+    pair_metas(s);
+    resolve_duplicates(s);
+    report_orphans(s);
+
+    std::vector<IndexEntry>                      entries;
+    std::unordered_map<std::string, CacheRecord> records;
+    entries.reserve(s.loaded.size() + (options.mint_missing ? s.unmanaged.size() : 0));
+    for (Loaded& item : s.loaded) {
+        if (item.has_record) records.emplace(item.entry.path, item.record);
+        entries.push_back(std::move(item.entry));
+    }
+    if (options.mint_missing) mint_missing(s, entries);
+    if (options.write_cache) refresh_cache(s, records);
+
+    publish(Index::build(std::move(entries), std::move(s.unmanaged), std::move(s.diagnostics)));
+    s.stats.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    return s.stats;
 }
 
 } // namespace engine::asset_db

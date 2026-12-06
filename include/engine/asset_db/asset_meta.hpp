@@ -9,6 +9,7 @@
 // type. Unknown keys are errors. A meta is read through read_confined (64 KiB
 // cap) and written through write_confined (temp file + rename).
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <span>
@@ -25,6 +26,7 @@ namespace engine::asset_db {
 
 inline constexpr int           k_meta_format = 1;
 inline constexpr std::uint64_t k_meta_max_bytes = 64ULL << 10U;
+inline constexpr std::size_t   k_meta_max_depth = 32; // [ and { nesting, the document included
 
 // What an asset is: the extension's kind, or a folder that carries a meta.
 struct AssetType {
@@ -50,7 +52,7 @@ struct AssetMeta {
 // Parses a meta's bytes for a file whose extension says `expected`. Errors name
 // the problem without the file (callers add it): truncated or non-JSON text, a
 // newer format, a malformed or null GUID, an unknown key, a mismatched kind,
-// more than k_meta_max_bytes.
+// more than k_meta_max_bytes, nesting deeper than k_meta_max_depth.
 [[nodiscard]] std::expected<AssetMeta, core::Error> parse_meta(std::span<const std::byte> bytes,
                                                                AssetType expected);
 

@@ -57,6 +57,15 @@ bool Index::is_unmanaged(std::string_view path) const {
     return unmanaged_keys_.contains(path_key(path));
 }
 
+bool Index::is_collision(std::string_view path) const {
+    const auto it = std::lower_bound(diagnostics_.begin(), diagnostics_.end(), path,
+                                     [](const Diagnostic& d, std::string_view p) { return d.path < p; });
+    for (auto d = it; d != diagnostics_.end() && d->path == path; ++d) {
+        if (d->collision) return true;
+    }
+    return false;
+}
+
 std::size_t Index::errors() const {
     return static_cast<std::size_t>(std::count_if(diagnostics_.begin(), diagnostics_.end(), [](const Diagnostic& d) {
         return d.severity == Diagnostic::Severity::error;

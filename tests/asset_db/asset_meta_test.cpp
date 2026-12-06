@@ -118,6 +118,20 @@ TEST(AssetMeta, RefusesOversizeText) {
     EXPECT_NE(m.error().message.find("larger"), std::string::npos) << m.error().message;
 }
 
+TEST(AssetMeta, RefusesDeeplyNestedImport) {
+    const std::string head = R"({"format":1,"guid":")" + k_good_guid + R"(","kind":"model","import":)";
+    const auto        nest = [](std::size_t n) { return R"({"a":)" + std::string(n, '[') + std::string(n, ']') + "}"; };
+    EXPECT_OK(parse(head + nest(20) + "}")) << "within the cap";
+    auto deep = parse(head + nest(k_meta_max_depth + 1) + "}");
+    EXPECT_FALSE(deep.has_value());
+    // 30 000 levels fit in 64 KiB: the cap must hold before anything recurses.
+    auto hostile = parse(head + nest(30'000) + "}");
+    ASSERT_FALSE(hostile.has_value());
+    EXPECT_NE(hostile.error().message.find("nested deeper"), std::string::npos) << hostile.error().message;
+    // Brackets inside strings do not count.
+    EXPECT_OK(parse(meta_with(R"("guid":")" + k_good_guid + R"(","kind":"model","import":{"s":")" + std::string(100, '[') + R"("})")));
+}
+
 TEST(AssetGuid, RoundTripsAndRandomGuidsDiffer) {
     const Guid g{0x0123456789abcdefULL, 0xfedcba9876543210ULL};
     EXPECT_EQ(guid_to_string(g), "0123456789abcdeffedcba9876543210");

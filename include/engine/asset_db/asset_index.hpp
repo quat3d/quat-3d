@@ -22,6 +22,10 @@ struct IndexEntry {
     std::string path; // project-relative, generic separators
     Guid        guid;
     AssetType   type;
+    // The GUID is not stored: this asset's meta duplicates another asset's (a
+    // copy), and a scan that may not write reports a deterministic stand-in.
+    // asset_mint on it (or a scan that repairs on disk) stores a fresh one.
+    bool provisional = false;
 };
 
 struct Diagnostic {
@@ -29,6 +33,8 @@ struct Diagnostic {
     Severity    severity = Severity::warning;
     std::string path;
     std::string message;
+    // The path was left out because it differs from another asset's only in case.
+    bool        collision = false;
 };
 
 class Index {
@@ -52,6 +58,8 @@ public:
     [[nodiscard]] const std::vector<std::string>& unmanaged() const { return unmanaged_; }
     [[nodiscard]] const std::vector<Diagnostic>&  diagnostics() const { return diagnostics_; }
     [[nodiscard]] std::size_t errors() const;
+    // Was `path` (exact spelling) left out of the index as a case-only collision?
+    [[nodiscard]] bool is_collision(std::string_view path) const;
 
     // XXH64 over the canonical text of the entries (`path\tguid\ttype\n`, sorted):
     // equal trees give equal hashes on every platform. Diagnostics and

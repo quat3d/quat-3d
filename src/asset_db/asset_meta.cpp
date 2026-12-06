@@ -10,6 +10,34 @@ namespace {
 
 constexpr std::string_view k_folder = "folder";
 
+// The deepest [ / { nesting in `text`, outside strings, counted without
+// recursion: a hostile meta must not reach the recursive dump() in
+// serialize_meta or in a reply. Unbalanced text is the parser's to refuse.
+[[nodiscard]] std::size_t nesting_depth(std::string_view text) {
+    std::size_t depth = 0;
+    std::size_t deepest = 0;
+    bool        in_string = false;
+    bool        escaped = false;
+    for (const char c : text) {
+        if (in_string) {
+            if (escaped) {
+                escaped = false;
+            } else if (c == '\\') {
+                escaped = true;
+            } else if (c == '"') {
+                in_string = false;
+            }
+        } else if (c == '"') {
+            in_string = true;
+        } else if (c == '[' || c == '{') {
+            deepest = std::max(deepest, ++depth);
+        } else if ((c == ']' || c == '}') && depth > 0) {
+            --depth;
+        }
+    }
+    return deepest;
+}
+
 // "kind 'texture' ..." messages need the name of what the file is.
 [[nodiscard]] std::optional<AssetType> type_from_name(std::string_view name) {
     if (name == k_folder) return AssetType{asset::AssetKind::other, true};
@@ -41,6 +69,9 @@ std::expected<AssetMeta, core::Error> parse_meta(std::span<const std::byte> byte
         return std::unexpected(core::Error{"the meta is larger than " + std::to_string(k_meta_max_bytes) + " bytes"});
     }
     const auto* text = reinterpret_cast<const char*>(bytes.data());
+    if (nesting_depth(std::string_view(text, bytes.size())) > k_meta_max_depth) {
+        return std::unexpected(core::Error{"nested deeper than " + std::to_string(k_meta_max_depth) + " levels"});
+    }
     // allow_exceptions=false: the engine builds without exceptions. A truncated
     // file is a parse error, not a discarded value.
     const json doc = json::parse(text, text + bytes.size(), nullptr, /*allow_exceptions=*/false);

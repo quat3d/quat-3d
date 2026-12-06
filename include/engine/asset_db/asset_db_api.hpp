@@ -28,14 +28,15 @@ struct ApiError {
 // normalised root.
 [[nodiscard]] std::shared_ptr<AssetDatabase> shared_database(const std::filesystem::path& project_root);
 
-// Re-scans the project (a warm scan stats the metas and parses none that is
-// unchanged) so an answer reflects files an editor, git or an agent changed on
-// disk. Does not mint; D7's duplicate repair applies.
+// Re-scans the project so an answer reflects files an editor, git or an agent
+// changed on disk. Writes nothing: no meta, no cache; a copy's duplicate GUID
+// is reported under a provisional one with a warning (asset_mint stores it).
+// Each call scans in full (the cache is only written by writers), which is an
+// E2.2 item before loaders depend on it.
 [[nodiscard]] std::expected<void, ApiError> refresh(AssetDatabase& db);
 
 // {path | guid} -> {guid, path, kind, managed, import, folder?, warnings?}.
-// A file without a meta is {path, kind, managed: false, guid: null}. Read-only
-// apart from the refresh (cache, duplicate repair).
+// A file without a meta is {path, kind, managed: false, guid: null}. Read-only.
 [[nodiscard]] std::expected<nlohmann::json, ApiError> asset_info(AssetDatabase& db, const nlohmann::json& params);
 
 // {path} -> {guid, path, kind, created}: gives an asset file (or a folder, which

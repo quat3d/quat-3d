@@ -37,7 +37,10 @@ WalkResult walk_roots(const fs::path& project_root, const std::vector<std::strin
             const fs::path&   entry = it->path();
             const std::string name = core::path_to_utf8(entry.filename());
             std::error_code   type_ec;
-            const bool        is_dir = it->is_directory(type_ec);
+            // A symlinked folder is never followed or listed, wherever it points: a
+            // `<link>.meta` must not make a folder outside the project an asset.
+            if (it->is_symlink(type_ec) && it->is_directory(type_ec)) continue;
+            const bool is_dir = it->is_directory(type_ec);
             if (name.empty() || name.front() == '.') {
                 if (is_dir) it.disable_recursion_pending();
                 continue;

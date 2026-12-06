@@ -36,7 +36,11 @@ constexpr std::size_t k_max_refs = 10'000;
     const std::string where = "refs[" + std::to_string(index) + "]";
     AssetRef           ref;
     if (j.is_string()) {
-        const std::string& text = j.get_ref<const std::string&>();
+        std::string      text;
+        const Json       holder{{"ref", j}}; // JsonFields reads objects: the checked read of a bare string
+        core::JsonFields wrapper(holder, where);
+        wrapper.string("ref", text, 4096);
+        if (auto ok = wrapper.finish(); !ok) return invalid(ok.error().message);
         if (text.starts_with("guid:")) {
             const auto guid = guid_from_string(std::string_view(text).substr(5), /*lenient=*/true);
             if (!guid) return invalid(where + ": 'guid:' needs 32 hex digits");
@@ -74,7 +78,12 @@ std::shared_ptr<AssetDatabase> shared_database(const fs::path& project_root) {
 }
 
 std::expected<void, ApiError> refresh(AssetDatabase& db) {
-    if (auto ok = db.scan(); !ok) return std::unexpected(ApiError{ApiError::Kind::failed, ok.error().message});
+    // Read-only: nothing is written (no meta, no cache), duplicates are reported
+    // under provisional GUIDs. Writers are asset.mint and the editor's own scan.
+    ScanOptions options;
+    options.write_cache = false;
+    options.duplicates = DuplicateRepair::in_memory;
+    if (auto ok = db.scan(options); !ok) return std::unexpected(ApiError{ApiError::Kind::failed, ok.error().message});
     return {};
 }
 
@@ -97,7 +106,13 @@ std::expected<Json, ApiError> asset_info(AssetDatabase& db, const Json& params) 
     }
     if (auto ok = refresh(db); !ok) return std::unexpected(ok.error());
     const std::shared_ptr<const Index> index = db.snapshot();
-    const IndexEntry*                  entry = guid ? index->find_guid(*guid) : index->find_path(path);
+    if (!guid && index->is_collision(path)) {
+        const IndexEntry* winner = index->find_path(path);
+        return std::unexpected(ApiError{ApiError::Kind::failed,
+                                        "path: '" + path + "' differs from '" + (winner ? winner->path : std::string()) +
+                                            "' only in case and was left out of the index; rename one of them"});
+    }
+    const IndexEntry* entry = guid ? index->find_guid(*guid) : index->find_path(path);
     if (entry == nullptr) {
         if (!guid && index->is_unmanaged(path)) {
             const AssetType type{asset::asset_kind_from_extension(core::path_from_utf8(path)), false};

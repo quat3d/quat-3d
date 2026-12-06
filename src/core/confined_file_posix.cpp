@@ -373,16 +373,18 @@ std::expected<void, ConfinedError> remove_confined(const ConfinedRoot& root, std
 
 std::expected<void, ConfinedError> rename_confined(const ConfinedRoot& root, std::string_view from,
                                                    std::string_view to, bool replace) {
+    // Everything about the source is checked before the target walk may create
+    // folders, so a refused rename leaves nothing behind.
     auto src = walk(root, from, /*create_dirs=*/false, /*follow_leaf=*/false);
     if (!src) return std::unexpected(src.error());
-    auto dst = walk(root, to, /*create_dirs=*/true, /*follow_leaf=*/false);
-    if (!dst) return std::unexpected(dst.error());
-    confined::step(detail::k_step_after_walk);
     struct stat st{};
     if (::fstatat(src->dir(), src->leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) {
         return fail(kind_of(errno), errno == ENOENT ? "no such file" : "cannot inspect: " + errno_text(errno));
     }
     if (S_ISDIR(st.st_mode)) return fail(Kind::not_regular, "a directory, not a file");
+    auto dst = walk(root, to, /*create_dirs=*/true, /*follow_leaf=*/false);
+    if (!dst) return std::unexpected(dst.error());
+    confined::step(detail::k_step_after_walk);
     const bool target_exists = ::fstatat(dst->dir(), dst->leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0;
     if (target_exists && S_ISDIR(st.st_mode)) return fail(Kind::not_regular, "a directory is in the way");
     if (target_exists && !replace) return fail(Kind::io, "the target already exists");

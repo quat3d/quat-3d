@@ -14,24 +14,34 @@ namespace engine::asset_db {
 
 namespace fs = std::filesystem;
 
+// The pointer the snapshot lives in. std::atomic<std::shared_ptr> where the
+// standard library has it; else the atomic_load / atomic_store overloads for
+// shared_ptr (libc++ 18, the pinned toolchain, lacks the former). The latter
+// are deprecated by C++20 but are the only lock-free form there, so the
+// warning is silenced for this struct.
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#elif defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
 struct AssetDatabase::Cell {
 #if defined(__cpp_lib_atomic_shared_ptr)
     std::atomic<std::shared_ptr<const Index>> index;
     [[nodiscard]] std::shared_ptr<const Index> load() const { return index.load(); }
     void store(std::shared_ptr<const Index> next) { index.store(std::move(next)); }
 #else
-    mutable std::mutex                        mutex;
     std::shared_ptr<const Index>              index;
-    [[nodiscard]] std::shared_ptr<const Index> load() const {
-        const std::scoped_lock lock(mutex);
-        return index;
-    }
-    void store(std::shared_ptr<const Index> next) {
-        const std::scoped_lock lock(mutex);
-        index = std::move(next);
-    }
+    [[nodiscard]] std::shared_ptr<const Index> load() const { return std::atomic_load(&index); }
+    void store(std::shared_ptr<const Index> next) { std::atomic_store(&index, std::move(next)); }
 #endif
 };
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#elif defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 std::string_view state_name(Resolution::State state) {
     switch (state) {
@@ -117,12 +127,43 @@ std::expected<AssetMeta, core::Error> AssetDatabase::read_meta(const IndexEntry&
     return meta;
 }
 
+// A copy's meta repeats another asset's GUID: store a fresh one, then rescan so
+// the index agrees with the disk.
+std::expected<Guid, core::Error> AssetDatabase::reassign(const IndexEntry& entry, GuidSource source) {
+    auto meta = read_meta(entry);
+    if (!meta) return std::unexpected(meta.error());
+    if (!source) source = random_guid;
+    const std::shared_ptr<const Index> index = snapshot();
+    Guid                               guid;
+    do {
+        guid = source();
+    } while (guid.is_null() || index->find_guid(guid) != nullptr);
+    meta->guid = guid;
+    const std::string text = serialize_meta(*meta);
+    const std::string meta_path = meta_path_for(entry.path);
+    if (auto ok = core::write_confined(root_, meta_path, std::as_bytes(std::span<const char>(text.data(), text.size()))); !ok) {
+        return std::unexpected(core::Error{"cannot write '" + meta_path + "': " + ok.error().message});
+    }
+    ScanOptions options;
+    options.roots = roots_;
+    if (auto ok = scan_locked(options); !ok) return std::unexpected(ok.error());
+    return guid;
+}
+
 std::expected<Guid, core::Error> AssetDatabase::mint(std::string_view path, GuidSource source) {
     const auto normal = normalize_asset_path(path);
     if (!normal) return std::unexpected(core::Error{"path: " + normal.error()});
     const std::scoped_lock lock(writers_);
     const std::shared_ptr<const Index> index = snapshot();
-    if (const IndexEntry* e = index->find_path(*normal)) return e->guid; // idempotent
+    if (index->is_collision(*normal)) {
+        const IndexEntry* winner = index->find_path(*normal);
+        return std::unexpected(core::Error{"path: '" + *normal + "' differs from '" + (winner ? winner->path : std::string()) +
+                                           "' only in case and was left out of the index; rename one of them"});
+    }
+    if (const IndexEntry* e = index->find_path(*normal)) {
+        if (!e->provisional) return e->guid; // idempotent
+        return reassign(*e, source);
+    }
     if (is_hidden_path(*normal) || is_meta_path(*normal) || !in_roots(*normal)) {
         return std::unexpected(core::Error{"path: '" + *normal + "' is not under an asset root, or is hidden or a meta file"});
     }
@@ -157,7 +198,7 @@ std::expected<Guid, core::Error> AssetDatabase::mint(std::string_view path, Guid
         return std::unexpected(core::Error{"cannot write '" + meta_path + "': " + ok.error().message});
     }
     std::vector<IndexEntry> entries = index->entries();
-    entries.push_back({*normal, guid, type});
+    entries.push_back({*normal, guid, type, false});
     std::vector<std::string> unmanaged = index->unmanaged();
     std::erase_if(unmanaged, [&](const std::string& u) { return path_key(u) == path_key(*normal); });
     publish(Index::build(std::move(entries), std::move(unmanaged), index->diagnostics()));

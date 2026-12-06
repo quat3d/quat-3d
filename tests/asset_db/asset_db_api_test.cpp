@@ -122,6 +122,48 @@ TEST(AssetDbApi, ResolveValidatesItsInput) {
     EXPECT_TRUE((*empty)["resolved"].empty());
 }
 
+TEST(AssetDbApi, ReadCallsNeverWriteAnything) {
+    Fixture f;
+    f.p.write("assets/copy/a.png", "png");
+    f.p.write("assets/copy/a.png.meta", f.p.read("assets/a.png.meta")); // a copy: duplicate GUID
+    const std::string a = f.p.read("assets/a.png.meta");
+    const std::string m = f.p.read("assets/m.glb.meta");
+    const std::string copy = f.p.read("assets/copy/a.png.meta");
+    auto              info = asset_info(f.db, json{{"path", "assets/copy/a.png"}});
+    ASSERT_TRUE(info.has_value()) << info.error().message;
+    EXPECT_NE((*info)["guid"], guid_to_string(guid_n(1))) << "reported under a stand-in";
+    ASSERT_TRUE((*info).contains("warnings"));
+    EXPECT_TRUE(asset_info(f.db, json{{"path", "assets/a.png"}}).has_value());
+    EXPECT_TRUE(asset_resolve(f.db, json{{"refs", json::array({"assets/copy/a.png", "assets/m.glb"})}}).has_value());
+    EXPECT_EQ(f.p.read("assets/a.png.meta"), a);
+    EXPECT_EQ(f.p.read("assets/m.glb.meta"), m);
+    EXPECT_EQ(f.p.read("assets/copy/a.png.meta"), copy);
+    EXPECT_FALSE(f.p.exists(".quat")) << "no cache either";
+    EXPECT_FALSE(f.p.exists("assets/bare.png.meta"));
+    // Writing is asset_mint's job: it gives the copy its own GUID.
+    auto minted = asset_mint(f.db, json{{"path", "assets/copy/a.png"}});
+    ASSERT_TRUE(minted.has_value()) << minted.error().message;
+    EXPECT_NE(f.p.read("assets/copy/a.png.meta"), copy);
+    EXPECT_EQ(f.p.read("assets/a.png.meta"), a);
+}
+
+TEST(AssetDbApi, CaseCollisionIsAnErrorNotTheWinnersGuid) {
+    quat::test::TempProject p("quat_adb_apicase");
+    p.write("assets/Tex.png", "A");
+    p.write("assets/tex.png", "b");
+    std::size_t count = 0;
+    for (const auto& e : std::filesystem::directory_iterator(p.path() / "assets")) count += e.is_regular_file() ? 1 : 0;
+    if (count != 2) GTEST_SKIP() << "a case-insensitive volume holds one of the two files";
+    p.write("assets/Tex.png.meta", meta_text(guid_n(1), "texture"));
+    p.write("assets/tex.png.meta", meta_text(guid_n(2), "texture"));
+    AssetDatabase db(p.path());
+    EXPECT_TRUE(asset_info(db, json{{"path", "assets/Tex.png"}}).has_value());
+    auto loser = asset_info(db, json{{"path", "assets/tex.png"}});
+    ASSERT_FALSE(loser.has_value());
+    EXPECT_NE(loser.error().message.find("only in case"), std::string::npos) << loser.error().message;
+    EXPECT_FALSE(asset_mint(db, json{{"path", "assets/tex.png"}}).has_value());
+}
+
 TEST(AssetDbApi, SharedDatabaseIsOnePerProject) {
     Fixture f;
     EXPECT_EQ(shared_database(f.p.path()).get(), shared_database(f.p.path() / ".").get());

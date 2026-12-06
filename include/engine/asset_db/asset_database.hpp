@@ -6,9 +6,12 @@
 // mtime, guid), so a warm start re-reads only the metas that changed. Deleting
 // the cache loses nothing.
 //
-// Threading (D8): snapshot() is safe from any thread and never blocks; scan()
-// and mint() mutate and are serialised by an internal mutex (call them from the
-// main thread; they publish a new snapshot atomically).
+// Threading (D8): snapshot() is safe from any thread; it copies a shared_ptr
+// (lock-free where the standard library has std::atomic<shared_ptr> or the
+// atomic shared_ptr free functions, which is every supported toolchain) and
+// never waits for a scan. scan() and mint() mutate and are serialised by an
+// internal mutex (call them from the main thread); each publishes a new
+// snapshot with one atomic store.
 
 #include <chrono>
 #include <cstddef>
@@ -29,16 +32,22 @@ namespace engine::asset_db {
 
 inline constexpr std::string_view k_cache_path = ".quat/assetdb.cache";
 
+enum class DuplicateRepair : std::uint8_t {
+    in_memory, // reported under a deterministic provisional GUID; nothing is written
+    on_disk,   // a fresh random GUID is written into its meta (editor, startup scans)
+    none,      // left out of the index with an error
+};
+
 struct ScanOptions {
     // Folders below the project root to scan; empty: asset::k_asset_roots that exist.
     std::vector<std::string> roots;
     // Create a `.meta` for every asset file that has none.
     bool mint_missing = false;
-    // D7: a GUID found on two assets goes to one of them; the other gets a fresh
-    // GUID written into its meta. Off: the loser is left out of the index.
-    bool repair_duplicates = true;
+    // D7: a GUID found on two assets (a copied file brings its meta) stays with
+    // one of them. What happens to the other:
+    DuplicateRepair duplicates = DuplicateRepair::in_memory;
     bool use_cache = true;   // trust cached (size, mtime) instead of re-reading a meta
-    bool write_cache = true;
+    bool write_cache = true; // read-only callers (remote methods, scripts) turn it off
     // A cached meta changed less than this long ago is read again next time: a
     // rewrite of the same size within one file-system clock tick would look
     // unchanged (git's "racily clean" rule). Tests that generate thousands of
@@ -94,6 +103,9 @@ public:
 
     // Gives the asset file or folder at `path` a `.meta` (idempotent: an existing
     // valid meta's GUID is returned). The file must exist and be an asset kind.
+    // On an asset whose GUID duplicates another's (provisional in the index) it
+    // writes a fresh GUID: with scan(on_disk) this is the only call that writes
+    // metas. A path that collides with another in case only is an error.
     [[nodiscard]] std::expected<Guid, core::Error> mint(std::string_view path, GuidSource source = {});
 
     [[nodiscard]] Resolution resolve(const AssetRef& ref) const;
@@ -105,6 +117,8 @@ public:
     [[nodiscard]] std::expected<AssetMeta, core::Error> read_meta(const IndexEntry& entry) const;
 
 private:
+    [[nodiscard]] std::expected<ScanStats, core::Error> scan_locked(const ScanOptions& options);
+    [[nodiscard]] std::expected<Guid, core::Error> reassign(const IndexEntry& entry, GuidSource source);
     void publish(std::shared_ptr<const Index> index);
     [[nodiscard]] bool in_roots(std::string_view path) const; // call with writers_ held
 

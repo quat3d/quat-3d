@@ -300,12 +300,14 @@ Details the contract leaves open, as implemented:
   `{guid, path, state: ok | stale_hint | missing, managed, kind?}`: the GUID
   wins, a path hint that no longer matches is `stale_hint` with the current
   path, and an unknown asset is `missing`. `asset.list` rows carry `guid`
-  when the asset has a `.meta`. Each call re-scans the asset folders (a warm
-  scan stats the `.meta` files and parses none that is unchanged, via the
-  gitignored `.quat/assetdb.cache`); a GUID found on two assets (a copied
-  file brings its `.meta`) is kept by the asset at the path the cache knew,
-  else the earliest path, and the other gets a fresh GUID written into its
-  `.meta`. Broken metas (truncated, bad GUID, unknown key, kind that does not
+  when the asset has a `.meta`. Each call re-scans the asset folders and **writes nothing** (no `.meta`, no
+  `.quat/assetdb.cache`; only `asset.mint` writes). A GUID found on two assets
+  (a copied file brings its `.meta`) stays with the asset at the path the cache
+  knew, else the earliest path in byte order (so after a lost cache the copy
+  may be the one that keeps it; file mtimes are no tiebreak, git resets them);
+  the other is reported under a deterministic provisional GUID with a warning,
+  and `asset.mint` on it stores a fresh one. Paths that differ only in case
+  are an error for the later one. Broken metas (truncated, bad GUID, unknown key, kind that does not
   match the extension, over 64 KiB, a link out of the project) are reported
   in `warnings` and never overwritten. The same calls are the quat-mcp tools
   `asset_info`, `asset_mint`, `asset_resolve` and the Lua `assets` table.

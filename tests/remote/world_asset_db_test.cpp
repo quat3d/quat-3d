@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -26,6 +27,11 @@ protected:
         const fs::path p = project.path() / relative;
         fs::create_directories(p.parent_path());
         std::ofstream(p, std::ios::binary | std::ios::trunc) << content;
+    }
+
+    [[nodiscard]] std::string project_text(const std::string& relative) const {
+        std::ifstream in(project.path() / relative, std::ios::binary);
+        return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
     }
 
     void SetUp() override {
@@ -105,6 +111,20 @@ TEST_F(AssetDbCommands, ListRowsCarryTheGuidOfManagedAssets) {
     }
     EXPECT_TRUE(saw_a);
     EXPECT_TRUE(saw_bare);
+}
+
+TEST_F(AssetDbCommands, ReadMethodsLeaveTheProjectUntouched) {
+    put("assets/copy/a.png", "png");
+    put("assets/copy/a.png.meta", project_text("assets/a.png.meta"));
+    const std::string a = project_text("assets/a.png.meta");
+    const std::string copy = project_text("assets/copy/a.png.meta");
+    (void)ok("asset.list");
+    (void)ok("asset.info", {{"path", "assets/copy/a.png"}});
+    (void)ok("asset.resolve", {{"refs", Json::array({"assets/copy/a.png"})}});
+    EXPECT_EQ(project_text("assets/a.png.meta"), a);
+    EXPECT_EQ(project_text("assets/copy/a.png.meta"), copy);
+    EXPECT_FALSE(fs::exists(project.path() / ".quat"));
+    EXPECT_FALSE(fs::exists(project.path() / "assets/bare.wav.meta"));
 }
 
 } // namespace
