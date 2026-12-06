@@ -169,9 +169,12 @@ PrecipitationFrameGpu pack_precipitation_frame(const PrecipitationFrame& f,
     g.screen = {width, height, 1.0F / width, 1.0F / height};
 
     const float intensity = std::clamp(f.intensity, 0.0F, 1.0F);
+    const glm::vec2 haze = w::haze_ramp(w::k_near_layer);
     for (std::uint32_t k = 0; k < 2; ++k) {
         const w::PrecipitationStepParams p = precipitation_step_params(f, k);
-        g.layer_centre[k] = {p.centre, 0.0F};
+        // w: the haze ramp's end (near), the layer's coverage (mid; the far
+        // sheets make up what it leaves of the near layer's).
+        g.layer_centre[k] = {p.centre, k == 0 ? haze.y : w::layer_coverage(kLayers[k])};
         g.layer_half[k] = {p.half_extents, kLayers[k].size_scale};
     }
     g.layer_range = {kLayerBase[0], w::active_particles(kLayers[0], intensity), kLayerBase[1],
@@ -203,8 +206,9 @@ PrecipitationFrameGpu pack_precipitation_frame(const PrecipitationFrame& f,
     // opacity, far sheets.
     g.look = {0.6F, 2.0F, 0.8F, f.far_layer ? 1.0F : 0.0F};
     const float mean_fall = w::mean_fall_speed(intensity, p0.snow_share, p0.melt);
-    g.far = {precipitation_extinction(intensity, p0.snow_share), w::k_near_layer.half_extents.x,
-             0.35F, mean_fall};
+    // Far: haze extinction and ramp start, each sheet's opacity (nine sheets
+    // a factor 1.37 apart, precipitation_draw.slang), the mean fall speed.
+    g.far = {precipitation_extinction(intensity, p0.snow_share), haze.x, 0.25F, mean_fall};
     g.ambient = {0.08F, 0.09F, 0.1F, 1.0F};
     g.seeds = {k_precipitation_layer_seeds[0], k_precipitation_layer_seeds[1], frame_index, 0U};
     return g;

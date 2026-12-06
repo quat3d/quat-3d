@@ -297,7 +297,7 @@ TEST(GpuPrecipitation, NothingFallsUnderATerrainRoof) {
 [[nodiscard]] std::expected<quat::test::HostImage, Error>
 render_precipitation(quat::test::GpuContext& g, r::PrecipitationPass& pass, float intensity,
                      std::span<const w::BoltSegment> bolt, bool reactive,
-                     float scene_depth = 1.0F, float pre_exposure = 1.0F) {
+                     float scene_depth = 1.0F, float pre_exposure = 1.0F, bool far_layer = false) {
     rhi::TransientImagePool pool(g.device, g.allocator);
     rhi::RenderGraph graph(pool);
     const rhi::ResourceHandle hdr = graph.create_transient_image(
@@ -322,7 +322,7 @@ render_precipitation(quat::test::GpuContext& g, r::PrecipitationPass& pass, floa
                                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &far, 1, &dr);
         });
     r::PrecipitationFrame f = rain_frame(0.0F, intensity);
-    f.far_layer = false;
+    f.far_layer = far_layer;
     f.bolt = bolt;
     f.bolt_flash = bolt.empty() ? 0.0F : 1.0F;
     f.pre_exposure = pre_exposure;
@@ -508,6 +508,96 @@ TEST(GpuPrecipitation, OutputIsPreExposed) {
     const float b = brightest_pixel(*quarter);
     ASSERT_GT(a, 10.0F);
     EXPECT_NEAR(b / a, 0.25F, 0.01F);
+}
+
+// ---- The far layer takes over without a ring (#668) ---------------------------
+
+// The depth-buffer value of a wall at view depth `metres` in rain_frame's
+// projection.
+[[nodiscard]] float wall_depth(float metres) {
+    const r::PrecipitationFrame f = rain_frame(0.0F, 1.0F);
+    const glm::vec4 clip = f.proj * glm::vec4(0.0F, 0.0F, -metres, 1.0F);
+    return clip.z / clip.w;
+}
+
+// Distance from the camera to the wall at view depth `metres` through pixel
+// (x, y).
+[[nodiscard]] float wall_distance(std::uint32_t x, std::uint32_t y, float metres) {
+    const r::PrecipitationFrame f = rain_frame(0.0F, 1.0F);
+    const float nx = (static_cast<float>(x) + 0.5F) / static_cast<float>(kExtent.width) * 2.0F - 1.0F;
+    const float ny = (static_cast<float>(y) + 0.5F) / static_cast<float>(kExtent.height) * 2.0F - 1.0F;
+    const glm::vec3 ray(nx / f.proj[0][0], ny / f.proj[1][1], -1.0F);
+    return metres * glm::length(ray);
+}
+
+// The haze the far pass draws follows engine::weather::haze_optical_depth:
+// in front of a wall inside the near layer's fade band it is the ramp's
+// share of the haze in front of a far wall (the old haze started at a
+// radius, drawing nothing in front of the near wall and a ring on flat
+// ground). The haze's light depends on the view direction alone, so each
+// pixel's ratio between the two walls is the ratio of their haze opacities;
+// the few drops in front of both walls only spread the ratios (the median).
+TEST(GpuPrecipitation, HazeRampsInLikeItsCpuReference) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::PrecipitationPass::create(g->device, g->allocator, g->cache, g->shader_dir, 1);
+    ASSERT_OK(pass);
+    constexpr float kIntensity = 0.05F; // few drops; the haze stays measurable
+    constexpr float kFar = 40.0F;
+    auto far = render_precipitation(*g, *pass, kIntensity, {}, false, wall_depth(kFar));
+    ASSERT_OK(far);
+    const r::PrecipitationFrameGpu gpu =
+        r::pack_precipitation_frame(rain_frame(0.0F, kIntensity), 0);
+    const float k = gpu.far.x;
+    const float start = gpu.far.y;
+    const float end = gpu.layer_centre[0].w;
+    ASSERT_GT(k, 0.0F);
+    ASSERT_LT(start, end);
+    const auto opacity = [&](float d) { return 1.0F - std::exp(-w::haze_optical_depth(d, k, start, end)); };
+    for (float near_wall : {0.5F * (start + end), end - 1.0F}) {
+        auto near = render_precipitation(*g, *pass, kIntensity, {}, false, wall_depth(near_wall));
+        ASSERT_OK(near);
+        std::vector<float> ratios;
+        for (std::uint32_t y = 0; y < kExtent.height; ++y) {
+            for (std::uint32_t x = 0; x < kExtent.width; ++x) {
+                const float lit_far = brightness(far->rgba16f(x, y));
+                if (!(lit_far > 0.0F)) continue;
+                const float expected = opacity(wall_distance(x, y, near_wall)) / opacity(wall_distance(x, y, kFar));
+                ratios.push_back(brightness(near->rgba16f(x, y)) / lit_far / expected);
+            }
+        }
+        ASSERT_GT(ratios.size(), kExtent.width * kExtent.height / 2);
+        std::nth_element(ratios.begin(), ratios.begin() + static_cast<std::ptrdiff_t>(ratios.size() / 2), ratios.end());
+        EXPECT_NEAR(ratios[ratios.size() / 2], 1.0F, 0.05F)
+            << "haze in front of a wall " << near_wall << " m away, relative to its CPU reference";
+    }
+}
+
+// The far sheets stand in for the rain the particles leave: in front of a
+// wall inside the near volume they draw nothing (no double rain, no sheet
+// line on near ground), in front of a far wall they do.
+TEST(GpuPrecipitation, SheetsStayOutOfTheNearVolume) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::PrecipitationPass::create(g->device, g->allocator, g->cache, g->shader_dir, 1);
+    ASSERT_OK(pass);
+    const auto sheet_pixels = [&](float metres) -> std::expected<int, Error> {
+        auto off = render_precipitation(*g, *pass, 1.0F, {}, false, wall_depth(metres), 1.0F, false);
+        if (!off) return std::unexpected(off.error());
+        auto on = render_precipitation(*g, *pass, 1.0F, {}, false, wall_depth(metres), 1.0F, true);
+        if (!on) return std::unexpected(on.error());
+        int n = 0;
+        for (std::uint32_t y = 0; y < kExtent.height; ++y) {
+            for (std::uint32_t x = 0; x < kExtent.width; ++x) {
+                n += std::abs(brightness(on->rgba16f(x, y)) - brightness(off->rgba16f(x, y))) > 1e-4F;
+            }
+        }
+        return n;
+    };
+    const auto near = sheet_pixels(7.0F);
+    ASSERT_OK(near);
+    EXPECT_EQ(*near, 0) << "sheets drawn in front of a wall inside the near volume";
+    const auto far = sheet_pixels(80.0F);
+    ASSERT_OK(far);
+    EXPECT_GT(*far, static_cast<int>(kExtent.width * kExtent.height / 50)) << "the control: sheets in front of a far wall";
 }
 
 } // namespace

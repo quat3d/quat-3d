@@ -177,13 +177,22 @@ FarOut vertex_far() {
     return o;
 }
 
-static const uint SHEETS = 5;
-static const float SHEET_RADIUS[SHEETS] = { 18.0, 28.0, 45.0, 70.0, 110.0 };
+// Camera-centred sheets of distant rain (Tatarchuk 2006's layered rain;
+// ToyShop draws it as scrolling cylinders around the camera). The radii grow
+// geometrically (x1.37), so each sheet stands for the rain in an equal share
+// of log distance; the first lies inside the near layer's fade band, where
+// its weight (far_sheet_weight) is still 0, so the sheets take over from the
+// particles continuously instead of starting at a radius (#668).
+static const uint SHEETS = 9;
+static const float SHEET_RADIUS[SHEETS] = { 8.0, 11.0, 15.0, 20.5, 28.0, 38.5, 52.5, 72.0, 98.5 };
+// The pattern's scale in metres: 0.5 x (radius / 18 m)^0.6, so farther
+// sheets are coarser in metres but finer on screen (a depth cue).
+static const float SHEET_SCALE[SHEETS] = { 0.307, 0.372, 0.448, 0.541, 0.652, 0.789, 0.950, 1.149, 1.386 };
 
 // One sheet's coverage at cylinder point (arc metres, height): rain streaks
 // (columns of falling dashes) or snow dots, scrolling with the fall.
 float sheet_pattern(float arc, float height, uint k, float snow, float px) {
-    float scale = 0.5 + 0.25 * float(k); // farther sheets: coarser in metres, same on screen
+    float scale = SHEET_SCALE[k];
     float fall = g_frame.far.w * g_frame.motion.z;
     float cw = (0.25 + snow * 0.35) * scale; // column width m
     float col = floor(arc / cw);
@@ -225,17 +234,19 @@ DrawOut fragment_far(FarOut input) {
     float3 haze_light = sky_light(float3(0.0, 1.0, 0.0)) +
                         g_frame.sun_color.rgb * INV_PI * (0.25 + 0.75 * pow(saturate(dot(dir, sun_dir)), 4.0));
 
-    // Haze: Koschmieder extinction beyond the particle boxes; on the sky only
-    // near the horizon (precipitation shafts below the cloud base).
-    float t = max(dist - g_frame.far.y, 0.0);
-    float haze = 1.0 - exp(-g_frame.far.x * t);
+    // Haze: Koschmieder extinction of the rain beyond the particles, ramped in
+    // over the near layer's fade (engine::weather::haze_optical_depth: no
+    // kink, so no ring on flat ground); on the sky only near the horizon
+    // (precipitation shafts below the cloud base).
+    float haze_end = g_frame.layer_centre[0].w;
+    float haze = 1.0 - exp(-haze_optical_depth(dist, g_frame.far.x, g_frame.far.y, haze_end));
     if (sky) {
         haze *= saturate(1.0 - dir.y * 2.5);
     }
     float4 result = float4(haze_light * haze, haze);
     float sheet_alpha = 0.0;
 
-    // Sheets in front of the scene, beyond the near box.
+    // Sheets in front of the scene, where the particles leave off.
     float h = length(dir.xz);
     if (g_frame.look.w > 0.5 && h > 1e-3) {
         float4 sheets = float4(0.0, 0.0, 0.0, 0.0);
@@ -245,10 +256,20 @@ DrawOut fragment_far(FarOut input) {
         [unroll]
         for (uint k = 0; k < SHEETS; ++k) {
             float tc = SHEET_RADIUS[k] / h;
-            if (tc >= dist) {
+            // Soft against the scene (as soft particles): a sheet fades out
+            // over the last 30 % of its distance before a surface, so no line
+            // is drawn where its cylinder meets the ground.
+            float soft = saturate((dist - tc) / (0.3 * tc));
+            if (soft <= 0.0) {
                 continue;
             }
             float3 q = camera + dir * tc;
+            float w = far_sheet_weight(q, g_frame.layer_centre[0].xyz, g_frame.layer_half[0].xyz,
+                                       g_frame.layer_centre[1].xyz, g_frame.layer_half[1].xyz,
+                                       g_frame.layer_centre[1].w);
+            if (w <= 0.0) {
+                continue;
+            }
             float3 rel = q - camera;
             float arc = atan2(rel.z, rel.x) * SHEET_RADIUS[k];
             float px = pixel_size_m(tc);
@@ -257,7 +278,8 @@ DrawOut fragment_far(FarOut input) {
             if (m > 0.0 && rain_occluded(occ_frame(), g_occlusion, q)) {
                 m = 0.0;
             }
-            float a = m * g_frame.far.z * intensity * exp(-g_frame.far.x * max(tc - g_frame.far.y, 0.0));
+            float a = m * g_frame.far.z * intensity * w * soft *
+                      exp(-haze_optical_depth(tc, g_frame.far.x, g_frame.far.y, haze_end));
             sheets.rgb += light * a * (1.0 - sheets.a);
             sheets.a += a * (1.0 - sheets.a);
         }
@@ -345,13 +367,10 @@ VsOut vertex_particles() {
     uint layer = pc.layer;
     PrecipParticle p = g_particles[instance_index()];
     // engine::weather::particle_layer_fade: the mid layer takes over exactly
-    // where the near box fades out (their sum is 1 across the hand-over).
-    float in_near = smoothstep(0.8, 1.0, box_edge(p.position, g_frame.layer_centre[0].xyz,
-                                                  g_frame.layer_half[0].xyz));
-    float fade = layer == 0u ? 1.0 - in_near
-                             : in_near * (1.0 - smoothstep(0.8, 1.0, box_edge(p.position,
-                                                                              g_frame.layer_centre[1].xyz,
-                                                                              g_frame.layer_half[1].xyz)));
+    // where the near volume fades out (their sum is 1 across the hand-over);
+    // both fade out radially, to 0 before their volume's edge (#668).
+    float fade = particle_layer_fade(layer, p.position, g_frame.layer_centre[0].xyz, g_frame.layer_half[0].xyz,
+                                     g_frame.layer_centre[1].xyz, g_frame.layer_half[1].xyz);
     float3 camera = g_frame.camera.xyz;
     float dist = length(p.position - camera);
     fade *= smoothstep(0.3, 1.0, dist);
@@ -471,8 +490,15 @@ VsOut vertex_splash() {
     int2 cell = splash_cell(slot, g_frame.splash_cell.xy);
     uint seed = uint(g_frame.splash_cell.z);
     bool puff = splash_is_puff(cell, seed, g_frame.splash.w);
+    // The field thins out with distance (engine::weather::splash_window_fade):
+    // a cell splashes at the rate times its fade, so fewer splashes land far
+    // away and none on the window's edge, with no ring where they stop (#668).
+    float fade = splash_window_fade(cell, g_frame.splash_cell.xy);
+    if (fade <= 0.0) {
+        return o;
+    }
     float random;
-    float4 s = splash_of(cell, puff ? g_frame.splash.y : g_frame.splash.x, g_frame.splash.z, seed, random);
+    float4 s = splash_of(cell, puff ? g_frame.splash.y : g_frame.splash.x, g_frame.splash.z * fade, seed, random);
     if (s.x < 0.5) {
         return o;
     }
@@ -488,12 +514,6 @@ VsOut vertex_splash() {
     float3 surface = occlusion_from_map(f, float3(m.xy, depth));
     float3 camera = g_frame.camera.xyz;
     float dist = length(surface - camera);
-    // Fades out before the window's edge, so no row of cells pops as the
-    // window follows the camera (engine::weather::splash_window_fade).
-    float fade = splash_window_fade(cell, g_frame.splash_cell.xy);
-    if (fade <= 0.0) {
-        return o;
-    }
     float3 view_dir = (surface - camera) / max(dist, 1e-4);
     float3 right = normalize(cross(view_dir, float3(0.0, 1.0, 0.0)) + float3(1e-5, 0.0, 0.0));
     float size = puff ? 0.18 + 0.22 * random : 0.12 + 0.12 * random;
@@ -503,7 +523,7 @@ VsOut vertex_splash() {
     o.uv = float4(c.x * 2.0 - 1.0, c.y, s.y, random);
     float3 light = sky_light_at(surface, float3(0.0, 1.0, 0.0)) +
                    (g_frame.sun_color.rgb + clustered_radiance(surface)) * INV_PI;
-    o.color = float4(light * (puff ? 0.9 : 0.7), g_frame.look.z * fade);
+    o.color = float4(light * (puff ? 0.9 : 0.7), g_frame.look.z);
     o.view_depth = view_depth_of(world);
     o.kind = puff ? 1u : 0u;
     return o;

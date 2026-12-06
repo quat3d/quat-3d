@@ -85,7 +85,7 @@ struct RainOcclusionFrame {
 // ---- Splashes -------------------------------------------------------------
 
 inline constexpr float         k_splash_cell_m = 0.5F;
-inline constexpr std::uint32_t k_splash_grid = 64; // 32 m square around the view (near layer centre)
+inline constexpr std::uint32_t k_splash_grid = 96; // 48 m square around the view (near layer centre)
 inline constexpr std::uint32_t k_splash_slots = k_splash_grid * k_splash_grid;
 inline constexpr float k_rain_splash_life_s = 0.3F;
 inline constexpr float k_snow_puff_life_s = 0.7F;
@@ -100,11 +100,15 @@ struct SplashParams {
 // The first world cell of the lattice window (its lowest X / Z cell index).
 [[nodiscard]] glm::ivec2 splash_base_cell(glm::vec2 focus_xz);
 
-// The opacity of world cell `cell` in the window starting at `base_cell`:
-// 1 inside, fading to 0 before the window's boundary (Chebyshev distance
-// from its centre 0.7 .. 0.95 of the half width), so cells entering and
-// leaving the window as it follows the camera appear and vanish at zero
-// opacity instead of popping a whole row in at once.
+// The share of world cell `cell`'s splashes shown in the window starting at
+// `base_cell`: 1 near the window's centre, falling with the distance from it
+// (k_splash_fade_start .. k_splash_fade_end of the half width) to 0 before
+// its boundary. Radial, so the splash field thins out with distance instead
+// of ending at a square or a ring on the ground (#668); the shader thins the
+// cells (the splash rate times the fade) rather than dimming them. Cells
+// entering and leaving the window as it follows the camera do so at zero.
+inline constexpr float k_splash_fade_start = 0.45F;
+inline constexpr float k_splash_fade_end = 0.95F;
 [[nodiscard]] float splash_window_fade(glm::ivec2 cell, glm::ivec2 base_cell);
 
 // The world cell slot `slot` covers this frame (toroidal: every cell of the

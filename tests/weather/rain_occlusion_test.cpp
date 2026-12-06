@@ -204,4 +204,28 @@ TEST(SplashWindow, IsCentredOnItsFocus) {
     EXPECT_LT(glm::length(centre - focus), w::k_splash_cell_m * 1.5F);
 }
 
+// The splash field thins out radially (#668): cells as far from the window's
+// centre fade alike in any direction (no square on the ground), and the
+// fade falls monotonically from the centre to the edge.
+TEST(SplashWindow, ThinsOutRadially) {
+    const glm::ivec2 base(-40, 17);
+    const float half = static_cast<float>(w::k_splash_grid) * 0.5F;
+    const auto fade_at = [&](glm::vec2 offset) {
+        const glm::ivec2 cell = base + glm::ivec2(glm::floor(offset + half));
+        return w::splash_window_fade(cell, base);
+    };
+    float previous = 1.0F;
+    for (float d = 0.0F; d < half; d += 1.0F) {
+        const float axis = fade_at({d, 0.0F});
+        const float diag = fade_at({d * 0.70710678F, d * 0.70710678F});
+        EXPECT_NEAR(axis, diag, 0.08F) << d << " cells out"; // cell quantisation
+        EXPECT_LE(axis, previous + 1e-6F) << d << " cells out";
+        previous = axis;
+    }
+    // Thinning starts well inside the window and has ended at its edge.
+    EXPECT_EQ(fade_at({0.0F, 0.0F}), 1.0F);
+    EXPECT_EQ(fade_at({half * w::k_splash_fade_end + 1.0F, 0.0F}), 0.0F);
+    EXPECT_LT(fade_at({half * 0.6F, 0.0F}), 1.0F);
+}
+
 } // namespace
