@@ -754,7 +754,6 @@ bool Application::run_frame() {
         QUAT_ZONE_N("editor_begin");
         editor_.begin_frame(); // UI frame + Play/Stop, save/load, instantiate
     }
-    if (editor_.take_font_atlas_changed()) renderer_.reload_ui_fonts(); // DPI change
 #else
     // Play/Stop requested by sim.play / sim.stop; a transition swaps worlds,
     // so no temporal history carries across.

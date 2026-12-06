@@ -113,22 +113,14 @@ std::expected<void, std::string> FrameRenderer::after_swapchain_rebuild() {
         }
 #ifdef ENGINE_EDITOR
         if (editor_active_) {
-            std::string error;
-            const bool ok = with_load_transfer(
-                *device_, [&](const engine::rhi::TransferContext& transfer) {
-                    for (auto& f : frames_) {
-                        auto ui = engine::renderer::ImGuiPass::create(
-                            *device_, *allocator_, *pipeline_cache_, transfer, shader_dir_,
-                            format);
-                        if (!ui) {
-                            error = ui.error().message;
-                            return;
-                        }
-                        f.imgui = std::move(*ui);
-                    }
-                });
-            if (!ok || !error.empty()) {
-                return std::unexpected("UI pass: " + (error.empty() ? "upload failed" : error));
+            // The pipelines are rebuilt for the new format; the texture cache
+            // (descriptor layout, sampler, the font atlas) is kept.
+            const auto textures = frames_.front().imgui.textures();
+            for (auto& f : frames_) {
+                auto ui = engine::renderer::ImGuiPass::create(
+                    *device_, *allocator_, *pipeline_cache_, shader_dir_, format, textures);
+                if (!ui) return std::unexpected("UI pass: " + ui.error().message);
+                f.imgui = std::move(*ui);
             }
         }
 #endif
