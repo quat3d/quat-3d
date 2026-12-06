@@ -1,0 +1,13 @@
+{
+  "order": 230,
+  "frames": 30,
+  "env": {
+    "QUAT_WINDOW_SIZE": "1600x900",
+    "QUAT_EDITOR_LAYOUT": "default",
+    "QUAT_EDITOR_CAPTURE": "1",
+    "QUAT_SCENE": "assets/scenes/foliage_backlit.json",
+    "QUAT_EDITOR_SELECT": "meadow"
+  },
+  "caption": "Editor with the Grass inspector section (a meadow selected)",
+  "editor": true
+}
