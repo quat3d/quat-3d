@@ -94,6 +94,7 @@ struct VoxelTracer::Impl {
         bool          voxelised = false;
         std::uint64_t signature = 0; // dims, voxel size, terrain albedo (a change rebuilds everything)
         std::vector<VoxelRegion> last_regions;    // the clip boxes last rebuilt
+        VoxelBox      pending{};     // changed voxels (absolute) still to rebuild, over the budget
     };
     std::array<Level, k_max_cascades> level{};
     detail::SceneChanges changes; // the draws and tiles of the last voxelisation

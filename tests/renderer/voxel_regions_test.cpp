@@ -207,3 +207,44 @@ TEST(VoxelRegions, ShaderLayoutConstantsMatchTheirCppMirrors) {
 }
 
 } // namespace
+
+namespace {
+
+// #670: the dirty-region budget. A changed box over the budget is rebuilt in
+// slabs over several frames: none is over the budget, together they cover the
+// box exactly once, and a box within the budget is rebuilt at once.
+TEST(VoxelRegions, DirtyBudgetSplitsABigBoxIntoDisjointSlabs) {
+    const r::VoxelBox small{{2, 3, 4}, {9, 8, 7}};
+    const r::VoxelBudgetSplit whole = r::split_voxel_budget(small, 1000);
+    EXPECT_EQ(whole.now, small);
+    EXPECT_TRUE(whole.later.empty());
+    EXPECT_TRUE(r::split_voxel_budget({}, 1000).now.empty());
+
+    const auto count = [](const r::VoxelBox& b) {
+        return b.empty() ? std::int64_t{0}
+                         : static_cast<std::int64_t>(b.hi.x - b.lo.x + 1) * (b.hi.y - b.lo.y + 1) *
+                               (b.hi.z - b.lo.z + 1);
+    };
+    const r::VoxelBox big{{-20, 0, 5}, {99, 39, 64}};
+    for (const std::int64_t budget : {std::int64_t{1}, std::int64_t{700}, std::int64_t{5000},
+                                      std::int64_t{100000}}) {
+        r::VoxelBox pending = big;
+        std::int64_t total = 0;
+        int frames = 0;
+        while (!pending.empty()) {
+            const r::VoxelBudgetSplit s = r::split_voxel_budget(pending, budget);
+            ASSERT_FALSE(s.now.empty());
+            // A slab is at least one voxel thick: a budget under one row still
+            // makes progress.
+            const glm::ivec3 size = pending.hi - pending.lo + 1;
+            const std::int64_t row = count(pending) / std::max({size.x, size.y, size.z});
+            EXPECT_LE(count(s.now), std::max(budget, row)) << "budget " << budget;
+            total += count(s.now);
+            pending = s.later;
+            ASSERT_LT(++frames, 100000);
+        }
+        EXPECT_EQ(total, count(big)) << "budget " << budget;
+    }
+}
+
+} // namespace

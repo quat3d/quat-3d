@@ -46,6 +46,26 @@ struct VoxelBox {
 // `box` in `volume`'s indices, clipped to it (empty when it misses).
 [[nodiscard]] VoxelRegion region_in(const VoxelVolume& volume, const VoxelBox& box);
 
+// Voxels one level rebuilds for scene changes in one frame (#670): a terrain
+// tile that streams in, or a big object that moves, re-voxelises its whole
+// footprint, which as one dispatch is a frame-time spike. The rest of the
+// changed box waits (split_voxel_budget) and is rebuilt over the next frames,
+// so the scene is stale for a few frames instead of one frame being long.
+// Scroll slabs are not budgeted: their voxels still hold what scrolled out,
+// which would show the wrong geometry. An eighth of the largest volume
+// (k_voxel_dims_max).
+inline constexpr std::int64_t k_voxel_dirty_budget = 128 * 64 * 128 / 8;
+
+// `pending` split into the box to rebuild now (at most `max_voxels`) and the
+// box that waits: a slab from the low end of the longest axis, at least one
+// voxel thick, so both are boxes and `later` is empty once it all fits.
+struct VoxelBudgetSplit {
+    VoxelBox now;
+    VoxelBox later;
+};
+[[nodiscard]] VoxelBudgetSplit split_voxel_budget(const VoxelBox& pending,
+                                                  std::int64_t max_voxels);
+
 // The texel of volume index `p` (toroidal storage): the absolute voxel
 // wrapped into the dims. Mirrors voxel_texel in lib/gi_voxels.slang (before
 // the level's z offset).

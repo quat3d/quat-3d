@@ -51,6 +51,27 @@ VoxelRegion region_in(const VoxelVolume& volume, const VoxelBox& box) {
     return r.empty() ? VoxelRegion{} : r;
 }
 
+VoxelBudgetSplit split_voxel_budget(const VoxelBox& pending, std::int64_t max_voxels) {
+    if (pending.empty()) return {};
+    const glm::ivec3 size = pending.hi - pending.lo + 1;
+    const auto voxels = [](const glm::ivec3& v) {
+        return static_cast<std::int64_t>(v.x) * v.y * v.z;
+    };
+    if (voxels(size) <= max_voxels) return {pending, {}};
+    int axis = 0;
+    for (int a = 1; a < 3; ++a) {
+        if (size[a] > size[axis]) axis = a;
+    }
+    const std::int64_t area = voxels(size) / size[axis];
+    const auto thick = static_cast<int>(
+        std::clamp<std::int64_t>(max_voxels / std::max<std::int64_t>(area, 1), 1, size[axis]));
+    VoxelBox now = pending;
+    VoxelBox later = pending;
+    now.hi[axis] = pending.lo[axis] + thick - 1;
+    later.lo[axis] = pending.lo[axis] + thick;
+    return {now, later};
+}
+
 glm::ivec3 voxel_storage(const VoxelVolume& volume, const glm::ivec3& p) {
     const glm::ivec3 a = volume.base + p;
     return {euclid_mod(a.x, volume.dims.x), euclid_mod(a.y, volume.dims.y),
