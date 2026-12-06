@@ -2,50 +2,50 @@
   "scene": "vista-haze-sunset",
   "note": "Warm haze toward the setting sun, layered ridges, dark cloud bases.",
   "reference": {
-    "run": "runs/pr-636/0b83a673",
-    "sha256": "92904ac3cf92d747ef33f5fbce76e57d8b051a0db4244d82d78c5c4fdad1fcae",
+    "run": "runs/pr-553/764327ed",
+    "sha256": "f663da84db2f2efda74d9bdc0bcb73d9c5fe783246a5c0046dfd1305d05fb5fa",
     "flip_mean": {"max": 0.015},
     "flip_p99": {"max": 0.12}
   },
   "global": {
-    "mean_luma": {"value": 119.49, "tol": 3.52},
-    "median_luma": {"value": 97.2, "tol": 3.14},
-    "p5_luma": {"value": 51.4, "tol": 2.4},
-    "p95_luma": {"value": 214.36, "tol": 6.0},
+    "mean_luma": {"value": 94.04, "tol": 3.52},
+    "median_luma": {"value": 68.42, "tol": 3.14},
+    "p5_luma": {"value": 41.45, "tol": 2.4},
+    "p95_luma": {"value": 185.55, "tol": 6.0},
     "clipped": {"value": 0.0, "tol": 0.006},
     "crushed": {"value": 0.0, "tol": 0.006},
-    "contrast": {"value": 0.2236, "tol": 0.0106},
-    "chroma": {"value": 22.33, "tol": 0.9},
-    "noise": {"value": 1.4788, "tol": 0.3},
+    "contrast": {"value": 0.1974, "tol": 0.0106},
+    "chroma": {"value": 27.01, "tol": 0.9},
+    "noise": {"value": 1.4696, "tol": 0.3},
     "horizon_step": {"max": 40, "note": "#222: no band over the horizon (29 on master)"}
   },
   "regions": {
     "sky_sun": {
       "rect": [0, 0, 0.12, 0.15],
-      "mean_luma": {"value": 225.58, "tol": 7.25},
-      "chroma": {"value": 29.64, "tol": 1.89},
-      "colour": {"lab": [90.03, -1.9, 29.51], "max_delta_e": 4.0},
+      "mean_luma": {"value": 192.99, "tol": 7.25},
+      "chroma": {"value": 41.26, "tol": 1.89},
+      "colour": {"lab": [79.35, 17.8, 37.18], "max_delta_e": 4.0},
       "hue": {"min": 60, "max": 95}
     },
     "far_haze": {
       "rect": [0, 0.45, 1, 0.55],
-      "mean_luma": {"value": 111.57, "tol": 5.39},
-      "chroma": {"value": 18.52, "tol": 1.5},
-      "colour": {"lab": [47.09, 7.32, 16.67], "max_delta_e": 4.0},
+      "mean_luma": {"value": 80.93, "tol": 5.39},
+      "chroma": {"value": 19.33, "tol": 1.5},
+      "colour": {"lab": [34.54, 8.43, 17.29], "max_delta_e": 4.0},
       "hue": {"min": 45, "max": 85}
     },
     "near_ground": {
       "rect": [0, 0.8, 1, 1],
-      "mean_luma": {"value": 58.14, "tol": 2.87},
-      "chroma": {"value": 17.53, "tol": 1.5},
-      "colour": {"lab": [24.83, 3.18, 16.94], "max_delta_e": 3.0},
+      "mean_luma": {"value": 46.5, "tol": 2.87},
+      "chroma": {"value": 23.85, "tol": 1.5},
+      "colour": {"lab": [19.95, 5.65, 23.06], "max_delta_e": 3.0},
       "hue": {"min": 55, "max": 95}
     },
     "near_clouds": {
       "rect": [0.69, 0, 1, 0.3],
-      "mean_luma": {"value": 157.93, "tol": 5.19},
-      "chroma": {"value": 29.52, "tol": 1.62},
-      "colour": {"lab": [65.46, 6.28, 20.09], "max_delta_e": 4.0}
+      "mean_luma": {"value": 124.49, "tol": 5.19},
+      "chroma": {"value": 32.94, "tol": 1.62},
+      "colour": {"lab": [53.02, 13.38, 22.27], "max_delta_e": 4.0}
     },
     "cloud_specks": {
       "rect": [0.375, 0.2, 0.575, 0.3],

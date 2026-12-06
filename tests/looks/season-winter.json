@@ -2,53 +2,53 @@
   "scene": "season-winter",
   "note": "Mid-winter: lying snow, bare trees, light snowfall.",
   "reference": {
-    "run": "runs/pr-455/33367295",
-    "sha256": "4dd44ec5a30a8540a24eb1c7b09783196ca5e604f39a352c72b9f87d6e5ba5fa",
+    "run": "runs/pr-553/764327ed",
+    "sha256": "f47335b2392fc372a271a5d0357f102ddff61eb4f0d8dfda83b45a838fe5f65f",
     "flip_mean": {"max": 0.015},
     "flip_p99": {"max": 0.12}
   },
   "global": {
     "mean_luma": {
-      "value": 138.58,
+      "value": 103.59,
       "tol": 4.13,
       "min": 98.4,
       "max": 108.8,
-      "note": "#367: PBR Neutral default, owner-approved look (d157c16b sheet): within 5 % of the Neutral render; was within 5 % of the ACES master (#211)"
+      "note": "#367: PBR Neutral default, owner-approved look (d157c16b sheet): within 5 % of the Neutral render; was within 5 % of the ACES master 1b5927d9 (#211)"
     },
-    "median_luma": {"value": 140.05, "tol": 3.96},
-    "p5_luma": {"value": 104.48, "tol": 2.84},
-    "p95_luma": {"value": 176.76, "tol": 5.85},
+    "median_luma": {"value": 103.76, "tol": 3.96},
+    "p5_luma": {"value": 73.34, "tol": 2.84},
+    "p95_luma": {"value": 139.39, "tol": 5.85},
     "clipped": {"value": 0.0, "tol": 0.006},
     "crushed": {"value": 0.0, "tol": 0.006},
-    "contrast": {"value": 0.0961, "tol": 0.00732},
-    "chroma": {"value": 6.5176, "tol": 0.9},
-    "noise": {"value": 3.4571, "tol": 0.822}
+    "contrast": {"value": 0.0891, "tol": 0.00732},
+    "chroma": {"value": 6.4135, "tol": 0.9},
+    "noise": {"value": 2.7071, "tol": 0.822}
   },
   "regions": {
     "sky": {
       "rect": [0, 0, 1, 0.12],
-      "mean_luma": {"value": 152.69, "tol": 4.75},
+      "mean_luma": {"value": 116.34, "tol": 4.75},
       "chroma": {
         "max": 15.0,
         "note": "#246: light snow falls from a mostly cloudy sky, so the sky is grey, not blue (master 24.3; overcast deck 6.8). Above 15 the sky reads blue again."
       },
-      "colour": {"lab": [63.08, 3.07, 5.97], "max_delta_e": 3.0}
+      "colour": {"lab": [48.94, 3.37, 6.13], "max_delta_e": 3.0}
     },
     "peaks": {
       "rect": [0.35, 0.35, 0.6, 0.5],
-      "mean_luma": {"value": 159.79, "tol": 6.47},
-      "chroma": {"value": 7.3272, "tol": 1.5},
-      "colour": {"lab": [65.84, 2.78, 6.77], "max_delta_e": 4.0}
+      "mean_luma": {"value": 121.91, "tol": 6.47},
+      "chroma": {"value": 7.4877, "tol": 1.5},
+      "colour": {"lab": [51.25, 3.15, 6.78], "max_delta_e": 4.0}
     },
     "ground": {
       "rect": [0, 0.78, 1, 1],
       "mean_luma": {
-        "value": 111.11,
+        "value": 79.4,
         "tol": 5.11,
         "min": 72,
         "note": "lying snow keeps the ground brighter than summer's grass (64.3). #367: PBR Neutral default, owner-approved look; re-derived from min 100 (ACES: 127.7 on master vs grass 70)"
       },
-      "colour": {"lab": [46.88, 2.64, 5.95], "max_delta_e": 3.0},
+      "colour": {"lab": [33.79, 2.35, 5.54], "max_delta_e": 3.0},
       "chroma": {"max": 12, "note": "near-neutral snow (snowfall 2.8, winter ground 8.3 on master)"}
     }
   }
