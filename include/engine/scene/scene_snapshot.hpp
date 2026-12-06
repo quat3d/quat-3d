@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <span>
 #include <vector>
 
 #include <entt/entity/registry.hpp>
@@ -52,6 +53,24 @@ struct SceneSnapshot {
 // Copies the whole scene (all engine components) into a snapshot.
 [[nodiscard]] SceneSnapshot capture_scene(const scene::Scene& scene,
                                          SnapshotMode mode = SnapshotMode::session);
+
+// A copy of just some entities (exact mode): what the undo history keeps for
+// an edit that touches a few, instead of the whole scene.
+struct EntitySnapshot {
+    std::vector<entt::entity> entities; // the live entities that were captured
+    entt::registry            components;
+};
+
+// Copies `entities` (invalid ones are skipped) with every component, exactly.
+[[nodiscard]] EntitySnapshot capture_entities(const scene::Scene& scene,
+                                              std::span<const entt::entity> entities);
+
+// Puts `touched` back as `snapshot` holds it: every live entity of `touched`
+// is destroyed, then the snapshot's entities are recreated under their own
+// identifiers (`snapshot.entities` must be a subset of `touched`). Entities
+// outside `touched` are not touched, nor is scene-level state.
+void restore_entities(scene::Scene& scene, const EntitySnapshot& snapshot,
+                      std::span<const entt::entity> touched);
 
 // Clears the registry and rebuilds it from the snapshot with identical entity
 // identifiers. Anything created during play disappears; anything destroyed

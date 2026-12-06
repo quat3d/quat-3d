@@ -2,6 +2,7 @@
 // adding and removing components) and a structural edit (the whole scene
 // before and after, entity ids intact). CPU only.
 
+#include <array>
 #include <memory>
 #include <string>
 
@@ -271,6 +272,46 @@ TEST(SceneEdit, CreatingAnEntityUndoesAndRedoesWithTheSameId) {
     ASSERT_TRUE(r.valid(made)) << "redo brings the entity back under its own id";
     EXPECT_EQ(r.get<s::Name>(made).value, "made");
     EXPECT_TRUE(r.all_of<s::PointLight>(made));
+}
+
+TEST(SceneEdit, CapturingEntitiesRestoresEveryComponentExactly) {
+    s::Scene scene;
+    entt::registry& r = scene.registry();
+    const entt::entity parent = scene.create_entity("parent");
+    const entt::entity e = scene.create_entity("subject");
+    scene.set_parent(e, parent);
+    r.emplace<s::PointLight>(e).lumens = 321.0F;
+    r.emplace<s::Collider>(e, s::ColliderShape::sphere, glm::vec3(0.5F), glm::vec3(0.0F));
+    r.emplace<s::RigidBody>(e, s::BodyMotion::dynamic, 3.0F);
+    r.get<s::Transform>(e).local = glm::translate(glm::mat4(1.0F), glm::vec3(1.0F, 2.0F, 3.0F));
+    const entt::entity other = scene.create_entity("other");
+    const s::EntityValues before = s::capture_entity_values(scene, e);
+    const s::EntityValues other_before = s::capture_entity_values(scene, other);
+
+    const std::array<entt::entity, 2> touched{parent, e};
+    const s::EntitySnapshot snap = s::capture_entities(scene, touched);
+    EXPECT_EQ(snap.entities.size(), 2U);
+    r.get<s::PointLight>(e).lumens = 1.0F; // changes after the capture
+    r.destroy(e);
+    r.get<s::Name>(other).value = "edited elsewhere";
+
+    s::restore_entities(scene, snap, touched);
+    ASSERT_TRUE(r.valid(e)) << "the same id comes back";
+    EXPECT_EQ(s::capture_entity_values(scene, e), before);
+    EXPECT_EQ(r.get<s::Parent>(e).entity, parent);
+    ASSERT_EQ(r.get<s::Children>(parent).entities.size(), 1U);
+    EXPECT_EQ(r.get<s::Name>(other).value, "edited elsewhere") << "outside the set: untouched";
+    EXPECT_NE(s::capture_entity_values(scene, other), other_before);
+}
+
+TEST(SceneEdit, CapturingSkipsDeadAndRepeatedEntities) {
+    s::Scene scene;
+    const entt::entity a = scene.create_entity("a");
+    const entt::entity gone = scene.create_entity("gone");
+    scene.registry().destroy(gone);
+    const std::array<entt::entity, 4> list{a, gone, a, entt::entity{entt::null}};
+    const s::EntitySnapshot snap = s::capture_entities(scene, list);
+    EXPECT_EQ(snap.entities.size(), 1U);
 }
 
 TEST(SceneEdit, TheEntryReportsABudgetSizeThatGrowsWithTheScene) {

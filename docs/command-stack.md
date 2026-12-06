@@ -81,17 +81,25 @@ owns the stack and turns editor actions into commands from
   selected entity. The merge target is the widget that holds the mouse or
   keyboard (or the gizmo), so a drag is one step.
 - **Structural edits** (create, duplicate, delete, re-parent) are
-  `make_scene_edit` commands: the whole scene before and after as exact
-  `SceneSnapshot`s, restored with `restore_scene`. Entity ids come back
-  unchanged, so the selection and later commands stay valid. They cost the
-  scene's size; the stack's budget evicts them accordingly.
-  Undoing or redoing one restores the whole scene (`restore_scene`: every
-  entity is destroyed and rebuilt, so physics bodies and audio sources are
-  recreated and `scene_loaded` fires), which also reverts anything changed
-  since that is not in the history: the Renderer, weather and season panels,
-  edits to entities other than the selected one, and (until E1.3) remote
-  edits. A structural command that restores only the affected entities is the
-  longer-term fix.
+  `make_subtree_edit` commands: the entities the edit declares it may touch
+  (`begin_scene_edit(scene, affected)`: what it moves or destroys, and the
+  parents whose Children it edits) before, and those plus the entities it
+  created after, as exact `EntitySnapshot`s (`capture_entities`; every codec
+  has a per-entity `copy_entity` hook). Undo and redo `restore_entities`:
+  destroy those entities and recreate the snapshot's under their own ids, so
+  the selection and later commands stay valid and **nothing else changes**:
+  edits elsewhere that the history never saw (a panel, a script) survive. An
+  edit that changes an entity it did not list is not undone there, so list
+  every entity whose own state or Children it changes. The cost is the
+  entities touched, not the scene. Scene-wide edits (`scene.clear`, a batch)
+  still use `make_scene_edit`: the whole scene as `SceneSnapshot`s, restored
+  with `restore_scene` (every entity rebuilt, `scene_loaded` fires).
+- A frame's structural edit replaces the frame's property edit only for the
+  entities it touched (or for a whole-scene edit); a property edit of another
+  entity stands. A drag's merge target is the widget active when the frame
+  began, so the release frame joins the drag. The selected entity's values
+  are cached against the scene's change count, so a quiet armed frame reads
+  nothing and an edit frame reads once.
 - The dirty marker clears when the save is written (the application reports
   it), not when it is requested: a failed write stays dirty.
 - Nothing is recorded while the scene plays. A scene load or swap the editor
@@ -105,16 +113,18 @@ endpoint record into it, so `edit.undo` takes back what the person did and the
 person's Ctrl+Z takes back what a model did. `RpcServer::set_call_filter`
 wraps every synchronous method; `src/remote/world/edit_history_commands.cpp`
 holds the policy table: `scene.update` / `remove_components` are property
-edits (one entity before and after), `scene.create` / `destroy` /
-`set_parent` / `duplicate` / `clear` are structural (scene snapshots) and
-`scene.batch` is one structural step whose inner calls record nothing
-(`EditHistory::SuppressScope`). A method joins the table only when everything
-it changes lives in the scene's entities and components. A scene too large to
-snapshot (20 000 entities) is edited but forgets the history rather than
-leaving it stale.
+edits (one entity before and after), `terrain.set` is a property edit of the
+Terrain entity, `scene.create` / `destroy` / `set_parent` / `duplicate` and
+`asset.spawn_model` are subtree steps (the entities `affected_entities`
+derives from the parameters, plus what the call creates), `scene.clear` is a
+whole-scene step and `scene.batch` is one whole-scene step whose inner calls
+record nothing (`EditHistory::SuppressScope`). A method joins the table only
+when everything it changes lives in the scene's entities and components. A
+whole-scene step in a scene over 20 000 entities is made but forgets the
+history rather than leaving it stale; subtree steps have no such limit.
 
-Methods outside the table (`material.set`, `physics.set`, `terrain.set`, ...)
-change the scene without recording, so a later structural undo restores the
-whole scene and reverts them silently; #652 tracks restoring only the
-affected subtree. A call that fails after partly changing the scene is not
-recorded either.
+Methods outside the table (`material.set`, the render and environment
+settings, `terrain.edit.*`, `physics.*`) change state the history does not
+hold, so undo neither reverts nor wipes them (a subtree undo restores only
+the entities its step touched). A call that fails after partly changing the
+scene is not recorded either.

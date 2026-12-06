@@ -139,6 +139,37 @@ private:
     SceneSnapshot after_;
 };
 
+// A structural edit that touched a few entities: just those, before and after.
+class SubtreeEditCommand final : public core::Command {
+public:
+    SubtreeEditCommand(Scene& scene, std::string label, EntitySnapshot before, EntitySnapshot after,
+                       std::vector<entt::entity> touched)
+        : scene_(&scene), label_(std::move(label)), before_(std::move(before)),
+          after_(std::move(after)), touched_(std::move(touched)) {}
+
+    [[nodiscard]] std::expected<void, core::Error> apply() override {
+        restore_entities(*scene_, after_, touched_);
+        return {};
+    }
+    [[nodiscard]] std::expected<void, core::Error> revert() override {
+        restore_entities(*scene_, before_, touched_);
+        return {};
+    }
+    [[nodiscard]] std::string_view label() const override { return label_; }
+    [[nodiscard]] std::size_t bytes() const override {
+        constexpr std::size_t per_entity = 512;
+        return sizeof(*this) + label_.capacity() + touched_.capacity() * sizeof(entt::entity) +
+               (before_.entities.size() + after_.entities.size()) * per_entity;
+    }
+
+private:
+    Scene*                    scene_;
+    std::string               label_;
+    EntitySnapshot            before_;
+    EntitySnapshot            after_;
+    std::vector<entt::entity> touched_; // every entity either snapshot may hold
+};
+
 } // namespace
 
 EntityValues capture_entity_values(const Scene& scene, entt::entity entity) {
@@ -202,6 +233,13 @@ std::unique_ptr<core::Command> make_scene_edit(Scene& scene, std::string label,
                                                SceneSnapshot before, SceneSnapshot after) {
     return std::make_unique<SceneRestoreCommand>(scene, std::move(label), std::move(before),
                                                  std::move(after));
+}
+
+std::unique_ptr<core::Command> make_subtree_edit(Scene& scene, std::string label,
+                                                 EntitySnapshot before, EntitySnapshot after,
+                                                 std::vector<entt::entity> touched) {
+    return std::make_unique<SubtreeEditCommand>(scene, std::move(label), std::move(before),
+                                                std::move(after), std::move(touched));
 }
 
 } // namespace engine::scene

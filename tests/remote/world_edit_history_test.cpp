@@ -179,13 +179,71 @@ TEST_F(EditHistoryCommands, ARemoteEditAndAnEditorStepShareOneHistory) {
     EXPECT_EQ(entity_count(), 0U);
 }
 
-TEST_F(EditHistoryCommands, ASceneTooLargeToSnapshotForgetsTheHistory) {
+TEST_F(EditHistoryCommands, AWholeSceneStepPastTheCapForgetsTheHistory) {
     ok("scene.create", {{"name", "first"}});
     ASSERT_EQ(history.stack.undo_count(), 1U);
     for (int i = 0; i < 20'001; ++i) (void)scene.create_entity("filler");
-    history.begin_frame(&scene, true, true); // the loop above is not an edit to record
-    ok("scene.create", {{"name", "last"}});
-    EXPECT_EQ(history.stack.undo_count(), 0U) << "past the cap the edit happens and the history is dropped";
+    history.begin_frame(&scene, true, true);
+    // A batch snapshots the whole scene: past the cap the edit happens and the
+    // history is dropped rather than left stale.
+    const Json commands = {{{"method", "scene.create"}, {"params", {{"name", "last"}}}}};
+    ok("scene.batch", {{"commands", commands}});
+    EXPECT_EQ(history.stack.undo_count(), 0U);
+}
+
+TEST_F(EditHistoryCommands, ASubtreeStepRecordsInALargeScene) {
+    for (int i = 0; i < 20'001; ++i) (void)scene.create_entity("filler");
+    history.begin_frame(&scene, true, true);
+    const Json made = ok("scene.create", {{"name", "last"}});
+    EXPECT_EQ(history.stack.undo_count(), 1U) << "a step that names what it touches has no size cap";
+    ok("edit.undo");
+    EXPECT_FALSE(reg().valid(entity(made["id"])));
+    EXPECT_EQ(entity_count(), 20'001U);
+}
+
+TEST_F(EditHistoryCommands, AStructuralUndoLeavesEditsElsewhereAlone) {
+    const Json a = ok("scene.create", {{"name", "a"}});
+    const Json lamp = ok("scene.create", {{"name", "lamp"}, {"components", {{"point_light", {{"radius", 3}}}}}});
+    // An edit the history does not track (a panel, a script) on an entity the
+    // next steps never touch.
+    reg().get<s::PointLight>(entity(lamp["id"])).radius = 42.0F;
+    const Json kid = ok("scene.create", {{"name", "kid"}, {"parent", a["id"]}});
+    ok("edit.undo"); // takes back the create of `kid`
+    EXPECT_FALSE(reg().valid(entity(kid["id"])));
+    EXPECT_FLOAT_EQ(reg().get<s::PointLight>(entity(lamp["id"])).radius, 42.0F)
+        << "undo restores the entities the step touched, not the whole scene";
+    ASSERT_TRUE(reg().all_of<s::Children>(entity(a["id"])) ? reg().get<s::Children>(entity(a["id"])).entities.empty() : true);
+}
+
+TEST_F(EditHistoryCommands, ADeleteUndoRestoresTheSubtreeAndTheParentsChildren) {
+    const Json root = ok("scene.create", {{"name", "root"}});
+    const Json mid = ok("scene.create", {{"name", "mid"}, {"parent", root["id"]}});
+    const Json leaf = ok("scene.create", {{"name", "leaf"}, {"parent", mid["id"]},
+                                          {"components", {{"point_light", {{"radius", 5}}}}}});
+    ok("scene.destroy", {{"entity", mid["id"]}});
+    EXPECT_FALSE(reg().valid(entity(mid["id"])));
+    EXPECT_FALSE(reg().valid(entity(leaf["id"])));
+    EXPECT_TRUE(reg().get<s::Children>(entity(root["id"])).entities.empty());
+    ok("edit.undo");
+    ASSERT_TRUE(reg().valid(entity(leaf["id"])));
+    EXPECT_EQ(reg().get<s::Parent>(entity(leaf["id"])).entity, entity(mid["id"]));
+    EXPECT_FLOAT_EQ(reg().get<s::PointLight>(entity(leaf["id"])).radius, 5.0F);
+    ASSERT_EQ(reg().get<s::Children>(entity(root["id"])).entities.size(), 1U);
+    ok("edit.redo");
+    EXPECT_FALSE(reg().valid(entity(mid["id"])));
+    EXPECT_TRUE(reg().get<s::Children>(entity(root["id"])).entities.empty());
+}
+
+TEST_F(EditHistoryCommands, ATerrainEditIsAStep) {
+    const entt::entity terrain = reg().create();
+    reg().emplace<s::Terrain>(terrain).regenerate = false;
+    reg().emplace<s::Transform>(terrain);
+    const float before = reg().get<s::Terrain>(terrain).params.vista.relief_m;
+    ok("terrain.set", {{"fields", {{"synthesis", "vista"}, {"relief", 2800}}}});
+    EXPECT_FLOAT_EQ(reg().get<s::Terrain>(terrain).params.vista.relief_m, 2800.0F);
+    EXPECT_EQ(ok("edit.history")["undo"][0], "Edit Terrain");
+    ok("edit.undo");
+    EXPECT_FLOAT_EQ(reg().get<s::Terrain>(terrain).params.vista.relief_m, before);
 }
 
 TEST_F(EditHistoryCommands, ASaveMarksTheHistoryClean) {

@@ -82,6 +82,48 @@ SceneSnapshot capture_scene(const scene::Scene& scene, SnapshotMode mode) {
     return snap;
 }
 
+EntitySnapshot capture_entities(const scene::Scene& scene, std::span<const entt::entity> entities) {
+    const entt::registry& r = scene.registry();
+    EntitySnapshot snap;
+    snap.entities.reserve(entities.size());
+    for (const entt::entity e : entities) {
+        if (!r.valid(e) || snap.components.valid(e)) continue; // dead, or listed twice
+        snap.entities.push_back(e);
+        (void)snap.components.create(e);
+        // Name, Parent, Children, MeshRenderer, SkinnedMesh: as copy_structure.
+        if (const auto* v = r.try_get<scene::Name>(e)) snap.components.emplace<scene::Name>(e, *v);
+        if (const auto* v = r.try_get<scene::Parent>(e)) snap.components.emplace<scene::Parent>(e, *v);
+        if (const auto* v = r.try_get<scene::Children>(e)) {
+            snap.components.emplace<scene::Children>(e, *v);
+        }
+        if (const auto* v = r.try_get<scene::MeshRenderer>(e)) {
+            snap.components.emplace<scene::MeshRenderer>(e, *v);
+        }
+        if (const auto* v = r.try_get<scene::SkinnedMesh>(e)) {
+            snap.components.emplace<scene::SkinnedMesh>(e, *v);
+        }
+        const ComponentRegistry& components = component_registry();
+        for (std::size_t i = 0; i < components.size(); ++i) {
+            const ComponentCodec& c = components.at(i);
+            if (c.copy_entity) c.copy_entity(r, snap.components, e);
+        }
+    }
+    return snap;
+}
+
+void restore_entities(scene::Scene& scene, const EntitySnapshot& snapshot,
+                      std::span<const entt::entity> touched) {
+    entt::registry& r = scene.registry();
+    for (const entt::entity e : touched) {
+        if (r.valid(e)) r.destroy(e);
+    }
+    // The identifiers are free again (destroyed just now, or never live in
+    // this registry's state): create(hint) takes them with their versions.
+    for (const entt::entity e : snapshot.entities) (void)r.create(e);
+    copy_structure(snapshot.components, r);
+    copy_components(snapshot.components, r, SnapshotMode::exact);
+}
+
 void restore_scene(scene::Scene& scene, const SceneSnapshot& snapshot) {
     entt::registry& r = scene.registry();
     r.clear();
