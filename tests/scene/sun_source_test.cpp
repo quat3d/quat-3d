@@ -168,4 +168,16 @@ TEST(SunSource, ASunlessHdriPutsTheLightOutAndNoLightMeansNoSun) {
     EXPECT_TRUE(s::resolve_sun(bare.reg, hdri_sky(), &pano).light.has_value());
 }
 
+// E8.4b: a hidden sun entity puts the light out, but stays findable (the
+// inspector and the world clock still edit it).
+TEST(SunSource, AHiddenSunEntityPutsTheLightOut) {
+    World w(/*with_clock=*/false);
+    ASSERT_TRUE(s::resolve_sun(w.reg, r::EnvironmentSettings{}, nullptr).light.has_value());
+    w.reg.emplace<s::Hidden>(w.light);
+    EXPECT_FALSE(s::resolve_sun(w.reg, r::EnvironmentSettings{}, nullptr).light.has_value());
+    EXPECT_EQ(s::sun_light_entity(w.reg), w.light);
+    w.reg.remove<s::Hidden>(w.light);
+    EXPECT_TRUE(s::resolve_sun(w.reg, r::EnvironmentSettings{}, nullptr).light.has_value());
+}
+
 } // namespace

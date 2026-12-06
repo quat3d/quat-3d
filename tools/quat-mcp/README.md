@@ -226,6 +226,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `scatter_stroke` / `scatter_undo` / `scatter_info` | `scatter.*` | Paint and undo seeded scatter-brush strokes; read what a scatter or brush generated |
 | `biome_status` | `biome.status` | The GPU biome placement around the camera: resident and placed block jobs, instances, the instance budget and what it dropped |
 | `biome_preview` | `biome.preview` | Per-recipe counts and sample placements of a terrain `biome` over the loaded tiles (the CPU reference), optionally for one recipe or region |
+| `edit_undo` / `edit_redo` / `edit_history` | `edit.undo` / `edit.redo` / `edit.history` | Take back or redo scene edits (the person's and yours; a batch is one step) and read the undo history |
 | `editor_selection` / `editor_select` | `editor.selection.get` / `editor.select` | Read or set what the person has selected in the editor, optionally framing it in their viewport (editor builds only) |
 | `input_actions` / `input_inject` / `input_bind` / `input_context` | `input.*` | List input actions and contexts; make an action read a value for N frames (playtests); rebind (saved per user); push / pop contexts |
 | `input_mouse` | `input.mouse` | Whether the window holds the mouse (fly look), and hand it back |

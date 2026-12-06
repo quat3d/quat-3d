@@ -49,6 +49,7 @@
 #include "engine/rhi/shader_hot_reload.hpp"
 #include "engine/scene/dynamic_mesh_gpu.hpp"
 #include "engine/scene/components.hpp"
+#include "engine/scene/edit_history.hpp"
 #include "engine/scene/gltf_loader.hpp"
 #include "engine/scene/biome_models.hpp"
 #include "engine/scene/instanced_mesh.hpp"
@@ -391,6 +392,7 @@ struct RemoteBridge::Impl {
 
     remote::WorldServices services() {
         remote::WorldServices s;
+        s.edit_history = t.history;
         s.project_root = [this] { return t.project_root; };
         s.engine_root = [this] { return t.engine_root; };
         s.camera_get = [this] { return camera_get(); };

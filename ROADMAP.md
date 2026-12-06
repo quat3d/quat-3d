@@ -1458,10 +1458,24 @@ the engine.
 
 ## E — Editor (production readiness)
 
-- [ ] **E1 — Undo/redo.** Command stack covering every editor and remote edit.
+- [x] **E1 — Undo/redo.** Command stack covering every editor and remote edit.
   The stack is an engine library (`core::CommandStack` in `engine_core`:
   apply / revert, drag merging, transactions, memory budget, clean marker)
-  that games use at runtime too (G16), not editor-only code.
+  that games use at runtime too (G16), not editor-only code. Three PRs:
+  - [x] **E1.1 The library** (`include/engine/core/command_stack.hpp`, an SDK
+    stable header; [`docs/command-stack.md`](docs/command-stack.md)):
+    `Command` (apply / revert / label / bytes / merge id), `CommandStack`
+    (execute, undo, redo, merging, transactions, a byte and entry budget,
+    the clean marker, history), `LambdaCommand` and `ValueEdit<T>`.
+  - [x] **E1.2 The editor** (`docs/command-stack.md`): inspector edits (drag merging), gizmo
+    transforms, create / delete / re-parent / rename, add / remove
+    component, through the stack; Edit > Undo / Redo and Ctrl+Z / Ctrl+Y /
+    Ctrl+Shift+Z in the E8 command registry; a dirty marker.
+  - [x] **E1.3 Remote:** `scene.create` / `update` / `remove_components` /
+    `destroy` / `set_parent` / `duplicate` / `clear` / `batch` record into the
+    editor's history (a recording call filter on the RPC server); `edit.undo`,
+    `edit.redo`, `edit.history` and the quat-mcp tools `edit_undo`,
+    `edit_redo`, `edit_history`.
 - [ ] **E2 — Project + asset database.** Project file, stable asset GUIDs
   instead of paths, import settings.
 - [ ] **E3 — Prefabs.**
@@ -1499,6 +1513,18 @@ the engine.
     enabled concept honoured by every draw path, not editor state in the
     ECS); wire Undo / Redo to E1's command stack; ImGui 1.92 dynamic font
     textures in `ImGuiPass` (free font scaling, thumbnails for E6).
+    Progress: the `visibility` component, its derived `Hidden` / `Disabled`
+    tags and `visibility_system` (b1), the raster draw paths (b2: colour,
+    shadows, GI voxelisation and rain occlusion through the shared draw
+    lists, picking, point lights, the sun, instanced draws, decals, biome
+    foliage) and the Hierarchy's eye toggle and Enable / Disable context
+    entries (b4, which write the component) are in. Next (b3): particles,
+    grass, terrain, ocean and other GPU systems that do not read the draw
+    lists, `enabled == false` simulation (scripts, behaviours, physics
+    bodies).
+    ImGui 1.92 dynamic font textures (E8.4c) are in `ImGuiPass`
+    (`ImGuiTextures`): glyphs bake on demand, any font size, no atlas rebuild
+    on a DPI change.
     Done in the #52 follow-up PR: a forced `QUAT_EDITOR_THEME` is not saved;
     re-parenting under a zero-scaled parent is refused; scene paths must be
     valid UTF-8; escaping file symlinks are not listed; snap steps are

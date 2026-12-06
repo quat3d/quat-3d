@@ -39,6 +39,10 @@ std::expected<void, core::Error> ComponentRegistry::add(ComponentCodec codec) {
         return fail("a codec needs `snapshot` and `duplicate` (typed_codec<T> or add_copy_hooks<T> "
                     "fills them), or Play/Stop and Duplicate would drop the component");
     }
+    if (!codec.copy_entity) {
+        return fail("a codec needs `copy_entity` (typed_codec<T> or add_copy_hooks<T> fills it), "
+                    "or undoing a structural edit would drop the component");
+    }
     if (!codec.writable && codec.addable) return fail("a read-only component cannot be addable");
     // `after` constraints, checked against what is already registered in
     // both directions, so the registration order does not matter.

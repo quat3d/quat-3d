@@ -17,6 +17,7 @@ add_library(engine_scene STATIC
     components.cpp
     scene.cpp
     scene_changes.cpp
+    visibility_system.cpp
     environment_changes.cpp
     anim_state_machine.cpp
     animation_system.cpp
@@ -45,6 +46,8 @@ add_library(engine_scene STATIC
     particle_json.cpp
     script_component.cpp
     scene_snapshot.cpp
+    entity_edit.cpp
+    edit_history.cpp
     debug_lines.cpp
     component_json_animation.cpp
     material_override.cpp

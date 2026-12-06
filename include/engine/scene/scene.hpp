@@ -114,6 +114,36 @@ private:
 // Parent == entt::null).
 void transform_system(entt::registry& registry);
 
+// Derive the `Hidden` / `Disabled` tags (components.hpp) from `Visibility`:
+// an entity carries them when it or any ancestor is hidden / disabled, so
+// draw paths and simulation systems filter with `entt::exclude<Hidden>`
+// instead of walking parents. Clears the previous tags first. Run after
+// transform_system, before anything that draws or simulates.
+void visibility_system(entt::registry& registry);
+
+// The entities the frame draws as meshes and the point lights it lights
+// with: Hidden ones (own or inherited, E8.4b) are left out. One definition
+// for FrameRenderer::gather, so the filter is testable without a device.
+[[nodiscard]] inline auto drawable_mesh_view(entt::registry& registry) {
+    return registry.view<Transform, MeshRenderer>(entt::exclude<Hidden>);
+}
+[[nodiscard]] inline auto lighting_point_light_view(const entt::registry& registry) {
+    return registry.view<const Transform, const PointLight>(entt::exclude<Hidden>);
+}
+
+// The particle emitters the frame draws (E8.4b3): Hidden ones are left out.
+// Shared by ParticleRuntime and the tests.
+[[nodiscard]] inline auto visible_particle_emitters(const entt::registry& registry) {
+    return registry.view<const Transform, const ParticleEmitter>(entt::exclude<Hidden>);
+}
+
+// Whether `e` is drawn / simulated, answered from the derived tags: they are
+// rebuilt once per tick, so a change made since the last `visibility_system`
+// run (a `scene.update` handler, say) shows only after the next tick. An
+// invalid entity is neither.
+[[nodiscard]] bool is_visible(const entt::registry& registry, entt::entity e);
+[[nodiscard]] bool is_enabled(const entt::registry& registry, entt::entity e);
+
 // transform_system for one subtree: recompute the world transforms of `root`
 // and everything below it from root's parent's current world.
 void propagate_transforms(entt::registry& registry, entt::entity root);

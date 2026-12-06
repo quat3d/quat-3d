@@ -144,6 +144,14 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## Build and CI
 
+- **An installed header may not include a private one** (#660). `scene.hpp` is installed with the SDK; including the non-installed `fog_volume.hpp` from it failed CI's `layering_check`. → After touching anything under `include/engine/`, run `cmake -DROOT=$PWD -P cmake/CheckLayering.cmake` (about a second); views over private components go in a private header (`src/app/frame_views.hpp`).
+- **Local test binaries without vcpkg** (#657, #661). A GPU test binary can be linked from the check-compile libraries with `lld --unresolved-symbols=ignore-all`, compiling fastgltf + simdjson + Lua from source and cooking shaders with the real slangc into `QUAT_COOKED_SHADER_DIR` (about 15 min the first time). Jolt builds from the header clone in about 5 min with the engine's check-compile flags (`-std=c++17 -O1 -fno-exceptions -fno-rtti`), so physics tests run too. A container restart loses this harness: rebuild it before claiming a local `--validation` run (#666).
+- **A clean merge-tree is not a clean build** (#654, 2026-12-06). #654's CI
+  ran before #649 merged; #649 renamed the type #654's new code used, and the
+  queue build failed although `git merge-tree` was clean. → Before queueing,
+  run `git log $(git merge-base origin/master <pr>)..origin/master -- $(git
+  diff --name-only <base> <pr>)`; if a merged PR touched the same files, ask for
+  master merged in and a fresh green run first.
 - **Size job timeouts for a cold dependency build** (#357). Merge-queue runs restore only master's cache, so they build vcpkg ports cold after any bump; a timeout sized on warm runs strands the bump in the queue (a re-run only continues within the same run). Use ~2× p95 per job (DEVELOPMENT.md table) and re-measure when a job grows.
 - **A screenshot row that fails must be visible outside the red job** (#357, #355). It used to show as "—" on the ci-screenshots table and read as "no change". Rows carry their timeout, rows at ≥ 80 % of it warn, and `entry.md` lists every scene without an image on a "Not rendered" line.
 
@@ -528,6 +536,19 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
   (#126) passed every PR check. → Dispatch `release.yml`
   (`workflow_dispatch`) on the merge result before merging a release train,
   and again before tagging.
+- **A tag re-push after a remote delete reuses the old local tag** (v0.4.0,
+  2026-12-05). The owner deleted the remote tag, then `git tag -a` failed with
+  "already exists" and `git push origin v0.4.0` re-pushed the old commit. →
+  When asking the owner to re-tag, give `git tag -d <tag>` first and tag the
+  exact merge SHA, not a branch name.
+- **The release notes PR merges before anyone tags** (v0.4.0). Tagging first
+  fails the notes check, and creating the tag in GitHub's UI publishes an empty
+  release. → Merge the notes + version PR, dry-run `release.yml` on that
+  merge, then send the owner the SHA.
+- **Sessions cannot delete releases or tags** (HTTP 403, and the auto-mode
+  classifier refuses `git push origin :refs/tags/...` even with the owner's
+  permission). → The owner does every tag and release deletion; don't try
+  workarounds.
 - **Release steps after a smoke test inherit what it did** (P8). The macOS
   smoke test uninstalls Homebrew's Vulkan; on Windows, `cargo` under Git
   Bash found Git's coreutils `link`. → Run toolchain-sensitive steps under
@@ -959,6 +980,9 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 - **GoogleTest macros and commas:** `ASSERT_OK(f<a, b>())` breaks a
   non-variadic macro — the expected-result macros in `tests/support/` are
   variadic and stream extra context.
+- **`entt` view `size_hint()` ignores `exclude`** (#660): it is the leading pool's size. Count by iterating when a test needs the filtered number.
+- **Snapshot undo declares what an edit touches** (#656). Restore only the entities an edit names, plus the parents whose `Children` change; a whole-scene restore overwrites what the history never saw and rebuilds physics and audio. Cache before-values by a change counter if you like, but always read the after-values: a writer that forgets to mark a change would otherwise go unrecorded.
+- **Override-with-default rows drop the override at the default** (#663): when a kit row's value returns to the default, remove the stored override so the reset arrow and the data agree.
 - **GoogleTest can't print `entt::null`.** Compare against a typed
   `constexpr entt::entity k_none = entt::null;`.
 - **`std::span` deduction:** a template taking `std::span<const T<E>>`

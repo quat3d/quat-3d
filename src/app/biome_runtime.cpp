@@ -61,7 +61,8 @@ void BiomeRuntime::add_to_graph(engine::rhi::RenderGraph& graph, const entt::reg
     wind_ = {};
     const s::Biome* biome = nullptr;
     entt::entity owner = entt::null;
-    for (const auto [e, b] : registry.view<const s::Biome>().each()) {
+    // A hidden biome (E8.4b) places nothing: it counts as absent.
+    for (const auto [e, b] : registry.view<const s::Biome>(entt::exclude<s::Hidden>).each()) {
         biome = &b;
         owner = e;
         break;

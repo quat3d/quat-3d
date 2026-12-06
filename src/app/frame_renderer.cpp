@@ -129,9 +129,10 @@ bool FrameRenderer::create_passes(const engine::rhi::Device& device,
         f.debug_lines = std::move(*lines);
 #ifdef ENGINE_EDITOR
         if (with_ui) {
-            auto ui = engine::renderer::ImGuiPass::create(device, allocator, pipeline_cache,
-                                                          setup_transfer, shader_dir,
-                                                          target.format());
+            // The slots share one texture cache (the first creates it).
+            auto ui = engine::renderer::ImGuiPass::create(
+                device, allocator, pipeline_cache, shader_dir, target.format(),
+                frames_.front().imgui.textures());
             if (!ui) {
                 frames_ok = false;
                 std::fprintf(stderr, "[fatal] imgui pass creation failed: %s\n",
@@ -273,26 +274,6 @@ bool FrameRenderer::create_passes(const engine::rhi::Device& device,
     return frames_ok;
 }
 
-#ifdef ENGINE_EDITOR
-void FrameRenderer::reload_ui_fonts() {
-    if (!editor_active_ || device_ == nullptr) return;
-    // Both frames' atlases are replaced: no submitted frame may still read them.
-    if (const VkResult r = vkDeviceWaitIdle(device_->handle()); r != VK_SUCCESS) {
-        std::fprintf(stderr, "[warn] UI font reload skipped: vkDeviceWaitIdle failed (%d)\n",
-                     static_cast<int>(r));
-        return;
-    }
-    (void)with_load_transfer(*device_, [&](const engine::rhi::TransferContext& transfer) {
-        for (auto& f : frames_) {
-            if (auto r = f.imgui.upload_font_atlas(transfer); !r) {
-                std::fprintf(stderr, "[warn] UI font reload failed: %s\n",
-                             r.error().message.c_str());
-            }
-        }
-    });
-}
-#endif
-
 void FrameRenderer::create_environment(engine::scene::Scene& scene,
                                        engine::rhi::PipelineCache& pipeline_cache,
                                        const std::string& shader_dir) {
@@ -303,7 +284,9 @@ void FrameRenderer::create_environment(engine::scene::Scene& scene,
     // procedural sky remains the fallback if creation fails.
     {
         glm::vec3 sun_to = glm::normalize(glm::vec3(0.4F, 1.0F, 0.3F));
-        const auto dlv = scene.registry().view<const engine::scene::DirectionalLight>();
+        // A hidden sun (E8.4b) is dark: the first visible light seeds the bake.
+        const auto dlv = scene.registry().view<const engine::scene::DirectionalLight>(
+            entt::exclude<engine::scene::Hidden>);
         for (const entt::entity e : dlv) {
             sun_to = -glm::normalize(dlv.get<const engine::scene::DirectionalLight>(e).direction);
             break;
@@ -345,7 +328,9 @@ void FrameRenderer::create_environment(engine::scene::Scene& scene,
     // failure.
     {
         glm::vec3 sun_to = glm::normalize(glm::vec3(0.4F, 1.0F, 0.3F));
-        const auto dlv = scene.registry().view<const engine::scene::DirectionalLight>();
+        // A hidden sun (E8.4b) is dark: the first visible light seeds the bake.
+        const auto dlv = scene.registry().view<const engine::scene::DirectionalLight>(
+            entt::exclude<engine::scene::Hidden>);
         for (const entt::entity e : dlv) {
             sun_to = -glm::normalize(dlv.get<const engine::scene::DirectionalLight>(e).direction);
             break;

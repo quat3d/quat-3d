@@ -254,7 +254,7 @@ Help > Keyboard Shortcuts generates this from the command registry:
 | New / Open / Save / Save As scene | Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S | global |
 | Build & Export | Ctrl+B | global |
 | Exit | Ctrl+Q | global |
-| Undo / Redo (E1, disabled) | Ctrl+Z / Ctrl+Y | global |
+| Undo / Redo (E1) | Ctrl+Z / Ctrl+Y or Ctrl+Shift+Z | global (a focused text field keeps Ctrl+Z for its own typing) |
 | Rename / Duplicate / Delete | F2 / Ctrl+D / Delete | selection |
 | Preferences | Ctrl+, | global |
 | Command palette | Ctrl+P, Ctrl+Shift+P | global |
@@ -369,10 +369,12 @@ another application mid-drag ends the look without moving the pointer.
   the table defaults and a group reset), the Inspector's Material section
   (per-factor revert arrows, revert-all in its ⋮ menu) and the Animator /
   Foot IK sections (G8; Foot IK's enable toggle in its header).
-- **Undo / redo** (E1): the commands exist, disabled.
-- **Dynamic font atlas**: the renderer uploads the atlas once
-  (`ImGuiBackendFlags_RendererHasTextures` is not implemented), so fonts are
-  baked at fixed sizes and a DPI change rebuilds and re-uploads the atlas
-  after a device idle. Implementing the 1.92 texture protocol in `ImGuiPass`
-  would allow free font scaling and asset thumbnails (E6).
+- **Undo / redo** (E1.2): Edit > Undo / Redo (and Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z) step the history: inspector and gizmo edits (a drag is one step), renames, adding and removing components, and create, duplicate, delete and re-parent. Edits made by other panels to the selected entity (the animation preview, the behaviour tree editor) are caught the same way. Not covered yet: panels that edit scene-wide data (the Renderer panel, the weather, season and time-of-day panels) and the remote endpoint (E1.3). Nothing is recorded while the scene plays; a scene load from outside the editor clears the history. A dot after the scene name in the menu bar marks edits since the last save.
+- **Dynamic font atlas** (E8.4c): `ImGuiPass` implements Dear ImGui 1.92's
+  texture protocol (`ImGuiBackendFlags_RendererHasTextures`, the GPU side in
+  `ImGuiTextures`): glyphs are baked on first use and uploaded as partial
+  updates, any font size is rasterised on demand (`PushFont(font, size)`), and
+  a DPI change rebuilds the fonts with no device idle. Textures the
+  application creates itself (`ImTextureData`, e.g. asset thumbnails, E6) use
+  the same requests.
 - **macOS shortcut labels** still read Ctrl.

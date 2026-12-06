@@ -59,6 +59,14 @@ public:
     // known (the event then carries no component bits).
     void component_changed(entt::entity entity, std::string_view component);
     void scene_loaded();
+    // How many times the scene was loaded or swapped (a load, Play / Stop, an
+    // atomic batch's rollback): a counter the undo stack compares to know the
+    // entities it refers to may be gone.
+    [[nodiscard]] std::uint64_t scene_loads() const { return loads_; }
+    // Counts every entity creation / destruction, component change and load:
+    // a caller compares it before and after an operation to learn whether the
+    // scene changed at all (the undo history skips an operation that did not).
+    [[nodiscard]] std::uint64_t change_count() const { return changes_; }
     void selection_changed(entt::entity selected);
     // A script or a material shader changed (created, edited or deleted).
     void file_changed(core::EventKind kind);
@@ -91,6 +99,8 @@ private:
     std::unordered_map<std::uint32_t, EntityChange> entities_;
     std::vector<std::uint32_t>                      order_; // first-touch order
     bool                                            loaded_ = false;
+    std::uint64_t                                   loads_ = 0;
+    std::uint64_t                                   changes_ = 0;
     bool                                            selection_dirty_ = false;
     std::uint32_t                                   selection_ = core::Event::no_entity;
     bool                                            scripts_ = false;

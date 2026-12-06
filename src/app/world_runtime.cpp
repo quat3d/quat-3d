@@ -475,9 +475,13 @@ void WorldRuntime::update_terrain(engine::scene::Scene& scene, const glm::vec3& 
     terrain_anchor_ = glm::vec3(0.0F);
     terrain_snowline_ = 110.0F;
     terrain_present_ = false;
+    terrain_hidden_ = false;
     terrain_stream_mode_ = false;
     for (auto&& [te, tcomp] : scene.registry().view<engine::scene::Terrain>().each()) {
         terrain_present_ = true;
+        // A hidden Terrain (E8.4b) keeps streaming, physics and navigation;
+        // only its draw is skipped (terrain_drawable()).
+        terrain_hidden_ = scene.registry().all_of<engine::scene::Hidden>(te);
         terrain_stream_mode_ = tcomp.streaming;
         const auto* tf = scene.registry().try_get<engine::scene::Transform>(te);
         terrain_anchor_ = tf != nullptr ? glm::vec3(tf->world[3]) : glm::vec3(0.0F);
