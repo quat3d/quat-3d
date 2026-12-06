@@ -7,6 +7,7 @@
 // keep the sky above it out of the medium under it (#486 review).
 
 #include <algorithm>
+#include <utility>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -590,6 +591,141 @@ TEST(GpuGiMediaLookup, TheMediumInOpenAirAboveAFloorReadsTheSky) {
         // The sky and the sun's ambient together read about 0.7 above the
         // closed-room test's roof; half of that rules out black.
         EXPECT_GT(gi::luminance(glm::vec3(got->out[i])), 0.3F) << "point " << i << "\n" << dump;
+    }
+}
+
+// #670: probes without history wait for their phase. Light is a function of
+// position, so a stale slot (the light of the probe that left) is told from
+// a fresh one.
+glm::vec3 position_light(const glm::vec3& p) { return {0.5F + 0.04F * p.x, 0.5F, 0.5F}; }
+
+TEST(GpuGiMediaLookup, ProbesWithoutHistoryWaitForTheirPhaseAndTheLookupSkipsThem) {
+    QUAT_REQUIRE_GPU(g);
+    r::GiSettings s = quat::test::gi::synthetic_gi();
+    s.update_period = 4; // hysteresis stays 0.9: a probe that blended its stale slot would show it
+    UploadTracer tracer(*g, [](const glm::vec3& p, int, std::uint32_t) {
+        return glm::vec4(position_light(p), quat::test::gi::k_miss);
+    });
+    auto probes = r::ProbeVolume::create(g->device, g->allocator, g->cache, g->shader_dir, 1);
+    ASSERT_OK(probes);
+    constexpr int period = 4;
+    const glm::vec3 c0{0.0F, 1.0F, 0.0F};
+
+    // The restart frame: about 1 / period of the probes update, and a
+    // probe that does takes the light outright (not blended from black); the
+    // rest are marked unset (state 2).
+    ASSERT_OK(run_frame(*g, *probes, tracer, s, c0, 0));
+    {
+        const r::ProbeGrid grid = probes->cascade().finest();
+        auto images = read_cache(*g, *probes);
+        ASSERT_OK(images);
+        int written = 0;
+        int unset = 0;
+        for (int z = 0; z < grid.counts.z; ++z) {
+            for (int y = 0; y < grid.counts.y; ++y) {
+                for (int x = 0; x < grid.counts.x; ++x) {
+                    const glm::ivec3 local{x, y, z};
+                    const glm::ivec2 t = r::probe_tile(grid.counts, r::probe_storage(grid, local), 0);
+                    const auto at = static_cast<std::size_t>(t.y * images->width + t.x);
+                    const bool updates = r::probe_updates(grid.base + local, period, 0);
+                    const glm::vec4 ambient = images->ambient[at];
+                    const float state = images->data[at].a;
+                    if (updates) {
+                        ++written;
+                        const glm::vec3 want = position_light(r::probe_position(grid, local));
+                        for (int ch = 0; ch < 3; ++ch) {
+                            EXPECT_NEAR(ambient[ch], want[ch], 0.01F) << x << "," << y << "," << z;
+                        }
+                        EXPECT_NE(state, 2.0F);
+                    } else {
+                        ++unset;
+                        EXPECT_EQ(state, 2.0F) << x << "," << y << "," << z;
+                        // Its atlas texels are whatever the image held: the state is the contract.
+                    }
+                }
+            }
+        }
+        const int n = grid.probe_count();
+        EXPECT_LE(written, (n + period - 1) / period + 1);
+        EXPECT_GE(written, n / period - 1);
+        EXPECT_EQ(written + unset, n);
+    }
+    for (std::uint32_t frame = 1; frame < static_cast<std::uint32_t>(period); ++frame) {
+        ASSERT_OK(run_frame(*g, *probes, tracer, s, c0, frame));
+    }
+    const r::ProbeCascade before = probes->cascade();
+
+    // Scroll a few columns in x: the probes that enter sit in the slots of the
+    // ones that left, holding their light (stale: 24 m away along x).
+    const glm::vec3 c1 = c0 + glm::vec3(3.1F * s.probe_spacing_m, 0.0F, 0.0F);
+    ASSERT_OK(run_frame(*g, *probes, tracer, s, c1, period));
+    const r::ProbeCascade cascade = probes->cascade();
+    const r::ProbeGrid grid = cascade.finest();
+    const glm::ivec3 moved = grid.base - before.finest().base;
+    const int shift = moved.x; // columns that entered (the hysteresis decides 3 or 4)
+    ASSERT_GE(shift, 3);
+    ASSERT_EQ(moved, glm::ivec3(shift, 0, 0));
+    auto images = read_cache(*g, *probes);
+    ASSERT_OK(images);
+    const auto tile_of = [&](const glm::ivec3& local) {
+        const glm::ivec2 t = r::probe_tile(grid.counts, r::probe_storage(grid, local), 0);
+        return static_cast<std::size_t>(t.y * images->width + t.x);
+    };
+    const auto entered = [&](const glm::ivec3& local) {
+        return r::probe_scrolled_in(grid, before.finest().base, local);
+    };
+    for (int z = 0; z < grid.counts.z; ++z) {
+        for (int y = 0; y < grid.counts.y; ++y) {
+            for (int x = 0; x < grid.counts.x; ++x) {
+                const glm::ivec3 local{x, y, z};
+                if (!entered(local)) continue;
+                const std::size_t at = tile_of(local);
+                if (r::probe_updates(grid.base + local, period, period)) {
+                    // Fresh: the light where it stands, not blended with its slot's history.
+                    const glm::vec3 want = position_light(r::probe_position(grid, local));
+                    EXPECT_NEAR(images->ambient[at].r, want.r, 0.01F) << x << "," << y << "," << z;
+                    EXPECT_NE(images->data[at].a, 2.0F);
+                } else {
+                    EXPECT_EQ(images->data[at].a, 2.0F) << x << "," << y << "," << z;
+                }
+            }
+        }
+    }
+
+    // The lookup inside cells that hold both an unset probe (its slot still
+    // has the stale light, whose moments say it sees everything) and a valid
+    // one reads the valid ones only: between their lights, not pulled toward
+    // the stale one 0.96 lower.
+    const r::GpuProbeVolume c = r::make_gpu_probe_volume(cascade, before, false, s, period);
+    std::vector<glm::vec3> points;
+    std::vector<std::pair<float, float>> allowed; // the lights of the valid corners: min, max
+    for (int z = 2; z <= 8; ++z) {
+        for (int y = 1; y <= 3; ++y) {
+            for (int x = grid.counts.x - shift - 1; x <= grid.counts.x - shift; ++x) {
+                float lo = 1e9F;
+                float hi = -1e9F;
+                bool any_unset = false;
+                for (int k = 0; k < 8; ++k) {
+                    const glm::ivec3 local{x + (k & 1), y + ((k >> 1) & 1), z + ((k >> 2) & 1)};
+                    const bool unset = entered(local) && !r::probe_updates(grid.base + local, period, period);
+                    any_unset = any_unset || unset;
+                    if (unset) continue;
+                    const float light = position_light(r::probe_position(grid, local)).r;
+                    lo = std::min(lo, light);
+                    hi = std::max(hi, light);
+                }
+                if (!any_unset || hi < lo) continue;
+                points.push_back(r::probe_position(grid, {x, y, z}) + glm::vec3(0.5F * s.probe_spacing_m));
+                allowed.push_back({lo, hi});
+            }
+        }
+    }
+    ASSERT_GE(points.size(), 8U) << "cells with an unset and a valid probe";
+    auto got = gpu_media(*g, *probes, c, points);
+    ASSERT_OK(got);
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        EXPECT_GE(got->out[i].r, allowed[i].first - 0.02F) << "point " << i;
+        EXPECT_LE(got->out[i].r, allowed[i].second + 0.02F) << "point " << i;
     }
 }
 
