@@ -26,6 +26,31 @@ inline constexpr float         k_ibl_irradiance_delta = 0.05F;
 inline constexpr std::uint32_t k_ibl_prefilter_samples = 128;
 [[nodiscard]] std::uint64_t ibl_irradiance_samples_per_texel();
 
+// The environment bake (#673): the cloud march per texel costs 0.3 ms to 90 ms
+// a 128x128 tile depending on where the tile looks (ground, horizon, cloud
+// deck), which made some `ibl_step` frames 4x the mean. The cube is cut into
+// 6 x 32 x 32 blocks of 8x8 texels (one workgroup each), and step `e` of `n`
+// bakes blocks e, e + n, e + 2n, ...: every step marches the same mix of
+// directions, so the steps cost alike without a cost model, and each block
+// stays a coherent 8x8 patch (no extra divergence). The baked texels are the
+// same as with tiles; only the step that writes them changes.
+inline constexpr std::uint32_t k_ibl_env_blocks = 6 * 32 * 32;
+inline constexpr std::uint32_t k_ibl_env_phases = 24;
+
+// Block `group` of step `phase` of `phases` (mirrors ibl_bake_env.slang).
+[[nodiscard]] constexpr std::uint32_t ibl_env_block(std::uint32_t phase, std::uint32_t phases,
+                                                    std::uint32_t group) {
+    return group * phases + phase;
+}
+
+// The shape of a cycle: how finely its steps are cut. The defaults are what
+// runs; tests build a probe with one phase and unlimited slices as the
+// reference the sliced one must equal.
+struct IblCycleShape {
+    std::uint64_t slice_samples = k_ibl_slice_samples;
+    std::uint32_t env_phases = k_ibl_env_phases; // must divide k_ibl_env_blocks
+};
+
 enum class IblConvKind : std::uint8_t { irradiance, prefilter };
 
 struct IblConvStep {

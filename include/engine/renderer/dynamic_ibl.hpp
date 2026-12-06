@@ -69,7 +69,7 @@ public:
     [[nodiscard]] static std::expected<DynamicIbl, core::Error>
     create(const rhi::Device& device, rhi::GpuAllocator& allocator, rhi::PipelineCache& cache,
            const std::string& cooked_shader_dir, const IblCycleParams& initial,
-           std::uint64_t slice_samples = k_ibl_slice_samples);
+           const IblCycleShape& shape = {});
 
     DynamicIbl();
     ~DynamicIbl();
@@ -135,7 +135,8 @@ private:
 
     const rhi::Device* device_    = nullptr;
     rhi::GpuAllocator* allocator_ = nullptr;
-    std::vector<IblConvStep> schedule_; // the convolution steps after the env tiles
+    std::vector<IblConvStep> schedule_; // the convolution steps after the env steps
+    std::uint32_t            env_phases_ = k_ibl_env_phases; // env steps in a cycle
 
     rhi::DescriptorBufferFunctions db_fns_{};
     // The bake's kernels, their layouts reflected from the shaders (#212).

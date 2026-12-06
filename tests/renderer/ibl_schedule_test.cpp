@@ -3,6 +3,7 @@
 // step is a burst (the unsliced irradiance step was about 4x the mean).
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <fstream>
 #include <iterator>
@@ -10,6 +11,7 @@
 #include <regex>
 #include <string>
 #include <tuple>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -89,6 +91,36 @@ TEST(IblSchedule, NoStepExceedsItsSliceAndTheStepsAreEven) {
     EXPECT_LT(static_cast<double>(worst) / mean, 1.5);
     // The irradiance is 6 slices (a face each), not one.
     EXPECT_GE(steps.size(), 12U);
+}
+
+// The env bake (#673): every 8x8 block of the cube is baked by exactly one
+// step of the cycle, the steps take the same number of blocks, and each step
+// spreads them evenly over the six faces, which is what makes the steps cost
+// alike whatever the sky looks like.
+TEST(IblSchedule, EnvBlocksAreBakedOnceAndSpreadEvenlyOverTheFaces) {
+    constexpr std::uint32_t phases = r::k_ibl_env_phases;
+    constexpr std::uint32_t per_face = r::k_ibl_env_blocks / 6;
+    std::vector<int> baked(r::k_ibl_env_blocks, 0);
+    for (std::uint32_t phase = 0; phase < phases; ++phase) {
+        std::array<std::uint32_t, 6> faces{};
+        std::uint32_t count = 0;
+        for (std::uint32_t group = 0; group < r::k_ibl_env_blocks / phases; ++group) {
+            const std::uint32_t block = r::ibl_env_block(phase, phases, group);
+            ASSERT_LT(block, r::k_ibl_env_blocks);
+            ++baked[block];
+            ++faces[block / per_face];
+            ++count;
+        }
+        EXPECT_EQ(count, r::k_ibl_env_blocks / phases);
+        for (const std::uint32_t f : faces) {
+            // 1024 blocks a face over 24 phases: 42 or 43 of a step's 256 each.
+            EXPECT_GE(f, per_face / phases) << "phase " << phase;
+            EXPECT_LE(f, per_face / phases + 1) << "phase " << phase;
+        }
+    }
+    for (std::uint32_t b = 0; b < r::k_ibl_env_blocks; ++b) EXPECT_EQ(baked[b], 1) << b;
+    // Step 0 bakes texel (0, 0) of face 0 (block 0): the exponent the later steps read back.
+    EXPECT_EQ(r::ibl_env_block(0, phases, 0), 0U);
 }
 
 // The C++ model and the shaders' constants must agree: the work estimate is

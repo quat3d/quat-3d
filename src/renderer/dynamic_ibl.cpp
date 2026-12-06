@@ -32,16 +32,16 @@ constexpr std::uint32_t kIrradianceSize = ibl_irradiance_size;
 constexpr std::uint32_t kPrefilterSize  = ibl_prefilter_size;
 constexpr std::uint32_t kBrdfSize       = ibl_brdf_lut_size;
 
-// Cycle layout: each env face is baked as four 128x128 tiles (the per-texel
-// cloud march makes a full 256x256 face too heavy for one frame's budget on
-// slow rasterizers), then the convolution steps of ibl_convolution_schedule
-// (the irradiance a face a step, the prefiltered mips in slices of at most
-// k_ibl_slice_samples environment reads, #673). A cycle therefore spans 37
-// frames at runtime.
-constexpr std::uint32_t kEnvTile    = kEnvSize / 2;
-constexpr std::uint32_t kTilesEdge  = kEnvSize / kEnvTile;
-constexpr std::uint32_t kTilesFace  = kTilesEdge * kTilesEdge;
-constexpr std::uint32_t kEnvSteps   = 6 * kTilesFace;
+// Cycle layout: the env cube is baked in k_ibl_env_phases steps, each an even
+// interleave of 8x8 blocks over all six faces (the per-texel cloud march makes
+// a full cube too heavy for one frame's budget on slow rasterizers, and a
+// contiguous tile's cost depends on where it looks; see ibl_schedule.hpp),
+// then the convolution steps of ibl_convolution_schedule (the irradiance a
+// face a step, the prefiltered mips in slices of at most k_ibl_slice_samples
+// environment reads, #673). A cycle therefore spans 37 frames at runtime.
+constexpr std::uint32_t kEnvBlock = 8; // texels per block edge (the shader's workgroup)
+static_assert(k_ibl_env_blocks == 6 * (kEnvSize / kEnvBlock) * (kEnvSize / kEnvBlock),
+              "ibl_schedule.hpp's block count must match the env cube");
 
 
 // While nothing changes the probe idles; cloud drift alone re-triggers a cycle
@@ -175,9 +175,13 @@ DynamicIbl& DynamicIbl::operator=(DynamicIbl&&) noexcept = default;
 std::expected<DynamicIbl, core::Error>
 DynamicIbl::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
                    rhi::PipelineCache& cache, const std::string& cooked_shader_dir,
-                   const IblCycleParams& initial, std::uint64_t slice_samples) {
+                   const IblCycleParams& initial, const IblCycleShape& shape) {
     DynamicIbl out;
-    out.schedule_ = make_ibl_schedule(slice_samples);
+    if (shape.env_phases == 0 || k_ibl_env_blocks % shape.env_phases != 0) {
+        return fail("dynamic ibl: env_phases must divide the env cube's blocks");
+    }
+    out.schedule_ = make_ibl_schedule(shape.slice_samples);
+    out.env_phases_ = shape.env_phases;
     out.device_ = &device;
     out.allocator_ = &allocator;
     const VkDevice dev = device.handle();
@@ -369,12 +373,12 @@ DynamicIbl::make_step_db(std::uint32_t step, std::uint32_t back_index,
     const ProbeSet& back = sets_[back_index];
     const detail::IblKernels& k = *kernels_;
     const bool irradiance_step =
-        step >= kEnvSteps && schedule_[step - kEnvSteps].kind == IblConvKind::irradiance;
+        step >= env_phases_ && schedule_[step - env_phases_].kind == IblConvKind::irradiance;
     const detail::ComputeKernel& kernel =
-        step < kEnvSteps ? k.env : (irradiance_step ? k.irradiance : k.prefilter);
+        step < env_phases_ ? k.env : (irradiance_step ? k.irradiance : k.prefilter);
     auto db = rhi::DescriptorBuffer::create(*device_, *allocator_, db_fns_, kernel.layout);
     if (!db) return std::unexpected(db.error());
-    if (step < kEnvSteps) {
+    if (step < env_phases_) {
         const bool atmos =
             params.skyview != VK_NULL_HANDLE && params.transmittance != VK_NULL_HANDLE;
         const auto slot = [&](detail::IblEnvSlot s) { return k.env_slot(s); };
@@ -405,7 +409,7 @@ DynamicIbl::make_step_db(std::uint32_t step, std::uint32_t back_index,
         db->write_sampler(slot(detail::ibl_env_noise_sampler),
                           clouds ? params.noise->sampler() : sampler_.handle());
     } else {
-        const IblConvStep& conv = schedule_[step - kEnvSteps];
+        const IblConvStep& conv = schedule_[step - env_phases_];
         const auto slot = [&](detail::IblConvSlot s) {
             return irradiance_step ? k.irradiance_slot(s) : k.prefilter_slot(s);
         };
@@ -426,7 +430,7 @@ void DynamicIbl::record_step(VkCommandBuffer cmd, std::uint32_t step, std::uint3
     constexpr auto r = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
     const ProbeSet& back = sets_[back_index];
 
-    if (step < kEnvSteps) {
+    if (step < env_phases_) {
         if (step == 0) {
             // env: last cycle's convolution reads (or init) -> this cycle's writes.
             transition(cmd, env_.handle(), kGen, kGen, cs, r | w, cs, w, 1, 6);
@@ -443,7 +447,6 @@ void DynamicIbl::record_step(VkCommandBuffer cmd, std::uint32_t step, std::uint3
         }
         const bool atmos =
             params.skyview != VK_NULL_HANDLE && params.transmittance != VK_NULL_HANDLE;
-        const std::uint32_t tile = step % kTilesFace;
         BakeParams bp{};
         bp.sun_dir = glm::vec4(glm::normalize(params.sun_to), atmos ? 1.0F : 0.0F);
         bp.cloud_a = glm::vec4(probe_clouds(params) && atmos
@@ -451,15 +454,14 @@ void DynamicIbl::record_step(VkCommandBuffer cmd, std::uint32_t step, std::uint3
                                    : 0.0F,
                                params.skyview_radius_km, 0.0F, 0.0F);
         bp.face_size = kEnvSize;
-        bp.face_offset = step / kTilesFace;
-        bp.tile_x = (tile % kTilesEdge) * kEnvTile;
-        bp.tile_y = (tile / kTilesEdge) * kEnvTile;
-        kernels_->env.dispatch(cmd, db, &bp, groups(kEnvTile), groups(kEnvTile), 1);
+        // Interleaved blocks: cloud_b = (steps in the cycle, this step).
+        bp.cloud_b = glm::vec4(static_cast<float>(env_phases_), static_cast<float>(step), 0.0F, 0.0F);
+        kernels_->env.dispatch(cmd, db, &bp, k_ibl_env_blocks / env_phases_, 1, 1);
         return;
     }
 
     const std::span<const IblConvStep> schedule = schedule_;
-    const std::uint32_t index = step - kEnvSteps;
+    const std::uint32_t index = step - env_phases_;
     const IblConvStep& conv = schedule[index];
     const bool first_of_kind = index == 0 || schedule[index - 1].kind != conv.kind;
     const bool last_of_kind =
@@ -553,11 +555,11 @@ std::expected<void, core::Error> DynamicIbl::add_step_to_graph(rhi::RenderGraph&
 }
 
 std::uint32_t DynamicIbl::cycle_step_count() {
-    return kEnvSteps + static_cast<std::uint32_t>(ibl_convolution_schedule().size());
+    return k_ibl_env_phases + static_cast<std::uint32_t>(ibl_convolution_schedule().size());
 }
 
 std::uint32_t DynamicIbl::steps_in_cycle() const {
-    return kEnvSteps + static_cast<std::uint32_t>(schedule_.size());
+    return env_phases_ + static_cast<std::uint32_t>(schedule_.size());
 }
 
 std::expected<void, core::Error> DynamicIbl::write_layer(const IblCycleParams& params) {

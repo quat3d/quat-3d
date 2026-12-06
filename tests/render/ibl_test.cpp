@@ -305,10 +305,12 @@ TEST(GpuDynamicIbl, SlicedStepsNeverShowAHalfUpdatedMapAndCompleteTheWholeSet) {
     // The reference: a blocking bake of the dusk sky with no slicing.
     auto dusk = lut_sky(*atmos, dusk_dir);
     ASSERT_OK(dusk);
-    // Unsliced (a slice no limit stops): one dispatch for the irradiance, one a mip, with no
-    // face offsets, so it is independent of the slicing under test.
-    auto reference = r::DynamicIbl::create(g->device, g->allocator, g->cache, g->shader_dir, *dusk,
-                                           std::numeric_limits<std::uint64_t>::max());
+    // Unsliced: the env cube in one step, one dispatch for the irradiance and one a mip, with no
+    // face offsets, so it is independent of the slicing and the block interleave under test.
+    auto reference = r::DynamicIbl::create(
+        g->device, g->allocator, g->cache, g->shader_dir, *dusk,
+        r::IblCycleShape{.slice_samples = std::numeric_limits<std::uint64_t>::max(),
+                         .env_phases = 1});
     ASSERT_OK(reference);
 
     using Maps = std::vector<std::vector<glm::vec4>>; // irradiance faces, then every (mip, face)
