@@ -3,6 +3,8 @@
 #include <map>
 #include <mutex>
 
+#include "engine/asset_db/cook_stamp.hpp"
+#include "engine/asset_db/import_settings.hpp"
 #include "engine/asset_db/meta_layout.hpp"
 #include "engine/core/json_fields.hpp"
 #include "engine/core/utf8_path.hpp"
@@ -62,6 +64,26 @@ constexpr std::size_t k_max_refs = 10'000;
     }
     if (!ref.guid && ref.path.empty()) return invalid(where + ": needs a guid or a path");
     return ref;
+}
+
+[[nodiscard]] bool is_model(AssetType type) {
+    return !type.folder && (type.kind == asset::AssetKind::model || type.kind == asset::AssetKind::animation);
+}
+
+// {settings, schema?, cook?, stale}: the kind's settings with defaults filled
+// in, and for a model the state of its cooked file under cooked/ (uncooked:
+// none; cooked; stale: the stamp beside it no longer matches the source or the
+// settings). `import` is the meta's overrides, valid or not.
+void add_import_view(Json& out, const fs::path& root, const IndexEntry& entry, const Json& import) {
+    if (!has_import_settings(entry.type)) return;
+    if (!validate_import(entry.type, import)) return; // reported as a warning by the caller
+    const Json settings = effective_import(entry.type, import);
+    out["settings"] = settings;
+    if (!is_model(entry.type)) return;
+    CookState state = CookState::uncooked;
+    if (auto stamp = model_cook_stamp(root, entry.path, settings)) state = cook_state(cooked_path(root, entry.path), *stamp);
+    out["cook"] = std::string(to_string(state));
+    out["stale"] = state == CookState::stale;
 }
 
 } // namespace
@@ -126,6 +148,7 @@ std::expected<Json, ApiError> asset_info(AssetDatabase& db, const Json& params) 
     if (entry->type.folder) out["folder"] = true;
     if (auto meta = db.read_meta(*entry)) {
         out["import"] = meta->import;
+        add_import_view(out, db.project_root(), *entry, meta->import);
     } else {
         out["import"] = Json::object();
         out["warnings"] = Json::array({meta.error().message});
@@ -154,6 +177,51 @@ std::expected<Json, ApiError> asset_mint(AssetDatabase& db, const Json& params) 
     const IndexEntry* entry = db.snapshot()->find_guid(*guid);
     Json              out{{"guid", guid_to_string(*guid)}, {"path", *normal}, {"created", created}};
     if (entry != nullptr) out["kind"] = kind_json(entry->type);
+    return out;
+}
+
+std::expected<Json, ApiError> asset_set_import(AssetDatabase& db, const Json& params) {
+    core::JsonFields f(params, "");
+    std::string      path;
+    std::string      guid_text;
+    f.string("path", path, 4096).string("guid", guid_text, 64);
+    const Json* import = f.raw("import");
+    if (auto ok = f.finish(); !ok) return invalid(ok.error().message);
+    if (path.empty() == guid_text.empty()) return invalid("give exactly one of 'path' and 'guid'");
+    if (import == nullptr || !import->is_object()) {
+        return invalid("import: required, an object of overrides ({} restores the defaults)");
+    }
+    if (json_nesting_depth(import->dump(-1, ' ', false, Json::error_handler_t::replace)) > k_meta_max_depth) {
+        return invalid("import: nested too deeply");
+    }
+    if (auto ok = refresh(db); !ok) return std::unexpected(ok.error());
+    const std::shared_ptr<const Index> index = db.snapshot();
+    const IndexEntry*                  entry = nullptr;
+    if (!guid_text.empty()) {
+        const auto guid = guid_from_string(guid_text, true);
+        if (!guid) return invalid("guid: expected 32 hex digits");
+        entry = index->find_guid(*guid);
+        if (entry == nullptr) return std::unexpected(ApiError{ApiError::Kind::not_found, "guid: no asset has GUID " + guid_to_string(*guid)});
+    } else {
+        const auto normal = normalize_asset_path(path);
+        if (!normal) return invalid("path: " + normal.error());
+        entry = index->find_path(*normal);
+        if (entry == nullptr) {
+            return std::unexpected(ApiError{ApiError::Kind::not_found,
+                                            index->is_unmanaged(*normal)
+                                                ? "path: '" + *normal + "' has no .meta yet; use asset.mint first"
+                                                : "path: no asset '" + *normal + "' under the asset roots"});
+        }
+    }
+    const auto stored = db.set_import(entry->guid, *import);
+    if (!stored) {
+        // A schema problem is the caller's to correct; anything else is a failure.
+        const bool schema = stored.error().message.starts_with("import:");
+        return std::unexpected(ApiError{schema ? ApiError::Kind::invalid_params : ApiError::Kind::failed, stored.error().message});
+    }
+    Json out{{"guid", guid_to_string(entry->guid)}, {"path", entry->path}, {"kind", kind_json(entry->type)},
+             {"import", stored->import}, {"changed", stored->changed}, {"stale", false}};
+    add_import_view(out, db.project_root(), *entry, stored->import);
     return out;
 }
 

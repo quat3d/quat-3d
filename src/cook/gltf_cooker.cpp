@@ -54,6 +54,37 @@ void rewrite_materials(fastgltf::Asset& asset, const MaterialCookOptions& o) {
     }
 }
 
+// SceneCookOptions: one new root node per scene, holding the old roots.
+[[nodiscard]] std::expected<void, core::Error> rewrite_scenes(fastgltf::Asset& asset, const SceneCookOptions& o) {
+    if (o.identity()) return {};
+    // A node cannot have two parents: scenes sharing a root cannot each get a wrapper.
+    std::vector<bool> is_root(asset.nodes.size(), false);
+    for (const fastgltf::Scene& s : asset.scenes) {
+        for (const std::size_t n : s.nodeIndices) {
+            if (n < is_root.size() && is_root[n]) {
+                return fail("import scale / up_axis: scenes share root node " + std::to_string(n) +
+                            "; the model cannot be re-rooted");
+            }
+            if (n < is_root.size()) is_root[n] = true;
+        }
+    }
+    fastgltf::TRS trs;
+    trs.scale = {o.scale, o.scale, o.scale};
+    if (o.z_up) { // Z up -> Y up: -90 degrees about X (sin 45, cos 45)
+        constexpr float h = 0.70710678F;
+        trs.rotation = fastgltf::math::fquat(-h, 0.0F, 0.0F, h);
+    }
+    for (fastgltf::Scene& s : asset.scenes) {
+        fastgltf::Node root;
+        root.name = "import_root";
+        root.transform = trs;
+        root.children = std::move(s.nodeIndices);
+        s.nodeIndices.assign(1, asset.nodes.size());
+        asset.nodes.push_back(std::move(root));
+    }
+    return {};
+}
+
 struct CookedImages {
     std::vector<std::optional<std::vector<std::byte>>> ktx2; // nullopt: kept as is
     std::vector<bool>                                  normal_xy;
@@ -325,6 +356,7 @@ std::expected<CookStats, core::Error> cook_gltf(const fs::path& input, const fs:
     }
 
     rewrite_materials(asset, options.materials);
+    if (auto ok = rewrite_scenes(asset, options.scene); !ok) return std::unexpected(ok.error());
     auto images = cook_images(asset, extras.source, options.textures, stats);
     if (!images) return std::unexpected(images.error());
     auto geo = detail::cook_meshes(asset, options.meshes);

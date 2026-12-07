@@ -92,7 +92,17 @@ struct MaterialCookOptions {
     std::optional<float> blend_to_mask_cutoff;
 };
 
+// A uniform scale and an up-axis change applied to every scene: each scene's
+// roots move under one new node carrying the scale (and, for a Z-up source, a
+// -90 degrees turn about X), so meshes, skins and animations keep their data.
+struct SceneCookOptions {
+    float scale = 1.0F; // > 0
+    bool  z_up  = false;
+    [[nodiscard]] bool identity() const { return scale == 1.0F && !z_up; }
+};
+
 struct CookOptions {
+    SceneCookOptions    scene;
     TextureCookOptions  textures;
     MeshCookOptions     meshes;
     MaterialCookOptions materials;
