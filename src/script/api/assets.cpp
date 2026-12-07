@@ -73,6 +73,7 @@ void register_assets(LuaVm& vm, ApiContext& c) {
     // assets.delete{path = "assets/a.png", force = false}: refuses while referenced unless forced
     assets.set("delete", bind(L, [ctx](sol::object spec, sol::this_state s) {
                    return call_project(*ctx, s.lua_state(), scene::asset_delete_call, spec, "assets.delete");
+               }));
     // assets.set_import{path = "assets/tree.glb", import = {lods = 3}, recook = false}: the import
     // settings (replaces the stored overrides; {} restores the defaults)
     assets.set("set_import", bind(L, [ctx](sol::object spec, sol::this_state s) {

@@ -19,7 +19,6 @@ namespace fs = std::filesystem;
 using nlohmann::json;
 
 constexpr std::uint64_t k_max_source_bytes = 2ULL << 30U; // a model plus its buffers fit well below
-constexpr std::size_t   k_max_files = 4096;               // external files one glTF may name
 
 [[nodiscard]] std::string hex16(std::uint64_t v) {
     char buf[17];
