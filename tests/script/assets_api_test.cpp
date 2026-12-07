@@ -18,10 +18,14 @@ TEST_F(ScriptTest, AssetsInfoAndResolveReportIdentity) {
             print("info", info.guid, info.path, info.kind, info.managed)
             local bare = assets.info{ path = "assets/bare.wav" }
             print("bare", bare.managed, bare.guid == nil)
+            local plan = assets.migrate{}
+            print("migrate", plan.dry_run, plan.changed)
             local minted = assets.mint{ path = "assets/bare.wav" }
             print("minted", minted.created, #minted.guid, assets.mint{ path = "assets/bare.wav" }.created)
             local r = assets.resolve{ refs = { "assets/a.png", { guid = info.guid, path = "assets/old.png" }, "assets/none.png" } }
             print("resolve", r.resolved[1].state, r.resolved[2].state, r.resolved[2].path, r.resolved[3].state)
+            local refs = assets.references{ path = "assets/a.png" }
+            print("refs", refs.path, #refs.scenes, #refs.scripts)
             local ok, err = pcall(assets.info, { path = "../x" })
             print("bad", ok, string.find(err, "leaves the project root", 1, true) ~= nil)
         end
@@ -38,6 +42,8 @@ TEST_F(ScriptTest, AssetsInfoAndResolveReportIdentity) {
     EXPECT_TRUE(has_line(log, "bare\tfalse\ttrue"));
     EXPECT_TRUE(has_line(log, "minted\ttrue\t32\tfalse"));
     EXPECT_TRUE(has_line(log, "resolve\tok\tstale_hint\tassets/a.png\tmissing"));
+    EXPECT_TRUE(has_line(log, "migrate\ttrue\ttrue")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(has_line(log, "refs\tassets/a.png\t0\t0"));
     EXPECT_TRUE(has_line(log, "bad\tfalse\ttrue"));
     EXPECT_TRUE(std::filesystem::exists(dir.path() / "assets" / "bare.wav.meta"));
 }

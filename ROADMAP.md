@@ -1493,7 +1493,7 @@ the engine.
     `asset.resolve`, `guid` on `asset.list`.
   - [x] **E2.2 GUID-keyed `AssetId`**: manager invalidation by GUID, built-in
     data-root metas with fixed GUIDs, hot reload through the index.
-  - [ ] **E2.3 `AssetRef` in scenes**: scene format 3, reference scanner,
+  - [x] **E2.3 `AssetRef` in scenes**: scene format 3, reference scanner,
     `quat-pack` index, `asset.migrate` / `quat-assets`, `asset.references`.
   - [ ] **E2.4 Import settings**: per-kind schemas, the cooker reads them,
     cook stamp, `asset.set_import`.

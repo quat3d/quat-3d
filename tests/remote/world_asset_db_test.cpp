@@ -133,6 +133,30 @@ TEST_F(AssetDbCommands, ReadMethodsLeaveTheProjectUntouched) {
     EXPECT_FALSE(fs::exists(project.path() / "assets/bare.wav.meta"));
 }
 
+TEST_F(AssetDbCommands, MigrateAndReferencesWorkOnTheWholeProject) {
+    put("assets/scenes/level.json",
+        R"({"version": 2, "entities": [{"name": "Music", "audio_source": {"clip": "assets/audio/theme.ogg"}}]})");
+    put("assets/audio/theme.ogg", "ogg");
+    const Json dry = ok("asset.migrate");
+    EXPECT_EQ(dry["dry_run"], true);
+    EXPECT_EQ(dry["changed"], true);
+    EXPECT_EQ(dry["scenes"][0]["path"], "assets/scenes/level.json");
+    EXPECT_EQ(dry["scenes"][0]["references"], 1);
+    EXPECT_FALSE(fs::exists(project.path() / "assets/audio/theme.ogg.meta")) << "the default is a dry run";
+    const Json run = ok("asset.migrate", {{"dry_run", false}});
+    EXPECT_EQ(run["dry_run"], false);
+    EXPECT_TRUE(fs::exists(project.path() / "assets/audio/theme.ogg.meta"));
+    EXPECT_EQ(ok("asset.migrate")["changed"], false) << "idempotent";
+    const Json refs = ok("asset.references", {{"path", "assets/audio/theme.ogg"}});
+    ASSERT_EQ(refs["scenes"].size(), 1U);
+    EXPECT_EQ(refs["scenes"][0]["scene"], "assets/scenes/level.json");
+    EXPECT_EQ(refs["scenes"][0]["sites"][0], "entities[0] 'Music' audio_source.clip");
+    EXPECT_EQ(ok("asset.references", {{"guid", refs["guid"]}})["path"], "assets/audio/theme.ogg");
+    err("asset.references", Json::object(), rc::invalid_params);
+    err("asset.references", {{"guid", "00000000000000000000000000000099"}}, rc::not_found);
+    err("asset.migrate", {{"dry_run", "yes"}}, rc::invalid_params);
+}
+
 TEST_F(AssetDbCommands, ReloadFindsAModelByGuidWhereverItIsNow) {
     put("assets/hero.glb", "glb");
     put("assets/hero.glb.meta", R"({"format":1,"guid":"00000000000000000000000000000077","kind":"model"})");

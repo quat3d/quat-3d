@@ -72,13 +72,13 @@ the game finds `assets/` + `cooked/shaders/` next to its executable or in
 Targets: the engine libraries (`engine_core`, `engine_rhi`, `engine_renderer`,
 `engine_scene`, `engine_physics`, `engine_animation`, `engine_terrain`,
 `engine_nav`, `engine_net`, `engine_remote`, `engine_audio`, `engine_project`,
-`engine_asset_db` (asset GUIDs, `.meta` sidecars and the scanned index, E2; graphics-free),
+`engine_asset_db` (asset GUIDs, `.meta` sidecars, the scanned index and the packaged `assets.index`, E2; graphics-free),
 `engine_sim` (the deterministic fixed-point simulation core, G21; no float in
 its sources, see `tests/sim/sim_rules_test.cpp`), `engine_editor`), the `game` executable (the editor when `ENGINE_EDITOR` is
 on), `quat-player` (the runtime player games ship with — always without the
 editor) and `quat-player-shipping` (the same with remote control compiled out,
 `QUAT_SHIPPING`; what shipping packages contain), the game packager
-`quat-pack` (`engine_pack`), the offline cooker (`engine_cook` + the
+`quat-pack` (`engine_pack`) and `quat-assets` (migrate a project to asset GUIDs, find referrers; same library), the offline cooker (`engine_cook` + the
 `quat-cook` CLI, never linked into the game or the players) and the
 GoogleTest suite `engine_tests` (`tests/`). `ENGINE_EDITOR` is a per-target
 definition (the `engine_editor_build` interface target), not a global one, so
