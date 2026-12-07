@@ -37,8 +37,6 @@ public:
 
     // Drops the cached prefab `guid` (a GUID string), or everything.
     void invalidate(std::string_view guid);
-    // Test seam: runs after a resolve has read its files and before the result is cached.
-    void set_after_resolve_hook_for_test(std::function<void()> hook) { after_resolve_ = std::move(hook); }
     void clear();
     [[nodiscard]] std::size_t cached() const;
 
@@ -49,6 +47,7 @@ public:
     [[nodiscard]] const std::shared_ptr<asset_db::AssetDatabase>& database() const { return db_; }
 
 private:
+    friend struct PrefabLibraryTestAccess; // tests only: runs a hook between resolving and caching
     struct Stamp {
         std::string                 path;
         std::uintmax_t              size = 0;

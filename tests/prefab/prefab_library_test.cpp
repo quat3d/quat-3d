@@ -15,6 +15,13 @@
 #include "support/expect_ok.hpp"
 #include "support/temp_project.hpp"
 
+namespace engine::prefab {
+// Friend of PrefabLibrary: the test seam for the cache race.
+struct PrefabLibraryTestAccess {
+    static void set_after_resolve_hook(PrefabLibrary& lib, std::function<void()> hook) { lib.after_resolve_ = std::move(hook); }
+};
+} // namespace engine::prefab
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -131,7 +138,7 @@ TEST(PrefabLibrary, AFileEditedWhileResolvingIsNotCachedUnderItsNewStamp) {
     PrefabLibrary lib(f.p.path(), f.db);
     // The base is rewritten (different content) after the library read it, before it stamps and caches.
     bool edited = false;
-    lib.set_after_resolve_hook_for_test([&] {
+    PrefabLibraryTestAccess::set_after_resolve_hook(lib, [&] {
         if (edited) return;
         edited = true;
         f.p.write("assets/units/unit.prefab.json", std::string(k_unit) + "\n\n");

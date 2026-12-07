@@ -163,6 +163,7 @@ constexpr std::size_t k_max_work = 1'000'000;
                         json& transform = m.components["transform"];
                         if (!transform.is_object()) transform = json::object();
                         merge_override_value(transform, *n.transform);
+                        if (auto ok = check_component_bodies(m.components, here + " node " + n.id + " (instance transform)"); !ok) return fail(ok.error().message);
                     }
                 } else {
                     m.parent_path = join_path(path, m.parent_path);

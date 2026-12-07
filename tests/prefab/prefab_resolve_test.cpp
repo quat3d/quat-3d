@@ -416,6 +416,22 @@ TEST(PrefabResolve, ABadComponentValueInAPatchIsAnErrorNamingTheNode) {
     EXPECT_TRUE(lib.resolve("good.prefab.json").has_value());
 }
 
+TEST(PrefabResolve, ABadInstanceTransformIsAnError) {
+    Library lib;
+    lib.put("unit.prefab.json", k_unit);
+    const auto host = [](const char* transform) {
+        return std::string(R"({"format": 1, "nodes": [
+          {"id": "a1b2c3d4", "parent": null, "name": "Host", "components": {}},
+          {"id": "5e5e5e5e", "parent": "a1b2c3d4", "name": "U", "prefab": "unit.prefab.json", "transform": )") + transform + "}]}";
+    };
+    lib.put("bad.prefab.json", host(R"({"position": "up"})"));
+    auto bad = lib.resolve("bad.prefab.json");
+    ASSERT_FALSE(bad.has_value());
+    EXPECT_NE(bad.error().message.find("instance transform"), std::string::npos) << bad.error().message;
+    lib.put("ok.prefab.json", host(R"({"position": [1, 2, 3]})"));
+    EXPECT_TRUE(lib.resolve("ok.prefab.json").has_value());
+}
+
 TEST(PrefabResolve, TheChainHashChangesWhenAnyFileOfTheChainDoes) {
     Library lib;
     lib.put("unit.prefab.json", k_unit);
