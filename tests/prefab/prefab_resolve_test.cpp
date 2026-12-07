@@ -1,6 +1,7 @@
 // Resolving prefabs (ROADMAP E3.1, docs/design/prefabs.md D4, D5): nested prefabs and variants
 // flatten to one node list; patches apply; orphans are diagnostics, structural problems errors.
 
+#include <chrono>
 #include <map>
 #include <string>
 
@@ -340,6 +341,59 @@ TEST(PrefabResolve, TheNodeCapIsAnError) {
     auto r = lib.resolve("huge.prefab.json");
     ASSERT_FALSE(r.has_value());
     EXPECT_NE(r.error().message.find("more than 100000 nodes"), std::string::npos) << r.error().message;
+}
+
+namespace {
+std::string hex_id(int i) {
+    char buf[9];
+    std::snprintf(buf, sizeof buf, "%08x", i);
+    return std::string(buf);
+}
+json prefab_root(const char* name) {
+    return {{"format", 1}, {"nodes", json::array({{{"id", hex_id(1)}, {"parent", nullptr}, {"name", name}, {"components", json::object()}}})}};
+}
+} // namespace
+
+// Review of #692: a level of F instances whose patches remove everything stays tiny but used to cost F^depth resolves.
+TEST(PrefabResolve, AShrinkingFanOutBombResolvesOncePerPrefab) {
+    Library lib;
+    lib.put("l0.prefab.json", prefab_root("leaf").dump());
+    for (int level = 1; level <= 7; ++level) {
+        json doc = prefab_root("level");
+        json everything = json::array(); // each instance drops all of its prefab's children
+        for (int i = 0; i < 100; ++i) everything.push_back(hex_id(i + 2));
+        for (int i = 0; i < 100; ++i) {
+            doc["nodes"].push_back({{"id", hex_id(i + 2)}, {"parent", hex_id(1)}, {"name", "i"},
+                                    {"prefab", "l" + std::to_string(level - 1) + ".prefab.json"},
+                                    {"removed", level == 1 ? json::array() : everything}});
+        }
+        lib.put("l" + std::to_string(level) + ".prefab.json", doc.dump());
+    }
+    const auto start = std::chrono::steady_clock::now();
+    auto       r = lib.resolve("l7.prefab.json");
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    // Memoised: every prefab resolves once, each instance copies a small result. Never 100^7 loads.
+    EXPECT_LT(ms, 5000);
+    ASSERT_TRUE(r.has_value()) << r.error().message;
+    EXPECT_EQ(r->nodes.size(), 101U);
+}
+
+TEST(PrefabResolve, TheWorkBudgetStopsCopiesThatPatchesThrowAway) {
+    Library lib;
+    // 1 500 nodes under one child "c" (removable with a single path).
+    json big = prefab_root("big");
+    big["nodes"].push_back({{"id", hex_id(2)}, {"parent", hex_id(1)}, {"name", "c"}, {"components", json::object()}});
+    for (int i = 0; i < 1500; ++i) big["nodes"].push_back({{"id", hex_id(i + 3)}, {"parent", hex_id(2)}, {"name", "g"}, {"components", json::object()}});
+    lib.put("big.prefab.json", big.dump());
+    json fan = prefab_root("fan");
+    for (int i = 0; i < 1000; ++i) {
+        fan["nodes"].push_back({{"id", hex_id(i + 2)}, {"parent", hex_id(1)}, {"name", "i"}, {"prefab", "big.prefab.json"}, {"removed", json::array({hex_id(2)})}});
+    }
+    lib.put("fan.prefab.json", fan.dump());
+    auto r = lib.resolve("fan.prefab.json");
+    ASSERT_FALSE(r.has_value());
+    EXPECT_NE(r.error().message.find("units of work"), std::string::npos) << r.error().message;
+    EXPECT_NE(r.error().message.find("fan.prefab.json"), std::string::npos) << r.error().message;
 }
 
 TEST(PrefabResolve, TheChainHashChangesWhenAnyFileOfTheChainDoes) {

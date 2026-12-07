@@ -66,6 +66,7 @@ TEST_F(PrefabCommands, CreateVariantWritesAPrefabThatReadsBack) {
     EXPECT_EQ(read["variant"], true);
     EXPECT_EQ(read["resolved"]["nodes"][0]["name"], "Veteran");
     err("prefab.create_variant", {{"base", "assets/u.prefab.json"}, {"path", "assets/vet.prefab.json"}}, rc::invalid_params);
+    err("prefab.create_variant", {{"base", "assets/u.prefab.json"}, {"path", "elsewhere/x.prefab.json"}}, rc::invalid_params); // outside the asset roots
     err("prefab.create_variant", {{"base", "assets/none.prefab.json"}, {"path", "assets/x.prefab.json"}}, rc::not_found);
     err("prefab.create_variant", {{"base", "assets/u.prefab.json"}, {"path", "assets/x.prefab.json"},
                                   {"overrides", {{"overrides", {{"", {{"set", {{"warp_drive", Json::object()}}}}}}}}}}, rc::invalid_params);

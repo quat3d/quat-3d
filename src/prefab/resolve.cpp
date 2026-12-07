@@ -28,11 +28,25 @@ void warn(ResolvedPrefab& r, std::string_view prefab, std::string_view node, std
 }
 
 // Is `path` inside the subtree of `ancestor` (or equal)? By parent links.
-[[nodiscard]] bool in_subtree(const ResolvedPrefab& r, std::string_view path, std::string_view ancestor) {
+using PathIndex = std::unordered_map<std::string, std::size_t>;
+
+[[nodiscard]] PathIndex index_paths(const ResolvedPrefab& r) {
+    PathIndex out;
+    out.reserve(r.nodes.size());
+    for (std::size_t i = 0; i < r.nodes.size(); ++i) out.emplace(r.nodes[i].path, i);
+    return out;
+}
+
+[[nodiscard]] const ResolvedNode* find_indexed(const ResolvedPrefab& r, const PathIndex& index, const std::string& path) {
+    const auto it = index.find(path);
+    return it == index.end() ? nullptr : &r.nodes[it->second];
+}
+
+[[nodiscard]] bool in_subtree(const ResolvedPrefab& r, const PathIndex& index, std::string_view path, std::string_view ancestor) {
     std::string_view at = path;
     for (std::size_t guard = 0; guard <= r.nodes.size(); ++guard) {
         if (at == ancestor) return true;
-        const ResolvedNode* n = r.find(at);
+        const ResolvedNode* n = find_indexed(r, index, std::string(at));
         if (n == nullptr || n->is_root) return false;
         at = n->parent_path;
     }
@@ -68,7 +82,24 @@ struct Context {
     std::vector<std::string> labels; // their paths, for messages
     std::set<std::string>    seen_chain;
     ResolvedPrefab*          sink = nullptr; // chain + diagnostics of the whole resolve
+    // Each prefab ref is loaded and resolved once per resolve call (instances copy the result).
+    std::unordered_map<std::string, ResolvedPrefab> memo;
+    std::size_t                                     work = 0; // loads + nodes copied, against k_max_work
 };
+
+// Total work one resolve call may do: loads plus every node an instance copies in (counted before
+// its patch shrinks it), so a prefab that fans out and removes everything still ends (review of #692).
+constexpr std::size_t k_max_work = 1'000'000;
+
+[[nodiscard]] bool charge(Context& ctx, std::size_t units) {
+    ctx.work += units;
+    return ctx.work <= k_max_work;
+}
+
+[[nodiscard]] std::string work_text(std::string_view here) {
+    return std::string(here) + ": resolving needs more than " + std::to_string(k_max_work) +
+           " units of work (nodes copied out of nested prefabs, counted before patches remove any): too much fan-out";
+}
 
 [[nodiscard]] std::expected<ResolvedPrefab, core::Error> resolve_ref(const PrefabRef& ref, Context& ctx);
 
@@ -115,6 +146,7 @@ struct Context {
         } else {
             auto inner = resolve_ref(*n.prefab, ctx);
             if (!inner) return fail(here + ": node " + n.id + " '" + n.name + "' (nested prefab " + label_of(*n.prefab) + "): " + inner.error().message);
+            if (!charge(ctx, inner->nodes.size())) return fail(work_text(here) + " (at node " + n.id + ")");
             if (!n.patch.empty()) {
                 if (auto ok = apply_patch(*inner, n.patch, here + " node " + n.id); !ok) return std::unexpected(ok.error());
             }
@@ -156,6 +188,12 @@ std::expected<ResolvedPrefab, core::Error> resolve_ref(const PrefabRef& ref, Con
         for (const std::string& s : ctx.labels) chain += s + " -> ";
         return fail("nesting and variant bases go deeper than " + std::to_string(k_max_chain_depth) + " levels: " + chain + label_of(ref));
     }
+    const std::string memo_key = ref.guid + "|" + ref.path;
+    if (const auto hit = ctx.memo.find(memo_key); hit != ctx.memo.end()) {
+        if (!charge(ctx, 1 + hit->second.nodes.size())) return fail(work_text(label_of(ref)));
+        return hit->second;
+    }
+    if (!charge(ctx, 1)) return fail(work_text(label_of(ref)));
     auto loaded = ctx.load(ref);
     if (!loaded) return fail(loaded.error().message);
     const std::string label = loaded->ref.path.empty() ? loaded->ref.guid : loaded->ref.path;
@@ -181,6 +219,7 @@ std::expected<ResolvedPrefab, core::Error> resolve_ref(const PrefabRef& ref, Con
     }
     ctx.stack.pop_back();
     ctx.labels.pop_back();
+    if (out) ctx.memo.emplace(memo_key, *out);
     return out;
 }
 
@@ -195,14 +234,15 @@ const ResolvedNode* ResolvedPrefab::find(std::string_view path) const {
 
 std::expected<void, core::Error> apply_patch(ResolvedPrefab& target, const Patch& patch, std::string_view label) {
     const std::string who(label);
+    PathIndex         index = index_paths(target);
     // 1. overrides (re-parenting first lets a child leave a subtree that is then removed).
     for (const auto& [path, o] : patch.overrides) {
-        auto it = std::find_if(target.nodes.begin(), target.nodes.end(), [&](const ResolvedNode& n) { return n.path == path; });
-        if (it == target.nodes.end()) {
+        const auto it = index.find(path);
+        if (it == index.end()) {
             warn(target, who, path, "overrides a node the prefab does not have (orphaned)");
             continue;
         }
-        ResolvedNode& n = *it;
+        ResolvedNode& n = target.nodes[it->second];
         if (o.name) n.name = *o.name;
         for (const auto& [component, delta] : o.set.items()) {
             auto c = n.components.find(component);
@@ -223,15 +263,15 @@ std::expected<void, core::Error> apply_patch(ResolvedPrefab& target, const Patch
         if (o.parent) {
             const std::string& to = *o.parent;
             if (n.is_root) return fail(who + ": override of the root: the root has no parent");
-            if (target.find(to) == nullptr) return fail(who + ": override of node '" + path + "': parent '" + to + "' is not a node");
-            if (in_subtree(target, to, path)) return fail(who + ": override of node '" + path + "': parent '" + to + "' is inside the node's own subtree");
+            if (find_indexed(target, index, to) == nullptr) return fail(who + ": override of node '" + path + "': parent '" + to + "' is not a node");
+            if (in_subtree(target, index, to, path)) return fail(who + ": override of node '" + path + "': parent '" + to + "' is inside the node's own subtree");
             n.parent_path = to;
         }
     }
     // 2. removed: each subtree goes (a node an override re-parented out of it survives).
     std::unordered_set<std::string> gone;
     for (const std::string& path : patch.removed) {
-        const ResolvedNode* n = target.find(path);
+        const ResolvedNode* n = find_indexed(target, index, path);
         if (n == nullptr) {
             warn(target, who, path, "removes a node the prefab does not have (orphaned)");
             continue;
@@ -250,11 +290,12 @@ std::expected<void, core::Error> apply_patch(ResolvedPrefab& target, const Patch
             kept.push_back(std::move(n));
         }
         target.nodes = std::move(kept);
+        index = index_paths(target);
     }
     // 3. added.
     for (const AddedNode& a : patch.added) {
-        if (target.find(a.id) != nullptr) return fail(who + ": added node '" + a.id + "' has the id of a node the prefab already has");
-        if (target.find(a.parent) == nullptr) return fail(who + ": added node '" + a.id + "': parent '" + a.parent + "' is not a node");
+        if (find_indexed(target, index, a.id) != nullptr) return fail(who + ": added node '" + a.id + "' has the id of a node the prefab already has");
+        if (find_indexed(target, index, a.parent) == nullptr) return fail(who + ": added node '" + a.id + "': parent '" + a.parent + "' is not a node");
         ResolvedNode n;
         n.path = a.id;
         n.parent_path = a.parent;
@@ -262,6 +303,7 @@ std::expected<void, core::Error> apply_patch(ResolvedPrefab& target, const Patch
         n.name = a.name;
         n.components = a.components;
         n.origin = who;
+        index.emplace(n.path, target.nodes.size());
         target.nodes.push_back(std::move(n));
         if (target.nodes.size() > k_max_nodes) return fail(who + ": the resolved prefab has more than " + std::to_string(k_max_nodes) + " nodes (adding '" + a.id + "')");
     }
@@ -271,7 +313,7 @@ std::expected<void, core::Error> apply_patch(ResolvedPrefab& target, const Patch
 
 std::expected<ResolvedPrefab, core::Error> resolve_prefab(const PrefabRef& root, const Patch& patch, const PrefabLoader& load) {
     ResolvedPrefab sink;
-    Context        ctx{load, {}, {}, {}, &sink};
+    Context        ctx{load, {}, {}, {}, &sink, {}, 0};
     auto           r = resolve_ref(root, ctx);
     if (!r) return std::unexpected(r.error());
     if (!patch.empty()) {

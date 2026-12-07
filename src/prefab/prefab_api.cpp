@@ -1,8 +1,10 @@
 #include "engine/prefab/prefab_api.hpp"
 
+#include <algorithm>
 #include <map>
 #include <mutex>
 
+#include "engine/asset/asset_kind.hpp"
 #include "engine/asset_db/meta_layout.hpp"
 #include "engine/core/confined_file.hpp"
 #include "engine/core/json_fields.hpp"
@@ -108,6 +110,10 @@ std::expected<json, ApiError> prefab_create_variant_call(const std::filesystem::
     if (!normal) return invalid("path: " + normal.error());
     if (!normal->ends_with(".prefab.json") || normal->size() <= std::string_view(".prefab.json").size()) {
         return invalid("path: a prefab file is named <name>.prefab.json");
+    }
+    const std::string_view top = std::string_view(*normal).substr(0, normal->find('/'));
+    if (normal->find('/') == std::string::npos || std::find(asset::k_asset_roots.begin(), asset::k_asset_roots.end(), top) == asset::k_asset_roots.end()) {
+        return invalid("path: a prefab lives under an asset root (assets, sample-assets or scenes), so the asset database finds it; got '" + *normal + "'");
     }
     Patch patch;
     if (overrides != nullptr) {
