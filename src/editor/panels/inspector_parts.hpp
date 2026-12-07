@@ -18,6 +18,10 @@
 
 #include "engine/core/error.hpp"
 
+namespace engine::editor {
+struct AssetBrowserOps;
+struct AssetImportState;
+} // namespace engine::editor
 namespace engine::renderer {
 struct EnvironmentSettings;
 struct HdriSun;
@@ -41,6 +45,10 @@ struct InspectorState {
     // none loaded).
     const renderer::EnvironmentSettings* environment = nullptr;
     const renderer::HdriSun*             hdri_sun = nullptr;
+    // E2.5: the asset selected in the Assets panel and its Import section (null: none).
+    const std::string*       asset_selected = nullptr;
+    const AssetBrowserOps*   asset_ops = nullptr;
+    AssetImportState*        asset_import = nullptr;
     std::string add_filter;     // Add Component search
     std::string clipboard_type; // codec name of the copied component ("" = none)
     std::string clipboard_json; // its values

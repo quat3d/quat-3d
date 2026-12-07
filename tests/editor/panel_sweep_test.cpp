@@ -20,6 +20,7 @@
 
 #include "editor/animation_preview.hpp"
 #include "editor/asset_browser.hpp"
+#include "editor/asset_import_panel.hpp"
 #include "editor/behavior_panel.hpp"
 #include "editor/inspector.hpp"
 #include "editor/panels/console.hpp"
@@ -231,6 +232,10 @@ TEST_F(EditorPanelSweep, AssetBrowserOperationsHaveNoDuplicateIds) {
     proj.write("assets/a.png", "png");
     proj.write("assets/a.png.meta", quat::test::meta_text(quat::test::guid_n(1), "texture"));
     proj.write("assets/audio/theme.ogg", "ogg");
+    proj.write("assets/m.glb", "glb");
+    proj.write("assets/m.glb.meta", quat::test::meta_text(quat::test::guid_n(3), "model"));
+    proj.write("assets/sky.hdr", "hdr");
+    proj.write("assets/sky.hdr.meta", quat::test::meta_text(quat::test::guid_n(4), "hdri"));
     proj.write("assets/audio/theme.ogg.meta", quat::test::meta_text(quat::test::guid_n(2), "audio"));
     proj.write("assets/scenes/level.json",
                R"({"version": 3, "entities": [{"name": "Music", "parent": -1, "audio_source": {"clip": {"guid": ")" +
@@ -238,6 +243,8 @@ TEST_F(EditorPanelSweep, AssetBrowserOperationsHaveNoDuplicateIds) {
     auto db = std::make_shared<engine::asset_db::AssetDatabase>(proj.path());
     ASSERT_TRUE(db->scan(quat::test::plain_scan()).has_value());
     engine::core::CommandStack stack;
+    std::string                selected_asset;
+    ed::AssetImportState       import_state;
 
     Panels p;
     p.root = engine::core::path_to_utf8(proj.path());
@@ -282,6 +289,21 @@ TEST_F(EditorPanelSweep, AssetBrowserOperationsHaveNoDuplicateIds) {
             ASSERT_TRUE(p.assets.ops.references_visible);
             sweep("references");
         }
+        // The Inspector's Import section, for each kind that has settings (it draws above the entity).
+        for (const char* file : {"assets/a.png", "assets/audio/theme.ogg", "assets/m.glb", "assets/sky.hdr"}) {
+            p.inspector.asset_selected = &selected_asset;
+            p.inspector.asset_ops = &p.asset_ops;
+            p.inspector.asset_import = &import_state;
+            selected_asset = file;
+            for (int i = 0; i < 3; ++i) (void)frame(p, ImVec2(-1.0F, -1.0F));
+            for (float y = 2.0F; y < k_panel_h; y += 9.0F) {
+                for (float x = k_panel_w + 6.0F; x < k_panel_w * 2.0F; x += 23.0F) {
+                    const ImGuiID conflict = frame(p, ImVec2(x, y));
+                    ASSERT_EQ(conflict, 0U) << file << ": duplicate ImGui ID under (" << x << ", " << y << ")";
+                }
+            }
+        }
+        p.inspector.asset_selected = nullptr;
         // Back to the Files tab (a click on it).
         p.assets.ops.references_visible = false;
     }

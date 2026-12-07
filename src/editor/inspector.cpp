@@ -1,5 +1,7 @@
 #include "inspector.hpp"
 
+#include "asset_import_panel.hpp"
+
 #include <algorithm>
 #include <string>
 #include <utility>
@@ -64,9 +66,18 @@ void draw_inspector(scene::Scene& scene, entt::entity selected, panels::Inspecto
         return;
     }
     entt::registry& r = scene.registry();
+    // The asset selected in the Assets panel: its Import section leads (E2.5).
+    bool drew_import = false;
+    if (state.asset_selected != nullptr && !state.asset_selected->empty() && state.asset_ops != nullptr &&
+        state.asset_import != nullptr) {
+        drew_import = draw_asset_import(*state.asset_ops, *state.asset_import, *state.asset_selected);
+        if (drew_import) ImGui::Separator();
+    }
     if (selected == entt::null || !r.valid(selected)) {
-        (void)ui::empty_state(icon::mouse_pointer_2, "Nothing selected",
-                              "Select an entity in the Hierarchy or click it in the viewport.");
+        if (!drew_import) {
+            (void)ui::empty_state(icon::mouse_pointer_2, "Nothing selected",
+                                  "Select an entity in the Hierarchy or click it in the viewport.");
+        }
         ImGui::End();
         return;
     }

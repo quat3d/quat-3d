@@ -25,6 +25,7 @@
 #include "asset_banner.hpp"
 #include "capture_mode.hpp"
 #include "../asset_browser.hpp"
+#include "../asset_import_panel.hpp"
 #include "../panels/inspector_parts.hpp"
 #include "../scene_hierarchy.hpp"
 #include "../spline_gizmo.hpp"
@@ -148,6 +149,8 @@ public:
     scene::EditHistory*                   history = &own_history_;
     HierarchyState                        hierarchy;
     AssetBrowserState                     assets;
+    AssetImportState                      asset_import; // the Inspector's Import section (E2.5)
+    AssetBrowserOps                       asset_ops_now; // this frame's asset operations
     std::unique_ptr<BehaviorPanel>        behavior_panel;
     std::unique_ptr<panels::ConsoleState> console;
     std::unique_ptr<panels::ProfilerState> profiler; // R4: freeze, filters, snapshot

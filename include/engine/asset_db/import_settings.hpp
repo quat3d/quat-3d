@@ -90,6 +90,13 @@ struct AudioImport {
 [[nodiscard]] std::expected<HdriImport, core::Error> parse_hdri_import(const nlohmann::json& import);
 [[nodiscard]] std::expected<AudioImport, core::Error> parse_audio_import(const nlohmann::json& import);
 
+// Every setting of one kind as JSON (defaults included), the form parse_*_import reads
+// and canonical_import reduces to overrides.
+[[nodiscard]] nlohmann::json import_to_json(const TextureImport& v);
+[[nodiscard]] nlohmann::json import_to_json(const ModelImport& v);
+[[nodiscard]] nlohmann::json import_to_json(const HdriImport& v);
+[[nodiscard]] nlohmann::json import_to_json(const AudioImport& v);
+
 // Checks `import` against the schema of `type`. Errors name the field and, for
 // an unknown key, the known ones ("meta.import.lod: unknown field (known: ...)").
 [[nodiscard]] std::expected<void, core::Error> validate_import(AssetType type, const nlohmann::json& import);

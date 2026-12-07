@@ -64,6 +64,24 @@ TEST_F(ScriptTest, AssetsMoveDuplicateAndDeleteRefuseWhatBreaks) {
             print("forced", f.deleted)
             local ok, err = pcall(assets.move, { from = "assets/c.png", to = "../x.png" })
             print("bad", ok)
+        end
+    )");
+    (void)scripted("assets", "assets.lua");
+    start();
+    engine::script::ScriptServices services;
+    services.project_root = dir.path();
+    runtime->set_services(services);
+    frames();
+    const auto log = script_log();
+    EXPECT_TRUE(has_line(log, "moved\tassets/a.png\tassets/b.png")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(has_line(log, "refused\tfalse\t1")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(has_line(log, "copied\t1\ttrue")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(has_line(log, "forced\ttrue")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(has_line(log, "bad\tfalse")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(std::filesystem::exists(dir.path() / "assets" / "c.png"));
+    EXPECT_FALSE(std::filesystem::exists(dir.path() / "assets" / "b.png"));
+}
+
 TEST_F(ScriptTest, AssetsSetImportStoresOverridesAndRejectsBadSettings) {
     write("assets/m.glb", "glb");
     write("assets/m.glb.meta", R"({"format":1,"guid":"5f0c3e9a4b7d4c2e8a1d6b93f27e40c2","kind":"model"})");
@@ -85,13 +103,6 @@ TEST_F(ScriptTest, AssetsSetImportStoresOverridesAndRejectsBadSettings) {
     runtime->set_services(services);
     frames();
     const auto log = script_log();
-    EXPECT_TRUE(has_line(log, "moved\tassets/a.png\tassets/b.png")) << ::testing::PrintToString(log);
-    EXPECT_TRUE(has_line(log, "refused\tfalse\t1")) << ::testing::PrintToString(log);
-    EXPECT_TRUE(has_line(log, "copied\t1\ttrue")) << ::testing::PrintToString(log);
-    EXPECT_TRUE(has_line(log, "forced\ttrue")) << ::testing::PrintToString(log);
-    EXPECT_TRUE(has_line(log, "bad\tfalse")) << ::testing::PrintToString(log);
-    EXPECT_TRUE(std::filesystem::exists(dir.path() / "assets" / "c.png"));
-    EXPECT_FALSE(std::filesystem::exists(dir.path() / "assets" / "b.png"));
     EXPECT_TRUE(has_line(log, "set\t3\ttrue\t1.0\ttrue\tuncooked\tfalse")) << ::testing::PrintToString(log);
     EXPECT_TRUE(has_line(log, "info\t3\ty")) << ::testing::PrintToString(log);
     EXPECT_TRUE(has_line(log, "bad\tfalse\ttrue")) << ::testing::PrintToString(log);

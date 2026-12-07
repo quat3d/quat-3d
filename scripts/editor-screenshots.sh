@@ -39,6 +39,7 @@ STATE_TABLE=(
   "behaviour|QUAT_EDITOR_SELECT=metal_sphere QUAT_EDITOR_FOCUS=Behaviour"
   "console|QUAT_EDITOR_FOCUS=Console"
   "assets-selected|QUAT_EDITOR_FOCUS=Assets QUAT_EDITOR_ASSET=assets/audio/weather/thunder.wav"
+  "assets-import|QUAT_EDITOR_FOCUS=Assets QUAT_EDITOR_ASSET=assets/meshes/morph/flapping_bird.gltf"
   "assets-references|QUAT_EDITOR_FOCUS=Assets QUAT_EDITOR_ASSET=assets/audio/weather/thunder.wav QUAT_EDITOR_ASSET_TAB=references"
 )
 

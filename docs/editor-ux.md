@@ -12,7 +12,8 @@ commands) and `src/editor/panels/` (panels rebuilt on the kit).
 `ENGINE_EDITOR=ON` build under Xvfb + lavapipe at 1600x900 and writes one PNG
 per state: `default`, `inspector` (an entity selected), `assets` (asset
 browser in front), `behaviour` (behaviour editor in front), `console`,
-`assets-selected` (an asset selected) and `assets-references` (its References tab). The states
+`assets-selected` (an asset selected), `assets-import` (a model selected: the
+Inspector's Import section) and `assets-references` (its References tab). The states
 come from startup hooks: `QUAT_EDITOR_SELECT=<entity name>`,
 `QUAT_EDITOR_FOCUS=<panel title>`, and `QUAT_EDITOR_ASSET=<project-relative
 path>` (selects an asset; with `QUAT_EDITOR_ASSET_TAB=references` the
@@ -23,8 +24,8 @@ is the whole editor window with the UI drawn.
 Before and after images: [`docs/screenshots/editor/`](screenshots/editor/).
 E2.5 (asset operations): before is `after-assets.png`; after are
 `e2.5-assets-after.png` (the panel now has Files / References tabs),
-`e2.5-assets-selected.png` (a selected asset) and `e2.5-assets-references.png`
-(what names it).
+`e2.5-assets-selected.png` (a selected asset), `e2.5-assets-references.png`
+(what names it) and `e2.5-assets-import.png` (the Inspector's Import section).
 
 **Why CI's editor capture looked wrong.** The capture itself works: the CI
 `showcase-editor` image on the `ci-screenshots` branch does contain the docked
@@ -316,7 +317,10 @@ another application mid-drag ends the look without moving the pointer.
   selection; dragging a file or folder onto a folder tile or a breadcrumb moves
   it, its `.meta` with it; delete refuses while a scene or script references the
   asset, lists the referrers and asks before forcing; `.meta` files are hidden),
-  a **References** tab listing what names the selected asset, and empty states for an empty folder, no
+  a **References** tab listing what names the selected asset, the Inspector's
+  **Import** section for a selected file with import settings (the kind's rows
+  on the property grid, a stale badge for a model's cooked file, Reimport as a
+  background re-cook; a change is one undo step), and empty states for an empty folder, no
   results and no asset folders. Listings are cached and refreshed on
   navigation, search or every two seconds instead of every frame, and
   confined to the project: a folder path that is absolute, contains `..` or
