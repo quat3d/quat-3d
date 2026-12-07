@@ -635,7 +635,7 @@ values. Unknown fields are errors (they name the known fields).
 | `render.screenshot` *(deferred)* | `{max_size?=1024, camera?:{position?, look_at? \| yaw_deg?/pitch_deg?, frame?, fov_deg?, near?, far?}, overlays?:[colliders \| navmesh \| joints \| routes]}` | `{mime:"image/png", width, height, data:<base64>}` |
 | `view.record` *(deferred)* | `{count, stride?=1, directory, prefix?="frame_", format?="png"\|"ppm"}` | `{directory, files:["<directory>/<prefix>00000.png", ...], count, stride, first_frame, width, height, format, bytes}` (see "Recording frames") |
 | `view.record_cancel` | — | `{cancelled}`: ends the running or waiting `view.record` (which answers with a "cancelled" error); `false` when none ran |
-| `asset.list` | `{kind?: model\|animation\|texture\|hdri\|audio\|scene\|data\|shader\|script\|lut\|font\|text\|other\|any, under?, glob?, limit?=1000}` | `{assets:[{path, kind, bytes, guid?, animations?}], searched:[folders], truncated?, unchecked?}` |
+| `asset.list` | `{kind?: model\|animation\|texture\|hdri\|audio\|scene\|data\|shader\|script\|lut\|font\|text\|map\|prefab\|other\|any, under?, glob?, limit?=1000}` | `{assets:[{path, kind, bytes, guid?, animations?}], searched:[folders], truncated?, unchecked?}` |
 | `asset.info` | `{path \| guid}` | `{guid, path, kind, managed, import, settings?, cook?, stale?, folder?, warnings?}`; no `.meta`: `{managed:false, guid:null}` |
 | `asset.mint` | `{path}` | `{guid, path, kind, created}`; writes the `.meta` (idempotent) |
 | `asset.move` | `{from, to}` | `{moved:[{guid?, from, to}], moved_total}`; file or folder, `.meta` carried along, nothing overwritten |

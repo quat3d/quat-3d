@@ -43,11 +43,17 @@ constexpr std::array k_names = {
     KindName{AssetKind::shader, "shader"},   KindName{AssetKind::script, "script"},
     KindName{AssetKind::lut, "lut"},         KindName{AssetKind::font, "font"},
     KindName{AssetKind::text, "text"},     KindName{AssetKind::map, "map"},
+    KindName{AssetKind::prefab, "prefab"},
 };
 
 } // namespace
 
 AssetKind asset_kind_from_extension(const std::filesystem::path& path) {
+    // `<name>.prefab.json`: the double extension names a prefab (E3), whatever its JSON holds.
+    std::string file = core::path_to_utf8(path.filename());
+    std::transform(file.begin(), file.end(), file.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    constexpr std::string_view k_prefab_suffix = ".prefab.json";
+    if (file.size() > k_prefab_suffix.size() && file.ends_with(k_prefab_suffix)) return AssetKind::prefab;
     std::string ext = core::path_to_utf8(path.extension());
     std::transform(ext.begin(), ext.end(), ext.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -71,7 +77,7 @@ std::optional<AssetKind> asset_kind_from_name(std::string_view name) {
     return std::nullopt;
 }
 
-std::array<AssetKind, 14> asset_kinds() {
+std::array<AssetKind, 15> asset_kinds() {
     std::array<AssetKind, 14> out{};
     static_assert(k_names.size() == out.size());
     for (std::size_t i = 0; i < out.size(); ++i) out[i] = k_names[i].kind;
