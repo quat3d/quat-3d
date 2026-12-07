@@ -191,12 +191,16 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         up = float3(up_view.x, up_view.y, -up_view.z);
         float3 p_world = mul_cols3(g_consts.inv_view, float3(centre.x, centre.y, -centre.z)) +
                          g_consts.inv_view[3].xyz;
+        // Judged at the top of the snowpack, as the lighting pass's snow layer
+        // does (a step buried in snow is no cover).
         float exposure = rain_exposure(g_rain_occlusion, g_consts.rain_origin, g_consts.rain_u,
-                                       g_consts.rain_v, g_consts.rain_fall, p_world, n_world);
+                                       g_consts.rain_v, g_consts.rain_fall,
+                                       p_world + float3(0.0, 1.0, 0.0) * (0.6 * g_consts.params3.y * SNOW_DEPTH_M),
+                                       n_world);
         float depth = g_consts.params3.y * exposure * SNOW_DEPTH_M;
         float bed = snow_bed_height(g_rain_occlusion, g_consts.rain_origin, g_consts.rain_u,
                                     g_consts.rain_v, g_consts.rain_fall, p_world, n_world);
-        if (bed > -0.02) snow_lift = max(depth - max(bed, 0.0), 0.0);
+        if (bed > -0.05) snow_lift = max(depth - max(bed, 0.0), 0.0);
     }
 
     float effect_radius = g_consts.params0.x;
