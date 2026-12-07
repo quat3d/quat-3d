@@ -1,5 +1,5 @@
 //! Inputs of the asset-identity tools (`asset_info`, `asset_mint`,
-//! `asset_resolve`; ROADMAP E2.1, docs/design/asset-db.md §7).
+//! `asset_resolve`, `asset_set_import`, `asset_cook_job`; ROADMAP E2.1/E2.4, docs/design/asset-db.md §7).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -70,4 +70,34 @@ pub struct AssetMigrateParams {
     /// true (default): only report what would change. false: write it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssetSetImportParams {
+    /// Project-relative path of the asset. Give exactly one of `path` and `guid`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The asset's GUID (32 hex digits).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guid: Option<String>,
+    /// The import settings that differ from the defaults, replacing the stored
+    /// ones: `{}` restores the defaults. Keys depend on the asset's kind (see
+    /// the tool description): texture, model, hdri and audio have settings.
+    pub import: serde_json::Map<String, serde_json::Value>,
+    /// Models only: re-cook with the new settings as a background job (then
+    /// follow it with `asset_cook_job`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recook: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssetCookJobParams {
+    /// The job id `asset_set_import` returned (`cook-1`); omit to list the jobs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Stop the job (needs `id`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancel: Option<bool>,
 }

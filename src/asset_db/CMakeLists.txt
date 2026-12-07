@@ -11,6 +11,7 @@ add_library(engine_asset_db STATIC
     asset_meta.cpp
     import_settings.cpp
     cook_stamp.cpp
+    cook_jobs.cpp
     asset_index.cpp
     asset_index_file.cpp
     scan_cache.cpp

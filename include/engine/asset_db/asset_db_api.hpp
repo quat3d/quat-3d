@@ -50,9 +50,16 @@ struct ApiError {
 // defaults only, and written to the `.meta`; {} restores the defaults. `settings`
 // is every setting with defaults filled in; for a model, `cook` is the state of
 // its cooked file under cooked/ (uncooked | cooked | stale) and `stale` is true
-// when that cook no longer matches (re-cook with quat-cook, or `recook` on the
-// remote method). Kinds without settings accept only {}.
+// when that cook no longer matches. `recook: true` (models) starts the re-cook as
+// a job and adds `job` (see asset_cook_job), or `recook_error` when quat-cook
+// cannot be started. Kinds without settings accept only {}.
 [[nodiscard]] std::expected<nlohmann::json, ApiError> asset_set_import(AssetDatabase& db, const nlohmann::json& params);
+
+// {id?, cancel?} -> a re-cook job's state {id, path, state: running | done | failed |
+// cancelled, error?, output?}, or {jobs: [...]} without an id (cook_jobs.hpp).
+// `cancel: true` stops a running job. The job comes from asset_set_import's
+// `recook`.
+[[nodiscard]] std::expected<nlohmann::json, ApiError> asset_cook_job(AssetDatabase& db, const nlohmann::json& params);
 
 // {refs: [ref...]} -> {resolved: [{guid, path, state, managed, kind?}]}. A ref is
 // a path string, "guid:<hex>", or {guid?, path?}; `state` is ok, stale_hint or

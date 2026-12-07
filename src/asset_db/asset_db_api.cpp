@@ -3,6 +3,7 @@
 #include <map>
 #include <mutex>
 
+#include "engine/asset_db/cook_jobs.hpp"
 #include "engine/asset_db/cook_stamp.hpp"
 #include "engine/asset_db/import_settings.hpp"
 #include "engine/asset_db/meta_layout.hpp"
@@ -184,7 +185,8 @@ std::expected<Json, ApiError> asset_set_import(AssetDatabase& db, const Json& pa
     core::JsonFields f(params, "");
     std::string      path;
     std::string      guid_text;
-    f.string("path", path, 4096).string("guid", guid_text, 64);
+    bool             recook = false;
+    f.string("path", path, 4096).string("guid", guid_text, 64).boolean("recook", recook);
     const Json* import = f.raw("import");
     if (auto ok = f.finish(); !ok) return invalid(ok.error().message);
     if (path.empty() == guid_text.empty()) return invalid("give exactly one of 'path' and 'guid'");
@@ -222,7 +224,36 @@ std::expected<Json, ApiError> asset_set_import(AssetDatabase& db, const Json& pa
     Json out{{"guid", guid_to_string(entry->guid)}, {"path", entry->path}, {"kind", kind_json(entry->type)},
              {"import", stored->import}, {"changed", stored->changed}, {"stale", false}};
     add_import_view(out, db.project_root(), *entry, stored->import);
+    if (recook) {
+        if (!is_model(entry->type)) return invalid("recook: only models are cooked");
+        // A long cook runs as a job (asset.cook_job); the settings are already stored.
+        if (auto job = CookJobs::instance().start(db.project_root(), entry->path)) {
+            out["job"] = CookJobs::instance().status(*job);
+        } else {
+            out["recook_error"] = job.error().message;
+        }
+    }
     return out;
+}
+
+std::expected<Json, ApiError> asset_cook_job(AssetDatabase& /*db*/, const Json& params) {
+    core::JsonFields f(params, "");
+    std::string      id;
+    bool             cancel = false;
+    f.string("id", id, 64).boolean("cancel", cancel);
+    if (auto ok = f.finish(); !ok) return invalid(ok.error().message);
+    CookJobs& jobs = CookJobs::instance();
+    if (id.empty()) {
+        if (cancel) return invalid("cancel: needs the job's id");
+        return jobs.list();
+    }
+    if (cancel && !jobs.cancel(id) && jobs.status(id).is_null()) {
+        return std::unexpected(ApiError{ApiError::Kind::not_found, "id: no cook job '" + id + "'"});
+    }
+    Json status = jobs.status(id);
+    if (status.is_null()) return std::unexpected(ApiError{ApiError::Kind::not_found, "id: no cook job '" + id + "'"});
+    if (cancel) status["cancel_requested"] = true;
+    return status;
 }
 
 std::expected<Json, ApiError> asset_resolve(AssetDatabase& db, const Json& params) {
