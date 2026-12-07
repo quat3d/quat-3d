@@ -9,6 +9,9 @@ add_library(engine_asset_db STATIC
     guid.cpp
     meta_layout.cpp
     asset_meta.cpp
+    gltf_files.cpp
+    asset_ops.cpp
+    asset_commands.cpp
     asset_index.cpp
     asset_index_file.cpp
     scan_cache.cpp
