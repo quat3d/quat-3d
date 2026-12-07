@@ -260,6 +260,9 @@ std::expected<void, core::Error> apply_patch(ResolvedPrefab& target, const Patch
         for (const std::string& component : o.remove) {
             if (n.components.erase(component) == 0) warn(target, who, path, "removes component '" + component + "', which the node does not have (orphaned)");
         }
+        if (!o.set.empty() || !o.add.empty()) {
+            if (auto ok = check_component_bodies(n.components, who + ": node '" + path + "'"); !ok) return fail(ok.error().message);
+        }
         if (o.parent) {
             const std::string& to = *o.parent;
             if (n.is_root) return fail(who + ": override of the root: the root has no parent");
@@ -303,6 +306,7 @@ std::expected<void, core::Error> apply_patch(ResolvedPrefab& target, const Patch
         n.name = a.name;
         n.components = a.components;
         n.origin = who;
+        if (auto ok = check_component_bodies(n.components, who + ": added node '" + a.id + "'"); !ok) return fail(ok.error().message);
         index.emplace(n.path, target.nodes.size());
         target.nodes.push_back(std::move(n));
         if (target.nodes.size() > k_max_nodes) return fail(who + ": the resolved prefab has more than " + std::to_string(k_max_nodes) + " nodes (adding '" + a.id + "')");

@@ -198,10 +198,10 @@ TEST(PrefabResolve, AVariantOfAVariantAppliesTheChainInOrder) {
 TEST(PrefabResolve, AddingAnArrayOverrideReplacesTheWholeArray) {
     Library lib;
     lib.put("a.prefab.json", R"({"format": 1, "nodes": [{"id": "a1b2c3d4", "parent": null, "name": "A", "components": {"point_light": {"color": [1, 1, 1], "radius": 1}}}]})");
-    lib.put("b.prefab.json", R"({"format": 1, "base": "a.prefab.json", "overrides": {"": {"set": {"point_light": {"color": [0.5]}}}}})");
+    lib.put("b.prefab.json", R"({"format": 1, "base": "a.prefab.json", "overrides": {"": {"set": {"point_light": {"color": [0.5, 0.25, 0.125]}}}}})");
     auto r = lib.resolve("b.prefab.json");
     ASSERT_TRUE(r.has_value());
-    EXPECT_EQ(r->nodes[0].components["point_light"]["color"], (json{0.5})) << "Q5: the whole array, not item by item";
+    EXPECT_EQ(r->nodes[0].components["point_light"]["color"], (json{0.5, 0.25, 0.125})) << "Q5: the whole array, not item by item";
     EXPECT_EQ(r->nodes[0].components["point_light"]["radius"], 1);
 }
 
@@ -394,6 +394,26 @@ TEST(PrefabResolve, TheWorkBudgetStopsCopiesThatPatchesThrowAway) {
     ASSERT_FALSE(r.has_value());
     EXPECT_NE(r.error().message.find("units of work"), std::string::npos) << r.error().message;
     EXPECT_NE(r.error().message.find("fan.prefab.json"), std::string::npos) << r.error().message;
+}
+
+// Review of #692 (4): component bodies are checked on every patched node, not only added ones.
+TEST(PrefabResolve, ABadComponentValueInAPatchIsAnErrorNamingTheNode) {
+    Library lib;
+    lib.put("unit.prefab.json", k_unit);
+    lib.put("bad_set.prefab.json", R"({"format": 1, "base": "unit.prefab.json",
+        "overrides": {"": {"set": {"point_light": {"radius": "wide"}}}}})");
+    auto set = lib.resolve("bad_set.prefab.json");
+    ASSERT_FALSE(set.has_value());
+    EXPECT_NE(set.error().message.find("point_light"), std::string::npos) << set.error().message;
+    lib.put("bad_add.prefab.json", R"({"format": 1, "base": "unit.prefab.json",
+        "overrides": {"": {"add": {"point_light": {"radius": [1]}}}}})");
+    EXPECT_FALSE(lib.resolve("bad_add.prefab.json").has_value());
+    lib.put("bad_added.prefab.json", R"({"format": 1, "base": "unit.prefab.json",
+        "added": [{"id": "0badc0de", "parent": "", "name": "X", "components": {"point_light": {"radius": "x"}}}]})");
+    EXPECT_FALSE(lib.resolve("bad_added.prefab.json").has_value());
+    lib.put("good.prefab.json", R"({"format": 1, "base": "unit.prefab.json",
+        "overrides": {"": {"set": {"point_light": {"radius": 9}}}}})");
+    EXPECT_TRUE(lib.resolve("good.prefab.json").has_value());
 }
 
 TEST(PrefabResolve, TheChainHashChangesWhenAnyFileOfTheChainDoes) {

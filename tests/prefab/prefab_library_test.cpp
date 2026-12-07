@@ -126,6 +126,25 @@ TEST(PrefabLibrary, CachesUntilAFileOfTheChainChanges) {
     EXPECT_EQ(lib.cached(), 0U);
 }
 
+TEST(PrefabLibrary, AFileEditedWhileResolvingIsNotCachedUnderItsNewStamp) {
+    Project f;
+    PrefabLibrary lib(f.p.path(), f.db);
+    // The base is rewritten (different content) after the library read it, before it stamps and caches.
+    bool edited = false;
+    lib.set_after_resolve_hook_for_test([&] {
+        if (edited) return;
+        edited = true;
+        f.p.write("assets/units/unit.prefab.json", std::string(k_unit) + "\n\n");
+    });
+    auto first = lib.resolved(PrefabRef{g(2), ""});
+    ASSERT_TRUE(first.has_value());
+    EXPECT_EQ(lib.cached(), 0U) << "the stamps would have matched content the result was not built from";
+    auto second = lib.resolved(PrefabRef{g(2), ""});
+    ASSERT_TRUE(second.has_value());
+    EXPECT_NE((*second)->hash, (*first)->hash) << "resolved again from the edited file";
+    EXPECT_EQ(lib.cached(), 1U);
+}
+
 TEST(PrefabLibrary, KeepsTheDiagnosticsOfWhatItResolved) {
     Project f;
     f.p.write("assets/units/odd.prefab.json", R"({"format": 1, "base": "guid:)" + g(1) + R"(", "overrides": {"deadbeef": {"name": "x"}}})");

@@ -9,6 +9,7 @@
 
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -36,6 +37,8 @@ public:
 
     // Drops the cached prefab `guid` (a GUID string), or everything.
     void invalidate(std::string_view guid);
+    // Test seam: runs after a resolve has read its files and before the result is cached.
+    void set_after_resolve_hook_for_test(std::function<void()> hook) { after_resolve_ = std::move(hook); }
     void clear();
     [[nodiscard]] std::size_t cached() const;
 
@@ -59,6 +62,7 @@ private:
 
     std::filesystem::path                    root_;
     std::shared_ptr<asset_db::AssetDatabase> db_;
+    std::function<void()>                    after_resolve_;
     mutable std::mutex                       mutex_;
     std::unordered_map<std::string, Entry>   cache_; // by GUID (or path for a file with no meta)
 };

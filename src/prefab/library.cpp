@@ -79,6 +79,7 @@ std::expected<std::shared_ptr<const ResolvedPrefab>, core::Error> PrefabLibrary:
     if (!r) return std::unexpected(r.error());
     Entry entry;
     entry.prefab = std::make_shared<const ResolvedPrefab>(std::move(*r));
+    if (after_resolve_) after_resolve_();
     for (const ChainEntry& c : entry.prefab->chain) {
         Stamp          s;
         s.path = c.ref.path;
@@ -87,6 +88,13 @@ std::expected<std::shared_ptr<const ResolvedPrefab>, core::Error> PrefabLibrary:
         s.size = fs::file_size(file, ec);
         s.time = fs::last_write_time(file, ec);
         entry.stamps.push_back(std::move(s));
+    }
+    // The stamps were taken after the files were read: a file edited in between would be cached with
+    // old content under its new stamp. Stamp first (above), then check each file still has the content
+    // the chain hashed; if not, the result is returned but not cached.
+    for (const ChainEntry& c : entry.prefab->chain) {
+        const auto bytes = core::read_confined(root_, c.ref.path, k_max_file_bytes);
+        if (!bytes || core::xxhash64(*bytes) != c.content_hash) return entry.prefab;
     }
     const std::scoped_lock lock(mutex_);
     cache_[key] = entry;

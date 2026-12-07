@@ -465,30 +465,31 @@ std::string write_prefab(const PrefabDoc& doc) {
     return out.dump(2, ' ', false, ordered_json::error_handler_t::replace) + "\n";
 }
 
-std::expected<void, core::Error> check_components(const PrefabDoc& doc, std::string_view context) {
+std::expected<void, core::Error> check_component_bodies(const json& components, std::string_view context) {
     entt::registry registry;
-    const auto     apply_all = [&](const json& components, const std::string& what) -> std::expected<void, core::Error> {
-        const entt::entity e = registry.create();
-        std::vector<std::string_view> names;
-        for (const auto& item : components.items()) names.push_back(item.key());
-        const auto infos = scene::component_infos();
-        const auto rank = [&](std::string_view n) {
-            for (std::size_t i = 0; i < infos.size(); ++i) {
-                if (infos[i].name == n) return i;
-            }
-            return infos.size();
-        };
-        std::sort(names.begin(), names.end(), [&](std::string_view a, std::string_view b) { return rank(a) < rank(b); });
-        for (const std::string_view name : names) {
-            const scene::ComponentInfo* info = scene::find_component_info(name);
-            if (info == nullptr || !info->writable) continue; // read-only: the loader owns it (mesh provenance)
-            if (auto ok = scene::apply_component(registry, e, name, components.at(std::string(name)), /*strict=*/false); !ok) {
-                return fail(where(context, what + ": component '" + std::string(name) + "': " + ok.error().message));
-            }
+    const entt::entity e = registry.create();
+    std::vector<std::string_view> names;
+    for (const auto& item : components.items()) names.push_back(item.key());
+    const auto infos = scene::component_infos();
+    const auto rank = [&](std::string_view n) {
+        for (std::size_t i = 0; i < infos.size(); ++i) {
+            if (infos[i].name == n) return i;
         }
-        registry.destroy(e);
-        return {};
+        return infos.size();
     };
+    std::sort(names.begin(), names.end(), [&](std::string_view a, std::string_view b) { return rank(a) < rank(b); });
+    for (const std::string_view name : names) {
+        const scene::ComponentInfo* info = scene::find_component_info(name);
+        if (info == nullptr || !info->writable) continue; // read-only: the loader owns it (mesh provenance)
+        if (auto ok = scene::apply_component(registry, e, name, components.at(std::string(name)), /*strict=*/false); !ok) {
+            return fail(where(context, "component '" + std::string(name) + "': " + ok.error().message));
+        }
+    }
+    return {};
+}
+
+std::expected<void, core::Error> check_components(const PrefabDoc& doc, std::string_view context) {
+    const auto apply_all = [&](const json& components, const std::string& what) { return check_component_bodies(components, where(context, what)); };
     for (const PrefabNode& n : doc.nodes) {
         if (n.is_instance()) {
             for (const AddedNode& a : n.patch.added) {

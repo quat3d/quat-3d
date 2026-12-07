@@ -117,6 +117,9 @@ struct PrefabDoc {
 // scratch registry through the scene codecs, so a body the codecs would refuse is an error
 // naming the node and the component. Separate from parse so a tool can read a document whose
 // bodies this build does not know.
+// Applies one node's component bodies through the scene codecs (canonical order, on a scratch
+// registry), so a bad field value is an error naming the component; `context` prefixes the message.
+[[nodiscard]] std::expected<void, core::Error> check_component_bodies(const nlohmann::json& components, std::string_view context = {});
 [[nodiscard]] std::expected<void, core::Error> check_components(const PrefabDoc& doc, std::string_view context = {});
 
 // A fresh node id: 8 lowercase hex digits from `random32` (default: a random device), not
