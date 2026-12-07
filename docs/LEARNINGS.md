@@ -1451,3 +1451,9 @@ the queue is empty, or land them first and only then start the others' CI.
   - Nested scopes that carry context (ScopedAssetRefs) must inherit the enclosing scope's state when they don't set their own (#687: the packager's database was silently replaced by the process default). Test the composition, not each scope alone.
   - "Every field that names an asset" needs a table-driven test and a grep; the review still found two fields (biome `gltf_path`, `sim_world.map`) the first pass missed. For RTS, map files are assets.
   - `DISABLED_` timing tests count as disabled tests under the owner's rule. Measurement harnesses stay local or go through `profile.capture`.
+- **Orchestrator lessons** (2026-12-07):
+  - A message sent to a worker in the middle of a turn waits for that turn to end, and a long turn can bury it (#690's fixes sat unread). → Send follow-ups to a busy worker with `priority: "next"`.
+  - Recursive document formats on untrusted input need a total work budget, not only a depth limit: #692's prefab resolver passed depth checks while a 100-wide, depth-7 nest of prefabs blew up exponentially. → Memoise per call and charge every load and copied node to one budget; test both a wide-and-deep bomb and a copy-then-remove fan-out.
+  - The watchdog once reported 40 long-open issues as "opened" (an empty or short issue page read as a reset baseline). → Check a burst of watchdog events against GitHub before acting on any of them.
+  - #311 was closed by hand before its fix (#680) merged. → Leave issues open until the fixing PR merges; put "Fixes #N" in that PR's body so the merge closes them.
+  - Freshness hits on docs-only files (ROADMAP, docs/*) still get a master merge and a fresh run until the owner relaxes the rule.
