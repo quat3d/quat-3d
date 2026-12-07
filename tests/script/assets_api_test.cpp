@@ -109,5 +109,34 @@ TEST_F(ScriptTest, AssetsSetImportStoresOverridesAndRejectsBadSettings) {
     EXPECT_TRUE(has_line(log, "jobs\ttrue")) << ::testing::PrintToString(log);
 }
 
+TEST_F(ScriptTest, PrefabsReadAndCreateVariant) {
+    write("assets/u.prefab.json", R"({"format":1,"nodes":[{"id":"a1b2c3d4","parent":null,"name":"Unit","components":{"point_light":{"radius":4}}}]})");
+    write("assets/u.prefab.json.meta", R"({"format":1,"guid":"5f0c3e9a4b7d4c2e8a1d6b93f27e40c9","kind":"prefab"})");
+    write("prefabs.lua", R"(
+        function on_start(self)
+            local r = prefabs.read{ prefab = "assets/u.prefab.json", resolved = true }
+            print("read", r.guid, r.variant, r.resolved.node_count, r.resolved.nodes[1].name)
+            local v = prefabs.create_variant{ base = "assets/u.prefab.json", path = "assets/vet.prefab.json",
+                                              overrides = { overrides = { [""] = { name = "Veteran" } } } }
+            print("variant", v.path, #v.guid)
+            local back = prefabs.read{ prefab = v.path, resolved = true }
+            print("back", back.variant, back.resolved.nodes[1].name)
+            local ok, err = pcall(prefabs.read, { prefab = "assets/none.prefab.json" })
+            print("bad", ok, string.find(err, "not in the project", 1, true) ~= nil)
+        end
+    )");
+    (void)scripted("prefabs", "prefabs.lua");
+    start();
+    engine::script::ScriptServices services;
+    services.project_root = dir.path();
+    runtime->set_services(services);
+    frames();
+    const auto log = script_log();
+    EXPECT_TRUE(has_line(log, "read\t5f0c3e9a4b7d4c2e8a1d6b93f27e40c9\tfalse\t1\tUnit")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(has_line(log, "variant\tassets/vet.prefab.json\t32")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(has_line(log, "back\ttrue\tVeteran")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(has_line(log, "bad\tfalse\ttrue")) << ::testing::PrintToString(log);
+}
+
 } // namespace
 } // namespace quat::test

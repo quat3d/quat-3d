@@ -40,6 +40,7 @@ param_groups! {
     physics,
     pick,
     post,
+    prefab,
     profile,
     project,
     query,
