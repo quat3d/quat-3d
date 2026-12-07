@@ -205,6 +205,7 @@ std::expected<std::vector<AssetDatabase::Moved>, core::Error> AssetDatabase::mov
     options.roots = roots_;
     options.builtin_root = builtin_root_;
     if (auto ok = scan_locked(options); !ok) return std::unexpected(ok.error());
+    note_moved(moved);
     return moved;
 }
 
@@ -270,6 +271,9 @@ std::expected<std::vector<AssetDatabase::Moved>, core::Error> AssetDatabase::res
         if (e.path == path || is_under(e.path, path)) moved.push_back({e.guid, retarget(e.path, path, from), e.path});
     }
     if (moved.empty()) moved.push_back({std::nullopt, from, path});
+    std::vector<Moved> names_again = moved; // the paths name files again; the trash is no alias
+    for (Moved& m : names_again) m.guid.reset();
+    note_moved(names_again);
     return moved;
 }
 

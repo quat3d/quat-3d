@@ -11,7 +11,8 @@ use rmcp::{tool, tool_router};
 use super::QuatServer;
 use super::results::to_params;
 use crate::params::{
-    AssetInfoParams, AssetMigrateParams, AssetMintParams, AssetReferencesParams, AssetResolveParams,
+    AssetDeleteParams, AssetDuplicateParams, AssetInfoParams, AssetMigrateParams, AssetMintParams,
+    AssetMoveParams, AssetReferencesParams, AssetResolveParams,
 };
 
 #[tool_router(router = asset_db_tools, vis = "pub(super)")]
@@ -26,6 +27,24 @@ impl QuatServer {
     #[tool]
     async fn asset_mint(&self, params: Parameters<AssetMintParams>) -> CallToolResult {
         self.run("asset.mint", Some(to_params(&params.0))).await
+    }
+
+    #[doc = include_str!("../../content/tools/asset_move.md")]
+    #[tool]
+    async fn asset_move(&self, params: Parameters<AssetMoveParams>) -> CallToolResult {
+        self.run("asset.move", Some(to_params(&params.0))).await
+    }
+
+    #[doc = include_str!("../../content/tools/asset_duplicate.md")]
+    #[tool]
+    async fn asset_duplicate(&self, params: Parameters<AssetDuplicateParams>) -> CallToolResult {
+        self.run("asset.duplicate", Some(to_params(&params.0))).await
+    }
+
+    #[doc = include_str!("../../content/tools/asset_delete.md")]
+    #[tool]
+    async fn asset_delete(&self, params: Parameters<AssetDeleteParams>) -> CallToolResult {
+        self.run("asset.delete", Some(to_params(&params.0))).await
     }
 
     #[doc = include_str!("../../content/tools/asset_references.md")]
@@ -52,12 +71,15 @@ impl QuatServer {
 // ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
 
 use super::icons::Group::Asset;
-use super::policy::{Policy, read, write};
+use super::policy::{Policy, destroy, read, write};
 
 /// The policy row of every tool in this group.
 pub(super) const POLICIES: &[Policy] = &[
     read("asset_info", "Asset identity", Asset),
     write("asset_mint", "Give asset a GUID", Asset, true),
+    destroy("asset_move", "Move or rename asset", Asset, false),
+    write("asset_duplicate", "Duplicate asset", Asset, false),
+    destroy("asset_delete", "Delete asset", Asset, true).confirm_when("force"),
     read("asset_references", "Find asset referrers", Asset).large(),
     write("asset_migrate", "Migrate assets to GUIDs", Asset, true).large(),
     read("asset_resolve", "Resolve asset references", Asset).large(),

@@ -1,0 +1,5 @@
+Move or rename an asset file or folder: `{moved: [{guid, from, to}], moved_total}`. The file and its `.meta` move together (both or neither, and a failure puts everything back), and because scenes name assets by GUID plus a path hint, **no scene needs rewriting**: they find the asset at its new path (`asset_resolve` shows `stale_hint` until a scene is saved again). For a folder every file and `.meta` inside moves, and the folder's own `<folder>.meta` if it has one; `moved` lists every managed asset with its new path.
+
+`from` and `to` are project-relative paths under an asset root (`assets`, `sample-assets`, `scenes`). Nothing is overwritten: `to` must not exist. A file keeps its kind, so keep the extension (`a.png` cannot become `a.wav`). A `.gltf` that names external buffers or images cannot leave their folder; move the folder that holds them instead (a `.glb` and a `.gltf` with embedded data move freely). Built-in engine assets are read-only.
+
+This changes files on disk and is not undoable from here; the editor's asset browser undoes its own moves. Use `asset_references` first when you want to know what depends on the asset.

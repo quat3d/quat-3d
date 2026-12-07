@@ -54,7 +54,27 @@ TEST(AssetOps, MovingAFileMovesItsMetaAndKeepsTheGuid) {
     EXPECT_EQ(f.p.read("assets/sub/renamed.png"), "png-a");
     EXPECT_NE(f.p.read("assets/sub/renamed.png.meta").find(guid_to_string(guid_n(1))), std::string::npos);
     EXPECT_EQ(f.db.path_of(guid_n(1)), "assets/sub/renamed.png") << "the index follows at once";
-    EXPECT_FALSE(f.db.guid_of("assets/a.png").has_value());
+    EXPECT_EQ(f.db.guid_of("assets/a.png"), guid_n(1)) << "the old path still names the asset this session";
+}
+
+TEST(AssetOps, AMovedAssetIsStillFoundByItsOldPathThisSession) {
+    Fixture f;
+    ASSERT_OK(f.db.move("assets/a.png", "assets/sub/a.png"));
+    // A scene loaded before the move still holds the old path: saving it must write the GUID.
+    EXPECT_EQ(f.db.guid_of("assets/a.png"), guid_n(1));
+    const auto r = f.db.resolve({std::nullopt, "assets/a.png"});
+    EXPECT_EQ(r.state, Resolution::State::stale_hint);
+    EXPECT_EQ(r.path, "assets/sub/a.png");
+    EXPECT_EQ(r.guid, guid_n(1));
+    // Moving it back makes the old path a file again, and the new one the alias.
+    ASSERT_OK(f.db.move("assets/sub/a.png", "assets/a.png"));
+    EXPECT_EQ(f.db.resolve({std::nullopt, "assets/a.png"}).state, Resolution::State::ok);
+    // A path that was never an asset is still missing; a deleted asset's old path too.
+    EXPECT_EQ(f.db.resolve({std::nullopt, "assets/never.png"}).state, Resolution::State::missing);
+    ASSERT_OK(f.db.move("assets/a.png", "assets/gone.png"));
+    ASSERT_OK(f.db.trash("assets/gone.png", "t9"));
+    EXPECT_FALSE(f.db.guid_of("assets/a.png").has_value()) << "no asset has that GUID any more";
+    EXPECT_EQ(f.db.resolve({std::nullopt, "assets/a.png"}).state, Resolution::State::missing);
 }
 
 TEST(AssetOps, AFileWithoutAMetaMovesAlone) {

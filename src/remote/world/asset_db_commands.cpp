@@ -6,6 +6,7 @@
 
 #include "engine/asset_db/asset_db_api.hpp"
 #include "engine/scene/asset_migrate_api.hpp"
+#include "engine/scene/asset_ops_api.hpp"
 #include "internal.hpp"
 
 namespace engine::remote::world {
@@ -64,6 +65,24 @@ void register_asset_db_commands(RpcServer& server, const ContextPtr& ctx) {
                       "Gives every asset a .meta and rewrites scene files to format 3 ({guid, path} "
                       "references); idempotent. dry_run false writes; scripts' string paths are left alone.",
                       [ctx](const Json& p) { return call_project(*ctx, &scene::asset_migrate_call, p); });
+    server.add_method("asset.move",
+                      "Moves or renames an asset file or folder: {from, to} -> {moved: [{guid?, from, to}], "
+                      "moved_total}. The file and its .meta move together (both or neither); references are "
+                      "GUIDs, so no scene is rewritten. A file keeps its kind (the extension), a .gltf that "
+                      "names external files stays in their folder (move the folder), and nothing is "
+                      "overwritten.",
+                      [ctx](const Json& p) { return call_project(*ctx, &scene::asset_move_call, p); });
+    server.add_method("asset.duplicate",
+                      "Copies an asset file or folder: {from, to} -> {created: [{guid, from, to}], "
+                      "created_total}. Every copy gets a fresh GUID and keeps the import settings.",
+                      [ctx](const Json& p) { return call_project(*ctx, &scene::asset_duplicate_call, p); });
+    server.add_method("asset.delete",
+                      "Deletes an asset file or folder with its .meta: {path | guid, force? = false} -> "
+                      "{deleted: true, path, assets: [{guid, path}], trash} or, while scenes or scripts "
+                      "still reference it, {deleted: false, referenced_by: {scenes, scripts}} with nothing "
+                      "touched; force: true deletes anyway (those references become missing). Deleted files "
+                      "are kept under .quat/trash until the engine next starts.",
+                      [ctx](const Json& p) { return call_project(*ctx, &scene::asset_delete_call, p); });
     server.add_method("asset.resolve",
                       "Resolves references to current paths: {refs: [path | \"guid:<hex>\" | {guid?, path?}]} -> "
                       "{resolved: [{guid, path, state: ok|stale_hint|missing, managed, kind?}]}.",

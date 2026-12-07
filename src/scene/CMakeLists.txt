@@ -36,6 +36,7 @@ add_library(engine_scene STATIC
     asset_ref_walk.cpp
     asset_migrate.cpp
     asset_migrate_api.cpp
+    asset_ops_api.cpp
     scene_io.cpp
     scene_io_refs.cpp
     scene_references.cpp

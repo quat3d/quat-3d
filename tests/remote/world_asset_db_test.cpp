@@ -78,6 +78,24 @@ TEST_F(AssetDbCommands, InfoNeverMintsButMintDoes) {
     EXPECT_EQ(ok("asset.info", {{"guid", minted["guid"]}})["path"], "assets/bare.wav");
 }
 
+TEST_F(AssetDbCommands, MoveDuplicateAndDeleteGoThroughTheDatabase) {
+    const Json moved = ok("asset.move", {{"from", "assets/a.png"}, {"to", "assets/b.png"}});
+    EXPECT_EQ(moved["moved"][0]["guid"], k_guid_a);
+    EXPECT_EQ(moved["moved"][0]["to"], "assets/b.png");
+    EXPECT_TRUE(fs::exists(project.path() / "assets/b.png.meta"));
+    EXPECT_EQ(ok("asset.info", {{"guid", k_guid_a}})["path"], "assets/b.png");
+    err("asset.move", {{"from", "assets/b.png"}, {"to", "assets/m.glb"}}, rc::invalid_params);
+    err("asset.move", {{"from", "assets/nope.png"}, {"to", "assets/x.png"}}, rc::not_found);
+    err("asset.move", {{"from", "assets/b.png"}}, rc::invalid_params);
+    const Json copy = ok("asset.duplicate", {{"from", "assets/b.png"}, {"to", "assets/c.png"}});
+    EXPECT_NE(copy["created"][0]["guid"], k_guid_a);
+    const Json gone = ok("asset.delete", {{"path", "assets/c.png"}});
+    EXPECT_EQ(gone["deleted"], true);
+    EXPECT_FALSE(fs::exists(project.path() / "assets/c.png"));
+    err("asset.delete", Json::object(), rc::invalid_params);
+    err("asset.delete", {{"guid", "00000000000000000000000000000099"}}, rc::not_found);
+}
+
 TEST_F(AssetDbCommands, InfoErrorsUseTheRightCodes) {
     EXPECT_NE(err("asset.info", Json::object(), rc::invalid_params).find("exactly one"), std::string::npos);
     err("asset.info", {{"path", "../etc/passwd"}}, rc::invalid_params);

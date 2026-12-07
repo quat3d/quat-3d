@@ -23,6 +23,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "engine/asset_db/asset_index.hpp"
@@ -182,6 +183,14 @@ private:
 
     std::filesystem::path root_;
     mutable std::mutex    writers_;
+    // Where assets moved in this session came from (case-folded old path -> GUID): a
+    // scene loaded before the move still holds the old path, and saving it must write
+    // the asset's GUID, not a path that names nothing. Only the miss path of resolve()
+    // and guid_of() reads it.
+    mutable std::mutex                                     aliases_mutex_;
+    std::unordered_map<std::string, Guid>                  aliases_;
+    [[nodiscard]] std::optional<Guid> alias_of(std::string_view path) const;
+    void                              note_moved(const std::vector<Moved>& moved);
     // std::atomic<std::shared_ptr> where the standard library has it; otherwise
     // a tiny mutex around the pointer copy (never held while scanning).
     struct Cell;
