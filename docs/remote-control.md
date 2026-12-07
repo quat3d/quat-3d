@@ -320,6 +320,20 @@ Details the contract leaves open, as implemented:
   project's: a project asset at a built-in's path shadows it, and a GUID used
   by both a project asset and a built-in is an error naming both files (the
   built-in is left out).
+  **Scene references (E2.3).** A component field that names an asset
+  (`mesh.gltf`, `model_node.gltf`, `instanced_mesh.gltf`, `audio_source.clip`,
+  `decal` maps, `particle_emitter.texture`, `terrain` layer texture sets,
+  `script.path`, a scene's `environment.hdri`) reads a path string,
+  `"guid:<hex>"` or `{"guid": "<hex>", "path": "<path>"}`. Scene files are
+  written as **format 3** with `{guid, path}` for every asset that has a
+  `.meta` (a bare path for one that has none; versions 1 and 2 still load), and
+  saving rewrites each path hint to the asset's current path, so moving or
+  renaming a file costs no scene edit. On load the GUID wins; a stale hint is
+  followed and reported once per asset in `scene.load`'s `warnings` (naming the
+  entity and field); a GUID no asset has keeps its hint, the default asset
+  draws, and the warning says so. Remote edits (`scene.create` / `update`) read
+  the same forms but `scene.get` keeps returning plain paths. (`anim_state_machine`
+  states name clips of the entity's animator, not asset files.)
 - **`asset.list_models`** lists `.gltf`/`.glb` under `assets/`.
   **`asset.list`** (issue #278) lists every kind of asset under the asset
   folders (`assets`, `sample-assets`, `scenes`; `under` picks one folder of

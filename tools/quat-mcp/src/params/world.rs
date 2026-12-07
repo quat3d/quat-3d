@@ -193,6 +193,8 @@ pub enum AssetKind {
     Font,
     /// Text and Markdown.
     Text,
+    /// RTS maps (.rtsmap) for `sim_world.map`.
+    Map,
     /// Anything else.
     Other,
 }

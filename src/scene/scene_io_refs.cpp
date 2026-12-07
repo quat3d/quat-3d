@@ -10,6 +10,8 @@
 #include "engine/core/json_fields.hpp"
 #include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
+#include "engine/scene/asset_refs.hpp"
+#include "scene/component_json_internal.hpp"
 
 namespace engine::scene::scene_io_detail {
 
@@ -32,6 +34,20 @@ void warn(std::vector<std::string>* warnings, const std::filesystem::path& file,
     if (warnings != nullptr) warnings->push_back(what);
 }
 
+// A scene saved before its glTF moved keeps its mesh and material keys under the
+// old path ("<old>#mesh0..."); the glTF is instantiated, and so cached, under
+// the key of its current path (the reference resolved by GUID), so the keys
+// follow it. A key without a '#' part is a code-made mesh and stays.
+void follow_moved_gltf(MeshRef& ref) {
+    if (ref.gltf.empty()) return;
+    const std::string now = gltf_key(ref.gltf);
+    for (std::string* key : {&ref.mesh_key, &ref.material_key}) {
+        const std::size_t hash = key->find('#');
+        if (hash == std::string::npos || hash == 0 || key->compare(0, hash, now) == 0) continue;
+        key->replace(0, hash, now);
+    }
+}
+
 } // namespace
 
 std::expected<std::vector<FileEntity>, core::Error> read_entities(const json& root) {
@@ -51,6 +67,7 @@ std::expected<std::vector<FileEntity>, core::Error> read_entities(const json& ro
     for (std::size_t i = 0; i < list->size(); ++i) {
         const json& je = (*list)[i];
         const std::string where = "entities[" + std::to_string(i) + "]";
+        set_asset_ref_owner(where);
         core::JsonFields f(je, where, /*strict=*/false);
         FileEntity fe;
         fe.object = &je;
@@ -60,15 +77,16 @@ std::expected<std::vector<FileEntity>, core::Error> read_entities(const json& ro
             core::JsonFields mf(*m, where + ".mesh", /*strict=*/false);
             MeshRef ref;
             mf.string("mesh_key", ref.mesh_key, 4096).string("material_key", ref.material_key, 4096);
-            mf.string("gltf", ref.gltf, 4096);
+            detail::asset_ref_field(mf, "gltf", ref.gltf, 4096, "mesh.gltf");
             mf.integer("node", ref.node, -1, std::numeric_limits<int>::max());
             if (auto ok = mf.finish(); !ok) return std::unexpected(ok.error());
+            follow_moved_gltf(ref);
             fe.mesh = std::move(ref);
         }
         if (const json* mn = f.raw("model_node")) {
             core::JsonFields nf(*mn, where + ".model_node", /*strict=*/false);
             ModelRef ref;
-            nf.string("gltf", ref.gltf, 4096);
+            detail::asset_ref_field(nf, "gltf", ref.gltf, 4096, "model_node.gltf");
             nf.integer("node", ref.node, -1, std::numeric_limits<int>::max());
             nf.boolean("model_root", ref.model_root);
             if (auto ok = nf.finish(); !ok) return std::unexpected(ok.error());

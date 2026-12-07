@@ -83,9 +83,9 @@ std::expected<void, core::Error> register_decal(ComponentRegistry& registry) {
                          .after = {"transform"}};
     codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& /*options*/) {
         const Decal& d = r.get<Decal>(e);
-        return json({{"albedo", d.albedo},
-                     {"normal_map", d.normal_map},
-                     {"orm", d.orm},
+        return json({{"albedo", asset_ref_json(d.albedo)},
+                     {"normal_map", asset_ref_json(d.normal_map)},
+                     {"orm", asset_ref_json(d.orm)},
                      {"color", vec3_json(glm::vec3(d.color))},
                      {"opacity", d.color.a},
                      {"roughness", d.roughness},
@@ -107,7 +107,7 @@ std::expected<void, core::Error> register_decal(ComponentRegistry& registry) {
                                            {"normal_map", &d.normal_map},
                                            {"orm", &d.orm}}) {
                 std::string p = *path;
-                f.string(key, p, k_max_asset_path);
+                asset_ref_field(f, key, p, k_max_asset_path, "decal." + std::string(key));
                 check_project_path(f, key, p);
                 if (f.ok()) *path = std::move(p);
             }

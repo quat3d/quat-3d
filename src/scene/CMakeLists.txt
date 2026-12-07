@@ -32,6 +32,7 @@ add_library(engine_scene STATIC
     behavior.cpp
     bt_graph.cpp
     bt_graph_edit.cpp
+    asset_refs.cpp
     scene_io.cpp
     scene_io_refs.cpp
     scene_references.cpp

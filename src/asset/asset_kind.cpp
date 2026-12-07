@@ -27,6 +27,7 @@ constexpr std::array k_extensions = {
     ExtensionKind{".lua", AssetKind::script},   ExtensionKind{".cube", AssetKind::lut},
     ExtensionKind{".ttf", AssetKind::font},     ExtensionKind{".otf", AssetKind::font},
     ExtensionKind{".txt", AssetKind::text},     ExtensionKind{".md", AssetKind::text},
+    ExtensionKind{".rtsmap", AssetKind::map},
 };
 
 struct KindName {
@@ -41,7 +42,7 @@ constexpr std::array k_names = {
     KindName{AssetKind::scene, "scene"},     KindName{AssetKind::data, "data"},
     KindName{AssetKind::shader, "shader"},   KindName{AssetKind::script, "script"},
     KindName{AssetKind::lut, "lut"},         KindName{AssetKind::font, "font"},
-    KindName{AssetKind::text, "text"},
+    KindName{AssetKind::text, "text"},     KindName{AssetKind::map, "map"},
 };
 
 } // namespace
@@ -70,8 +71,8 @@ std::optional<AssetKind> asset_kind_from_name(std::string_view name) {
     return std::nullopt;
 }
 
-std::array<AssetKind, 13> asset_kinds() {
-    std::array<AssetKind, 13> out{};
+std::array<AssetKind, 14> asset_kinds() {
+    std::array<AssetKind, 14> out{};
     static_assert(k_names.size() == out.size());
     for (std::size_t i = 0; i < out.size(); ++i) out[i] = k_names[i].kind;
     return out;

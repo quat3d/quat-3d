@@ -66,7 +66,7 @@ std::expected<void, core::Error> register_audio_source(ComponentRegistry& regist
                          .order = 2300};
     codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& options) {
         const AudioSource& a = r.get<AudioSource>(e);
-        json out({{"clip", a.clip},
+        json out({{"clip", asset_ref_json(a.clip)},
                   {"bus", enum_name(k_audio_buses, a.bus)},
                   {"volume", a.volume},
                   {"pitch", a.pitch},
@@ -92,7 +92,8 @@ std::expected<void, core::Error> register_audio_source(ComponentRegistry& regist
         // `command` is write-only: the audio system consumes it (play, stop,
         // pause, resume) — how remote tools trigger a sound.
         return merge<AudioSource>(r, e, v, name, strict, [](JsonFields& f, AudioSource& a) {
-            f.string("clip", a.clip, k_max_clip_path).enumeration("bus", a.bus, k_audio_buses);
+            asset_ref_field(f, "clip", a.clip, k_max_clip_path, "audio_source.clip");
+            f.enumeration("bus", a.bus, k_audio_buses);
             if (a.clip.find('\0') != std::string::npos) f.fail("clip", "must not contain NUL");
             if (const char* why = clip_path_problem(a.clip); why != nullptr) f.fail("clip", why);
             f.number("volume", a.volume, 0.0F, 16.0F).number("pitch", a.pitch, 0.01F, 16.0F);

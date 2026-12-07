@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <expected>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -14,7 +15,9 @@
 #include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
 
+#include "engine/asset_db/guid.hpp"
 #include "engine/core/json_fields.hpp"
+#include "engine/scene/asset_refs.hpp"
 #include "engine/scene/component_registry.hpp"
 
 namespace engine::renderer {
@@ -78,6 +81,31 @@ template <typename T, typename Encode, typename Decode>
     };
     return typed_codec<T>(std::move(base));
 }
+
+// ---- Asset references (ROADMAP E2.3, engine/scene/asset_refs.hpp) -----------
+// Every component field that names an asset reads and writes it through these
+// two, so no codec parses a reference by hand. `prefix` is the folder the field
+// is relative to when it is not the project root ("assets/scripts/" for a
+// script's path); `field` names the field in warnings ("audio_source.clip").
+
+// Reads `key` as a path string, "guid:<hex>" or {guid, path}; `path` ends up
+// holding the asset's current path (the written hint when nothing resolves it).
+// Absent or null leaves `path` alone; a malformed value fails `key`.
+void asset_ref_field(core::JsonFields& f, std::string_view key, std::string& path, std::size_t max_len,
+                     std::string_view field, std::string_view prefix = {});
+// The value to write for `path`: {guid, path} when the scene is being saved
+// with references (ScopedAssetRefs::write_refs) and the asset has a GUID,
+// else the path string.
+[[nodiscard]] json asset_ref_json(const std::string& path, std::string_view prefix = {});
+
+// The resolution step on its own (scene_io reads some fields outside the codec).
+struct ResolvedAssetRef {
+    std::string                   path;
+    std::optional<asset_db::Guid> guid;
+    AssetRefEvent::State          state = AssetRefEvent::State::ok;
+};
+[[nodiscard]] ResolvedAssetRef resolve_asset_ref(std::string_view field, const std::optional<asset_db::Guid>& guid,
+                                                 const std::string& hint, std::string_view prefix = {});
 
 // Fails `key` unless `path` is empty or relative to the project root without
 // climbing out of it (remote clients write these paths).

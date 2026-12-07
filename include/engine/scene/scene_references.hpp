@@ -4,6 +4,9 @@
 // what a game uses). Entities are decoded exactly as load_scene decodes them
 // — the same entity reader rules and the component codec, into a scratch
 // registry, no GPU — and the typed components are asked for their files:
+// A reference may be a path, "guid:<hex>" or {guid, path} (scene format 3,
+// engine/scene/asset_refs.hpp); it resolves against the asset database in
+// scope (ScopedAssetRefs, else the default one).
 //   mesh.gltf                  the glTF a mesh was instanced from
 //   instanced_mesh.gltf        the model of an instanced mesh
 //   audio_source.clip          a sound clip
@@ -11,8 +14,8 @@
 //   terrain material layers    a terrain texture set (#187): a built-in name
 //                              or a project folder (terrain/texture_set.hpp),
 //                              once per terrain entity
-// Paths are reported as written (project-relative or absolute); resolving
-// and confining them is the caller's job.
+// Paths are reported resolved (project-relative or absolute); confining
+// them is the caller's job.
 
 #include <cstdint>
 #include <expected>
@@ -33,8 +36,15 @@ enum class SceneRefKind : std::uint8_t { model, audio, script, terrain_set };
 
 struct SceneReference {
     SceneRefKind kind = SceneRefKind::model;
-    std::string  path;  // as written in the file
+    std::string  path;  // the asset's current path (as written when nothing resolved it)
     std::string  where; // e.g. "entities[3] 'Player' audio_source.clip"
+    // ROADMAP E2.3: the asset's GUID (32 hex digits) when the file named one or
+    // the asset database knows the path; empty otherwise. `state` is how the
+    // reference resolved: "ok", "stale_hint" (the path written was out of date)
+    // or "missing" (no asset has that GUID). Without a database attached a
+    // reference is its written path, with no GUID and state "ok".
+    std::string  guid{};
+    std::string  state = "ok";
 };
 
 // References of a parsed scene document, in file order (duplicates kept: the

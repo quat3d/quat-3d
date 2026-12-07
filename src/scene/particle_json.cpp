@@ -121,7 +121,7 @@ json encode_particle_emitter(const r::ParticleEmitterSettings& s) {
             {"size_curve", std::move(size_curve)},
             {"color_curve", std::move(color_curve)},
             {"emissive", s.emissive},
-            {"texture", s.texture},
+            {"texture", asset_ref_json(s.texture)},
             {"flipbook", json::array({s.flipbook_grid.x, s.flipbook_grid.y})},
             {"frames", s.flipbook_frames},
             {"fps", s.flipbook_fps},
@@ -175,7 +175,7 @@ void decode_particle_emitter(JsonFields& f, r::ParticleEmitterSettings& s) {
                });
     f.number("emissive", s.emissive, 0.0F, 1000.0F);
 
-    f.string("texture", s.texture, k_max_path);
+    asset_ref_field(f, "texture", s.texture, k_max_path, "particle_emitter.texture");
     check_project_path(f, "texture", s.texture);
     if (!s.texture.empty() && s.texture.rfind("assets/", 0) != 0) {
         f.fail("texture", "expected a path under assets/");

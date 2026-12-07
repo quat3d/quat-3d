@@ -10,6 +10,7 @@
 
 #include "engine/core/json_fields.hpp"
 #include "engine/scene/components.hpp"
+#include "scene/component_json_internal.hpp"
 
 namespace engine::scene {
 
@@ -107,16 +108,19 @@ std::expected<void, core::Error> decode_property_value(const json& v, ScriptProp
     return fail("expected a number, true/false, a string or [x, y, z]");
 }
 
+// A script's path is relative to assets/scripts/; its GUID is that file's.
+constexpr std::string_view k_script_ref_prefix = "assets/scripts/";
+
 json encode_script(const Script& s) {
     json props = json::object();
     for (const ScriptProperty& p : s.properties) props[p.name] = property_value_json(p);
-    return {{"path", s.path}, {"enabled", s.enabled}, {"properties", std::move(props)}};
+    return {{"path", detail::asset_ref_json(s.path, k_script_ref_prefix)}, {"enabled", s.enabled}, {"properties", std::move(props)}};
 }
 
 void decode_script_fields(core::JsonFields& f, Script& s) {
     if (f.has("path")) {
         std::string path;
-        f.string("path", path, k_max_script_path);
+        detail::asset_ref_field(f, "path", path, k_max_script_path, "script.path", k_script_ref_prefix);
         // Empty: no file picked yet (an editor-added component); it runs nothing.
         if (auto ok = validate_script_path(path); f.ok() && !path.empty() && !ok) {
             f.fail("path", ok.error().message);

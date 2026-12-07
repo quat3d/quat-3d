@@ -387,6 +387,7 @@ AssetTypeInfo asset_type(const fs::path& path, bool is_directory) {
     case K::text: return {AssetKind::text, icon::file_text, "Text"};
     case K::script: return {AssetKind::text, icon::file_code, "Script"};
     case K::lut: return {AssetKind::other, icon::file, "Colour LUT"};
+    case K::map: return {AssetKind::other, icon::file, "RTS map"};
     case K::other: break;
     }
     return {AssetKind::other, icon::file, "File"};
