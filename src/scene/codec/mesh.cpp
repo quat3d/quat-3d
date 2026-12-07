@@ -28,7 +28,7 @@ std::expected<void, core::Error> register_mesh(ComponentRegistry& registry) {
                          .order = 2900};
     codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& /*options*/) {
         const MeshSource& m = r.get<MeshSource>(e);
-        json out = {{"mesh_key", m.mesh_key}, {"material_key", m.material_key}, {"gltf", m.gltf_path}};
+        json out = {{"mesh_key", m.mesh_key}, {"material_key", m.material_key}, {"gltf", asset_ref_json(m.gltf_path)}};
         if (m.gltf_node >= 0) out["node"] = m.gltf_node;
         return out;
     };

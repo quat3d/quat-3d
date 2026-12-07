@@ -26,11 +26,13 @@
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/gltf_loader.hpp"
+#include "engine/scene/asset_refs.hpp"
 #include "engine/scene/audio_mix.hpp"
 #include "engine/scene/physics_settings.hpp"
 #include "engine/scene/render_settings_json.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/scene/scene_changes.hpp"
+#include "scene/component_json_internal.hpp"
 #include "scene/scene_io_refs.hpp"
 
 namespace engine::scene {
@@ -109,6 +111,9 @@ std::expected<void, core::Error> save_scene(const Scene& scene, const std::files
                                             const SceneEnvironment* environment,
                                             const std::filesystem::path& project_root) {
     const entt::registry& r = scene.registry();
+    // Format 3: assets are written as {guid, path} (path is the hint, always the
+    // current one), so a rename or move later costs no scene edit.
+    const ScopedAssetRefs write_refs(nullptr, /*write_refs=*/true);
 
     // Stable index per live entity (file order). Parent links become indices.
     std::vector<entt::entity> order;
@@ -141,12 +146,12 @@ std::expected<void, core::Error> save_scene(const Scene& scene, const std::files
         if (const auto* src = r.try_get<MeshSource>(e); src != nullptr && !r.all_of<Primitive>(e)) {
             je["mesh"] = {{"mesh_key", src->mesh_key},
                           {"material_key", src->material_key},
-                          {"gltf", src->gltf_path}};
+                          {"gltf", detail::asset_ref_json(src->gltf_path)}};
             if (src->gltf_node >= 0) je["mesh"]["node"] = src->gltf_node;
         }
         // Spawned glTF nodes: what animation re-binds to on load.
         if (const auto* mn = r.try_get<ModelNode>(e); mn != nullptr && !mn->gltf.empty()) {
-            je["model_node"] = {{"gltf", mn->gltf}, {"node", mn->node}};
+            je["model_node"] = {{"gltf", detail::asset_ref_json(mn->gltf)}, {"node", mn->node}};
             if (mn->model_root) je["model_node"]["model_root"] = true;
         }
         entities.push_back(std::move(je));
@@ -172,7 +177,7 @@ std::expected<void, core::Error> save_scene(const Scene& scene, const std::files
         root["audio_mix"] = std::move(block);
     }
     if (environment != nullptr && !environment->hdri.empty()) {
-        root["environment"] = {{"hdri", environment->hdri}};
+        root["environment"] = {{"hdri", detail::asset_ref_json(environment->hdri)}};
     }
 
     // A file spelled inside the project is only ever written by the confined
@@ -227,6 +232,10 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
     }
     const json root = json::parse(text, nullptr, /*allow_exceptions=*/false);
     if (root.is_discarded()) return fail("load_scene: '" + core::path_to_utf8(path) + "' is not valid JSON");
+    // References resolve against the asset database while the file decodes; stale
+    // hints and missing assets become load warnings (once per asset).
+    AssetRefReport asset_report;
+    ScopedAssetRefs asset_refs(&asset_report, /*write_refs=*/false);
     auto file_entities = read_entities(root);
     if (!file_entities) {
         return fail("load_scene: '" + core::path_to_utf8(path) + "': " + file_entities.error().message);
@@ -258,7 +267,7 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
     SceneEnvironment file_environment;
     if (const auto it = root.find("environment"); it != root.end() && !it->is_null()) {
         core::JsonFields block(*it, "environment", /*strict=*/false);
-        block.string("hdri", file_environment.hdri, SceneEnvironment::k_max_path);
+        detail::asset_ref_field(block, "hdri", file_environment.hdri, SceneEnvironment::k_max_path, "environment.hdri");
         if (auto ok = block.finish(); !ok) {
             return fail("load_scene: '" + core::path_to_utf8(path) + "': " + ok.error().message);
         }
@@ -376,6 +385,7 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
         const FileEntity& fe = (*file_entities)[i];
         const entt::entity e = staging.create_entity(fe.name);
         created.push_back(e);
+        asset_refs.set_owner(entity_label(i, fe));
         for (const auto& [key, value] : fe.object->items()) {
             // Animator settings apply after the glTF re-attaches the Animator;
             // joints once every entity (their target) exists.
@@ -498,6 +508,12 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
             return fail("load_scene: '" + core::path_to_utf8(path) + "': entities[" + std::to_string(i) +
                         "]: " + ok.error().message);
         }
+    }
+
+    for (std::string line : asset_report.warnings()) {
+        line = "load_scene: '" + core::path_to_utf8(path) + "': " + line;
+        std::fprintf(stderr, "[scene] %s\n", line.c_str());
+        if (options.warnings != nullptr) options.warnings->push_back(std::move(line));
     }
 
     // #667: files the scene names that an asset manifest (assets.json) produces

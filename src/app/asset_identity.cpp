@@ -6,6 +6,7 @@
 #include "engine/asset/asset_manager.hpp"
 #include "engine/asset_db/asset_db_api.hpp"
 #include "engine/core/log.hpp"
+#include "engine/scene/asset_refs.hpp"
 
 namespace quat::app {
 
@@ -19,6 +20,7 @@ void attach_asset_identity(engine::asset::AssetManager& assets, const std::files
     using engine::core::LogLevel;
     const auto db = engine::asset_db::shared_database(project_root);
     assets.attach_database(db);
+    engine::scene::set_default_asset_database(db); // scene references resolve through it (E2.3)
     engine::asset_db::ScanOptions options;
     options.builtin_root = data_root;
     const auto stats = db->scan(options);

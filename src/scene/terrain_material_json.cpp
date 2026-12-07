@@ -62,7 +62,7 @@ template <typename E, std::size_t N>
 [[nodiscard]] json encode_layer(const MaterialLayer& l) {
     const terrain::LayerRule& r = l.rule;
     return {{"name", l.name},
-            {"texture", l.texture_set},
+            {"texture", asset_ref_json(l.texture_set)},
             {"tint", json::array({l.tint.r, l.tint.g, l.tint.b})},
             {"uv_scale", l.uv_scale_m},
             {"normal_strength", l.normal_strength},
@@ -88,7 +88,7 @@ template <typename E, std::size_t N>
     JsonFields f(v, "", strict);
     f.string("name", l.name, 64);
     std::string set = l.texture_set;
-    f.string("texture", set, terrain::max_texture_set_path);
+    asset_ref_field(f, "texture", set, terrain::max_texture_set_path, "terrain.material.layers.texture");
     if (set != l.texture_set) {
         if (auto ok = terrain::validate_texture_set_name(set); ok) {
             l.texture_set = set;

@@ -83,7 +83,7 @@ std::expected<void, core::Error> register_instanced_mesh(ComponentRegistry& regi
     codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& /*options*/) {
         const InstancedMesh& m = r.get<InstancedMesh>(e);
         json j = primitive_fields_json(m.primitive);
-        j["gltf"] = m.gltf_path;
+        j["gltf"] = asset_ref_json(m.gltf_path);
         j["node"] = m.gltf_node;
         j["cast_shadows"] = m.cast_shadows;
         j["shadow_distance"] = m.shadow_distance;
@@ -106,7 +106,8 @@ std::expected<void, core::Error> register_instanced_mesh(ComponentRegistry& regi
         const bool scattered = r.any_of<Scatter, ScatterBrush>(e);
         return merge<InstancedMesh>(r, e, v, name, strict, [&](JsonFields& f, InstancedMesh& m) {
             read_primitive_fields(f, m.primitive);
-            f.string("gltf", m.gltf_path, k_max_asset_path).string("node", m.gltf_node, 1024);
+            asset_ref_field(f, "gltf", m.gltf_path, k_max_asset_path, "instanced_mesh.gltf");
+            f.string("node", m.gltf_node, 1024);
             check_project_path(f, "gltf", m.gltf_path);
             f.boolean("cast_shadows", m.cast_shadows);
             f.number("shadow_distance", m.shadow_distance, 0.0F, 100000.0F);

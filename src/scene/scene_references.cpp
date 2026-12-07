@@ -11,7 +11,10 @@
 
 #include "engine/core/json_fields.hpp"
 #include "engine/core/utf8_path.hpp"
+#include "engine/asset_db/asset_database.hpp"
+#include "engine/scene/asset_refs.hpp"
 #include "engine/scene/component_json.hpp"
+#include "scene/component_json_internal.hpp"
 #include "engine/scene/components.hpp"
 
 namespace engine::scene {
@@ -37,10 +40,11 @@ constexpr std::size_t    k_max_path = 4096;
 
 // A string field of a sub-object, read leniently like the loader does.
 [[nodiscard]] std::expected<std::string, core::Error>
-read_path_field(const json& object, std::string_view key, const std::string& context) {
+read_path_field(const json& object, std::string_view key, const std::string& context,
+                std::string_view field, std::string_view prefix = {}) {
     std::string value;
     core::JsonFields f(object, context, /*strict=*/false);
-    f.string(key, value, k_max_path);
+    detail::asset_ref_field(f, key, value, k_max_path, field, prefix);
     if (auto ok = f.finish(); !ok) return std::unexpected(ok.error());
     return value;
 }
@@ -69,15 +73,21 @@ std::expected<std::vector<SceneReference>, core::Error> scene_references(const j
 
     std::vector<SceneReference> refs;
     entt::registry scratch;
+    // Every reference read is recorded (state and GUID), then matched to the
+    // files below by the path it resolved to.
+    AssetRefReport report;
+    report.keep_ok = true;
+    ScopedAssetRefs scope(&report, /*write_refs=*/false);
     for (std::size_t i = 0; i < list.size(); ++i) {
         const json& je = list[i];
         const std::string where = entity_label(i, je);
+        scope.set_owner(where);
         if (!je.is_object()) return fail(where + ": expected an object");
         const entt::entity e = scratch.create();
         for (const auto& [key, value] : je.items()) {
             if (key == "name" || key == "parent") continue;
             if (key == "mesh") {
-                auto gltf = read_path_field(value, "gltf", where + ".mesh");
+                auto gltf = read_path_field(value, "gltf", where + ".mesh", "mesh.gltf");
                 if (!gltf) return std::unexpected(gltf.error());
                 if (!gltf->empty()) {
                     refs.push_back({SceneRefKind::model, std::move(*gltf), where + " mesh.gltf"});
@@ -88,7 +98,7 @@ std::expected<std::vector<SceneReference>, core::Error> scene_references(const j
             // Read directly so builds without the scripting codec still ship
             // a game's scripts.
             if (key == "script") {
-                auto path = read_path_field(value, "path", where + ".script");
+                auto path = read_path_field(value, "path", where + ".script", "script.path", "assets/scripts/");
                 if (!path) return std::unexpected(path.error());
                 if (!path->empty()) {
                     refs.push_back({SceneRefKind::script, std::move(*path), where + " script.path"});
@@ -96,7 +106,7 @@ std::expected<std::vector<SceneReference>, core::Error> scene_references(const j
             }
             // A spawned model's node (#302): the loader instantiates its glTF.
             if (key == "model_node") {
-                auto gltf = read_path_field(value, "gltf", where + ".model_node");
+                auto gltf = read_path_field(value, "gltf", where + ".model_node", "model_node.gltf");
                 if (!gltf) return std::unexpected(gltf.error());
                 if (!gltf->empty()) {
                     refs.push_back({SceneRefKind::model, std::move(*gltf), where + " model_node.gltf"});
@@ -131,6 +141,23 @@ std::expected<std::vector<SceneReference>, core::Error> scene_references(const j
                 refs.push_back({SceneRefKind::terrain_set, set,
                                 where + " terrain.material.layers[" + std::to_string(l) + "].texture"});
             }
+        }
+    }
+    // GUID and resolution state: from what the reads recorded (a written GUID,
+    // a stale hint), else from the database's knowledge of the path.
+    const auto db = default_asset_database();
+    for (SceneReference& ref : refs) {
+        const std::string_view prefix = ref.kind == SceneRefKind::script ? "assets/scripts/" : "";
+        for (const AssetRefEvent& e : report.events) {
+            if (e.path != ref.path) continue;
+            ref.guid = e.guid;
+            ref.state = e.state == AssetRefEvent::State::ok           ? "ok"
+                        : e.state == AssetRefEvent::State::stale_hint ? "stale_hint"
+                                                                      : "missing";
+            break;
+        }
+        if (ref.guid.empty() && db) {
+            if (const auto guid = db->guid_of(std::string(prefix) + ref.path)) ref.guid = asset_db::guid_to_string(*guid);
         }
     }
     return refs;

@@ -19,7 +19,7 @@
 
 namespace engine::scene::scene_io_detail {
 
-inline constexpr int k_scene_version = 2;
+inline constexpr int k_scene_version = 3; // 3: assets are {guid, path} references (E2.3)
 
 // A glTF- or code-instanced mesh: AssetManager keys plus provenance.
 struct MeshRef {
