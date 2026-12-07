@@ -81,6 +81,20 @@ TEST(AssetRef, ABarePathIsItselfWithOrWithoutADatabase) {
     EXPECT_EQ(bare.registry.get<engine::scene::AudioSource>(bare.entity).clip, "x.ogg");
 }
 
+TEST(AssetRef, ANestedScopeWithoutADatabaseInheritsTheEnclosingOne) {
+    Project proj;
+    proj.move("assets/audio/theme.ogg", "assets/music/theme.ogg");
+    ScopedAssetRefs outer({proj.db, nullptr, false});
+    Read r;
+    {
+        ScopedAssetRefs inner(&r.report, false); // as scene_references and load_scene open one
+        ASSERT_OK(engine::scene::apply_component(r.registry, r.entity, "audio_source",
+                                                 {{"clip", {{"guid", g(1)}, {"path", "assets/audio/theme.ogg"}}}}, false));
+    }
+    EXPECT_EQ(r.registry.get<engine::scene::AudioSource>(r.entity).clip, "assets/music/theme.ogg");
+    EXPECT_EQ(r.report.warnings().size(), 1U);
+}
+
 TEST(AssetRef, TheGuidWinsAndAStaleHintIsFollowedAndWarnedOnce) {
     Project proj;
     proj.move("assets/audio/theme.ogg", "assets/music/theme.ogg");
