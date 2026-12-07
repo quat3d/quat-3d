@@ -74,7 +74,7 @@ void read_object(JsonFields& f, std::string_view key, Body&& body, Off&& off) {
 
 json encode_recipe(const BiomeRecipe& r) {
     json out({{"name", r.name},
-              {"gltf_path", r.gltf_path},
+              {"gltf_path", asset_ref_json(r.gltf_path)},
               {"gltf_node", r.gltf_node},
               {"enabled", r.enabled},
               {"density", r.density},
@@ -112,7 +112,7 @@ json encode_recipe(const BiomeRecipe& r) {
 
 void decode_recipe(JsonFields& f, BiomeRecipe& r) {
     f.string("name", r.name, 64);
-    f.string("gltf_path", r.gltf_path, 1024);
+    asset_ref_field(f, "gltf_path", r.gltf_path, 1024, "biome.recipes.gltf_path");
     f.string("gltf_node", r.gltf_node, 256);
     f.boolean("enabled", r.enabled);
     f.number("density", r.density, 0.0F, k_max_biome_density);

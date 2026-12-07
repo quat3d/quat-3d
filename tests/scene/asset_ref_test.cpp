@@ -4,6 +4,7 @@
 // once, a missing asset keeps its hint, and saving writes {guid, path} with the
 // current path. No GPU: the codec, the entity reader and the reference scanner.
 
+#include <cctype>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -219,10 +220,16 @@ TEST(AssetRef, EveryCodecFieldThatNamesAnAssetResolvesAndSavesAReference) {
         {"decal", {"orm"}, "assets/decals/o.png", "", 15},
         {"particle_emitter", {"texture"}, "assets/particles/p.png", "", 16},
         {"script", {"path"}, "assets/scripts/s.lua", "assets/scripts/", 17},
+        {"biome", {"recipes", "0", "gltf_path"}, "assets/biomes/pine.glb", "", 18},
+        {"sim_world", {"map"}, "assets/maps/arena.rtsmap", "", 19},
+    };
+    // A numeric key indexes an array (biome recipes), any other names a member.
+    const auto step = [](json& at, const std::string& key) -> json& {
+        return std::isdigit(static_cast<unsigned char>(key[0])) != 0 ? at[static_cast<std::size_t>(std::stoul(key))] : at[key];
     };
     for (const FieldCase& c : cases) {
         p.write(c.asset, "x");
-        const std::string kind = c.asset.ends_with(".glb") ? "model" : c.asset.ends_with(".ogg") ? "audio" : c.asset.ends_with(".lua") ? "script" : "texture";
+        const std::string kind = c.asset.ends_with(".glb") ? "model" : c.asset.ends_with(".ogg") ? "audio" : c.asset.ends_with(".lua") ? "script" : c.asset.ends_with(".rtsmap") ? "map" : "texture";
         p.write(c.asset + ".meta", meta_text(guid_n(static_cast<std::uint64_t>(c.guid)), kind));
     }
     auto db = std::make_shared<AssetDatabase>(p.path());
@@ -232,7 +239,7 @@ TEST(AssetRef, EveryCodecFieldThatNamesAnAssetResolvesAndSavesAReference) {
         const std::string stale = "old/" + current.substr(current.find_last_of('/') + 1);
         json component = json::object();
         json* slot = &component;
-        for (const std::string& key : c.path) slot = &(*slot)[key];
+        for (const std::string& key : c.path) slot = &step(*slot, key);
         *slot = {{"guid", g(static_cast<std::uint64_t>(c.guid))}, {"path", stale}};
         const std::string who = std::string(c.component) + "." + c.path.back();
 
@@ -247,7 +254,7 @@ TEST(AssetRef, EveryCodecFieldThatNamesAnAssetResolvesAndSavesAReference) {
         }
         const auto field_of = [&](const json& encoded) {
             const json* at = &encoded[c.component];
-            for (const std::string& key : c.path) at = &(*at)[key];
+            for (const std::string& key : c.path) at = std::isdigit(static_cast<unsigned char>(key[0])) != 0 ? &at->at(static_cast<std::size_t>(std::stoul(key))) : &at->at(key);
             return *at;
         };
         EXPECT_EQ(field_of(engine::scene::encode_components(registry, e, {})), current) << who << " holds the current path";
