@@ -13,6 +13,7 @@
 #include "engine/asset_db/asset_database.hpp"
 #include "engine/scene/asset_migrate.hpp"
 #include "engine/scene/asset_migrate_api.hpp"
+#include "scene/asset_ref_walk.hpp"
 #include "support/expect_ok.hpp"
 #include "support/temp_project.hpp"
 
@@ -202,6 +203,75 @@ TEST(AssetMigrate, FindsWhatReferencesAnAsset) {
     ASSERT_OK(old);
     EXPECT_EQ(old->scripts, std::vector<std::string>({"assets/scripts/coin.lua"})) << "scripts are found by their literal";
     EXPECT_FALSE(engine::scene::find_asset_referrers(proj.p.path(), db, "../x").has_value());
+}
+
+TEST(AssetMigrate, KeepsTheFormattingOfAHandWrittenScene) {
+    quat::test::TempProject p("quat_migrate_format");
+    p.write("assets/audio/a.ogg", "x");
+    p.write("assets/audio/a.ogg.meta", meta_text(guid_n(7), "audio"));
+    const std::string before =
+        "{\n  \"version\": 2,\n  \"entities\": [\n"
+        "    { \"parent\": -1, \"audio_source\": { \"loop\": true, \"clip\": \"assets/audio/a.ogg\" }, \"name\": \"Mu}sic{\" },\n"
+        "    {\"name\":\"Tight\",\"audio_source\":{\"clip\":\"assets/audio/a.ogg\"}}\n"
+        "  ]\n}\n";
+    p.write("assets/scenes/hand.json", before);
+    MigrateOptions run;
+    run.dry_run = false;
+    auto report = migrate_assets(p.path(), run);
+    ASSERT_OK(report);
+    const std::string g = engine::asset_db::guid_to_string(guid_n(7));
+    const std::string expected =
+        "{\n  \"version\": 3,\n  \"entities\": [\n"
+        "    { \"parent\": -1, \"audio_source\": { \"loop\": true, \"clip\": { \"guid\": \"" + g + "\", \"path\": \"assets/audio/a.ogg\" } }, \"name\": \"Mu}sic{\" },\n"
+        "    {\"name\":\"Tight\",\"audio_source\":{\"clip\":{ \"guid\": \"" + g + "\", \"path\": \"assets/audio/a.ogg\" }}}\n"
+        "  ]\n}\n";
+    EXPECT_EQ(p.read("assets/scenes/hand.json"), expected) << "only the references and the version changed";
+    // A scene with no version key gets one.
+    p.write("assets/scenes/nover.json", "{\n  \"entities\": []\n}\n");
+    p.write("assets/scenes/nover2.json", "{\"entities\": []}");
+    ASSERT_OK(migrate_assets(p.path(), run));
+    EXPECT_EQ(p.read("assets/scenes/nover.json"), "{\n  \"version\": 3,\n  \"entities\": []\n}\n");
+    EXPECT_EQ(p.read("assets/scenes/nover2.json"), "{ \"version\": 3,\"entities\": []}");
+    EXPECT_FALSE(migrate_assets(p.path()).value().changed());
+}
+
+TEST(AssetRefScan, FindsTheSpansAndLabelsThemWithTheEntityName) {
+    const std::string text =
+        R"({"version":2,"entities":[{"audio_source":{"clip":"assets/a.ogg"},"name":"Late"},)"
+        R"({"name":"B","terrain":{"material":{"layers":[{"texture":"rock"},{"texture":""}]}},"script":{"path":{"guid":"x"}}}],)"
+        R"("environment":{"hdri":"assets/sky.hdr"},"other":{"clip":"not/a/ref"}})";
+    auto scan = engine::scene::scan_scene_text(text);
+    ASSERT_TRUE(scan.has_value()) << scan.error();
+    ASSERT_EQ(scan->refs.size(), 4U) << "the empty texture and the unrelated key are no slots";
+    EXPECT_EQ(scan->refs[0].where, "entities[0] 'Late' audio_source.clip");
+    EXPECT_EQ(text.substr(scan->refs[0].begin, scan->refs[0].end - scan->refs[0].begin), "\"assets/a.ogg\"");
+    EXPECT_EQ(scan->refs[1].where, "entities[1] 'B' terrain.material.layers[0].texture");
+    EXPECT_EQ(scan->refs[2].where, "entities[1] 'B' script.path");
+    EXPECT_EQ(scan->refs[2].prefix, "assets/scripts/");
+    EXPECT_EQ(text.substr(scan->refs[2].begin, scan->refs[2].end - scan->refs[2].begin), "{\"guid\":\"x\"}");
+    EXPECT_EQ(scan->refs[3].where, "environment.hdri");
+    ASSERT_TRUE(scan->version.has_value());
+    EXPECT_EQ(text.substr(scan->version->first, scan->version->second - scan->version->first), "2");
+    // The walker over a parsed document sees the same sites.
+    auto doc = nlohmann::ordered_json::parse(text);
+    std::vector<std::string> where;
+    engine::scene::for_each_asset_ref(doc, [&](engine::scene::AssetRefSite& site) { where.push_back(site.where); });
+    ASSERT_EQ(where.size(), 4U);
+    for (std::size_t i = 0; i < 4; ++i) EXPECT_EQ(where[i], scan->refs[i].where) << i;
+}
+
+TEST(AssetRefScan, RefusesWhatIsNoSceneAndWhatItCannotRead) {
+    for (const char* bad : {"", "[]", "{", "{\"entities\": {}}", "{\"entities\": [ }", "{\"a\": tru e", "{\"entities\":[]} x",
+                            "{\"entities\":[],}", "{\"entities\":[\"unterminated]}", "\"entities\"", "{\"units\": []}"}) {
+        EXPECT_FALSE(engine::scene::scan_scene_text(bad).has_value()) << bad;
+    }
+    std::string deep = R"({"entities":[],"x":)" + std::string(200, '[') + std::string(200, ']') + "}";
+    EXPECT_FALSE(engine::scene::scan_scene_text(deep).has_value()) << "nested too deeply for a scene";
+    // An `entities` that is an object, with a non-numeric index, never yields a site.
+    auto odd = engine::scene::scan_scene_text(R"({"entities":[],"entities":{"a":{"audio_source":{"clip":"x"}}}})");
+    if (odd) {
+        EXPECT_TRUE(odd->refs.empty());
+    }
 }
 
 TEST(AssetMigrate, TheJsonSurface) {

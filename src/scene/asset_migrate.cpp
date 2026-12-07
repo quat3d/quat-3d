@@ -4,6 +4,7 @@
 #include "engine/scene/asset_migrate.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <system_error>
 #include <utility>
 
@@ -215,24 +216,59 @@ std::expected<MigrateReport, core::Error> migrate_assets(const fs::path& project
 
     bool truncated = false;
     for (const std::string& rel : list_files(project_root, roots, ".json", truncated)) {
-        auto scene = read_scene(project_root, rel, &report.warnings);
-        if (!scene) continue;
-        int version = 1;
-        if (const auto v = scene->doc.find("version"); v != scene->doc.end() && v->is_number_integer()) {
-            version = static_cast<int>(std::clamp<std::int64_t>(v->get<std::int64_t>(), 0, 1000));
+        // Scenes are edited in place, byte span by byte span, so a hand-written
+        // file keeps its formatting; only the references and the version change.
+        auto bytes = core::read_confined(project_root, rel, k_max_scene_bytes);
+        if (!bytes) {
+            report.warnings.push_back(rel + ": cannot read (" + bytes.error().message + ")");
+            continue;
         }
-        int rewritten = 0;
-        for_each_asset_ref(scene->doc, [&](AssetRefSite& site) {
-            rewritten += convert_slot(*site.slot, *db, site.prefix, rel + ": " + site.where, report.warnings);
-        });
-        const bool bump = version < 3;
-        if (rewritten == 0 && !bump) continue;
-        if (bump) scene->doc["version"] = 3;
+        const std::string text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+        const auto        found = scan_scene_text(text);
+        if (!found) continue; // other JSON (data files) is none of ours
+        int version = 1;
+        if (found->version) {
+            const std::string_view number = std::string_view(text).substr(found->version->first, found->version->second - found->version->first);
+            int parsed = 0;
+            if (const auto [end, ec] = std::from_chars(number.data(), number.data() + number.size(), parsed);
+                ec == std::errc{} && end == number.data() + number.size()) {
+                version = std::clamp(parsed, 0, 1000);
+            }
+        }
+        struct Edit {
+            std::size_t begin;
+            std::size_t end;
+            std::string with;
+        };
+        std::vector<Edit> edits;
+        int               rewritten = 0;
+        for (const AssetRefSpan& span : found->refs) {
+            ordered_json slot = ordered_json::parse(text.substr(span.begin, span.end - span.begin), nullptr, /*allow_exceptions=*/false);
+            if (slot.is_discarded()) {
+                report.warnings.push_back(rel + ": " + span.where + ": not valid JSON; left as it is");
+                continue;
+            }
+            if (convert_slot(slot, *db, span.prefix, rel + ": " + span.where, report.warnings) == 0) continue;
+            edits.push_back({span.begin, span.end,
+                             "{ \"guid\": " + ordered_json(slot["guid"]).dump() + ", \"path\": " + ordered_json(slot["path"]).dump(
+                                 -1, ' ', false, ordered_json::error_handler_t::replace) + " }"});
+            ++rewritten;
+        }
+        if (version < 3) {
+            if (found->version) {
+                edits.push_back({found->version->first, found->version->second, "3"});
+            } else {
+                const bool multiline = found->root_open < text.size() && (text[found->root_open] == '\n' || text[found->root_open] == '\r');
+                edits.push_back({found->root_open, found->root_open, multiline ? "\n  \"version\": 3," : " \"version\": 3,"});
+            }
+        }
+        if (edits.empty()) continue;
         report.scenes.push_back({rel, version, rewritten});
         if (options.dry_run) continue;
-        std::string text = scene->doc.dump(2, ' ', false, ordered_json::error_handler_t::replace);
-        if (scene->text.ends_with('\n')) text += '\n';
-        if (auto ok = core::write_confined(project_root, rel, std::as_bytes(std::span<const char>(text.data(), text.size()))); !ok) {
+        std::string patched = text;
+        std::sort(edits.begin(), edits.end(), [](const Edit& x, const Edit& y) { return x.begin > y.begin; });
+        for (const Edit& e : edits) patched.replace(e.begin, e.end - e.begin, e.with);
+        if (auto ok = core::write_confined(project_root, rel, std::as_bytes(std::span<const char>(patched.data(), patched.size()))); !ok) {
             return std::unexpected(core::Error{"cannot write '" + rel + "': " + ok.error().message});
         }
     }
