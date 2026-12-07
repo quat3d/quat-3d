@@ -2,7 +2,8 @@
 
 // Migrating a project to asset identities (ROADMAP E2.3, docs/design/asset-db.md
 // §8) and finding what references an asset:
-//   1. every asset file under the roots gets a `.meta` (a GUID);
+//   1. every asset file under the roots gets a `.meta` (a GUID), except shaders
+//      and text files, which a game does not load as assets;
 //   2. scene files are rewritten to format 3: each asset reference becomes
 //      {guid, path} with the asset's current path (an existing object has its
 //      hint refreshed); `version` becomes 3;

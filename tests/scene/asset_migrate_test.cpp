@@ -56,6 +56,8 @@ struct Project {
         p.write("assets/terrain/sets/grass/albedo.png", "x");
         p.write("assets/terrain/sets/grass.meta", meta_text(guid_n(500), "folder")); // an asset folder (Q2)
         p.write("assets/audio/theme.ogg.meta", meta_text(guid_n(1), "audio")); // one asset already has its meta
+        p.write("assets/shaders/water.slang", "// shader");
+        p.write("assets/README.md", "text");
         p.write("assets/scenes/level.json", k_old_scene);
         p.write("assets/data/units.json", R"({"units": [{"name": "footman", "model": "assets/meshes/hero.glb"}]})");
         p.write("assets/scripts/coin.lua", "local hero = \"assets/meshes/hero.glb\"\nreturn {}");
@@ -73,6 +75,9 @@ TEST(AssetMigrate, DryRunReportsWhatARunWouldDoAndWritesNothing) {
     EXPECT_FALSE(report->minted.empty());
     EXPECT_NE(std::find(report->minted.begin(), report->minted.end(), "assets/meshes/hero.glb"), report->minted.end());
     EXPECT_EQ(std::find(report->minted.begin(), report->minted.end(), "assets/audio/theme.ogg"), report->minted.end()) << "it has a meta";
+    EXPECT_EQ(std::find(report->minted.begin(), report->minted.end(), "assets/shaders/water.slang"), report->minted.end())
+        << "shaders and text files are not assets a game loads";
+    EXPECT_EQ(std::find(report->minted.begin(), report->minted.end(), "assets/README.md"), report->minted.end());
     ASSERT_EQ(report->scenes.size(), 1U) << "the data file is no scene";
     EXPECT_EQ(report->scenes[0].path, "assets/scenes/level.json");
     EXPECT_EQ(report->scenes[0].version_from, 2);
@@ -92,6 +97,8 @@ TEST(AssetMigrate, RunMintsMetasAndRewritesScenesToFormat3) {
     EXPECT_FALSE(report->dry_run);
     EXPECT_TRUE(proj.p.exists("assets/meshes/hero.glb.meta"));
     EXPECT_TRUE(proj.p.exists("assets/decals/a.png.meta"));
+    EXPECT_FALSE(proj.p.exists("assets/shaders/water.slang.meta"));
+    EXPECT_FALSE(proj.p.exists("assets/README.md.meta"));
     EXPECT_EQ(proj.p.read("assets/audio/theme.ogg.meta"), meta_text(guid_n(1), "audio")) << "an existing meta is never touched";
 
     const json scene = proj.scene();

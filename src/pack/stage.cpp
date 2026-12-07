@@ -60,6 +60,7 @@ public:
             if (auto ok = stage_file(f); !ok) return std::unexpected(ok.error());
         }
         if (auto ok = stage_terrain_sets(); !ok) return std::unexpected(ok.error());
+        if (auto ok = write_asset_index(); !ok) return std::unexpected(ok.error());
         if (auto ok = stage_shaders(); !ok) return std::unexpected(ok.error());
         if (auto ok = stage_engine_data(); !ok) return std::unexpected(ok.error());
         return write_manifest();
@@ -343,6 +344,23 @@ private:
             ++staged;
         }
         log("engine data: " + std::to_string(staged) + " files");
+        return {};
+    }
+
+    // The GUIDs of what ships, in place of the `.meta` files (D9): the player builds
+    // its asset database from this file without scanning. Nothing is written for a
+    // project without any.
+    std::expected<void, core::Error> write_asset_index() {
+        if (o_.files.assets.empty()) return {};
+        const std::string text = asset_db::serialize_asset_index(o_.files.assets);
+        const std::string rel(asset_db::k_asset_index_name);
+        if (auto ok = make_parent(dst(rel)); !ok) return ok;
+        std::ofstream out(dst(rel), std::ios::binary);
+        out << text;
+        out.close();
+        if (!out.good()) return fail("cannot write " + rel);
+        entries_[rel] = {FileKind::project, false};
+        log("asset index: " + std::to_string(o_.files.assets.size()) + " assets");
         return {};
     }
 

@@ -145,7 +145,7 @@ std::expected<std::vector<SceneReference>, core::Error> scene_references(const j
     }
     // GUID and resolution state: from what the reads recorded (a written GUID,
     // a stale hint), else from the database's knowledge of the path.
-    const auto db = default_asset_database();
+    const auto db = active_asset_database();
     for (SceneReference& ref : refs) {
         const std::string_view prefix = ref.kind == SceneRefKind::script ? "assets/scripts/" : "";
         for (const AssetRefEvent& e : report.events) {

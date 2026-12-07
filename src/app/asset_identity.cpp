@@ -5,6 +5,8 @@
 
 #include "engine/asset/asset_manager.hpp"
 #include "engine/asset_db/asset_db_api.hpp"
+#include "engine/asset_db/asset_index_file.hpp"
+#include "engine/core/confined_file.hpp"
 #include "engine/core/log.hpp"
 #include "engine/scene/asset_refs.hpp"
 
@@ -21,6 +23,22 @@ void attach_asset_identity(engine::asset::AssetManager& assets, const std::files
     const auto db = engine::asset_db::shared_database(project_root);
     assets.attach_database(db);
     engine::scene::set_default_asset_database(db); // scene references resolve through it (E2.3)
+    // A packaged game carries assets.index instead of .meta files (D9): build the
+    // database from it, no scan.
+    if (std::filesystem::exists(project_root / std::string(engine::asset_db::k_asset_index_name))) {
+        auto bytes = engine::core::read_confined(project_root, engine::asset_db::k_asset_index_name,
+                                                 engine::asset_db::k_asset_index_max_bytes);
+        auto records = bytes ? engine::asset_db::parse_asset_index(*bytes)
+                             : std::unexpected(engine::core::Error{bytes.error().message});
+        if (records) {
+            db->adopt(*records);
+            engine::core::log(LogLevel::info, "assetdb", "{} assets from assets.index", records->size());
+            return;
+        }
+        engine::core::log(LogLevel::error, "assetdb", "assets.index: {}; assets are identified by path",
+                          records.error().message);
+        return;
+    }
     engine::asset_db::ScanOptions options;
     options.builtin_root = data_root;
     const auto stats = db->scan(options);

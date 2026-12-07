@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -44,6 +45,9 @@ struct ScanOptions {
     std::vector<std::string> roots;
     // Create a `.meta` for every asset file that has none.
     bool mint_missing = false;
+    // With mint_missing: which files get one (empty: all). A project migration
+    // skips shaders and text files, which are not assets a game loads.
+    std::function<bool(std::string_view path, AssetType type)> should_mint;
     // D7: a GUID found on two assets (a copied file brings its meta) stays with
     // one of them. What happens to the other:
     DuplicateRepair duplicates = DuplicateRepair::in_memory;

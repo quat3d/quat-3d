@@ -16,6 +16,10 @@
 //   terrain sets          every texture set a scene's terrain material names
 //                         (#187): built-in names, and project folders, which
 //                         must exist (stage.hpp stages their cooked files)
+// A scene reference may name an asset by GUID ({guid, path}, scene format 3):
+// it is followed through the project's asset database, so a stale path hint
+// ships the file where it is now. `.meta` files are never shipped; the staged
+// `assets.index` carries the GUIDs instead (the player builds its database from it).
 // Files of an import whose licence forbids redistribution (#338,
 // import_licence.hpp) are collected only in runtime formats and marked;
 // their source files are left out with one warning per import.
@@ -36,6 +40,7 @@
 
 #include <nlohmann/json_fwd.hpp>
 
+#include "engine/asset_db/asset_index_file.hpp"
 #include "engine/core/error.hpp"
 #include "engine/project/game_project.hpp"
 #include "engine/project/package_manifest.hpp"
@@ -73,6 +78,9 @@ struct GameFiles {
     // Scene path -> absolute-to-relative rewrites its staged copy needs.
     std::map<std::string, std::vector<PathRewrite>> scene_rewrites;
     std::vector<std::string> warnings;
+    // Identity of the assets that ship (docs/design/asset-db.md D9): what the
+    // staged `assets.index` records; empty when the project has no `.meta` files.
+    std::vector<asset_db::PackagedAsset> assets;
 };
 
 [[nodiscard]] std::expected<GameFiles, core::Error>

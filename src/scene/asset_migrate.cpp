@@ -188,7 +188,14 @@ std::expected<MigrateReport, core::Error> migrate_assets(const fs::path& project
     scan.use_cache = false;
     scan.write_cache = false;
     if (auto ok = db->scan(scan); !ok) return std::unexpected(ok.error());
-    report.minted = db->snapshot()->unmanaged();
+    // Shaders and text files are not assets a game loads: they get no identity.
+    const auto wants_meta = [](std::string_view, asset_db::AssetType type) {
+        return type.folder || (type.kind != asset::AssetKind::shader && type.kind != asset::AssetKind::text);
+    };
+    for (const std::string& path : db->snapshot()->unmanaged()) {
+        if (wants_meta(path, {asset::asset_kind_from_extension(core::path_from_utf8(path)), false})) report.minted.push_back(path);
+    }
+    scan.should_mint = wants_meta;
     for (const asset_db::Diagnostic& d : db->snapshot()->diagnostics()) {
         if (d.severity != asset_db::Diagnostic::Severity::info) report.warnings.push_back(d.path + ": " + d.message);
     }

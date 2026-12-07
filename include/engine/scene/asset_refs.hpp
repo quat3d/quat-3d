@@ -59,6 +59,10 @@ void set_default_asset_database(std::shared_ptr<asset_db::AssetDatabase> databas
 
 struct AssetRefScope; // defined in asset_refs.cpp
 
+// The database a reference resolves against now: the innermost scope's, else the
+// default one (null: none).
+[[nodiscard]] std::shared_ptr<asset_db::AssetDatabase> active_asset_database();
+
 // Names the entity being decoded on this thread's innermost scope (no scope: no-op).
 void set_asset_ref_owner(std::string owner);
 

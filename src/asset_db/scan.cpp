@@ -278,6 +278,10 @@ void mint_missing(ScanState& s, std::vector<IndexEntry>& entries) {
     for (std::string& path : s.unmanaged) {
         AssetMeta meta;
         meta.type = AssetType{asset::asset_kind_from_extension(core::path_from_utf8(path)), false};
+        if (s.options.should_mint && !s.options.should_mint(path, meta.type)) {
+            still.push_back(std::move(path));
+            continue;
+        }
         meta.guid = fresh_guid(s.source, s.taken);
         const std::string text = serialize_meta(meta);
         if (auto ok = core::write_confined(s.root, meta_path_for(path), bytes_of(text)); !ok) {
