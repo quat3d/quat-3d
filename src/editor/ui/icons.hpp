@@ -107,6 +107,7 @@ inline constexpr char panel_bottom[] = "\xee\x90\xac"; // U+E42C panel-bottom
 inline constexpr char panel_left[] = "\xee\x84\xaa"; // U+E12A panel-left
 inline constexpr char panel_right[] = "\xee\x90\xb1"; // U+E431 panel-right
 inline constexpr char pause[] = "\xee\x84\xae"; // U+E12E pause
+inline constexpr char pencil[] = "\xee\x87\xb9"; // U+E1F9 pencil
 inline constexpr char person_standing[] = "\xee\x88\x9e"; // U+E21E person-standing
 inline constexpr char pill[] = "\xee\x8e\xbd"; // U+E3BD pill
 inline constexpr char pin[] = "\xee\x89\x99"; // U+E259 pin
@@ -145,6 +146,7 @@ inline constexpr char trees[] = "\xee\x8b\xb5"; // U+E2F5 trees
 inline constexpr char triangle_alert[] = "\xee\x86\x93"; // U+E193 triangle-alert
 inline constexpr char type[] = "\xee\x86\x98"; // U+E198 type
 inline constexpr char undo_2[] = "\xee\x8a\xa1"; // U+E2A1 undo-2
+inline constexpr char unlink[] = "\xee\x86\x9c"; // U+E19C unlink
 inline constexpr char video[] = "\xee\x86\xa5"; // U+E1A5 video
 inline constexpr char volume_2[] = "\xee\x86\xab"; // U+E1AB volume-2
 inline constexpr char waves[] = "\xee\x8a\x83"; // U+E283 waves
@@ -256,6 +258,7 @@ inline constexpr IconEntry k_icons[] = {
     {"panel-left", 0xE12A, panel_left},
     {"panel-right", 0xE431, panel_right},
     {"pause", 0xE12E, pause},
+    {"pencil", 0xE1F9, pencil},
     {"person-standing", 0xE21E, person_standing},
     {"pill", 0xE3BD, pill},
     {"pin", 0xE259, pin},
@@ -294,6 +297,7 @@ inline constexpr IconEntry k_icons[] = {
     {"triangle-alert", 0xE193, triangle_alert},
     {"type", 0xE198, type},
     {"undo-2", 0xE2A1, undo_2},
+    {"unlink", 0xE19C, unlink},
     {"video", 0xE1A5, video},
     {"volume-2", 0xE1AB, volume_2},
     {"waves", 0xE283, waves},

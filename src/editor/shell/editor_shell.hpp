@@ -106,6 +106,10 @@ public:
     // shown and saved.
     void choose_theme(ui::ThemeId theme);
     void focus_panel(std::string title) { pending_focus_ = std::move(title); }
+    void select_asset(std::string path, bool show_references) {
+        assets.ops.selected = std::move(path);
+        assets.ops.show_references = show_references;
+    }
     void notify(NoticeKind kind, std::string text);
     // Loads the saved layout (QUAT_EDITOR_LAYOUT=default ignores and does not
     // write it).

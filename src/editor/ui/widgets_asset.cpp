@@ -83,6 +83,15 @@ bool prop_asset(const char* text, std::string& path, const AssetSpec& spec,
     const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
     ImGui::SetNextItemWidth(std::max(ImGui::CalcItemWidth() - browse_w - spacing, scaled(40.0F)));
     std::string draft = path;
+    // A reference whose file is gone (moved or deleted outside the database, or a GUID no
+    // asset has): shown red with its last path, the browse button relinks (ROADMAP E2.5).
+    std::error_code missing_ec;
+    const bool      missing = !path.empty() && !spec.root.empty() && !fs::exists(spec.root / fs::path(std::u8string(path.begin(), path.end())), missing_ec);
+    if (missing) {
+        ImGui::PushStyleColor(ImGuiCol_Text, to_imvec4(tokens().error));
+        ImGui::PushStyleColor(ImGuiCol_Border, to_imvec4(tokens().error));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0F);
+    }
     const ImGuiInputTextFlags flags =
         spec.commit_on_enter ? ImGuiInputTextFlags_EnterReturnsTrue : ImGuiInputTextFlags_None;
     if (ImGui::InputTextWithHint("##path", "none", &draft, flags) ||
@@ -92,7 +101,13 @@ bool prop_asset(const char* text, std::string& path, const AssetSpec& spec,
             changed = true;
         }
     }
-    if (!path.empty()) item_tooltip(path.c_str(), spec.commit_on_enter ? "Enter to apply" : nullptr);
+    if (missing) {
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(2);
+        item_tooltip(("Missing: " + path).c_str(), "No such file in the project. Browse to pick a replacement (Relink).");
+    } else if (!path.empty()) {
+        item_tooltip(path.c_str(), spec.commit_on_enter ? "Enter to apply" : nullptr);
+    }
     // Files dragged from the asset browser.
     if (ImGui::BeginDragDropTarget()) {
         if (const ImGuiPayload* payload =
@@ -109,7 +124,8 @@ bool prop_asset(const char* text, std::string& path, const AssetSpec& spec,
     }
 
     ImGui::SameLine(0.0F, spacing);
-    if (icon_button("browse", icon::folder_open, "Browse project files")) {
+    if (icon_button("browse", missing ? icon::unlink : icon::folder_open,
+                    missing ? "Relink: pick a replacement for the missing file" : "Browse project files")) {
         g_browse.filter.clear();
         scan(spec.root, spec.extensions, g_browse.files);
         ImGui::OpenPopup("##asset_browse");
@@ -118,6 +134,7 @@ bool prop_asset(const char* text, std::string& path, const AssetSpec& spec,
                                         ImVec2(scaled(520.0F), scaled(360.0F)));
     if (ImGui::BeginPopup("##asset_browse")) {
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        if (missing) text_colored(tokens().error, "Relink " + path);
         (void)search_field("filter", g_browse.filter, "Filter files");
         ImGui::BeginChild("##files", ImVec2(0.0F, scaled(260.0F)));
         int shown = 0;

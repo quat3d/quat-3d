@@ -15,6 +15,7 @@
 #include "ui/fonts.hpp"
 #include "ui/icons.hpp"
 #include "ui/metrics.hpp"
+#include "ui/toasts.hpp"
 #include "ui/widgets.hpp"
 
 namespace engine::editor {
@@ -67,7 +68,7 @@ void list_dir(const fs::path& canon_root, const fs::path& dir, std::vector<Entry
     for (; !ec && it != fs::directory_iterator(); it.increment(ec)) {
         if (out.size() >= k_max_search_results) return;
         const std::string name = utf8(it->path().filename());
-        if (name.empty() || name.front() == '.') continue;
+        if (name.empty() || name.front() == '.' || name.ends_with(".meta")) continue; // .meta: the asset database's sidecar
         if (escapes(*it, canon_root)) continue;
         std::error_code entry_ec;
         Entry e;
@@ -91,7 +92,7 @@ void search_dir(const fs::path& root, const fs::path& canon_root, const fs::path
             if (it->is_directory(ec)) it.disable_recursion_pending();
             continue;
         }
-        if (!ui::matches_filter(name, filter)) continue;
+        if (!ui::matches_filter(name, filter) || name.ends_with(".meta")) continue;
         if (escapes(*it, canon_root)) continue; // (directory symlinks are not followed)
         Entry e;
         e.path = it->path();
@@ -152,19 +153,60 @@ void navigate(AssetBrowserState& s, const fs::path& rel) {
     }
 }
 
-// Shared item behaviour: drag source, double-click, context menu, tooltip.
-// Returns true when the item asks to open a folder.
-bool item_behaviour(const Entry& e, const AssetTypeInfo& type, std::string& instantiate) {
+// What the item widgets need: the panel's state and the operations behind them.
+struct Ctx {
+    AssetBrowserState&     s;
+    const fs::path&        root;
+    const AssetBrowserOps& ops;
+    std::string&           instantiate;
+};
+
+[[nodiscard]] std::string rel_of(const Ctx& c, const fs::path& absolute) {
+    return utf8(absolute.lexically_relative(c.root));
+}
+
+// Something dropped on the folder `target_rel` (or the breadcrumb for it): a file or
+// folder dragged inside the browser moves into it.
+void accept_move_drop(Ctx& c, const std::string& target_rel) {
+    if (!ImGui::BeginDragDropTarget()) return;
+    for (const char* type : {asset_drag_payload, asset_folder_payload}) {
+        const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(type);
+        if (payload == nullptr) continue;
+        const std::string dropped(static_cast<const char*>(payload->Data));
+        const fs::path    from(std::u8string(dropped.begin(), dropped.end()));
+        const std::string from_rel = rel_of(c, from);
+        const std::string to_rel = target_rel + "/" + utf8(from.filename());
+        if (c.ops.available()) {
+            if (asset_move(c.ops, from_rel, to_rel)) c.s.dirty = true;
+        } else {
+            ui::notify(ui::ToastKind::warning, "Stop the scene to move assets");
+        }
+    }
+    ImGui::EndDragDropTarget();
+}
+
+// Shared item behaviour: select, drag source and drop target, double-click, context
+// menu, tooltip. Returns true when the item asks to open a folder.
+bool item_behaviour(Ctx& c, const Entry& e, const AssetTypeInfo& type) {
+    std::string&      instantiate = c.instantiate;
+    const std::string rel = rel_of(c, e.path);
     bool open_folder = false;
-    if (!e.is_dir && ImGui::BeginDragDropSource()) {
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Left) || ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+        c.s.ops.selected = rel;
+        c.s.ops.selected_is_dir = e.is_dir;
+    }
+    if (ImGui::BeginDragDropSource()) {
         const std::string path = utf8(e.path);
-        ImGui::SetDragDropPayload(asset_drag_payload, path.c_str(), path.size() + 1);
+        ImGui::SetDragDropPayload(e.is_dir ? asset_folder_payload : asset_drag_payload, path.c_str(), path.size() + 1);
         ImGui::TextUnformatted(ui::label(type.icon, e.name).c_str());
         if (type.kind == AssetKind::model) {
             ui::text_secondary("Drop on the viewport to place it");
+        } else if (c.ops.available()) {
+            ui::text_secondary("Drop on a folder to move it");
         }
         ImGui::EndDragDropSource();
     }
+    if (e.is_dir) accept_move_drop(c, rel);
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         if (e.is_dir) {
             open_folder = true;
@@ -184,6 +226,24 @@ bool item_behaviour(const Entry& e, const AssetTypeInfo& type, std::string& inst
         if (ImGui::MenuItem(ui::label(icon::copy, "Copy Path").c_str())) {
             ImGui::SetClipboardText(utf8(e.path).c_str());
         }
+        ImGui::Separator();
+        const bool can = c.ops.available();
+        if (ImGui::MenuItem(ui::label(icon::pencil, "Rename...").c_str(), "F2", false, can)) {
+            begin_rename(c.s.ops, rel, e.is_dir);
+        }
+        if (ImGui::MenuItem(ui::label(icon::copy, "Duplicate").c_str(), nullptr, false, can)) {
+            if (asset_duplicate(c.ops, c.s.ops, rel)) c.s.dirty = true;
+        }
+        if (ImGui::MenuItem(ui::label(icon::trash_2, "Delete").c_str(), "Del", false, can)) {
+            if (asset_delete(c.ops, c.s.ops, rel, false)) c.s.dirty = true;
+        }
+        if (!can && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("Stop the scene to change assets");
+        }
+        if (ImGui::MenuItem(ui::label(icon::link, "Show References").c_str())) {
+            c.s.ops.show_references = true;
+        }
+        ImGui::Separator();
         if (ImGui::MenuItem(ui::label(icon::folder_tree, "Show in File Manager").c_str())) {
             const fs::path dir = e.is_dir ? e.path : e.path.parent_path();
             (void)SDL_OpenURL(("file://" + utf8(dir)).c_str());
@@ -202,7 +262,9 @@ bool item_behaviour(const Entry& e, const AssetTypeInfo& type, std::string& inst
     return open_folder;
 }
 
-void draw_grid(AssetBrowserState& s, const fs::path& root, std::string& instantiate) {
+void draw_grid(Ctx& c) {
+    AssetBrowserState& s = c.s;
+    const fs::path&    root = c.root;
     const float tile = ui::scaled(s.tile);
     const float gap = ui::scaled(ui::Spacing::xs);
     const float avail = ImGui::GetContentRegionAvail().x;
@@ -219,10 +281,11 @@ void draw_grid(AssetBrowserState& s, const fs::path& root, std::string& instanti
         const ImVec2 p = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton("##tile", ImVec2(tile, icon_h + label_h));
         const bool hovered = ImGui::IsItemHovered();
-        if (item_behaviour(e, type, instantiate)) go = e.path.lexically_relative(root);
+        if (item_behaviour(c, e, type)) go = e.path.lexically_relative(root);
+        const bool selected = s.ops.selected == rel_of(c, e.path);
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        if (hovered) {
-            dl->AddRectFilled(p, ImVec2(p.x + tile, p.y + icon_h + label_h), ui::to_u32(t.bg3),
+        if (hovered || selected) {
+            dl->AddRectFilled(p, ImVec2(p.x + tile, p.y + icon_h + label_h), ui::to_u32(selected ? t.selection : t.bg3),
                               ui::scaled(ui::Radius::md));
         }
         {
@@ -255,7 +318,9 @@ void draw_grid(AssetBrowserState& s, const fs::path& root, std::string& instanti
     if (!go.empty()) navigate(s, go);
 }
 
-void draw_list(AssetBrowserState& s, const fs::path& root, std::string& instantiate) {
+void draw_list(Ctx& c) {
+    AssetBrowserState& s = c.s;
+    const fs::path&    root = c.root;
     const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
                                   ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY |
                                   ImGuiTableFlags_SizingStretchProp;
@@ -275,11 +340,11 @@ void draw_list(AssetBrowserState& s, const fs::path& root, std::string& instanti
         ImGui::AlignTextToFramePadding();
         ui::text_colored(kind_tint(type.kind), ui::ic(type.icon));
         ImGui::SameLine();
-        ImGui::Selectable(e.name.c_str(), false,
+        ImGui::Selectable(e.name.c_str(), s.ops.selected == rel_of(c, e.path),
                           ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick |
                               ImGuiSelectableFlags_AllowOverlap,
                           ImVec2(0.0F, ImGui::GetFrameHeight() - ImGui::GetStyle().CellPadding.y * 2.0F));
-        if (item_behaviour(e, type, instantiate)) go = e.path.lexically_relative(root);
+        if (item_behaviour(c, e, type)) go = e.path.lexically_relative(root);
         ImGui::TableSetColumnIndex(1);
         ui::text_secondary(e.is_dir ? "Folder" : type.label);
         ImGui::TableSetColumnIndex(2);
@@ -293,7 +358,8 @@ void draw_list(AssetBrowserState& s, const fs::path& root, std::string& instanti
     if (!go.empty()) navigate(s, go);
 }
 
-void breadcrumbs(AssetBrowserState& s) {
+void breadcrumbs(Ctx& c) {
+    AssetBrowserState& s = c.s;
     const ui::Theme& t = ui::tokens();
     if (ui::icon_button("home", icon::house, "Project asset roots")) navigate(s, {});
     fs::path acc;
@@ -307,6 +373,7 @@ void breadcrumbs(AssetBrowserState& s) {
         ImGui::SameLine(0.0F, ui::scaled(2.0F));
         const std::string label = utf8(part) + "##crumb" + utf8(acc);
         if (ui::button(label.c_str(), ui::ButtonKind::ghost)) go = acc;
+        accept_move_drop(c, utf8(acc)); // drop on a crumb: move up into that folder
         any = true;
     }
     if (any && !go.empty() && go != s.dir) navigate(s, go);
@@ -394,7 +461,7 @@ AssetTypeInfo asset_type(const fs::path& path, bool is_directory) {
 }
 
 void draw_asset_browser(const std::string& project_root, std::string& instantiate_request,
-                        AssetBrowserState& state, const char* window_name, bool* open) {
+                        AssetBrowserState& state, const char* window_name, bool* open, const AssetBrowserOps& ops) {
     if (open != nullptr && !*open) return;
     if (!ImGui::Begin(window_name, open)) {
         ImGui::End();
@@ -409,8 +476,9 @@ void draw_asset_browser(const std::string& project_root, std::string& instantiat
     const float search_w = ui::scaled(196.0F);
     const float right = search_w + ImGui::GetFrameHeight() * 3.0F + ui::scaled(2.0F) * 2.0F +
                         style.ItemSpacing.x + style.WindowPadding.x;
+    Ctx ctx{state, root, ops, instantiate_request};
     ImGui::BeginGroup();
-    breadcrumbs(state);
+    breadcrumbs(ctx);
     ImGui::EndGroup();
     ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - right));
     if (ui::search_field("asset_search", state.filter, "Search assets", search_w)) {
@@ -427,6 +495,36 @@ void draw_asset_browser(const std::string& project_root, std::string& instantiat
     ImGui::Separator();
 
     refresh(state, root);
+    // Keys on the selection while this panel has focus (and no text is being typed).
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput &&
+        !state.ops.selected.empty()) {
+        if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) {
+            if (ops.available()) begin_rename(state.ops, state.ops.selected, state.ops.selected_is_dir);
+        } else if (ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
+            if (ops.available() && asset_delete(ops, state.ops, state.ops.selected, false)) state.dirty = true;
+        }
+    }
+    draw_asset_popups(ops, state.ops);
+    if (ImGui::BeginTabBar("##asset_tabs")) {
+        ImGuiTabItemFlags files_flags = ImGuiTabItemFlags_None;
+        ImGuiTabItemFlags refs_flags = ImGuiTabItemFlags_None;
+        if (state.ops.show_references) refs_flags |= ImGuiTabItemFlags_SetSelected; // "Show References" in the menu
+        state.ops.show_references = false;
+        if (ImGui::BeginTabItem(ui::label(icon::folder, "Files").c_str(), nullptr, files_flags)) {
+            state.ops.references_visible = false;
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem(ui::label(icon::link, "References").c_str(), nullptr, refs_flags)) {
+            state.ops.references_visible = true;
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+    if (state.ops.references_visible) {
+        draw_references_tab(ops, state.ops, root);
+        ImGui::End();
+        return;
+    }
     ImGui::BeginChild("##content", ImVec2(0.0F, 0.0F), ImGuiChildFlags_None);
     if (state.entries.empty()) {
         if (!state.filter.empty()) {
@@ -440,9 +538,9 @@ void draw_asset_browser(const std::string& project_root, std::string& instantiat
                                   "Add files on disk; the view rescans every few seconds.");
         }
     } else if (state.grid) {
-        draw_grid(state, root, instantiate_request);
+        draw_grid(ctx);
     } else {
-        draw_list(state, root, instantiate_request);
+        draw_list(ctx);
     }
     ImGui::EndChild();
     ImGui::End();

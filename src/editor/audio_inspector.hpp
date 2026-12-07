@@ -4,6 +4,8 @@
 // inspector.cpp's ComponentInspector specialisations delegate here so the
 // inspector file stays within the size rule.
 
+#include <filesystem>
+
 #include <entt/entity/fwd.hpp>
 
 namespace engine::scene {
@@ -16,7 +18,7 @@ namespace engine::editor {
 // Clip / bus / mix / 3D falloff fields plus Play / Pause / Stop preview
 // buttons (they set AudioSource::command; the audio system plays the sound
 // in edit mode too, so a clip can be auditioned without entering Play).
-void draw_audio_source(scene::AudioSource& source);
+void draw_audio_source(scene::AudioSource& source, const std::filesystem::path& project_root);
 
 // "active" with radio semantics: activating one listener deactivates the rest.
 void draw_audio_listener(entt::registry& registry, entt::entity entity,

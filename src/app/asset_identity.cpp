@@ -39,6 +39,7 @@ void attach_asset_identity(engine::asset::AssetManager& assets, const std::files
                           records.error().message);
         return;
     }
+    db->empty_trash(); // what the last session deleted: its undo history is gone with it (E2.5)
     engine::asset_db::ScanOptions options;
     options.builtin_root = data_root;
     const auto stats = db->scan(options);

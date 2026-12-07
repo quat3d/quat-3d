@@ -210,6 +210,17 @@ by hand. `scene_references` reports GUID and path.
 - **Scenes**: a missing reference shows as a red field with its last path;
   *Relink* picks a replacement and rewrites the reference.
 
+**As built (E2.5).** `AssetDatabase::move / trash / restore / duplicate`
+(`asset_ops.cpp`) work file by file through `core::rename_confined` (a folder
+move lists its files, creates the target folders, renames each, undoes the
+renames on a failure and removes the emptied source folders); delete is a move
+into `.quat/trash/<id>/`, which is what makes it undoable, and the trash is
+emptied at the next start. `engine/asset_db/asset_commands.hpp` wraps each as a
+`core::Command`. A move also records the old path as an alias of the GUID for
+the session, so a scene loaded before the move saves a GUID, not a dead path.
+The referrer check for delete lives in the scene layer
+(`engine/scene/asset_ops_api.hpp`), beside `asset.references`.
+
 ## 7. Remote, Lua and MCP surface
 
 | Remote method | Params | Result |

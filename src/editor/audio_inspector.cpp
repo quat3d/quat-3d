@@ -30,15 +30,17 @@ namespace {
     return "stopped";
 }
 
-void audio_source_rows(scene::AudioSource& source) {
+void audio_source_rows(scene::AudioSource& source, const std::filesystem::path& project_root) {
     const scene::AudioSource d{};
     // Commit the path on Enter / focus loss only: every keystroke would
     // otherwise reload (and fail to load) a half-typed file name.
-    (void)ui::prop_text("Clip", source.clip,
-                        {.reset = d.clip,
-                         .tooltip = "wav / flac / mp3, relative to the project root (or absolute). "
-                                    "Music and ambience stream from disk; sfx and ui decode to memory."},
-                        /*commit_on_enter=*/true);
+    static constexpr std::array<std::string_view, 4> exts = {".wav", ".flac", ".mp3", ".ogg"};
+    const ui::AssetSpec spec{.root = project_root, .extensions = exts};
+    (void)ui::prop_asset("Clip", source.clip, spec,
+                         {.reset = d.clip,
+                          .tooltip = "wav / flac / mp3, relative to the project root (or absolute). "
+                                     "Music and ambience stream from disk; sfx and ui decode to memory. "
+                                     "Red: the file is missing (Relink picks another)."});
     static constexpr std::array<ui::EnumItem, audio::bus_count> buses = {{
         {static_cast<int>(audio::AudioBus::master), "master", nullptr},
         {static_cast<int>(audio::AudioBus::music), "music", "Streams from disk"},
@@ -82,9 +84,9 @@ void audio_source_rows(scene::AudioSource& source) {
 
 } // namespace
 
-void draw_audio_source(scene::AudioSource& source) {
+void draw_audio_source(scene::AudioSource& source, const std::filesystem::path& project_root) {
     if (ui::begin_property_grid("audio-source")) {
-        audio_source_rows(source);
+        audio_source_rows(source, project_root);
         ui::end_property_grid();
     }
     // The preview transport: sets the command the audio system consumes.

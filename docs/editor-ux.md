@@ -12,8 +12,10 @@ commands) and `src/editor/panels/` (panels rebuilt on the kit).
 `ENGINE_EDITOR=ON` build under Xvfb + lavapipe at 1600x900 and writes one PNG
 per state: `default`, `inspector` (an entity selected), `assets` (asset
 browser in front) and `behaviour` (behaviour editor in front). The states
-come from two startup hooks: `QUAT_EDITOR_SELECT=<entity name>` and
-`QUAT_EDITOR_FOCUS=<panel title>`; `QUAT_WINDOW_SIZE=<w>x<h>` sets the window
+come from startup hooks: `QUAT_EDITOR_SELECT=<entity name>`,
+`QUAT_EDITOR_FOCUS=<panel title>`, and `QUAT_EDITOR_ASSET=<project-relative
+path>` (selects an asset; with `QUAT_EDITOR_ASSET_TAB=references` the
+References tab shows); `QUAT_WINDOW_SIZE=<w>x<h>` sets the window
 size. `QUAT_SCREENSHOT` copies the presented swapchain image, so the capture
 is the whole editor window with the UI drawn.
 
@@ -164,7 +166,7 @@ these and take colours and sizes from the tokens.
 | `prop_vec2/3/4` | One drag field per axis with a 3 px X/Y/Z colour stripe (tokens `axis_*`) and an axis tooltip. |
 | `prop_color3/4` | Float colour editor (alpha bar and checkerboard preview for RGBA; HDR option). |
 | `prop_enum` | Combo from a `{value, label, tooltip}` table; typed overload for enum classes. |
-| `prop_asset` | Project-relative path field, drop target for files dragged from the asset browser, and a browse button listing matching project files with a filter. |
+| `prop_asset` | Project-relative path field, drop target for files dragged from the asset browser, and a browse button listing matching project files with a filter. A path whose file is missing shows red with its last path and the button becomes **Relink** (pick a replacement; saving writes the new reference). |
 | `prop_text`, `prop_value`, `prop_note`, `prop_separator` | Text (optionally commit-on-Enter), read-only value (optionally monospace), a hint in the value column, a titled sub-group. |
 | `component_header` | Full-width header: chevron, optional enable checkbox, icon, SemiBold title, and a ⋮ button (also right-click) with Reset to defaults / Copy values / Paste values / Remove component. |
 | `section_header` | Plain collapsing section for panels such as Renderer and Stats. |
@@ -304,7 +306,12 @@ another application mid-drag ends the look without moving the pointer.
   two-line names) and list (name / type / size) views, recursive search, drag
   any file (glTF onto the viewport places it), double-click to open a folder
   or place a model, a context menu with Place in Scene / Copy Path / Show in
-  File Manager (`SDL_OpenURL`), and empty states for an empty folder, no
+  File Manager (`SDL_OpenURL`), **Rename / Duplicate / Delete / Show References**
+  (E2.5: through the asset database as undoable steps, F2 and Delete work on the
+  selection; dragging a file or folder onto a folder tile or a breadcrumb moves
+  it, its `.meta` with it; delete refuses while a scene or script references the
+  asset, lists the referrers and asks before forcing; `.meta` files are hidden),
+  a **References** tab listing what names the selected asset, and empty states for an empty folder, no
   results and no asset folders. Listings are cached and refreshed on
   navigation, search or every two seconds instead of every frame, and
   confined to the project: a folder path that is absolute, contains `..` or

@@ -14,12 +14,17 @@
 #include <string_view>
 #include <vector>
 
+#include "asset_browser_ops.hpp"
+
 namespace engine::editor {
 
 // Payload type for asset drag-and-drop (UTF-8 path string): the Viewport
 // panel places glTF files, asset fields accept matching files. Same value as
 // ui::k_asset_payload.
 inline constexpr const char* asset_drag_payload = "QUAT_ASSET_PATH";
+// Payload type of a folder dragged inside the browser (absolute UTF-8 path): only
+// the browser's folders and breadcrumbs accept it, so no asset field takes a folder.
+inline constexpr const char* asset_folder_payload = "QUAT_ASSET_FOLDER";
 
 // What a file is, from its extension.
 enum class AssetKind : std::uint8_t { folder, model, texture, shader, scene, audio, font, text, other };
@@ -48,6 +53,8 @@ struct AssetBrowserState {
     std::string                           cached_filter;
     std::chrono::steady_clock::time_point cached_at{};
     bool                                  dirty = true;
+    // E2.5: selection, rename / delete dialogs, the References tab.
+    AssetOpsState                         ops;
 };
 
 // `root / dir` when project-relative `dir` stays inside the project (no
@@ -66,7 +73,10 @@ list_assets(const std::filesystem::path& root, const std::filesystem::path& dir,
 // Draws the "Assets" window (`window_name`, closable through `open`).
 // Double-clicking a glTF/GLB writes its absolute path into
 // `instantiate_request`; the frame loop consumes it.
+// `ops` lets the panel rename, move, duplicate and delete assets (undoable, through
+// the asset database); the default draws those actions disabled.
 void draw_asset_browser(const std::string& project_root, std::string& instantiate_request,
-                        AssetBrowserState& state, const char* window_name, bool* open);
+                        AssetBrowserState& state, const char* window_name, bool* open,
+                        const AssetBrowserOps& ops = {});
 
 } // namespace engine::editor

@@ -311,6 +311,24 @@ Details the contract leaves open, as implemented:
   match the extension, over 64 KiB, a link out of the project) are reported
   in `warnings` and never overwritten. The same calls are the quat-mcp tools
   `asset_info`, `asset_mint`, `asset_resolve` and the Lua `assets` table.
+  **Moving and deleting (E2.5).** `asset.move {from, to}` moves or renames a
+  file or folder (`{moved: [{guid?, from, to}], moved_total}`): each file and
+  its `.meta` travel together, both or neither (a failure puts back what was
+  moved), and since scenes hold GUIDs nothing else is rewritten. A file keeps
+  its kind (the extension), nothing is overwritten, and a `.gltf` that names
+  external buffers or images cannot leave their folder (move the folder).
+  Within a session an old path still resolves to the moved asset
+  (`stale_hint`), so a scene loaded before the move saves its GUID.
+  `asset.duplicate {from, to}` copies with fresh GUIDs and the same import
+  settings (`{created: [...]}`). `asset.delete {path | guid, force?}` refuses
+  while scenes or scripts reference the asset and answers `{deleted: false,
+  referenced_by: {scenes: [{scene, sites}], scripts}}` with nothing touched;
+  `force: true` deletes anyway (`{deleted: true, assets, trash}`). Deleted files
+  wait in `.quat/trash/<trash>/` until the engine next starts (they feed the
+  editor's undo). quat-mcp: `asset_move` and `asset_delete` are destroy-class
+  tools, `asset_duplicate` a write; Lua: `assets.move`, `assets.duplicate`,
+  `assets.delete`. The editor's asset browser offers the same as undoable
+  steps ([`editor-ux.md`](editor-ux.md)).
   `asset.references {path | guid}` lists the scene fields (by entity and field)
   and scripts that name an asset; `asset.migrate {dry_run? = true}` gives every
   asset a `.meta` and rewrites scene files to format 3 (the `quat-assets
@@ -601,6 +619,9 @@ values. Unknown fields are errors (they name the known fields).
 | `asset.list` | `{kind?: model\|animation\|texture\|hdri\|audio\|scene\|data\|shader\|script\|lut\|font\|text\|other\|any, under?, glob?, limit?=1000}` | `{assets:[{path, kind, bytes, guid?, animations?}], searched:[folders], truncated?, unchecked?}` |
 | `asset.info` | `{path \| guid}` | `{guid, path, kind, managed, import, folder?, warnings?}`; no `.meta`: `{managed:false, guid:null}` |
 | `asset.mint` | `{path}` | `{guid, path, kind, created}`; writes the `.meta` (idempotent) |
+| `asset.move` | `{from, to}` | `{moved:[{guid?, from, to}], moved_total}`; file or folder, `.meta` carried along, nothing overwritten |
+| `asset.duplicate` | `{from, to}` | `{created:[{guid, from, to}], created_total}`; fresh GUIDs, same import settings |
+| `asset.delete` | `{path \| guid, force?}` | `{deleted:true, path, assets:[{guid?, path}], trash}`, or `{deleted:false, referenced_by:{scenes, scripts}}` while referenced (nothing touched) |
 | `asset.references` | `{path \| guid}` | `{guid?, path, scenes:[{scene, sites:[...]}], scripts:[...], truncated?}` |
 | `asset.migrate` | `{dry_run? = true}` | `{dry_run, changed, minted, minted_total, scenes:[{path, version_from, references}], scenes_total, warnings}`; false writes `.meta` files and format-3 scenes (idempotent) |
 | `asset.resolve` | `{refs:[path \| "guid:<hex>" \| {guid?, path?}]}` | `{resolved:[{guid, path, state: ok\|stale_hint\|missing, managed, kind?}]}` |

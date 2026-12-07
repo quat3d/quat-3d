@@ -161,6 +161,9 @@ void EditorLayer::set_selected(entt::entity entity) {
 void EditorLayer::focus_panel(std::string title) {
     if (shell_ != nullptr) shell_->focus_panel(std::move(title));
 }
+void EditorLayer::select_asset(std::string path, bool show_references) {
+    if (shell_ != nullptr) shell_->select_asset(std::move(path), show_references);
+}
 void EditorLayer::notify(NoticeKind kind, std::string text) {
     if (shell_ != nullptr) shell_->notify(kind, std::move(text));
 }

@@ -17,6 +17,7 @@ if(ENGINE_EDITOR)
         time_of_day_panel.cpp
         season_panel.cpp
         asset_browser.cpp
+        asset_browser_ops.cpp
         animation_preview.cpp
         physics_debug.cpp
         mouse_look.cpp

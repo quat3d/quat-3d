@@ -634,6 +634,9 @@ with a GUID that survives rename and move. Failures raise a Lua error.
 |---|---|
 | `assets.info{path}` or `assets.info{guid}` | `{guid, path, kind, managed, import, folder?, warnings?}`; a file without a `.meta` is `{managed = false, path, kind}` (`guid` is nil). |
 | `assets.mint{path}` | `{guid, path, kind, created}`; writes the `.meta` (idempotent). |
+| `assets.move{from, to}` | `{moved = {{guid, from, to}, ...}, moved_total}`: moves or renames a file or folder with its `.meta`; nothing is overwritten. |
+| `assets.duplicate{from, to}` | `{created = {{guid, from, to}, ...}}`: a copy with fresh GUIDs. |
+| `assets.delete{path, force = false}` | `{deleted = true, ...}`, or `{deleted = false, referenced_by = {scenes, scripts}}` while something references it; `force = true` deletes anyway. |
 | `assets.references{path}` or `{guid}` | `{guid?, path, scenes = {{scene, sites = {...}}, ...}, scripts = {...}, truncated?}`: the scene fields and scripts that name the asset. |
 | `assets.migrate{dry_run = true}` | `{dry_run, changed, minted, minted_total, scenes, scenes_total, warnings}`: gives every asset a `.meta` and rewrites scene files to format 3; `dry_run = false` writes. Idempotent. |
 | `assets.resolve{refs = {"assets/a.png", "guid:<hex>", {guid = "...", path = "..."}}}` | `{resolved = {{guid, path, state, managed, kind}, ...}}`; `state` is `"ok"`, `"stale_hint"` (found, the path hint is out of date) or `"missing"`. |

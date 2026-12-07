@@ -11,8 +11,8 @@ struct ComponentInspector<scene::AudioSource> {
     static constexpr const char* title = "Audio Source";
     static constexpr const char* codec = "audio_source";
     static constexpr const char* icon = icon::volume_2;
-    static void draw(entt::registry&, entt::entity, scene::AudioSource& source) {
-        draw_audio_source(source);
+    static void draw(entt::registry&, entt::entity, scene::AudioSource& source, const panels::InspectorState& state) {
+        draw_audio_source(source, state.project_root);
     }
 };
 
