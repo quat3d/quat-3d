@@ -71,6 +71,12 @@ TEST(ModelImport, AFlagOverridesAStoredSettingAndSaysSo) {
     EXPECT_NE(overridden[0].find("assets/m.glb.meta"), std::string::npos) << overridden[0];
     EXPECT_EQ(r->settings["lods"], 2);
     EXPECT_EQ(r->settings["colliders"], "none");
+    // A float flag equals the same number stored: --lod-ratio 0.3 is not an override of a stored 0.3.
+    overridden.clear();
+    auto same = engine::cook::overlay_model_import(json{{"lod_ratio", {0.3, 0.2}}, {"simplify", 0.3}},
+                                                   json{{"lod_ratio", {0.3F, 0.2F}}, {"simplify", 0.3F}}, "m.meta", overridden);
+    ASSERT_TRUE(same.has_value()) << same.error().message;
+    EXPECT_TRUE(overridden.empty()) << overridden[0];
     // A flag value outside the schema is an error, like a stored one.
     overridden.clear();
     EXPECT_FALSE(engine::cook::overlay_model_import(json::object(), json{{"lods", 9}}, "x.meta", overridden).has_value());

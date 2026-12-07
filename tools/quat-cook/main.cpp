@@ -58,7 +58,9 @@ constexpr std::string_view k_usage =
     "usage: quat-cook --check --project <dir> [--asset <path>]\n"
     "  compares each cooked model under <dir>/cooked/ (or the one --asset names) with its\n"
     "  stamp; prints one line per model (cooked, stale, uncooked); exits 0 when none\n"
-    "  is stale, 1 when one is (or the named one is not cooked), 2 on an error\n"
+    "  is stale, 1 when one is (or the named one is not cooked), 2 on an error;\n"
+    "  a model cooked with flags other than its stored settings (--no-mips, ...) reads\n"
+    "  stale here: the check compares with what the .meta alone would cook\n"
     "\n"
     "usage: quat-cook --terrain-layer <output-dir> --albedo <img> --normal <img>\n"
     "                 [--arm <img> | --roughness <img> --ao <img>] [--height <img>]\n"
@@ -395,6 +397,37 @@ int cook_model_cli(int argc, char** argv) {
     for (const std::string& line : overridden) std::fprintf(stderr, "quat-cook: %s\n", line.c_str());
     engine::cook::apply_model_import(effective->import, o);
 
+    // --stamp: the stamp is the state of the inputs BEFORE the cook (the source, the files it names, the
+    // settings, the other flags), written only after it succeeded; a stale old one is removed first, so a
+    // cook that dies leaves no stamp that vouches for a half-written output.
+    std::expected<std::string, engine::core::Error> stamp_text = std::string();
+    if (stamp) {
+        if (project.empty()) return usage_error("--stamp needs --project");
+        // Flags that change the output without being import settings are part of the stamp.
+        json extra = json::array();
+        for (int i = 3; i < argc; ++i) {
+            const std::string_view arg = argv[i];
+            static constexpr std::string_view valueless[] = {"--stamp", "--no-mips", "--no-textures", "--no-optimize",
+                                                              "--no-quantize", "--no-compress"};
+            static constexpr std::string_view import_flags[] = {"--simplify", "--lods", "--lod-ratio", "--blend-to-mask",
+                                                                 "--project", "--asset-root", "--threads"};
+            const bool is_valueless = std::find(std::begin(valueless), std::end(valueless), arg) != std::end(valueless);
+            const bool skip = std::find(std::begin(import_flags), std::end(import_flags), arg) != std::end(import_flags);
+            if (is_valueless && arg != "--stamp") extra.push_back(std::string(arg));
+            if (!is_valueless && i + 1 < argc) {
+                if (!skip) extra.push_back(std::string(arg) + " " + argv[i + 1]);
+                ++i;
+            }
+        }
+        stamp_text = engine::asset_db::model_cook_stamp(project, asset_path, effective->settings, extra.empty() ? json() : extra);
+        if (!stamp_text) {
+            std::fprintf(stderr, "quat-cook: %s\n", stamp_text.error().message.c_str());
+            return 1;
+        }
+        std::error_code remove_ec;
+        fs::remove(engine::asset_db::cook_stamp_path(argv[2]), remove_ec);
+    }
+
     const auto start = std::chrono::steady_clock::now();
     auto stats = engine::cook::cook_gltf(argv[1], argv[2], o);
     if (!stats) {
@@ -416,27 +449,8 @@ int cook_model_cli(int argc, char** argv) {
                 static_cast<unsigned long long>(stats->mesh_bytes_after),
                 static_cast<unsigned long long>(stats->triangles_before),
                 static_cast<unsigned long long>(stats->triangles_after));
-    if (stamp) {
-        if (project.empty()) return usage_error("--stamp needs --project");
-        // Flags that change the output without being import settings are part of the stamp.
-        json extra = json::array();
-        for (int i = 3; i < argc; ++i) {
-            const std::string_view arg = argv[i];
-            static constexpr std::string_view valueless[] = {"--stamp", "--no-mips", "--no-textures", "--no-optimize",
-                                                              "--no-quantize", "--no-compress"};
-            static constexpr std::string_view import_flags[] = {"--simplify", "--lods", "--lod-ratio", "--blend-to-mask",
-                                                                 "--project", "--asset-root", "--threads"};
-            const bool is_valueless = std::find(std::begin(valueless), std::end(valueless), arg) != std::end(valueless);
-            const bool skip = std::find(std::begin(import_flags), std::end(import_flags), arg) != std::end(import_flags);
-            if (is_valueless && arg != "--stamp") extra.push_back(std::string(arg));
-            if (!is_valueless && i + 1 < argc) {
-                if (!skip) extra.push_back(std::string(arg) + " " + argv[i + 1]);
-                ++i;
-            }
-        }
-        auto text = engine::asset_db::model_cook_stamp(project, asset_path, effective->settings, extra.empty() ? json() : extra);
-        auto written = text ? engine::asset_db::write_cook_stamp(argv[2], *text)
-                            : std::expected<void, engine::core::Error>(std::unexpected(text.error()));
+    if (stamp) { // the stamp read before the cook: a source edited meanwhile is then stale, not current
+        auto written = engine::asset_db::write_cook_stamp(argv[2], *stamp_text);
         if (!written) {
             std::fprintf(stderr, "quat-cook: %s\n", written.error().message.c_str());
             return 1;

@@ -111,9 +111,11 @@ TEST(SetImport, RejectsBadArgumentsPrecisely) {
     auto unknown_guid = asset_set_import(f.db, json{{"guid", guid_to_string(guid_n(99))}, {"import", json::object()}});
     ASSERT_FALSE(unknown_guid.has_value());
     EXPECT_EQ(unknown_guid.error().kind, ApiError::Kind::not_found);
-    auto recook = asset_set_import(f.db, json{{"path", "assets/t.png"}, {"import", json::object()}, {"recook", true}});
+    const std::string texture_meta = f.p.read("assets/t.png.meta");
+    auto              recook = asset_set_import(f.db, json{{"path", "assets/t.png"}, {"import", {{"max_size", 512}}}, {"recook", true}});
     ASSERT_FALSE(recook.has_value()) << "only models are cooked";
     EXPECT_NE(recook.error().message.find("recook"), std::string::npos);
+    EXPECT_EQ(f.p.read("assets/t.png.meta"), texture_meta) << "an error response writes nothing";
 }
 
 TEST(SetImport, ACookedModelGoesStaleWhenItsSettingsChangeAndCookedAgainWhenStamped) {

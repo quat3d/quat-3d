@@ -215,6 +215,8 @@ std::expected<Json, ApiError> asset_set_import(AssetDatabase& db, const Json& pa
                                                 : "path: no asset '" + *normal + "' under the asset roots"});
         }
     }
+    // Refuse before anything is written: an error response leaves the meta as it was.
+    if (recook && !is_model(entry->type)) return invalid("recook: only models are cooked");
     const auto stored = db.set_import(entry->guid, *import);
     if (!stored) {
         // A schema problem is the caller's to correct; anything else is a failure.
@@ -225,7 +227,6 @@ std::expected<Json, ApiError> asset_set_import(AssetDatabase& db, const Json& pa
              {"import", stored->import}, {"changed", stored->changed}, {"stale", false}};
     add_import_view(out, db.project_root(), *entry, stored->import);
     if (recook) {
-        if (!is_model(entry->type)) return invalid("recook: only models are cooked");
         // A long cook runs as a job (asset.cook_job); the settings are already stored.
         if (auto job = CookJobs::instance().start(db.project_root(), entry->path)) {
             out["job"] = CookJobs::instance().status(*job);

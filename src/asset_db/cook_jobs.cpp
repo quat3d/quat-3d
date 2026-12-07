@@ -166,15 +166,18 @@ std::expected<std::string, core::Error> CookJobs::start(const fs::path& project_
                 if (text.size() > k_output_tail) text = text.substr(text.size() - k_output_tail);
                 return text;
             };
-            if (raw->cancel_requested) {
+            if (result && result->succeeded()) { // a cancel that came too late: the cook finished, keep its result
+                raw->output = tail(result->output);
+                raw->state = State::done;
+            } else if (raw->cancel_requested) {
                 raw->state = State::cancelled;
             } else if (!result) {
                 raw->state = State::failed;
                 raw->error = result.error().message;
             } else {
                 raw->output = tail(result->output);
-                raw->state = result->succeeded() ? State::done : State::failed;
-                if (!result->succeeded()) raw->error = "quat-cook exited with code " + std::to_string(result->exit_code);
+                raw->state = State::failed;
+                raw->error = "quat-cook exited with code " + std::to_string(result->exit_code);
             }
             impl->changed.notify_all();
         });

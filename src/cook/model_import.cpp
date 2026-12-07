@@ -1,6 +1,9 @@
 #include "engine/cook/model_import.hpp"
 
 #include <algorithm>
+#include <array>
+#include <charconv>
+#include <cstdlib>
 
 #include "engine/asset_db/asset_meta.hpp"
 #include "engine/core/confined_file.hpp"
@@ -20,6 +23,21 @@ constexpr std::size_t k_max_models = 100'000;
     return ext == ".gltf" || ext == ".glb";
 }
 
+// A flag's float the way a stored one is written (the shortest decimal that reads back as
+// the same float, as asset_db's canonical_import does), so --lod-ratio 0.3 equals a stored
+// 0.3 instead of a float's 0.30000001192...
+[[nodiscard]] json as_stored(const json& v) {
+    if (v.is_array()) {
+        json out = json::array();
+        for (const json& item : v) out.push_back(as_stored(item));
+        return out;
+    }
+    if (!v.is_number_float()) return v;
+    std::array<char, 32> buf{};
+    const auto           r = std::to_chars(buf.data(), buf.data() + buf.size(), static_cast<float>(v.get<double>()));
+    return json(std::strtod(std::string(buf.data(), r.ptr).c_str(), nullptr));
+}
+
 } // namespace
 
 std::expected<json, core::Error> read_stored_import(const fs::path& project_root, std::string_view asset_path) {
@@ -33,7 +51,9 @@ std::expected<json, core::Error> read_stored_import(const fs::path& project_root
 }
 
 std::expected<EffectiveImport, core::Error>
-overlay_model_import(const json& stored, const json& flags, std::string_view meta_path, std::vector<std::string>& overridden) {
+overlay_model_import(const json& stored, const json& flags_in, std::string_view meta_path, std::vector<std::string>& overridden) {
+    json flags = json::object();
+    for (const auto& [key, value] : flags_in.items()) flags[key] = as_stored(value);
     json merged = stored.is_object() ? stored : json::object();
     for (const auto& [key, value] : flags.items()) {
         const auto it = merged.find(key);

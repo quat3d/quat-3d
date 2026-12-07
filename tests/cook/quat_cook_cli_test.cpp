@@ -73,6 +73,21 @@ TEST(QuatCookCli, TheMetaSettingsDriveTheCookAndTheStampRecordsIt) {
     EXPECT_NE(check.output.find("assets/m.gltf: cooked"), std::string::npos) << check.output;
 }
 
+TEST(QuatCookCli, AFailedCookLeavesNoStampThatVouchesForTheOldOutput) {
+    Fixture f;
+    const fs::path out = f.p.path() / "cooked/assets/m.gltf";
+    fs::create_directories(out.parent_path());
+    ASSERT_EQ(quat_cook({path(f.p.path() / "assets/m.gltf"), path(out), "--project", path(f.p.path()), "--stamp"}).code, 0);
+    ASSERT_TRUE(fs::exists(engine::asset_db::cook_stamp_path(out)));
+    // The next cook dies (the source is no glTF): the old stamp must not stay beside the old output.
+    f.p.write("assets/m.gltf", "not a gltf");
+    const CookRun failed = quat_cook({path(f.p.path() / "assets/m.gltf"), path(out), "--project", path(f.p.path()), "--stamp"});
+    EXPECT_NE(failed.code, 0) << failed.output;
+    EXPECT_FALSE(fs::exists(engine::asset_db::cook_stamp_path(out)));
+    const CookRun check = quat_cook({"--check", "--project", path(f.p.path())});
+    EXPECT_EQ(check.code, 1) << "the output without a stamp is stale: " << check.output;
+}
+
 TEST(QuatCookCli, AFlagOverridesAStoredSettingAndLogsIt) {
     Fixture f;
     const fs::path out = f.p.path() / "out.gltf";
