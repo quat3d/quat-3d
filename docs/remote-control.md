@@ -288,6 +288,25 @@ Details the contract leaves open, as implemented:
   is fine. quat-cook and the path-only SDK loaders confine to the game
   project holding the file (its `game.json`), else its own folder;
   quat-cook's `--asset-root` widens that.
+- **Prefabs (ROADMAP E3.1, `design/prefabs.md`).** A prefab is a `*.prefab.json` asset
+  (kind `prefab`, with a `.meta` and a GUID): a tree of nodes with stable 8-hex ids (each a
+  component node `{id, parent, name, components}` or an instance node of another prefab
+  `{id, parent, name, prefab, overrides?, added?, removed?, transform?}`), or a **variant**:
+  `{base, overrides?, added?, removed?}`. Caps: 4 MiB, 100 000 nodes, 64 parent levels, 8
+  levels of nesting and variant bases. `prefab.read {prefab, resolved? = false}` answers
+  `{guid, path, variant, document, base?, chain: [{guid, path}], diagnostics?, resolved?}`
+  (`prefab` is a path, `"guid:<hex>"` or `{guid, path}`; the GUID wins over a stale path;
+  `resolved` flattens nested prefabs and bases into `{nodes: [{path, parent?, name,
+  components, origin}], node_count, hash}`; node **paths**: the root is `""`, a child its id,
+  a node inside a nested prefab `"<instance id>/<inner id>"`). `prefab.create_variant {base,
+  path, overrides?: {overrides?, added?, removed?}}` writes a variant and its `.meta`
+  (`{guid, path, base}`); the patch is resolved against the base first and nothing is written
+  for one that does not apply. A component delta merges objects field by field; arrays and
+  scalars replace (whole-array replace, design §13 Q5). An override on a node, component or
+  field the base lacks is kept and reported as an orphan in `diagnostics`. quat-mcp:
+  `prefab_read`, `prefab_create_variant`; Lua: `prefabs.read`, `prefabs.create_variant`
+  (writes project files: not in a packaged player). `quat-pack` follows prefab references
+  (nested prefabs, variant bases, asset references in component bodies and patches).
 - **Asset database (ROADMAP E2.1, [`design/asset-db.md`](design/asset-db.md)).**
   An asset is a file plus a `<file>.meta` sidecar holding a 128-bit **GUID**
   (32 lowercase hex digits), the kind and import settings; the GUID survives
@@ -643,6 +662,8 @@ values. Unknown fields are errors (they name the known fields).
 | `asset.delete` | `{path \| guid, force?}` | `{deleted:true, path, assets:[{guid?, path}], trash}`, or `{deleted:false, referenced_by:{scenes, scripts}}` while referenced (nothing touched) |
 | `asset.set_import` | `{path \| guid, import, recook?}` | `{guid, path, kind, import, changed, settings?, cook?, stale, job?, recook_error?}`; replaces the stored import overrides (validated per kind); `recook` re-cooks a model as a job |
 | `asset.cook_job` | `{id?, cancel?}` | `{id, path, state: running\|done\|failed\|cancelled, error?, output?}`; no `id`: `{jobs:[...]}` |
+| `prefab.read` | `{prefab, resolved? = false}` | `{guid, path, variant, document, base?, chain:[{guid, path}], diagnostics?, resolved?:{nodes:[{path, parent?, name, components, origin}], node_count, hash}}` |
+| `prefab.create_variant` | `{base, path, overrides?:{overrides?, added?, removed?}}` | `{guid, path, base}`; writes `<path>.prefab.json` and its `.meta` |
 | `asset.references` | `{path \| guid}` | `{guid?, path, scenes:[{scene, sites:[...]}], scripts:[...], truncated?}` |
 | `asset.migrate` | `{dry_run? = true}` | `{dry_run, changed, minted, minted_total, scenes:[{path, version_from, references}], scenes_total, warnings}`; false writes `.meta` files and format-3 scenes (idempotent) |
 | `asset.resolve` | `{refs:[path \| "guid:<hex>" \| {guid?, path?}]}` | `{resolved:[{guid, path, state: ok\|stale_hint\|missing, managed, kind?}]}` |

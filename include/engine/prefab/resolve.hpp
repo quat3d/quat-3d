@@ -74,7 +74,8 @@ using PrefabLoader = std::function<std::expected<LoadedPrefab, core::Error>(cons
 // The same for a reference plus a patch: what a scene instance is (E3.2).
 [[nodiscard]] std::expected<ResolvedPrefab, core::Error> resolve_prefab(const PrefabRef& root, const Patch& patch, const PrefabLoader& load);
 
-// Applies `patch` to an already resolved node list (removed, then overrides, then added).
+// Applies `patch` to an already resolved node list (overrides, then removed, then added: a node an
+// override re-parents out of a removed subtree survives).
 // `label` names the file or instance in diagnostics and errors.
 [[nodiscard]] std::expected<void, core::Error> apply_patch(ResolvedPrefab& target, const Patch& patch, std::string_view label);
 

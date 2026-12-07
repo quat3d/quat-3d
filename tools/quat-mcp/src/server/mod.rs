@@ -109,6 +109,7 @@ tool_groups! {
     overlay_tools,
     physics_tools,
     pick_tools,
+    prefab_tools,
     profile_tools,
     project_tools,
     query_tools,

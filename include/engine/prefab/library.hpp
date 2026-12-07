@@ -39,7 +39,7 @@ public:
     void clear();
     [[nodiscard]] std::size_t cached() const;
 
-    // The diagnostics of every prefab resolved so far (orphaned overrides), newest first.
+    // The diagnostics (orphaned overrides) of every prefab in the cache.
     [[nodiscard]] std::vector<Diagnostic> diagnostics() const;
 
     [[nodiscard]] const std::filesystem::path& project_root() const { return root_; }

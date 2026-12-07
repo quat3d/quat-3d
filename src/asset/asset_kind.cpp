@@ -78,7 +78,7 @@ std::optional<AssetKind> asset_kind_from_name(std::string_view name) {
 }
 
 std::array<AssetKind, 15> asset_kinds() {
-    std::array<AssetKind, 14> out{};
+    std::array<AssetKind, 15> out{};
     static_assert(k_names.size() == out.size());
     for (std::size_t i = 0; i < out.size(); ++i) out[i] = k_names[i].kind;
     return out;
