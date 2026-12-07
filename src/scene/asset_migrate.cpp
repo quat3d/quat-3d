@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <set>
 #include <system_error>
 #include <utility>
 
@@ -277,19 +278,34 @@ std::expected<MigrateReport, core::Error> migrate_assets(const fs::path& project
 }
 
 std::expected<AssetReferrers, core::Error> find_asset_referrers(const fs::path& project_root, asset_db::AssetDatabase& db,
-                                                                const std::string& path, const std::vector<std::string>& roots_in) {
-    auto normal = asset_db::normalize_asset_path(path);
-    if (!normal) return std::unexpected(core::Error{"path: " + normal.error()});
+                                                                const std::string& path, const std::vector<std::string>& roots) {
+    return find_referrers_of_any(project_root, db, std::vector<std::string>{path}, roots);
+}
+
+std::expected<AssetReferrers, core::Error> find_referrers_of_any(const fs::path& project_root, asset_db::AssetDatabase& db,
+                                                                 const std::vector<std::string>& paths,
+                                                                 const std::vector<std::string>& roots_in) {
+    if (paths.empty()) return std::unexpected(core::Error{"path: nothing to look for"});
     const std::vector<std::string> roots = roots_in.empty() ? default_roots() : roots_in;
-    AssetReferrers out;
-    out.path = *normal;
-    std::optional<asset_db::Guid> target;
-    if (const auto* e = db.snapshot()->find_path(*normal)) {
-        target = e->guid;
-        out.path = e->path;
-        out.guid = asset_db::guid_to_string(e->guid);
+    AssetReferrers                 out;
+    std::set<asset_db::Guid>       guids;
+    std::set<std::string>          keys;
+    std::vector<std::string>       needles; // what a script literal may contain: the path, the GUID
+    for (const std::string& path : paths) {
+        auto normal = asset_db::normalize_asset_path(path);
+        if (!normal) return std::unexpected(core::Error{"path: " + normal.error()});
+        std::string current = *normal;
+        if (const auto* e = db.snapshot()->find_path(*normal)) {
+            guids.insert(e->guid);
+            current = e->path;
+            needles.push_back(asset_db::guid_to_string(e->guid));
+            if (out.guid.empty()) out.guid = asset_db::guid_to_string(e->guid);
+        }
+        if (out.path.empty()) out.path = current;
+        keys.insert(asset_db::path_key(current));
+        needles.push_back(current);
     }
-    const std::string key = asset_db::path_key(out.path);
+    if (paths.size() > 1) out.guid.clear(); // a set of assets has no one GUID
 
     for (const std::string& rel : list_files(project_root, roots, ".json", out.truncated)) {
         auto scene = read_scene(project_root, rel, nullptr);
@@ -299,10 +315,10 @@ std::expected<AssetReferrers, core::Error> find_asset_referrers(const fs::path& 
         for_each_asset_ref(scene->doc, [&](AssetRefSite& site) {
             const Written w = read_slot(*site.slot);
             if (!w.valid) return;
-            const bool by_guid = target && w.guid && *w.guid == *target;
+            const bool by_guid = w.guid && guids.count(*w.guid) != 0;
             const auto hint = w.hint.empty() ? std::expected<std::string, std::string>(std::string())
                                              : asset_db::normalize_asset_path(std::string(site.prefix) + w.hint);
-            const bool by_path = hint && !hint->empty() && asset_db::path_key(*hint) == key;
+            const bool by_path = hint && !hint->empty() && keys.count(asset_db::path_key(*hint)) != 0;
             if (by_guid || by_path) found.sites.push_back(site.where);
         });
         if (!found.sites.empty()) out.scenes.push_back(std::move(found));
@@ -313,7 +329,7 @@ std::expected<AssetReferrers, core::Error> find_asset_referrers(const fs::path& 
         auto bytes = core::read_confined(project_root, rel, k_max_script_bytes);
         if (!bytes) continue;
         const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
-        if (text.find(out.path) != std::string_view::npos || (!out.guid.empty() && text.find(out.guid) != std::string_view::npos)) {
+        if (std::any_of(needles.begin(), needles.end(), [&](const std::string& n) { return text.find(n) != std::string_view::npos; })) {
             out.scripts.push_back(rel);
         }
     }

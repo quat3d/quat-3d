@@ -32,6 +32,13 @@ fn handler(method: &str, params: &Value) -> Action {
         "asset.migrate" => Action::Reply(json!({
             "dry_run": params["dry_run"].as_bool().unwrap_or(true), "changed": false, "minted": [],
             "minted_total": 0, "scenes": [], "scenes_total": 0, "warnings": []})),
+        "asset.move" => Action::Reply(json!({
+            "moved": [{"guid": GUID, "from": params["from"], "to": params["to"]}], "moved_total": 1})),
+        "asset.duplicate" => Action::Reply(json!({
+            "created": [{"guid": GUID, "from": params["from"], "to": params["to"]}], "created_total": 1})),
+        "asset.delete" => Action::Reply(json!({
+            "deleted": false, "path": "assets/a.png",
+            "referenced_by": {"scenes": [{"scene": "assets/scenes/a.json", "sites": ["entities[0] audio_source.clip"]}], "scripts": []}})),
         "asset.set_import" => Action::Reply(json!({
             "guid": GUID, "path": params["path"], "kind": "texture", "import": params["import"],
             "changed": true, "stale": false})),
@@ -83,6 +90,9 @@ async fn asset_identity_tools_are_listed_with_descriptions() {
         "asset_resolve",
         "asset_references",
         "asset_migrate",
+        "asset_move",
+        "asset_duplicate",
+        "asset_delete",
         "asset_set_import",
         "asset_cook_job",
     ] {
@@ -150,6 +160,36 @@ async fn asset_tools_forward_typed_params() {
         engine.last_params("asset.cook_job"),
         Some(json!({"id": "cook-1", "cancel": true}))
     );
+    let r = call(
+        &client,
+        "asset_move",
+        json!({"from": "assets/a.png", "to": "assets/b.png"}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(
+        engine.last_params("asset.move"),
+        Some(json!({"from": "assets/a.png", "to": "assets/b.png"}))
+    );
+    let r = call(
+        &client,
+        "asset_duplicate",
+        json!({"from": "assets/a.png", "to": "assets/c.png"}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(
+        engine.last_params("asset.duplicate"),
+        Some(json!({"from": "assets/a.png", "to": "assets/c.png"}))
+    );
+    // A refused delete is an answer, not an error: the referrers come back for the model to act on.
+    let r = call(&client, "asset_delete", json!({"path": "assets/a.png"})).await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert!(text(&r).contains("referenced_by"), "{}", text(&r));
+    assert_eq!(
+        engine.last_params("asset.delete"),
+        Some(json!({"path": "assets/a.png"}))
+    );
 
     // A reference is a path, "guid:<hex>" or an object; all reach the engine as written.
     let refs = json!([
@@ -198,6 +238,8 @@ async fn asset_tool_errors_reach_the_model() {
     for (tool, args) in [
         ("asset_info", json!({"id": 3})),
         ("asset_mint", json!({})),
+        ("asset_move", json!({"from": "assets/a.png"})),
+        ("asset_delete", json!({"force": "yes"})),
         ("asset_set_import", json!({"path": "assets/a.png"})),
         ("asset_cook_job", json!({"cancel": "yes"})),
         ("asset_resolve", json!({"refs": [3]})),

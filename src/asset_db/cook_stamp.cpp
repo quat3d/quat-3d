@@ -5,6 +5,7 @@
 #include <set>
 #include <vector>
 
+#include "engine/asset_db/gltf_files.hpp"
 #include "engine/asset_db/meta_layout.hpp"
 #include "engine/core/confined_file.hpp"
 #include "engine/core/utf8_path.hpp"
@@ -18,7 +19,6 @@ namespace fs = std::filesystem;
 using nlohmann::json;
 
 constexpr std::uint64_t k_max_source_bytes = 2ULL << 30U; // a model plus its buffers fit well below
-constexpr std::size_t   k_max_files = 4096;               // external files one glTF may name
 
 [[nodiscard]] std::string hex16(std::uint64_t v) {
     char buf[17];
@@ -31,29 +31,6 @@ constexpr std::size_t   k_max_files = 4096;               // external files one 
     auto bytes = core::read_confined(root, path, k_max_source_bytes);
     if (!bytes) return "missing";
     return hex16(core::xxhash64(*bytes)) + " " + std::to_string(bytes->size());
-}
-
-// The relative files a .gltf names (buffers and images; not data: URIs).
-[[nodiscard]] std::set<std::string> external_files(std::span<const std::byte> gltf_bytes, std::string_view asset_path) {
-    std::set<std::string> out;
-    const char*           text = reinterpret_cast<const char*>(gltf_bytes.data());
-    const json            doc = json::parse(text, text + gltf_bytes.size(), nullptr, /*allow_exceptions=*/false);
-    if (!doc.is_object()) return out;
-    const fs::path dir = core::path_from_utf8(std::string(asset_path)).parent_path();
-    for (const char* list : {"buffers", "images"}) {
-        const auto it = doc.find(list);
-        if (it == doc.end() || !it->is_array()) continue;
-        for (const json& item : *it) {
-            if (out.size() >= k_max_files) return out;
-            if (!item.is_object()) continue;
-            const auto uri = item.find("uri");
-            if (uri == item.end() || !uri->is_string()) continue;
-            const std::string& u = uri->get_ref<const std::string&>();
-            if (u.empty() || u.starts_with("data:") || u.find("://") != std::string::npos) continue;
-            out.insert(core::path_to_generic_utf8((dir / core::path_from_utf8(u)).lexically_normal()));
-        }
-    }
-    return out;
 }
 
 } // namespace
@@ -86,7 +63,7 @@ std::expected<std::string, core::Error> model_cook_stamp(const fs::path& project
     std::string out = "quat model cook\ncook_version " + std::to_string(k_model_cook_version) + "\nsource " + *normal +
                       " " + hex16(core::xxhash64(*source)) + " " + std::to_string(source->size()) + "\n";
     if (fs::path(*normal).extension() == ".gltf") {
-        for (const std::string& file : external_files(*source, *normal)) {
+        for (const std::string& file : gltf_external_files(project_root, *normal)) {
             out += "file " + file + " " + file_line(project_root, file) + "\n";
         }
     }

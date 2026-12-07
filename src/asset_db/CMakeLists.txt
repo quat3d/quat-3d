@@ -9,6 +9,9 @@ add_library(engine_asset_db STATIC
     guid.cpp
     meta_layout.cpp
     asset_meta.cpp
+    gltf_files.cpp
+    asset_ops.cpp
+    asset_commands.cpp
     import_settings.cpp
     cook_stamp.cpp
     cook_jobs.cpp

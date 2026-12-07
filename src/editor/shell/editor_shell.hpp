@@ -25,6 +25,7 @@
 #include "asset_banner.hpp"
 #include "capture_mode.hpp"
 #include "../asset_browser.hpp"
+#include "../asset_import_panel.hpp"
 #include "../panels/inspector_parts.hpp"
 #include "../scene_hierarchy.hpp"
 #include "../spline_gizmo.hpp"
@@ -106,6 +107,11 @@ public:
     // shown and saved.
     void choose_theme(ui::ThemeId theme);
     void focus_panel(std::string title) { pending_focus_ = std::move(title); }
+    void select_asset(std::string path, bool show_references) {
+        assets.ops.selected = std::move(path);
+        assets.ops.show_references = show_references;
+        assets.dir = std::filesystem::path(assets.ops.selected).parent_path(); // show its folder
+    }
     void notify(NoticeKind kind, std::string text);
     // Loads the saved layout (QUAT_EDITOR_LAYOUT=default ignores and does not
     // write it).
@@ -143,6 +149,8 @@ public:
     scene::EditHistory*                   history = &own_history_;
     HierarchyState                        hierarchy;
     AssetBrowserState                     assets;
+    AssetImportState                      asset_import; // the Inspector's Import section (E2.5)
+    AssetBrowserOps                       asset_ops_now; // this frame's asset operations
     std::unique_ptr<BehaviorPanel>        behavior_panel;
     std::unique_ptr<panels::ConsoleState> console;
     std::unique_ptr<panels::ProfilerState> profiler; // R4: freeze, filters, snapshot

@@ -13,8 +13,8 @@ struct ComponentInspector<scene::ParticleEmitter> {
     static constexpr const char* codec = "particle_emitter";
     static constexpr const char* icon = icon::sparkles;
     static constexpr bool property_grid = true;
-    static void draw(entt::registry&, entt::entity, scene::ParticleEmitter& emitter) {
-        draw_particle_emitter(emitter);
+    static void draw(entt::registry&, entt::entity, scene::ParticleEmitter& emitter, const panels::InspectorState& state) {
+        draw_particle_emitter(emitter, state.project_root);
     }
 };
 

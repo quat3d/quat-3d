@@ -23,6 +23,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "engine/asset_db/asset_index.hpp"
@@ -129,6 +130,39 @@ public:
     // metas. A path that collides with another in case only is an error.
     [[nodiscard]] std::expected<Guid, core::Error> mint(std::string_view path, GuidSource source = {});
 
+    // One asset (or folder) a move, trash, restore or duplicate touched. `guid` is
+    // null for a file with no `.meta`.
+    struct Moved {
+        std::optional<Guid> guid;
+        std::string         from;
+        std::string         to;
+    };
+
+    // Moves or renames the asset file or folder `from` to `to` (project-relative,
+    // both under the asset roots; `to` must not exist), carrying every `.meta`
+    // with it: the file and its meta move both or neither, and a failure halfway
+    // puts back what was moved. Because references are GUIDs nothing else is
+    // rewritten. A file keeps its kind (`a.png` cannot become `a.wav`); a `.gltf`
+    // that names external buffers or images cannot leave their folder (move the
+    // folder instead). Folders move file by file (core::rename_confined), empty
+    // ones included. Returns what moved: the asset itself or, for a folder,
+    // every managed asset inside (and a folder's own `<folder>.meta`).
+    [[nodiscard]] std::expected<std::vector<Moved>, core::Error> move(std::string_view from, std::string_view to);
+
+    // Takes `path` (a file or folder, metas included) out of the project into
+    // `.quat/trash/<trash_id>/`, so it can come back with restore(): the undoable
+    // form of delete. `trash_id` is a short token (letters, digits, '-', '_').
+    // The caller decides whether the asset is still referenced.
+    [[nodiscard]] std::expected<std::vector<Moved>, core::Error> trash(std::string_view path, std::string_view trash_id);
+    // Puts what trash() took back at its old path (which must be free again).
+    [[nodiscard]] std::expected<std::vector<Moved>, core::Error> restore(std::string_view path, std::string_view trash_id);
+    // Deletes `.quat/trash` (its contents are only useful for undo).
+    void empty_trash();
+
+    // Copies the asset file or folder `from` to `to`, giving every copied asset a
+    // fresh GUID (its import settings are kept). Returns the new assets with the
+    // source's path in `from` and the copy's GUID. `to` must not exist.
+    [[nodiscard]] std::expected<std::vector<Moved>, core::Error> duplicate(std::string_view from, std::string_view to);
     // Replaces the asset's import settings with `import` (validated against its
     // kind's schema, stored as overrides of the defaults only: ROADMAP E2.4) and
     // rewrites its `.meta`. Returns the stored overrides and whether the file
@@ -159,6 +193,14 @@ private:
 
     std::filesystem::path root_;
     mutable std::mutex    writers_;
+    // Where assets moved in this session came from (case-folded old path -> GUID): a
+    // scene loaded before the move still holds the old path, and saving it must write
+    // the asset's GUID, not a path that names nothing. Only the miss path of resolve()
+    // and guid_of() reads it.
+    mutable std::mutex                                     aliases_mutex_;
+    std::unordered_map<std::string, Guid>                  aliases_;
+    [[nodiscard]] std::optional<Guid> alias_of(std::string_view path) const;
+    void                              note_moved(const std::vector<Moved>& moved);
     // std::atomic<std::shared_ptr> where the standard library has it; otherwise
     // a tiny mutex around the pointer copy (never held while scanning).
     struct Cell;

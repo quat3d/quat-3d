@@ -48,6 +48,40 @@ TEST_F(ScriptTest, AssetsInfoAndResolveReportIdentity) {
     EXPECT_TRUE(std::filesystem::exists(dir.path() / "assets" / "bare.wav.meta"));
 }
 
+TEST_F(ScriptTest, AssetsMoveDuplicateAndDeleteRefuseWhatBreaks) {
+    write("assets/a.png", "png");
+    write("assets/a.png.meta", R"({"format":1,"guid":"5f0c3e9a4b7d4c2e8a1d6b93f27e40c3","kind":"texture"})");
+    write("assets/scenes/s.json", R"({"version":3,"entities":[{"name":"d","parent":-1,"decal":{"albedo":{"guid":"5f0c3e9a4b7d4c2e8a1d6b93f27e40c3","path":"assets/a.png"}}}]})");
+    write("assets.lua", R"(
+        function on_start(self)
+            local m = assets.move{ from = "assets/a.png", to = "assets/b.png" }
+            print("moved", m.moved[1].from, m.moved[1].to)
+            local d = assets.delete{ path = "assets/b.png" }
+            print("refused", d.deleted, #d.referenced_by.scenes)
+            local c = assets.duplicate{ from = "assets/b.png", to = "assets/c.png" }
+            print("copied", #c.created, c.created[1].guid ~= m.moved[1].guid)
+            local f = assets.delete{ path = "assets/b.png", force = true }
+            print("forced", f.deleted)
+            local ok, err = pcall(assets.move, { from = "assets/c.png", to = "../x.png" })
+            print("bad", ok)
+        end
+    )");
+    (void)scripted("assets", "assets.lua");
+    start();
+    engine::script::ScriptServices services;
+    services.project_root = dir.path();
+    runtime->set_services(services);
+    frames();
+    const auto log = script_log();
+    EXPECT_TRUE(has_line(log, "moved\tassets/a.png\tassets/b.png")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(has_line(log, "refused\tfalse\t1")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(has_line(log, "copied\t1\ttrue")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(has_line(log, "forced\ttrue")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(has_line(log, "bad\tfalse")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(std::filesystem::exists(dir.path() / "assets" / "c.png"));
+    EXPECT_FALSE(std::filesystem::exists(dir.path() / "assets" / "b.png"));
+}
+
 TEST_F(ScriptTest, AssetsSetImportStoresOverridesAndRejectsBadSettings) {
     write("assets/m.glb", "glb");
     write("assets/m.glb.meta", R"({"format":1,"guid":"5f0c3e9a4b7d4c2e8a1d6b93f27e40c2","kind":"model"})");

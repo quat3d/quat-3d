@@ -24,6 +24,7 @@
 #include "../ui/icons.hpp"
 #include "../ui/toasts.hpp"
 #include "../ui/resolution_text.hpp"
+#include "engine/asset_db/asset_db_api.hpp"
 #include "engine/core/sim_clock.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
@@ -474,6 +475,16 @@ void EditorShell::draw_panels() {
     // The sun's owner, for the Directional Light's note (issue #121).
     inspector.environment = c.renderer != nullptr ? &c.renderer->environment : nullptr;
     inspector.hdri_sun = c.hdri_sun ? &*c.hdri_sun : nullptr;
+    // E2.5: the Assets panel's selection feeds the Inspector's Import section.
+    asset_ops_now = AssetBrowserOps{};
+    if (!c.project_root.empty()) {
+        asset_ops_now.db = asset_db::shared_database(c.project_root);
+        asset_ops_now.undo = &history->stack;
+        asset_ops_now.enabled = history->recording();
+    }
+    inspector.asset_selected = assets.ops.selected_is_dir ? nullptr : &assets.ops.selected;
+    inspector.asset_ops = &asset_ops_now;
+    inspector.asset_import = &asset_import;
     if (c.scene != nullptr) draw_inspector(*c.scene, selected, inspector, open(Panel::inspector));
     if (c.renderer != nullptr) {
         draw_renderer_panel(*c.renderer, c.scene,
@@ -490,8 +501,13 @@ void EditorShell::draw_panels() {
                              panel_window_name(Panel::hierarchy).c_str(), open(Panel::hierarchy));
     }
     if (!c.project_root.empty() && c.instantiate_request != nullptr) {
+        // Rename / move / duplicate / delete: through the asset database, as undo steps.
+        AssetBrowserOps asset_ops;
+        asset_ops.db = asset_db::shared_database(c.project_root);
+        asset_ops.undo = &history->stack;
+        asset_ops.enabled = history->recording(); // not while the scene plays
         draw_asset_browser(displayed_asset_root(capture, c.project_root), *c.instantiate_request, assets,
-                           panel_window_name(Panel::assets).c_str(), open(Panel::assets));
+                           panel_window_name(Panel::assets).c_str(), open(Panel::assets), asset_ops);
     }
     panels::draw_console(*console, panel_window_name(Panel::console).c_str(), open(Panel::console));
     if (c.scene != nullptr) {

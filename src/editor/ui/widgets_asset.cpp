@@ -9,6 +9,7 @@
 #include <imgui.h>
 #include <imgui_stdlib.h>
 
+#include "engine/asset_db/asset_db_api.hpp"
 #include "fonts.hpp"
 #include "icons.hpp"
 #include "metrics.hpp"
@@ -70,6 +71,15 @@ void scan(const fs::path& root, std::span<const std::string_view> exts,
 
 } // namespace
 
+bool asset_path_missing(const fs::path& root, const std::string& path) {
+    if (path.empty()) return false;
+    std::error_code ec;
+    if (fs::exists(root / fs::path(std::u8string(path.begin(), path.end())), ec)) return false;
+    // Not on disk under that name: the database knows where an asset that moved this session is now.
+    const auto db = asset_db::shared_database(root);
+    return db->resolve({std::nullopt, path}).state == asset_db::Resolution::State::missing;
+}
+
 bool prop_asset(const char* text, std::string& path, const AssetSpec& spec,
                 const PropOpts<std::string>& opts) {
     const bool has_reset = opts.reset.has_value() && !opts.read_only;
@@ -83,6 +93,14 @@ bool prop_asset(const char* text, std::string& path, const AssetSpec& spec,
     const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
     ImGui::SetNextItemWidth(std::max(ImGui::CalcItemWidth() - browse_w - spacing, scaled(40.0F)));
     std::string draft = path;
+    // A reference whose file is gone (moved or deleted outside the database, or a GUID no
+    // asset has): shown red with its last path, the browse button relinks (ROADMAP E2.5).
+    const bool missing = !spec.root.empty() && asset_path_missing(spec.root, path);
+    if (missing) {
+        ImGui::PushStyleColor(ImGuiCol_Text, to_imvec4(tokens().error));
+        ImGui::PushStyleColor(ImGuiCol_Border, to_imvec4(tokens().error));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0F);
+    }
     const ImGuiInputTextFlags flags =
         spec.commit_on_enter ? ImGuiInputTextFlags_EnterReturnsTrue : ImGuiInputTextFlags_None;
     if (ImGui::InputTextWithHint("##path", "none", &draft, flags) ||
@@ -92,7 +110,13 @@ bool prop_asset(const char* text, std::string& path, const AssetSpec& spec,
             changed = true;
         }
     }
-    if (!path.empty()) item_tooltip(path.c_str(), spec.commit_on_enter ? "Enter to apply" : nullptr);
+    if (missing) {
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(2);
+        item_tooltip(("Missing: " + path).c_str(), "No such file in the project. Browse to pick a replacement (Relink).");
+    } else if (!path.empty()) {
+        item_tooltip(path.c_str(), spec.commit_on_enter ? "Enter to apply" : nullptr);
+    }
     // Files dragged from the asset browser.
     if (ImGui::BeginDragDropTarget()) {
         if (const ImGuiPayload* payload =
@@ -109,7 +133,8 @@ bool prop_asset(const char* text, std::string& path, const AssetSpec& spec,
     }
 
     ImGui::SameLine(0.0F, spacing);
-    if (icon_button("browse", icon::folder_open, "Browse project files")) {
+    if (icon_button("browse", missing ? icon::unlink : icon::folder_open,
+                    missing ? "Relink: pick a replacement for the missing file" : "Browse project files")) {
         g_browse.filter.clear();
         scan(spec.root, spec.extensions, g_browse.files);
         ImGui::OpenPopup("##asset_browse");
@@ -118,6 +143,7 @@ bool prop_asset(const char* text, std::string& path, const AssetSpec& spec,
                                         ImVec2(scaled(520.0F), scaled(360.0F)));
     if (ImGui::BeginPopup("##asset_browse")) {
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        if (missing) text_colored(tokens().error, "Relink " + path);
         (void)search_field("filter", g_browse.filter, "Filter files");
         ImGui::BeginChild("##files", ImVec2(0.0F, scaled(260.0F)));
         int shown = 0;

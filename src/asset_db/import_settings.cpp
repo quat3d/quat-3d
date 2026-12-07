@@ -164,6 +164,11 @@ std::expected<AudioImport, core::Error> parse_audio_import(const json& import) {
     return out;
 }
 
+json import_to_json(const TextureImport& v) { return full_json(v); }
+json import_to_json(const ModelImport& v) { return full_json(v); }
+json import_to_json(const HdriImport& v) { return full_json(v); }
+json import_to_json(const AudioImport& v) { return full_json(v); }
+
 bool has_import_settings(AssetType type) { return schema_of(type) != Schema::none; }
 
 std::expected<void, core::Error> validate_import(AssetType type, const json& import) {

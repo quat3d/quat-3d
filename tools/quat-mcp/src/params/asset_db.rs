@@ -72,6 +72,40 @@ pub struct AssetMigrateParams {
     pub dry_run: Option<bool>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssetMoveParams {
+    /// Project-relative path of the asset file or folder to move or rename.
+    pub from: String,
+    /// Where it goes (must not exist). Keep a file's extension.
+    pub to: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssetDuplicateParams {
+    /// Project-relative path of the asset file or folder to copy.
+    pub from: String,
+    /// Where the copy goes (must not exist). Keep a file's extension.
+    pub to: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssetDeleteParams {
+    /// Project-relative path of the asset (a file, or a folder with everything in it).
+    /// Give exactly one of `path` and `guid`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The asset's GUID (32 hex digits).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guid: Option<String>,
+    /// Delete even while scenes or scripts reference it (they then show a
+    /// missing asset). Default false: a referenced asset is reported, not deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub force: Option<bool>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AssetSetImportParams {

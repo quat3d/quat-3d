@@ -20,6 +20,7 @@
 
 #include "editor/animation_preview.hpp"
 #include "editor/asset_browser.hpp"
+#include "editor/asset_import_panel.hpp"
 #include "editor/behavior_panel.hpp"
 #include "editor/inspector.hpp"
 #include "editor/panels/console.hpp"
@@ -34,7 +35,12 @@
 #include "engine/scene/components.hpp"
 #include "engine/scene/debug_lines.hpp"
 #include "engine/scene/scene.hpp"
+#include "asset_db/asset_db_support.hpp"
+#include "engine/asset_db/asset_database.hpp"
+#include "engine/core/command_stack.hpp"
+#include "engine/core/utf8_path.hpp"
 #include "support/expect_ok.hpp"
+#include "support/temp_project.hpp"
 
 namespace {
 
@@ -56,6 +62,7 @@ struct Panels {
     ed::panels::InspectorState inspector;
     ed::panels::ConsoleState   console;
     ed::AssetBrowserState      assets;
+    ed::AssetBrowserOps        asset_ops; // the Assets panel's operations (disabled unless a test sets them)
     std::string                instantiate;
     std::string                root = QUAT_PROJECT_ROOT;
     ed::AnimationPreviewState  animation;
@@ -83,7 +90,7 @@ void draw(Panels& p) {
     place(2);
     ed::panels::draw_console(p.console, "Console", nullptr);
     place(3);
-    ed::draw_asset_browser(p.root, p.instantiate, p.assets, "Assets", nullptr);
+    ed::draw_asset_browser(p.root, p.instantiate, p.assets, "Assets", nullptr, p.asset_ops);
     place(4);
     ed::draw_physics_debug(&p.overlays, &p.navmesh_request, &p.nav_edges, &p.nav_status);
     place(5);
@@ -216,6 +223,94 @@ TEST_F(EditorPanelSweep, RealPanelsHaveNoDuplicateIds) {
     }
     EXPECT_EQ(r.get<s::Script>(e).revision, script_revision) << "hovering never edits a script property";
     EXPECT_EQ(r.get<s::Script>(e).properties.size(), 4U);
+}
+
+// The Assets panel's rename popup, delete confirmation and References tab (ROADMAP E2.5):
+// the mouse visits every point of the panel while each is showing.
+TEST_F(EditorPanelSweep, AssetBrowserOperationsHaveNoDuplicateIds) {
+    quat::test::TempProject proj("quat_sweep_assets");
+    proj.write("assets/a.png", "png");
+    proj.write("assets/a.png.meta", quat::test::meta_text(quat::test::guid_n(1), "texture"));
+    proj.write("assets/audio/theme.ogg", "ogg");
+    proj.write("assets/m.glb", "glb");
+    proj.write("assets/m.glb.meta", quat::test::meta_text(quat::test::guid_n(3), "model"));
+    proj.write("assets/sky.hdr", "hdr");
+    proj.write("assets/sky.hdr.meta", quat::test::meta_text(quat::test::guid_n(4), "hdri"));
+    proj.write("assets/audio/theme.ogg.meta", quat::test::meta_text(quat::test::guid_n(2), "audio"));
+    proj.write("assets/scenes/level.json",
+               R"({"version": 3, "entities": [{"name": "Music", "parent": -1, "audio_source": {"clip": {"guid": ")" +
+                   engine::asset_db::guid_to_string(quat::test::guid_n(2)) + R"(", "path": "assets/audio/theme.ogg"}}}]})");
+    auto db = std::make_shared<engine::asset_db::AssetDatabase>(proj.path());
+    ASSERT_TRUE(db->scan(quat::test::plain_scan()).has_value());
+    engine::core::CommandStack stack;
+    std::string                selected_asset;
+    ed::AssetImportState       import_state;
+
+    Panels p;
+    p.root = engine::core::path_to_utf8(proj.path());
+    p.assets.dir = "assets";
+    p.asset_ops.db = db;
+    p.asset_ops.undo = &stack;
+    p.asset_ops.enabled = true;
+    const auto sweep = [&](const char* what) {
+        for (float y = 2.0F; y < k_panel_h; y += 9.0F) {
+            for (float x = k_panel_w * 3.0F + 6.0F; x < k_panel_w * 4.0F; x += 23.0F) {
+                const ImGuiID conflict = frame(p, ImVec2(x, y));
+                ASSERT_EQ(conflict, 0U) << what << ": duplicate ImGui ID under (" << x << ", " << y << ")";
+            }
+        }
+    };
+    for (const ui::Theme* theme : {&ui::dark_theme(), &ui::light_theme()}) {
+        ui::apply_theme(*theme, 1.0F);
+        for (int i = 0; i < 3; ++i) (void)frame(p, ImVec2(-1.0F, -1.0F));
+        sweep("files");
+        // The rename popup.
+        ed::begin_rename(p.assets.ops, "assets/a.png", false);
+        for (int i = 0; i < 3; ++i) (void)frame(p, ImVec2(k_panel_w * 3.5F, 300.0F));
+        sweep("rename popup");
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+        (void)frame(p, ImVec2(-1.0F, -1.0F));
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+        for (int i = 0; i < 3; ++i) (void)frame(p, ImVec2(-1.0F, -1.0F));
+        // The delete confirmation (the clip is referenced by the scene).
+        EXPECT_FALSE(ed::asset_delete(p.asset_ops, p.assets.ops, "assets/audio/theme.ogg", false));
+        ASSERT_TRUE(p.assets.ops.open_delete);
+        for (int i = 0; i < 3; ++i) (void)frame(p, ImVec2(-1.0F, -1.0F));
+        sweep("delete confirmation");
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+        (void)frame(p, ImVec2(-1.0F, -1.0F));
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+        for (int i = 0; i < 3; ++i) (void)frame(p, ImVec2(-1.0F, -1.0F));
+        // The References tab, for a referenced asset and for an unreferenced one.
+        for (const char* selected : {"assets/audio/theme.ogg", "assets/a.png"}) {
+            p.assets.ops.selected = selected;
+            p.assets.ops.show_references = true;
+            for (int i = 0; i < 3; ++i) (void)frame(p, ImVec2(-1.0F, -1.0F));
+            ASSERT_TRUE(p.assets.ops.references_visible);
+            sweep("references");
+        }
+        // The Inspector's Import section, for each kind that has settings (it draws above the entity).
+        for (const char* file : {"assets/a.png", "assets/audio/theme.ogg", "assets/m.glb", "assets/sky.hdr"}) {
+            p.inspector.asset_selected = &selected_asset;
+            p.inspector.asset_ops = &p.asset_ops;
+            p.inspector.asset_import = &import_state;
+            selected_asset = file;
+            for (int i = 0; i < 3; ++i) (void)frame(p, ImVec2(-1.0F, -1.0F));
+            for (float y = 2.0F; y < k_panel_h; y += 9.0F) {
+                for (float x = k_panel_w + 6.0F; x < k_panel_w * 2.0F; x += 23.0F) {
+                    const ImGuiID conflict = frame(p, ImVec2(x, y));
+                    ASSERT_EQ(conflict, 0U) << file << ": duplicate ImGui ID under (" << x << ", " << y << ")";
+                }
+            }
+        }
+        p.inspector.asset_selected = nullptr;
+        // Back to the Files tab (a click on it).
+        p.assets.ops.references_visible = false;
+    }
+    EXPECT_EQ(g_errors, 0) << g_last_error;
+    EXPECT_TRUE(proj.exists("assets/a.png")) << "hovering never changes an asset";
+    EXPECT_TRUE(proj.exists("assets/audio/theme.ogg"));
+    EXPECT_EQ(stack.undo_count(), 0U);
 }
 
 } // namespace

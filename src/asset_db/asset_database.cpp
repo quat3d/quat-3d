@@ -77,11 +77,27 @@ void AssetDatabase::adopt(const std::vector<PackagedAsset>& records) {
     publish(Index::build(std::move(entries), {}, {}));
 }
 
+std::optional<Guid> AssetDatabase::alias_of(std::string_view path) const {
+    const std::scoped_lock lock(aliases_mutex_);
+    const auto             it = aliases_.find(path_key(path));
+    return it != aliases_.end() ? std::optional<Guid>(it->second) : std::nullopt;
+}
+
+void AssetDatabase::note_moved(const std::vector<Moved>& moved) {
+    const std::scoped_lock lock(aliases_mutex_);
+    for (const Moved& m : moved) aliases_.erase(path_key(m.to)); // the path names a file again
+    for (const Moved& m : moved) {
+        if (m.guid && aliases_.size() < 100'000) aliases_[path_key(m.from)] = *m.guid;
+    }
+}
+
 std::optional<Guid> AssetDatabase::guid_of(std::string_view path) const {
     const auto normal = normalize_asset_path(path);
     if (!normal) return std::nullopt;
-    const IndexEntry* e = snapshot()->find_path(*normal);
-    return e ? std::optional<Guid>(e->guid) : std::nullopt;
+    const std::shared_ptr<const Index> index = snapshot();
+    if (const IndexEntry* e = index->find_path(*normal)) return e->guid;
+    if (const auto guid = alias_of(*normal); guid && index->find_guid(*guid) != nullptr) return guid;
+    return std::nullopt;
 }
 
 std::optional<std::string> AssetDatabase::path_of(const Guid& guid) const {
@@ -122,6 +138,11 @@ Resolution AssetDatabase::resolve(const AssetRef& ref) const {
             out.path = hint;
             out.type = AssetType{asset::asset_kind_from_extension(core::path_from_utf8(hint)), false};
             return out;
+        }
+    }
+    if (!hint.empty()) { // an asset that moved this session: found by where it was
+        if (const auto guid = alias_of(hint)) {
+            if (const IndexEntry* e = index->find_guid(*guid)) return found(*e, Resolution::State::stale_hint);
         }
     }
     out.state = Resolution::State::missing;

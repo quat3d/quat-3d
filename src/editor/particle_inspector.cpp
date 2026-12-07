@@ -95,7 +95,7 @@ constexpr std::array<ui::EnumItem, 2> k_spaces{
 
 // Draws the emitter's fields as property-grid rows: the caller opens the grid
 // (inspectors/particle_emitter.cpp sets property_grid).
-void draw_particle_emitter(scene::ParticleEmitter& emitter) {
+void draw_particle_emitter(scene::ParticleEmitter& emitter, const std::filesystem::path& project_root) {
     r::ParticleEmitterSettings& s = emitter.settings;
     const r::ParticleEmitterSettings d{};
 
@@ -167,9 +167,10 @@ void draw_particle_emitter(scene::ParticleEmitter& emitter) {
           [](r::ParticleColorKey& k) { (void)color_srgb_alpha("##color", k.color); });
     (void)ui::prop_float("Emissive", s.emissive, drag(0.05F, 0.0F, 1000.0F, "%.2f"),
                          {.reset = d.emissive, .tooltip = "Brightness multiplier of unlit particles (HDR)"});
-    (void)ui::prop_text("Texture", s.texture,
-                        {.reset = d.texture,
-                         .tooltip = "Flipbook atlas under assets/ (empty: a soft disc)"});
+    static constexpr std::array<std::string_view, 5> texture_exts = {".png", ".jpg", ".jpeg", ".ktx2", ".exr"};
+    (void)ui::prop_asset("Texture", s.texture, ui::AssetSpec{.root = project_root, .extensions = texture_exts},
+                         {.reset = d.texture,
+                          .tooltip = "Flipbook atlas under assets/ (empty: a soft disc). Red: the file is missing."});
     glm::vec2 grid(static_cast<float>(s.flipbook_grid.x), static_cast<float>(s.flipbook_grid.y));
     if (ui::prop_vec2("Flipbook", grid, drag(0.1F, 1.0F, 64.0F, "%.0f"),
                       {.reset = glm::vec2(static_cast<float>(d.flipbook_grid.x),

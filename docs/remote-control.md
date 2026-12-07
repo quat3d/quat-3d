@@ -311,6 +311,24 @@ Details the contract leaves open, as implemented:
   match the extension, over 64 KiB, a link out of the project) are reported
   in `warnings` and never overwritten. The same calls are the quat-mcp tools
   `asset_info`, `asset_mint`, `asset_resolve` and the Lua `assets` table.
+  **Moving and deleting (E2.5).** `asset.move {from, to}` moves or renames a
+  file or folder (`{moved: [{guid?, from, to}], moved_total}`): each file and
+  its `.meta` travel together, both or neither (a failure puts back what was
+  moved), and since scenes hold GUIDs nothing else is rewritten. A file keeps
+  its kind (the extension), nothing is overwritten, and a `.gltf` that names
+  external buffers or images cannot leave their folder (move the folder).
+  Within a session an old path still resolves to the moved asset
+  (`stale_hint`), so a scene loaded before the move saves its GUID.
+  `asset.duplicate {from, to}` copies with fresh GUIDs and the same import
+  settings (`{created: [...]}`). `asset.delete {path | guid, force?}` refuses
+  while scenes or scripts reference the asset and answers `{deleted: false,
+  referenced_by: {scenes: [{scene, sites}], scripts}}` with nothing touched;
+  `force: true` deletes anyway (`{deleted: true, assets, trash}`). Deleted files
+  wait in `.quat/trash/<trash>/` until the engine next starts (they feed the
+  editor's undo). quat-mcp: `asset_move` and `asset_delete` are destroy-class
+  tools, `asset_duplicate` a write; Lua: `assets.move`, `assets.duplicate`,
+  `assets.delete`. The editor's asset browser offers the same as undoable
+  steps ([`editor-ux.md`](editor-ux.md)).
   **Import settings (E2.4).** The `.meta`'s `import` holds per-kind overrides of
   defaults (only keys that differ are stored); `asset.info` also answers
   `settings` (every setting, defaults filled in) and, for a model, `cook`
@@ -620,6 +638,9 @@ values. Unknown fields are errors (they name the known fields).
 | `asset.list` | `{kind?: model\|animation\|texture\|hdri\|audio\|scene\|data\|shader\|script\|lut\|font\|text\|other\|any, under?, glob?, limit?=1000}` | `{assets:[{path, kind, bytes, guid?, animations?}], searched:[folders], truncated?, unchecked?}` |
 | `asset.info` | `{path \| guid}` | `{guid, path, kind, managed, import, settings?, cook?, stale?, folder?, warnings?}`; no `.meta`: `{managed:false, guid:null}` |
 | `asset.mint` | `{path}` | `{guid, path, kind, created}`; writes the `.meta` (idempotent) |
+| `asset.move` | `{from, to}` | `{moved:[{guid?, from, to}], moved_total}`; file or folder, `.meta` carried along, nothing overwritten |
+| `asset.duplicate` | `{from, to}` | `{created:[{guid, from, to}], created_total}`; fresh GUIDs, same import settings |
+| `asset.delete` | `{path \| guid, force?}` | `{deleted:true, path, assets:[{guid?, path}], trash}`, or `{deleted:false, referenced_by:{scenes, scripts}}` while referenced (nothing touched) |
 | `asset.set_import` | `{path \| guid, import, recook?}` | `{guid, path, kind, import, changed, settings?, cook?, stale, job?, recook_error?}`; replaces the stored import overrides (validated per kind); `recook` re-cooks a model as a job |
 | `asset.cook_job` | `{id?, cancel?}` | `{id, path, state: running\|done\|failed\|cancelled, error?, output?}`; no `id`: `{jobs:[...]}` |
 | `asset.references` | `{path \| guid}` | `{guid?, path, scenes:[{scene, sites:[...]}], scripts:[...], truncated?}` |

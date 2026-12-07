@@ -29,11 +29,11 @@ file-box file-code file-image file-json file-plus file-text film filter flame fo
 folder-open folder-tree footprints gamepad-2 gauge git-fork globe grid-3x3 hand hash house
 image info keyboard layers layout-dashboard layout-grid leaf lightbulb link list list-tree
 lock log-out magnet map-pin maximize-2 monitor moon mountain mouse-pointer-2 move
-network orbit package palette panel-bottom panel-left panel-right pause person-standing
+network orbit package palette panel-bottom panel-left panel-right pause pencil person-standing
 pin play plug plus radio-tower redo-2 refresh-cw rotate-3d rotate-ccw route ruler save
 scale-3d scan-eye scroll-text search settings settings-2 shapes shield sliders-horizontal
 sparkles sprout square step-forward sun sun-medium tag terminal timer trash-2
-tree-pine trees triangle-alert type undo-2 video volume-2 waves wifi wind workflow wrench
+tree-pine trees triangle-alert type undo-2 unlink video volume-2 waves wifi wind workflow wrench
 x zap
 """.split()
 

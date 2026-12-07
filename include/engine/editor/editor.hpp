@@ -280,6 +280,9 @@ public:
     // Brings the panel titled `title` to the front of its dock tab bar over
     // the next few frames (startup state for headless captures).
     void focus_panel(std::string title);
+    // Selects the file or folder `path` (project-relative) in the Assets panel, and
+    // with `show_references` its References tab (startup state for headless captures).
+    void select_asset(std::string path, bool show_references);
     // A toast in the editor's bottom-right corner (scene saved, load failed).
     void notify(NoticeKind kind, std::string text);
     // False: start from the default layout and never write the layout file

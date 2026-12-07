@@ -50,12 +50,19 @@ void EditorBridge::create(SDL_Window* window, bool enabled) {
             editor_.set_theme(theme);
         }
         // Startup editor state (headless captures, scripted demos):
-        // QUAT_EDITOR_SELECT=<entity name>, QUAT_EDITOR_FOCUS=<panel title>.
+        // QUAT_EDITOR_SELECT=<entity name>, QUAT_EDITOR_FOCUS=<panel title>,
+        // QUAT_EDITOR_ASSET / QUAT_EDITOR_ASSET_TAB (below).
         if (const char* sel = std::getenv("QUAT_EDITOR_SELECT"); sel != nullptr) {
             startup_select_ = sel;
         }
         if (const char* focus = std::getenv("QUAT_EDITOR_FOCUS"); focus != nullptr) {
             editor_.focus_panel(focus);
+        }
+        // QUAT_EDITOR_ASSET=<project-relative path> selects an asset in the Assets
+        // panel; QUAT_EDITOR_ASSET_TAB=references shows its References tab.
+        if (const char* asset = std::getenv("QUAT_EDITOR_ASSET"); asset != nullptr) {
+            const char* tab = std::getenv("QUAT_EDITOR_ASSET_TAB");
+            editor_.select_asset(asset, tab != nullptr && std::string_view(tab) == "references");
         }
         // QUAT_EDITOR_CAPTURE=1: pinned fps text and Assets listing, so a
         // capture does not depend on speed or on today's repository tree.

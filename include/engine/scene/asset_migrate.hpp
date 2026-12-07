@@ -67,4 +67,11 @@ struct AssetReferrers {
 find_asset_referrers(const std::filesystem::path& project_root, asset_db::AssetDatabase& db, const std::string& path,
                      const std::vector<std::string>& roots = {});
 
+// The same for several assets at once (a folder's contents): one pass over the
+// scenes and scripts, whatever names any of `paths`. `guid` is empty when there is
+// more than one.
+[[nodiscard]] std::expected<AssetReferrers, core::Error>
+find_referrers_of_any(const std::filesystem::path& project_root, asset_db::AssetDatabase& db,
+                      const std::vector<std::string>& paths, const std::vector<std::string>& roots = {});
+
 } // namespace engine::scene
