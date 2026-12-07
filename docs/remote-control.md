@@ -311,6 +311,15 @@ Details the contract leaves open, as implemented:
   match the extension, over 64 KiB, a link out of the project) are reported
   in `warnings` and never overwritten. The same calls are the quat-mcp tools
   `asset_info`, `asset_mint`, `asset_resolve` and the Lua `assets` table.
+  **Identity in the engine (E2.2):** the asset manager keys a loaded asset by
+  the hash of its GUID (`#sub` for a glTF's parts), so a move or rename keeps
+  its id and cache slot; files without a `.meta` and generated keys
+  (`dynamic/<id>#<version>`) keep the path hash. The engine's own `assets/`
+  carries committed `.meta` files with fixed GUIDs (frozen; new assets get one
+  from `scripts/gen-builtin-asset-metas.py`), scanned read-only next to the
+  project's: a project asset at a built-in's path shadows it, and a GUID used
+  by both a project asset and a built-in is an error naming both files (the
+  built-in is left out).
 - **`asset.list_models`** lists `.gltf`/`.glb` under `assets/`.
   **`asset.list`** (issue #278) lists every kind of asset under the asset
   folders (`assets`, `sample-assets`, `scenes`; `under` picks one folder of
@@ -577,7 +586,7 @@ values. Unknown fields are errors (they name the known fields).
 | `asset.missing` | — | `{manifests:[{manifest, fetch, referenced, missing:[{asset, path}]}], missing_total, referenced_total}`: the files the loaded scene names that an `assets.json` manifest produces (the CC0 Poly Haven showcases) and that are not on disk, with each manifest's fetch command (#667). Read-only; a fetch run since the load is seen at once |
 | `asset.list_models` | — | `{models:[project-relative paths of .gltf/.glb]}` (the models-only form of `asset.list`) |
 | `asset.spawn_model` | `{path, name?, parent?, components?}` | `{roots:[ids], animator?: id, clips?: [names]}` |
-| `asset.reload` | `{path}` (a `.gltf` / `.glb`, project-relative) | `{path, dropped}`: the model's cached meshes, textures, materials, skeletons and clips are forgotten, so the next spawn or scene load reads the file again. Loads already notice a file overwritten since its last load (size or modification time) and reload it on their own (#305); entities spawned earlier keep the old data until respawned |
+| `asset.reload` | `{path \| guid}` (a `.gltf` / `.glb`; the path project-relative, the GUID from `asset.list` / `asset.info`: found wherever the file is now) | `{path, guid?, dropped}`: the asset index is refreshed first, then the model's cached meshes, textures, materials, skeletons and clips are forgotten, so the next spawn or scene load reads the file again. Loads already notice a file overwritten since its last load (size or modification time) and reload it on their own (#305); entities spawned earlier keep the old data until respawned |
 | `sim.play` / `sim.stop` | — | `{playing}` |
 | `scene.save` / `scene.load` | `{path}` (project-relative; `..` escapes refused) | `{path}`; `scene.load` adds `warnings:[string]` when the file names assets outside the project (`mesh.gltf` / `model_node.gltf` that climb out with `..`, are absolute elsewhere or reach out through a symlink): each names the entity and the field, and that entity loads without the mesh / model node (#363). A referenced glTF that fails to load (e.g. its own buffer or image URI leads out of the project) is reported the same way for each entity using it |
 | `nav.bake` | — | `{polygons}` |

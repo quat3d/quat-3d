@@ -1,4 +1,6 @@
 #include "engine/asset/asset_manager.hpp"
+#include "engine/asset_db/asset_database.hpp"
+#include "engine/asset_db/meta_layout.hpp"
 #include "engine/core/utf8_path.hpp"
 
 #include <cstddef>
@@ -114,6 +116,58 @@ std::string canonical_asset_key(std::string_view relative_path) {
 AssetId asset_id_from_path(std::string_view relative_path) {
     const std::string canonical = canonical_asset_key(relative_path);
     return AssetId{xxhash64(canonical.data(), canonical.size())};
+}
+
+AssetId asset_id_from_guid(const asset_db::Guid& guid, std::string_view sub) {
+    std::string bytes;
+    bytes.reserve(16 + sub.size());
+    for (const std::uint64_t word : {guid.hi, guid.lo}) {
+        for (int shift = 56; shift >= 0; shift -= 8) bytes.push_back(static_cast<char>((word >> static_cast<unsigned>(shift)) & 0xFFU));
+    }
+    bytes += sub;
+    return AssetId{xxhash64(bytes.data(), bytes.size())};
+}
+
+void AssetManager::attach_database(std::shared_ptr<asset_db::AssetDatabase> database) {
+    database_ = std::move(database);
+}
+
+ResolvedId AssetManager::resolve_id(std::string_view relative_path) const {
+    const std::string key = canonical_asset_key(relative_path);
+    if (database_) {
+        // `path#sub`: the file is what has an identity, the sub key names a part.
+        const std::size_t hash = key.find('#');
+        const std::string_view file = std::string_view(key).substr(0, hash);
+        const std::string_view sub = hash == std::string::npos ? std::string_view() : std::string_view(key).substr(hash);
+        if (const asset_db::IndexEntry* entry = database_->snapshot()->find_path(file)) {
+            return {asset_id_from_guid(entry->guid, sub), entry->guid};
+        }
+    }
+    return {AssetId{xxhash64(key.data(), key.size())}, {}};
+}
+
+std::size_t AssetManager::source_changed(std::string_view path) {
+    std::size_t n = 0;
+    if (database_) {
+        // The index first: after this the path's GUID is the one on disk now.
+        (void)database_->rescan();
+        if (const auto guid = database_->guid_of(path)) n += invalidate(*guid);
+    }
+    return n + invalidate(path);
+}
+
+std::size_t AssetManager::refresh_source(const asset_db::Guid& guid, const std::filesystem::path& file) {
+    std::error_code ec;
+    SourceStamp now;
+    now.size = std::filesystem::file_size(file, ec);
+    if (ec) return 0;
+    now.time = std::filesystem::last_write_time(file, ec);
+    if (ec) return 0;
+    const auto [it, inserted] = sources_.try_emplace("guid:" + asset_db::guid_to_string(guid), now);
+    if (inserted) return 0;
+    const bool changed = it->second.size != now.size || it->second.time != now.time;
+    it->second = now;
+    return changed ? invalidate(guid) : 0;
 }
 
 std::size_t AssetManager::refresh_source(std::string_view key, const std::filesystem::path& file) {

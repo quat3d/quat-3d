@@ -1491,7 +1491,7 @@ the engine.
   - [x] **E2.1 Asset database core**: `.meta` format, GUIDs, scan + index +
     cache, duplicate handling, `core::rename_confined`; `asset.info`,
     `asset.resolve`, `guid` on `asset.list`.
-  - [ ] **E2.2 GUID-keyed `AssetId`**: manager invalidation by GUID, built-in
+  - [x] **E2.2 GUID-keyed `AssetId`**: manager invalidation by GUID, built-in
     data-root metas with fixed GUIDs, hot reload through the index.
   - [ ] **E2.3 `AssetRef` in scenes**: scene format 3, reference scanner,
     `quat-pack` index, `asset.migrate` / `quat-assets`, `asset.references`.

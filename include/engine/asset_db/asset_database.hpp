@@ -46,6 +46,12 @@ struct ScanOptions {
     // D7: a GUID found on two assets (a copied file brings its meta) stays with
     // one of them. What happens to the other:
     DuplicateRepair duplicates = DuplicateRepair::in_memory;
+    // The engine's data root: its assets (metas with committed, fixed GUIDs) join
+    // the index as built-ins, read-only (never minted, repaired or cached). Empty,
+    // or the project root itself: none. A project asset at a built-in's path
+    // shadows it; a GUID used by both a project asset and a built-in is an error
+    // diagnostic naming both files, and the built-in is left out.
+    std::filesystem::path builtin_root;
     bool use_cache = true;   // trust cached (size, mtime) instead of re-reading a meta
     bool write_cache = true; // read-only callers (remote methods, scripts) turn it off
     // A cached meta changed less than this long ago is read again next time: a
@@ -101,6 +107,11 @@ public:
     // files are diagnostics in the index, not failures.
     [[nodiscard]] std::expected<ScanStats, core::Error> scan(const ScanOptions& options = {});
 
+    // Scans again with the roots and built-in root of the last scan, writing
+    // nothing (no mint, no meta repair, no cache): what a file change or a remote
+    // call needs to see the disk as it is now.
+    [[nodiscard]] std::expected<ScanStats, core::Error> rescan();
+
     // Gives the asset file or folder at `path` a `.meta` (idempotent: an existing
     // valid meta's GUID is returned). The file must exist and be an asset kind.
     // On an asset whose GUID duplicates another's (provisional in the index) it
@@ -122,6 +133,7 @@ private:
     void publish(std::shared_ptr<const Index> index);
     [[nodiscard]] bool in_roots(std::string_view path) const; // call with writers_ held
 
+    std::filesystem::path    builtin_root_; // that of the last scan
     std::vector<std::string> roots_; // those of the last scan (default roots before the first)
 
     std::filesystem::path root_;

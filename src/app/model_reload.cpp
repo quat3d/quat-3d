@@ -12,7 +12,8 @@ std::size_t reload_model_cache(engine::asset::AssetManager& assets,
                                const std::filesystem::path& model) {
     std::size_t n = assets.invalidate(engine::core::path_to_generic_utf8(model));
     const std::filesystem::path rel = model.lexically_relative(project_root);
-    if (!rel.empty()) n += assets.invalidate(engine::core::path_to_generic_utf8(rel));
+    // The index first, then the cache by GUID and by path (AssetManager::source_changed).
+    if (!rel.empty()) n += assets.source_changed(engine::core::path_to_generic_utf8(rel));
     return n;
 }
 

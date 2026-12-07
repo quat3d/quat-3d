@@ -89,6 +89,7 @@ set(QUAT3D_SDK_SUPPORT_HEADERS
     engine/asset/asset_manager.hpp
     engine/asset/mesh_types.hpp
     engine/asset/material_params.hpp
+    engine/asset_db/guid.hpp
     engine/astro/time.hpp
     engine/audio/audio_types.hpp
     engine/nav/navmesh.hpp

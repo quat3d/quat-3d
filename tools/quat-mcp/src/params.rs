@@ -489,8 +489,13 @@ pub struct ScreenshotParams {
 #[serde(deny_unknown_fields)]
 pub struct ReloadModelParams {
     /// Project-relative path of a .gltf/.glb file, as `asset_list_models`
-    /// returns it.
-    pub path: String,
+    /// returns it. Give exactly one of `path` and `guid`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The model's GUID (32 hex digits, from `asset_list` / `asset_info`): found
+    /// wherever the file is now, even if it was moved since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guid: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

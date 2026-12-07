@@ -68,7 +68,7 @@ build_model(const fastgltf::Asset& a, const std::string& key_prefix, asset::Asse
     const auto clip_key = [&](std::size_t i) { return key_prefix + "#anim" + std::to_string(i); };
     bool cached = !clips.empty();
     for (std::size_t i = 0; i < clips.size() && cached; ++i) {
-        const auto h = assets.get<animation::AnimClipAsset>(asset::asset_id_from_path(clip_key(i)));
+        const auto h = assets.get<animation::AnimClipAsset>(assets.id_for(clip_key(i)));
         cached = h.valid() && h.is_loaded();
     }
     if (!cached) compress_clips(clips, skeletons, skin_armature, key_prefix);

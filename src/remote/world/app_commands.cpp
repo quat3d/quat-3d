@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/asset/asset_kind.hpp"
+#include "engine/asset_db/asset_db_api.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
@@ -226,7 +227,25 @@ RpcResult nav_bake(Context& ctx, const Json& params) {
 // overwritten since its last load (AssetManager::refresh_source); this
 // forces it, e.g. for a file changed within its timestamp's resolution.
 RpcResult reload_model(Context& ctx, const Json& params) {
-    core::JsonFields f(params, "");
+    // `guid` names the model by identity (it may have moved since the caller saw
+    // it): the database, refreshed first, says where it is now.
+    Json        effective = params;
+    std::string guid_text;
+    core::JsonFields g(params, "", /*strict=*/false);
+    g.string("guid", guid_text, 64);
+    if (!g.ok()) return std::unexpected(finish(g).error());
+    if (!guid_text.empty()) {
+        if (params.contains("path")) return bad_params("give one of 'path' and 'guid', not both");
+        const auto guid = asset_db::guid_from_string(guid_text, /*lenient=*/true);
+        if (!guid) return bad_params("guid: expected 32 hex digits");
+        if (!ctx.services.project_root) return unavailable("project file access");
+        const auto db = asset_db::shared_database(ctx.services.project_root());
+        (void)db->rescan();
+        const auto where = db->path_of(*guid);
+        if (!where) return rpc_fail(rpc_code::not_found, "guid: no asset has GUID " + asset_db::guid_to_string(*guid));
+        effective = Json{{"path", *where}};
+    }
+    core::JsonFields f(effective, "");
     std::string relative;
     auto path = project_path(ctx, f, "path", relative);
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
@@ -234,7 +253,13 @@ RpcResult reload_model(Context& ctx, const Json& params) {
     if (!is_model(*path)) return bad_params("path: expected a .gltf or .glb file");
     if (!ctx.services.reload_model) return unavailable("glTF loading");
     const std::size_t dropped = ctx.services.reload_model(*path);
-    return Json{{"path", relative}, {"dropped", dropped}};
+    Json              out{{"path", relative}, {"dropped", dropped}};
+    if (ctx.services.project_root) {
+        if (const auto known = asset_db::shared_database(ctx.services.project_root())->guid_of(relative)) {
+            out["guid"] = asset_db::guid_to_string(*known);
+        }
+    }
+    return out;
 }
 
 } // namespace
@@ -251,8 +276,9 @@ void register_app_commands(RpcServer& server, const ContextPtr& ctx) {
                       [ctx](const Json& p) { return spawn_model(*ctx, p); });
     server.add_method("asset.reload",
                       "Forget a model's cached meshes, textures and clips so the next spawn or "
-                      "scene load reads the file again: {path} -> {path, dropped}. Entities "
-                      "already spawned keep the old data until respawned.",
+                      "scene load reads the file again: {path | guid} -> {path, guid?, dropped}. The asset "
+                      "index is refreshed first, so a moved or newly given GUID is followed. "
+                      "Entities already spawned keep the old data until respawned.",
                       [ctx](const Json& p) { return reload_model(*ctx, p); });
     server.add_method("sim.play", "Enter play mode (physics, AI): {playing}.",
                       [ctx](const Json& p) { return set_playing(*ctx, p, true); });

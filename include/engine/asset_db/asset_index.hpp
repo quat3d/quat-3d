@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -26,6 +27,10 @@ struct IndexEntry {
     // copy), and a scan that may not write reports a deterministic stand-in.
     // asset_mint on it (or a scan that repairs on disk) stores a fresh one.
     bool provisional = false;
+    // From the engine's data root (the built-in assets, committed metas with
+    // fixed GUIDs), not from the project. A project asset at the same path
+    // shadows it for path lookups; it stays reachable by GUID.
+    bool builtin = false;
 };
 
 struct Diagnostic {
@@ -44,13 +49,17 @@ public:
     // must already have been resolved by the scan (a debug build asserts it).
     [[nodiscard]] static std::shared_ptr<const Index> build(std::vector<IndexEntry> entries,
                                                             std::vector<std::string> unmanaged,
-                                                            std::vector<Diagnostic> diagnostics);
+                                                            std::vector<Diagnostic> diagnostics,
+                                                            std::filesystem::path builtin_root = {});
 
     [[nodiscard]] const std::vector<IndexEntry>& entries() const { return entries_; }
     [[nodiscard]] std::size_t size() const { return entries_.size(); }
 
     [[nodiscard]] const IndexEntry* find_guid(const Guid& guid) const;
     // By path, compared through path_key (so a case-only difference finds it).
+    // The project's asset wins over a built-in at the same path; a project file
+    // that has no meta shadows the built-in too (nullptr: the file has no
+    // identity, callers fall back to the path).
     [[nodiscard]] const IndexEntry* find_path(std::string_view path) const;
     // An asset file that exists but has no meta yet.
     [[nodiscard]] bool is_unmanaged(std::string_view path) const;
@@ -58,6 +67,8 @@ public:
     [[nodiscard]] const std::vector<std::string>& unmanaged() const { return unmanaged_; }
     [[nodiscard]] const std::vector<Diagnostic>&  diagnostics() const { return diagnostics_; }
     [[nodiscard]] std::size_t errors() const;
+    // The data root the built-in entries come from (empty: none).
+    [[nodiscard]] const std::filesystem::path& builtin_root() const { return builtin_root_; }
     // Was `path` (exact spelling) left out of the index as a case-only collision?
     [[nodiscard]] bool is_collision(std::string_view path) const;
 
@@ -73,6 +84,7 @@ private:
     std::unordered_map<Guid, std::uint32_t, GuidHash> by_guid_;
     std::unordered_map<std::string, std::uint32_t>    by_key_;
     std::unordered_map<std::string, std::uint32_t>    unmanaged_keys_;
+    std::filesystem::path                             builtin_root_;
     std::uint64_t                                     hash_ = 0;
 };
 

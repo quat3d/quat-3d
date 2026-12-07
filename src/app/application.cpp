@@ -19,6 +19,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 
+#include "app/asset_identity.hpp"
 #include "app/asset_root.hpp"
 #include "app/crash_reports.hpp"
 #include "app/demo_scenes.hpp"
@@ -348,6 +349,7 @@ bool Application::init_subsystems() {
     // spinning demo cube stands in (see demo_scenes.hpp).
     // A game's start scene (quat-player) replaces the demo scenes and
     // brings its own look (render settings).
+    attach_asset_identity(assets_, project_root(), data_root()); // before anything loads (E2.2)
     const bool scene_ok =
         world_.build_scene(scene_, assets_, allocator_, setup_transfer, project_root(),
                            renderer_.render_settings(), config_.start_scene);
