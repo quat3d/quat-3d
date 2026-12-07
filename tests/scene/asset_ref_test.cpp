@@ -174,8 +174,10 @@ TEST(AssetRef, SavingWritesGuidAndTheCurrentPathOnlyWhenAsked) {
     // Written and read back after a move: the hint is rewritten to the current path.
     proj.move("assets/audio/theme.ogg", "assets/music/theme.ogg");
     Read r;
-    ScopedAssetRefs reading({proj.db, &r.report, false});
-    ASSERT_OK(engine::scene::apply_component(r.registry, r.entity, "audio_source", {{"clip", clip}}, false));
+    {
+        ScopedAssetRefs reading({proj.db, &r.report, false}); // the innermost scope decides: reading, not writing
+        ASSERT_OK(engine::scene::apply_component(r.registry, r.entity, "audio_source", {{"clip", clip}}, false));
+    }
     registry.get<engine::scene::AudioSource>(e).clip = r.registry.get<engine::scene::AudioSource>(r.entity).clip;
     EXPECT_EQ(engine::scene::encode_components(registry, e, {})["audio_source"]["clip"],
               (json{{"guid", g(1)}, {"path", "assets/music/theme.ogg"}}));
