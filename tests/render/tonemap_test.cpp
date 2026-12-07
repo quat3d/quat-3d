@@ -76,7 +76,7 @@ std::expected<HostImage, Error> render_ldr(quat::test::GpuContext& g) {
     const rhi::ResourceHandle ldr = graph.create_transient_image(
         "ldr_color", k_ldr_format, k_extent,
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-    if (auto added = tonemap->add_to_graph(graph, *hdr, ldr, k_extent); !added) {
+    if (auto added = tonemap->add_to_graph(graph, *hdr, ldr, k_extent, 0, {}, engine::renderer::TonemapLook{.op = engine::renderer::TonemapOperator::aces}); !added) {
         return std::unexpected(added.error());
     }
     return quat::test::render_to_host(g, graph, ldr, k_extent, 4);

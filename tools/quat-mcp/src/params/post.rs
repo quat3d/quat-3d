@@ -67,18 +67,18 @@ pub struct MotionBlurParams {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TonemapOperator {
-    /// Filmic ACES fit: contrasty and saturated (default).
+    /// Filmic ACES fit: contrasty and saturated.
     Aces,
     /// Blender 4 style `AgX`: natural highlight roll-off toward white.
     Agx,
-    /// Khronos PBR Neutral: keeps base colours, for product shots.
+    /// Khronos PBR Neutral: keeps base colours and hue (default).
     PbrNeutral,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TonemapParams {
-    /// `aces` (default), `agx` or `pbr_neutral`.
+    /// `pbr_neutral` (default), `aces` or `agx`.
     #[serde(default, rename = "operator", skip_serializing_if = "Option::is_none")]
     pub op: Option<TonemapOperator>,
 }

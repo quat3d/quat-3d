@@ -1,20 +1,20 @@
 {
   "scene": "biome-forest",
   "reference": {
-    "run": "runs/pr-636/0b83a673",
-    "sha256": "25f68a9ba6ae9cef62a5a9b95c42593d554ecc4d6127f86694173c8544e1364c",
+    "run": "runs/pr-553/af7b042d",
+    "sha256": "8889a4ff9f2d4f67b6da01d7b9abe67161c3c0a1298e33699a87dddacc7fa8df",
     "flip_mean": {"max": 0.03},
     "flip_p99": {"max": 0.25}
   },
   "global": {
-    "mean_luma": {"value": 145.15, "tol": 7.28},
-    "median_luma": {"value": 142.22, "tol": 7.21},
-    "p5_luma": {"value": 50.92, "tol": 4.0},
-    "p95_luma": {"value": 240.14, "tol": 11.9},
+    "mean_luma": {"value": 121.4, "tol": 7.28},
+    "median_luma": {"value": 105.65, "tol": 7.21},
+    "p5_luma": {"value": 33.84, "tol": 4.0},
+    "p95_luma": {"value": 242.84, "tol": 11.9},
     "clipped": {"value": 0.0, "tol": 0.01},
     "crushed": {"value": 0.0, "tol": 0.01},
-    "contrast": {"value": 0.242, "tol": 0.0236},
-    "chroma": {"value": 18.1, "tol": 2.0},
-    "noise": {"value": 7.4819, "tol": 1.9}
+    "contrast": {"value": 0.2623, "tol": 0.0236},
+    "chroma": {"value": 19.72, "tol": 2.0},
+    "noise": {"value": 6.5936, "tol": 1.9}
   }
 }

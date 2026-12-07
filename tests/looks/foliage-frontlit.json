@@ -2,20 +2,20 @@
   "scene": "foliage-frontlit",
   "note": "The same grove lit from the front (R14.2): the bend in a 13 m/s gusty wind, sway only (detail motion off until #584).",
   "reference": {
-    "run": "runs/pr-455/33367295",
-    "sha256": "fb584fd02c586e37582c81e89241645c14872aa70721af10d70b2d2e259a4a7a",
+    "run": "runs/pr-553/af7b042d",
+    "sha256": "b96ba01701558cab7f05281a124385e3a59e284f6715de034ecb6a9c7ae05044",
     "flip_mean": {"max": 0.03},
     "flip_p99": {"max": 0.25}
   },
   "global": {
-    "mean_luma": {"value": 133.9, "tol": 6.7},
-    "median_luma": {"value": 133.19, "tol": 6.66},
-    "p5_luma": {"value": 38.45, "tol": 4.0},
-    "p95_luma": {"value": 225.58, "tol": 11.3},
+    "mean_luma": {"value": 108.37, "tol": 6.7},
+    "median_luma": {"value": 98.46, "tol": 6.66},
+    "p5_luma": {"value": 33.08, "tol": 4.0},
+    "p95_luma": {"value": 223.12, "tol": 11.3},
     "clipped": {"value": 0.0, "tol": 0.01},
-    "crushed": {"value": 0.0001, "tol": 0.01},
-    "contrast": {"value": 0.206, "tol": 0.0206},
-    "chroma": {"value": 26.52, "tol": 2.65},
-    "noise": {"value": 6.5106, "tol": 1.63}
+    "crushed": {"value": 0.0, "tol": 0.01},
+    "contrast": {"value": 0.2032, "tol": 0.0206},
+    "chroma": {"value": 29.32, "tol": 2.65},
+    "noise": {"value": 5.1175, "tol": 1.63}
   }
 }

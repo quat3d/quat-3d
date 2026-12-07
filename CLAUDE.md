@@ -337,7 +337,7 @@ collider_convex(positions)     → JPH::ConvexHullShape
 [Graphics]  SkyPass              — Procedural sky or HDRI (rendered to HDR buffer)
 [Graphics]  TransparentPass      — Forward+ alpha-blended geometry
 [Compute]   PostProcessPass      — TAA, bloom, exposure
-[Graphics]  TonemapPass          — ACES/AgX → swapchain image (LDR)
+[Graphics]  TonemapPass          — PBR Neutral (default)/ACES/AgX → swapchain image (LDR)
 [Graphics]  ImGuiPass            — Editor UI overlay
 ```
 

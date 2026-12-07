@@ -2,44 +2,44 @@
   "scene": "snowfall",
   "note": "Snowfall around a porch: neutral snow cover, no snow under the roof.",
   "reference": {
-    "run": "runs/pr-675/64495a19",
-    "sha256": "e642b17f38d44c352365ff5aaa3bf6799b5f14850449f423742ba2b753938404",
+    "run": "runs/pr-553/af7b042d",
+    "sha256": "086cf33b1f375cd8fe46a723a0181479f92ca7ee635b783f3708b0f0aaf93fc6",
     "flip_mean": {"max": 0.015},
     "flip_p99": {"max": 0.12}
   },
   "global": {
-    "mean_luma": {"value": 137.86, "tol": 4.12},
-    "median_luma": {"value": 148.14, "tol": 4.95},
-    "p5_luma": {"value": 36.65, "tol": 2.4},
-    "p95_luma": {"value": 167.42, "tol": 5.24},
+    "mean_luma": {"value": 103.65, "tol": 4.12},
+    "median_luma": {"value": 110.43, "tol": 4.95},
+    "p5_luma": {"value": 29.07, "tol": 2.4},
+    "p95_luma": {"value": 129.42, "tol": 5.24},
     "clipped": {"value": 0.0, "tol": 0.006},
     "crushed": {"value": 0.0, "tol": 0.006},
-    "contrast": {"value": 0.1395, "tol": 0.011},
-    "chroma": {"value": 2.7292, "tol": 0.9},
-    "noise": {"value": 2.9413, "tol": 0.541}
+    "contrast": {"value": 0.1066, "tol": 0.011},
+    "chroma": {"value": 3.0575, "tol": 0.9},
+    "noise": {"value": 2.2799, "tol": 0.541}
   },
   "regions": {
     "sky": {
       "rect": [0, 0, 1, 0.1],
-      "mean_luma": {"value": 152.59, "tol": 4.75},
+      "mean_luma": {"value": 116.03, "tol": 4.75},
       "chroma": {
         "max": 8.0,
         "note": "#246: snow falls from an overcast deck, so the sky is grey (master's blue 13.2; deck 1.9). Above 8 blue shows through."
       },
-      "colour": {"lab": [62.99, 0.68, 1.78], "max_delta_e": 3.0}
+      "colour": {"lab": [48.75, 0.71, 1.81], "max_delta_e": 3.0}
     },
     "snow": {
       "rect": [0, 0.75, 1, 1],
-      "mean_luma": {"value": 149.04, "tol": 6.87},
-      "colour": {"lab": [61.72, 0.4, 0.66], "max_delta_e": 3.0},
+      "mean_luma": {"value": 111.59, "tol": 6.87},
+      "colour": {"lab": [47.08, 0.38, 0.62], "max_delta_e": 3.0},
       "chroma": {"max": 12, "note": "near-neutral snow (snowfall 2.8, winter ground 8.3 on master)"}
     },
     "porch_floor": {
       "rect": [0.6, 0.5, 0.8, 0.58],
       "note": "under the roof: bare boards",
-      "mean_luma": {"value": 47.28, "tol": 2.0},
-      "chroma": {"value": 13.92, "tol": 1.5},
-      "colour": {"lab": [19.61, 3.58, 11.74], "max_delta_e": 5.0}
+      "mean_luma": {"value": 37.76, "tol": 2.0},
+      "chroma": {"value": 17.5, "tol": 1.5},
+      "colour": {"lab": [15.5, 2.14, 15.65], "max_delta_e": 5.0}
     }
   },
   "relations": [
@@ -48,8 +48,8 @@
       "b": "porch_floor",
       "metric": "lab_l",
       "op": ">=",
-      "by": 40,
-      "note": "no snow under the porch roof (57 L* on master)"
+      "by": 25,
+      "note": "no snow under the porch roof (57 L* on master). #367: PBR Neutral default, owner-approved look (d157c16b sheet): the gap measures 31.8 (was >= 40 under ACES); 25 still fails snow lying under the roof"
     }
   ]
 }
