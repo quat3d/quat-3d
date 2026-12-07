@@ -154,6 +154,12 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   cover), on the GPU, with a hysteresis band so nothing flickers between two
   levels and a dithered crossfade instead of a pop; tunable live
   (`lod.*`, `shadows.lod_bias`, per model `instanced_mesh.lod_bias`)
+- Import settings per asset: each asset's `.meta` holds overrides of per-kind
+  defaults (a model's `scale`, `up_axis`, `lods`, `simplify`; a texture's
+  `color_space`, `max_size`; ...), read by `quat-cook --project` and
+  `quat-pack`, changed with `asset.set_import` (remote, MCP `asset_set_import`,
+  Lua `assets.set_import`); `quat-cook --check --project <dir>` reports cooks
+  gone stale
 - GPU particles for sparks, fire, smoke and dust: simulated in compute
   shaders (collisions with what the camera sees), soft edges, flipbook
   animation, lit by the sun and point lights, order-independent transparency

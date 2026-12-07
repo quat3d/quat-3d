@@ -32,6 +32,11 @@ fn handler(method: &str, params: &Value) -> Action {
         "asset.migrate" => Action::Reply(json!({
             "dry_run": params["dry_run"].as_bool().unwrap_or(true), "changed": false, "minted": [],
             "minted_total": 0, "scenes": [], "scenes_total": 0, "warnings": []})),
+        "asset.set_import" => Action::Reply(json!({
+            "guid": GUID, "path": params["path"], "kind": "texture", "import": params["import"],
+            "changed": true, "stale": false})),
+        "asset.cook_job" => Action::Reply(json!({
+            "id": params["id"], "path": "assets/m.glb", "state": "running"})),
         "asset.resolve" => Action::Reply(json!({"resolved": [
             {"guid": GUID, "path": "assets/a.png", "state": "stale_hint", "managed": true, "kind": "texture"}]})),
         _ => Action::Error(-32601, format!("unknown method '{method}'")),
@@ -78,6 +83,8 @@ async fn asset_identity_tools_are_listed_with_descriptions() {
         "asset_resolve",
         "asset_references",
         "asset_migrate",
+        "asset_set_import",
+        "asset_cook_job",
     ] {
         let tool = tools
             .iter()
@@ -119,6 +126,29 @@ async fn asset_tools_forward_typed_params() {
     assert_eq!(
         engine.last_params("asset.mint"),
         Some(json!({"path": "assets/b.png"}))
+    );
+
+    let r = call(
+        &client,
+        "asset_set_import",
+        json!({"path": "assets/a.png", "import": {"max_size": 1024}}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(
+        engine.last_params("asset.set_import"),
+        Some(json!({"path": "assets/a.png", "import": {"max_size": 1024}}))
+    );
+    let r = call(
+        &client,
+        "asset_cook_job",
+        json!({"id": "cook-1", "cancel": true}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(
+        engine.last_params("asset.cook_job"),
+        Some(json!({"id": "cook-1", "cancel": true}))
     );
 
     // A reference is a path, "guid:<hex>" or an object; all reach the engine as written.
@@ -168,6 +198,8 @@ async fn asset_tool_errors_reach_the_model() {
     for (tool, args) in [
         ("asset_info", json!({"id": 3})),
         ("asset_mint", json!({})),
+        ("asset_set_import", json!({"path": "assets/a.png"})),
+        ("asset_cook_job", json!({"cancel": "yes"})),
         ("asset_resolve", json!({"refs": [3]})),
         ("asset_resolve", json!({"refs": [{"uid": "x"}]})),
         ("asset_references", json!({"colour": 1})),

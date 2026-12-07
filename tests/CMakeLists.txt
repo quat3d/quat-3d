@@ -83,8 +83,10 @@ target_compile_definitions(engine_tests PRIVATE
     QUAT_COOKED_SHADER_DIR="${PROJECT_SOURCE_DIR}/cooked/shaders"
     QUAT_SHADER_SOURCE_DIR="${PROJECT_SOURCE_DIR}/assets/shaders"
     # Shipped / vendored assets: the G7 demo scripts, editor fonts, icon table.
-    QUAT_PROJECT_ROOT="${PROJECT_SOURCE_DIR}")
-add_dependencies(engine_tests shaders)
+    QUAT_PROJECT_ROOT="${PROJECT_SOURCE_DIR}"
+    # The built cooker, for the CLI tests (tests/cook/quat_cook_cli_test.cpp).
+    QUAT_COOK_EXE="$<TARGET_FILE:quat-cook>")
+add_dependencies(engine_tests shaders quat-cook)
 
 # The geometry tests compare generated meshes with golden hashes that must
 # hold on every platform; like every test they compile without floating-point

@@ -340,6 +340,21 @@ and its limits), so anything the cooker accepts the engine loads; already
 cooked files can be cooked again (their meshopt streams are decoded first).
 Cooked files target the engine: see the normal-map note below.
 
+- **Import settings (E2.4).** With `--project <dir>` the input's `.meta`
+  `import` object (`scale`, `up_axis`, `simplify`, `lods`, `lod_ratio`,
+  `blend_to_mask`, `colliders`; see [remote-control.md](remote-control.md))
+  drives the cook, and `quat-pack` passes it. A flag (`--lods`, `--simplify`,
+  `--lod-ratio`, `--blend-to-mask`) overrides a stored value and says so on
+  stderr (`--lods 2 overrides import.lods 3 stored in assets/m.glb.meta`).
+  `scale` and `up_axis` put each scene's roots under one new `import_root`
+  node (a uniform scale; Z up turns -90 degrees about X), so meshes, skins and
+  animations keep their data. `--stamp` (with `--project`) writes
+  `<output>.cook-stamp`: the cook version, content hashes of the source and
+  of the buffers and images a `.gltf` names, the settings in effect and any
+  other flags. `quat-cook --check --project <dir> [--asset <path>]` compares
+  each model cooked under `<dir>/cooked/` with its stamp (`cooked`, `stale`,
+  `uncooked`) and exits 1 when one is stale; `asset.set_import {recook}`
+  writes into `cooked/` the same way.
 - **Textures** become KTX2 with Basis Universal supercompression
   (`KHR_texture_basisu`, the PNG/JPEG is dropped), full mip chains generated
   in linear light (normal maps renormalised), resized to multiples of 4 as

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "engine/asset_db/import_settings.hpp"
 #include "engine/core/json_fields.hpp"
 
 namespace engine::asset_db {
@@ -112,6 +113,9 @@ std::expected<AssetMeta, core::Error> parse_meta(std::span<const std::byte> byte
     out.type = *type;
     if (import != nullptr) {
         if (!import->is_object()) return std::unexpected(core::Error{"meta.import: expected an object"});
+        // The kind's schema: unknown keys and out-of-range values are errors
+        // (messages start "meta.import.").
+        if (auto ok = validate_import(out.type, *import); !ok) return std::unexpected(ok.error());
         out.import = *import;
     }
     return out;

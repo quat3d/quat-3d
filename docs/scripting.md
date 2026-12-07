@@ -634,6 +634,8 @@ with a GUID that survives rename and move. Failures raise a Lua error.
 |---|---|
 | `assets.info{path}` or `assets.info{guid}` | `{guid, path, kind, managed, import, folder?, warnings?}`; a file without a `.meta` is `{managed = false, path, kind}` (`guid` is nil). |
 | `assets.mint{path}` | `{guid, path, kind, created}`; writes the `.meta` (idempotent). |
+| `assets.set_import{path, import = {...}, recook = false}` | `{guid, path, kind, import, changed, settings, cook?, stale, job?}`: replaces the asset's import settings (`{}` restores the defaults; unknown keys are errors naming the known ones). `recook = true` re-cooks a model as a background job. |
+| `assets.cook_job{id, cancel = false}` | The re-cook job's `{id, path, state, error?, output?}` (`state` is `"running"`, `"done"`, `"failed"` or `"cancelled"`); no `id` lists `{jobs}`. |
 | `assets.references{path}` or `{guid}` | `{guid?, path, scenes = {{scene, sites = {...}}, ...}, scripts = {...}, truncated?}`: the scene fields and scripts that name the asset. |
 | `assets.migrate{dry_run = true}` | `{dry_run, changed, minted, minted_total, scenes, scenes_total, warnings}`: gives every asset a `.meta` and rewrites scene files to format 3; `dry_run = false` writes. Idempotent. |
 | `assets.resolve{refs = {"assets/a.png", "guid:<hex>", {guid = "...", path = "..."}}}` | `{resolved = {{guid, path, state, managed, kind}, ...}}`; `state` is `"ok"`, `"stale_hint"` (found, the path hint is out of date) or `"missing"`. |

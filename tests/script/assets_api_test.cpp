@@ -48,5 +48,32 @@ TEST_F(ScriptTest, AssetsInfoAndResolveReportIdentity) {
     EXPECT_TRUE(std::filesystem::exists(dir.path() / "assets" / "bare.wav.meta"));
 }
 
+TEST_F(ScriptTest, AssetsSetImportStoresOverridesAndRejectsBadSettings) {
+    write("assets/m.glb", "glb");
+    write("assets/m.glb.meta", R"({"format":1,"guid":"5f0c3e9a4b7d4c2e8a1d6b93f27e40c2","kind":"model"})");
+    write("assets.lua", R"(
+        function on_start(self)
+            local r = assets.set_import{ path = "assets/m.glb", import = { lods = 3, scale = 1 } }
+            print("set", r.import.lods, r.import.scale == nil, r.settings.scale, r.changed, r.cook, r.stale)
+            local info = assets.info{ path = "assets/m.glb" }
+            print("info", info.import.lods, info.settings.up_axis)
+            local ok, err = pcall(assets.set_import, { path = "assets/m.glb", import = { lod = 3 } })
+            print("bad", ok, string.find(err, "lods", 1, true) ~= nil)
+            print("jobs", #assets.cook_job{}.jobs >= 0)
+        end
+    )");
+    (void)scripted("assets", "assets.lua");
+    start();
+    engine::script::ScriptServices services;
+    services.project_root = dir.path();
+    runtime->set_services(services);
+    frames();
+    const auto log = script_log();
+    EXPECT_TRUE(has_line(log, "set\t3\ttrue\t1.0\ttrue\tuncooked\tfalse")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(has_line(log, "info\t3\ty")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(has_line(log, "bad\tfalse\ttrue")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(has_line(log, "jobs\ttrue")) << ::testing::PrintToString(log);
+}
+
 } // namespace
 } // namespace quat::test

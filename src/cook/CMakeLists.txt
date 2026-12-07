@@ -12,6 +12,7 @@ add_library(engine_cook STATIC
     mesh_lods.cpp
     mesh_simplify.cpp
     mesh_streams.cpp
+    model_import.cpp
     terrain_layer.cpp
     terrain_set.cpp
     texture_encode.cpp
@@ -23,7 +24,7 @@ add_library(engine_cook STATIC
     fbx/fbx_scene.cpp
     fbx/fbx_textures.cpp
     fbx/ufbx_impl.cpp)
-target_link_libraries(engine_cook PUBLIC engine_flags)
+target_link_libraries(engine_cook PUBLIC engine_flags engine_asset_db)
 target_link_libraries(engine_cook PRIVATE
     engine_core engine_image engine_gltf_io fastgltf::fastgltf KTX::ktx meshoptimizer::meshoptimizer glm::glm
     nlohmann_json::nlohmann_json engine_terrain)
