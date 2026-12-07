@@ -238,26 +238,29 @@ TEST(AssetMigrate, KeepsTheFormattingOfAHandWrittenScene) {
 TEST(AssetRefScan, FindsTheSpansAndLabelsThemWithTheEntityName) {
     const std::string text =
         R"({"version":2,"entities":[{"audio_source":{"clip":"assets/a.ogg"},"name":"Late"},)"
-        R"({"name":"B","terrain":{"material":{"layers":[{"texture":"rock"},{"texture":""}]}},"script":{"path":{"guid":"x"}}}],)"
+        R"({"name":"B","terrain":{"material":{"layers":[{"texture":"rock"},{"texture":""}]}},"script":{"path":{"guid":"x"}}},)"
+        R"({"name":"W","biome":{"recipes":[{"gltf_path":"assets/pine.glb"},{"gltf_path":""}]},"sim_world":{"map":"assets/a.rtsmap"}}],)"
         R"("environment":{"hdri":"assets/sky.hdr"},"other":{"clip":"not/a/ref"}})";
     auto scan = engine::scene::scan_scene_text(text);
     ASSERT_TRUE(scan.has_value()) << scan.error();
-    ASSERT_EQ(scan->refs.size(), 4U) << "the empty texture and the unrelated key are no slots";
+    ASSERT_EQ(scan->refs.size(), 6U) << "the empty texture and the unrelated key are no slots";
     EXPECT_EQ(scan->refs[0].where, "entities[0] 'Late' audio_source.clip");
     EXPECT_EQ(text.substr(scan->refs[0].begin, scan->refs[0].end - scan->refs[0].begin), "\"assets/a.ogg\"");
     EXPECT_EQ(scan->refs[1].where, "entities[1] 'B' terrain.material.layers[0].texture");
     EXPECT_EQ(scan->refs[2].where, "entities[1] 'B' script.path");
     EXPECT_EQ(scan->refs[2].prefix, "assets/scripts/");
     EXPECT_EQ(text.substr(scan->refs[2].begin, scan->refs[2].end - scan->refs[2].begin), "{\"guid\":\"x\"}");
-    EXPECT_EQ(scan->refs[3].where, "environment.hdri");
+    EXPECT_EQ(scan->refs[3].where, "entities[2] 'W' biome.recipes[0].gltf_path");
+    EXPECT_EQ(scan->refs[4].where, "entities[2] 'W' sim_world.map");
+    EXPECT_EQ(scan->refs[5].where, "environment.hdri");
     ASSERT_TRUE(scan->version.has_value());
     EXPECT_EQ(text.substr(scan->version->first, scan->version->second - scan->version->first), "2");
     // The walker over a parsed document sees the same sites.
     auto doc = nlohmann::ordered_json::parse(text);
     std::vector<std::string> where;
     engine::scene::for_each_asset_ref(doc, [&](engine::scene::AssetRefSite& site) { where.push_back(site.where); });
-    ASSERT_EQ(where.size(), 4U);
-    for (std::size_t i = 0; i < 4; ++i) EXPECT_EQ(where[i], scan->refs[i].where) << i;
+    ASSERT_EQ(where.size(), 6U);
+    for (std::size_t i = 0; i < 6; ++i) EXPECT_EQ(where[i], scan->refs[i].where) << i;
 }
 
 TEST(AssetRefScan, RefusesWhatIsNoSceneAndWhatItCannotRead) {

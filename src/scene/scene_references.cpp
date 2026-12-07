@@ -15,7 +15,9 @@
 #include "engine/scene/asset_refs.hpp"
 #include "engine/scene/component_json.hpp"
 #include "scene/component_json_internal.hpp"
+#include "engine/scene/biome.hpp"
 #include "engine/scene/components.hpp"
+#include "engine/scene/sim_session.hpp"
 
 namespace engine::scene {
 
@@ -57,6 +59,7 @@ std::string_view to_string(SceneRefKind kind) {
     case SceneRefKind::audio: return "audio";
     case SceneRefKind::script: return "script";
     case SceneRefKind::terrain_set: return "terrain_set";
+    case SceneRefKind::map: return "map";
     }
     return "model";
 }
@@ -128,6 +131,18 @@ std::expected<std::vector<SceneReference>, core::Error> scene_references(const j
         }
         if (const auto* a = scratch.try_get<AudioSource>(e); a != nullptr && !a->clip.empty()) {
             refs.push_back({SceneRefKind::audio, a->clip, where + " audio_source.clip"});
+        }
+        // A biome's recipe models and the sim world's RTS map: files the
+        // game loads at run time.
+        if (const auto* b = scratch.try_get<Biome>(e); b != nullptr) {
+            for (std::size_t k = 0; k < b->recipes.size(); ++k) {
+                if (b->recipes[k].gltf_path.empty()) continue;
+                refs.push_back({SceneRefKind::model, b->recipes[k].gltf_path,
+                                where + " biome.recipes[" + std::to_string(k) + "].gltf_path"});
+            }
+        }
+        if (const auto* w = scratch.try_get<SimWorldSettings>(e); w != nullptr && !w->map.empty()) {
+            refs.push_back({SceneRefKind::map, w->map, where + " sim_world.map"});
         }
         // Terrain layer texture sets (#187), the preset's included: a terrain
         // without a `material` field still draws the default preset's sets.

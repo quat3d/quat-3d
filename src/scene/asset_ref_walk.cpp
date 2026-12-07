@@ -19,7 +19,7 @@ struct Field {
 // Component fields that name an asset, as component_json_internal's
 // asset_ref_field call sites spell them. (A terrain material's layer textures
 // are nested deeper: handled in asset_ref_prefix.)
-constexpr std::array<Field, 9> k_fields = {{
+constexpr std::array<Field, 10> k_fields = {{
     {"mesh", "gltf", ""},
     {"model_node", "gltf", ""},
     {"instanced_mesh", "gltf", ""},
@@ -29,6 +29,7 @@ constexpr std::array<Field, 9> k_fields = {{
     {"decal", "orm", ""},
     {"particle_emitter", "texture", ""},
     {"script", "path", "assets/scripts/"},
+    {"sim_world", "map", ""},
 }};
 
 constexpr std::size_t k_max_depth = 24; // a scene is a few levels deep
@@ -57,6 +58,7 @@ constexpr std::size_t k_max_depth = 24; // a scene is a few levels deep
     if (path.size() == 2) return path[0] + "." + path[1]; // environment.hdri
     std::string out = entity_label(entity_index(path), entity_name);
     if (path.size() == 4) return out + " " + path[2] + "." + path[3];
+    if (path.size() == 6 && path[2] == "biome") return out + " biome.recipes[" + path[4] + "].gltf_path";
     return out + " terrain.material.layers[" + path[5] + "].texture";
 }
 
@@ -70,6 +72,10 @@ std::optional<std::string_view> asset_ref_prefix(std::span<const std::string> pa
             if (path[2] == f.component && path[3] == f.key) return f.prefix;
         }
         return std::nullopt;
+    }
+    // biome.recipes[r].gltf_path
+    if (path.size() == 6 && path[2] == "biome" && path[3] == "recipes" && is_index(path[4]) && path[5] == "gltf_path") {
+        return std::string_view();
     }
     // terrain.material.layers[l].texture (a material may also be a preset name).
     if (path.size() == 7 && path[2] == "terrain" && path[3] == "material" && path[4] == "layers" && is_index(path[5]) &&
@@ -89,8 +95,12 @@ namespace {
     if (path.size() <= 2) return path.size() == 1 || is_index(path[1]);
     if (!is_index(path[1])) return false;
     if (path.size() == 3) {
-        if (path[2] == "terrain") return true;
+        if (path[2] == "terrain" || path[2] == "biome") return true;
         return std::any_of(k_fields.begin(), k_fields.end(), [&](const Field& f) { return f.component == path[2]; });
+    }
+    if (path[2] == "biome") {
+        if (path.size() == 4) return path[3] == "recipes";
+        return path.size() == 5 && is_index(path[4]);
     }
     if (path[2] != "terrain") return false;
     if (path.size() == 4) return path[3] == "material";

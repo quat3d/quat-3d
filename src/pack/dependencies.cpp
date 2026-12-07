@@ -293,8 +293,9 @@ private:
             }
             auto path = resolve_scene_path(scene, ref.path, ref.where);
             if (!path) return std::unexpected(path.error());
-            const FileKind kind =
-                ref.kind == scene::SceneRefKind::model ? FileKind::model : FileKind::audio;
+            const FileKind kind = ref.kind == scene::SceneRefKind::model ? FileKind::model
+                                  : ref.kind == scene::SceneRefKind::map ? FileKind::content
+                                                                         : FileKind::audio;
             add(*path, kind, "scene '" + scene + "' " + ref.where);
         }
         return {};

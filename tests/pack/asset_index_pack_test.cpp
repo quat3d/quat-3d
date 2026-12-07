@@ -72,6 +72,23 @@ TEST_F(PackIdentity, AGuidReferenceShipsTheFileWhereItIsNow) {
     for (const std::string& p : paths) EXPECT_FALSE(p.ends_with(".meta")) << p << " must not ship";
 }
 
+TEST_F(PackIdentity, ABiomeModelAndTheSimWorldMapShipWhereTheirGuidsPointNow) {
+    game.write("assets/trees/pine.gltf", "{}");
+    game.write("assets/trees/pine.gltf.meta", meta_text(guid_n(5), "model"));
+    game.write("assets/maps/arena.rtsmap", "map");
+    game.write("assets/maps/arena.rtsmap.meta", meta_text(guid_n(6), "map"));
+    game.write("assets/scenes/main.json",
+               R"({"version": 3, "entities": [
+        {"name": "Forest", "biome": {"recipes": [{"name": "pines", "gltf_path": {"guid": ")" + guid_to_string(guid_n(5)) +
+                   R"(", "path": "assets/old/pine.gltf"}}]},
+         "sim_world": {"map": {"guid": ")" + guid_to_string(guid_n(6)) + R"(", "path": "assets/old/arena.rtsmap"}}}]})");
+    const auto files = collect();
+    std::vector<std::string> paths;
+    for (const auto& f : files.files) paths.push_back(f.path);
+    EXPECT_NE(std::find(paths.begin(), paths.end(), "assets/trees/pine.gltf"), paths.end());
+    EXPECT_NE(std::find(paths.begin(), paths.end(), "assets/maps/arena.rtsmap"), paths.end());
+}
+
 TEST_F(PackIdentity, TheCollectionCarriesTheGuidsOfWhatShips) {
     const auto files = collect();
     ASSERT_FALSE(files.assets.empty());

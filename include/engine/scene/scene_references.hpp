@@ -30,7 +30,7 @@
 
 namespace engine::scene {
 
-enum class SceneRefKind : std::uint8_t { model, audio, script, terrain_set };
+enum class SceneRefKind : std::uint8_t { model, audio, script, terrain_set, map };
 
 [[nodiscard]] std::string_view to_string(SceneRefKind kind);
 
