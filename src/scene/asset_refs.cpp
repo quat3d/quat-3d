@@ -44,7 +44,13 @@ std::shared_ptr<asset_db::AssetDatabase> default_asset_database() {
 
 ScopedAssetRefs::ScopedAssetRefs(Options options) : state_(std::make_unique<AssetRefScope>()) {
     // A scope without a database of its own inherits the enclosing scope's (or the default).
-    state_->database = options.database ? std::move(options.database) : active_asset_database();
+    if (options.database) {
+        state_->database = std::move(options.database);
+    } else if (t_scope != nullptr && t_scope->database) {
+        state_->database = t_scope->database;
+    } else {
+        state_->database = default_asset_database();
+    }
     state_->report = options.report;
     state_->write_refs = options.write_refs;
     previous_ = t_scope;
