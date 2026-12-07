@@ -158,7 +158,16 @@ globbing the project:
 - **Scenes**: the start scene, plus every scene file under a `content` root.
   Each is decoded with the scene codec (`engine::scene::scene_references`),
   which reports the glTF models (`mesh`, `instanced_mesh`), audio clips
-  (`audio_source`) and scripts (`script`) it names.
+  (`audio_source`) and scripts (`script`) it names. A reference by GUID
+  (`{"guid": ..., "path": ...}`, scene format 3) is followed through the
+  project's asset database, so a stale path hint ships the file where it is
+  now.
+- **Asset identity**: `.meta` files are never shipped. The staged data root
+  carries `assets.index` instead (GUID, path, kind and a hash of the import
+  settings of every shipped asset that has a `.meta`; sorted, with a trailing
+  XXH64, parsed defensively), and the player builds its asset database from it
+  without scanning. A project without any `.meta` ships no index and keeps
+  path identity.
 - **Models**: a `.gltf`'s external buffers and images (`uri`s) come along.
 - **Scripts**: Lua sources are scanned for `require("mod.name")` and for
   string literals naming a script (`"coin_collector/coin.lua"`) or a project

@@ -1,10 +1,11 @@
-// asset.info, asset.mint and asset.resolve (ROADMAP E2.1, docs/design/asset-db.md §7): an
+// asset.info, asset.mint, asset.resolve, asset.references and asset.migrate (ROADMAP E2.1/E2.3, docs/design/asset-db.md §7): an
 // asset's identity — GUID, current path, kind, import settings — and the
 // resolution of references (GUID + path hint) to current paths. The logic is
 // engine/asset_db/asset_db_api.hpp, shared with the Lua `assets` table; this
 // file only maps its errors to RPC codes.
 
 #include "engine/asset_db/asset_db_api.hpp"
+#include "engine/scene/asset_migrate_api.hpp"
 #include "internal.hpp"
 
 namespace engine::remote::world {
@@ -31,6 +32,16 @@ using Api = std::expected<Json, asset_db::ApiError> (*)(asset_db::AssetDatabase&
     return std::move(*out);
 }
 
+using ProjectApi = std::expected<Json, asset_db::ApiError> (*)(const std::filesystem::path&, const Json&);
+
+// The methods that work on the whole project (scenes, scripts), not on the index.
+[[nodiscard]] RpcResult call_project(Context& ctx, ProjectApi api, const Json& params) {
+    if (!ctx.services.project_root) return unavailable("project file access");
+    auto out = api(ctx.services.project_root(), params);
+    if (!out) return rpc_error(out.error());
+    return std::move(*out);
+}
+
 } // namespace
 
 void register_asset_db_commands(RpcServer& server, const ContextPtr& ctx) {
@@ -42,6 +53,17 @@ void register_asset_db_commands(RpcServer& server, const ContextPtr& ctx) {
                       "Gives an asset file a .meta (a stable GUID): {path} -> {guid, path, kind, created}. "
                       "Idempotent; a folder becomes an asset folder.",
                       [ctx](const Json& p) { return call(*ctx, &asset_db::asset_mint, p); });
+    server.add_method("asset.references",
+                      "What references an asset: {path | guid} -> {guid?, path, scenes: [{scene, sites: [...]}], "
+                      "scripts: [...], truncated?}. Scenes by reference site (entity and field), scripts by "
+                      "a literal naming the path or GUID.",
+                      [ctx](const Json& p) { return call_project(*ctx, &scene::asset_references_call, p); });
+    server.add_method("asset.migrate",
+                      "Moves a project to asset identities: {dry_run? = true} -> {dry_run, changed, minted, "
+                      "minted_total, scenes: [{path, version_from, references}], scenes_total, warnings}. "
+                      "Gives every asset a .meta and rewrites scene files to format 3 ({guid, path} "
+                      "references); idempotent. dry_run false writes; scripts' string paths are left alone.",
+                      [ctx](const Json& p) { return call_project(*ctx, &scene::asset_migrate_call, p); });
     server.add_method("asset.resolve",
                       "Resolves references to current paths: {refs: [path | \"guid:<hex>\" | {guid?, path?}]} -> "
                       "{resolved: [{guid, path, state: ok|stale_hint|missing, managed, kind?}]}.",

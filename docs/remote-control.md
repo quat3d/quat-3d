@@ -311,6 +311,11 @@ Details the contract leaves open, as implemented:
   match the extension, over 64 KiB, a link out of the project) are reported
   in `warnings` and never overwritten. The same calls are the quat-mcp tools
   `asset_info`, `asset_mint`, `asset_resolve` and the Lua `assets` table.
+  `asset.references {path | guid}` lists the scene fields (by entity and field)
+  and scripts that name an asset; `asset.migrate {dry_run? = true}` gives every
+  asset a `.meta` and rewrites scene files to format 3 (the `quat-assets
+  migrate [--check]` command line does the same; `--check` exits 1 while
+  anything would change, for CI), leaving scripts' string paths alone.
   **Identity in the engine (E2.2):** the asset manager keys a loaded asset by
   the hash of its GUID (`#sub` for a glTF's parts), so a move or rename keeps
   its id and cache slot; files without a `.meta` and generated keys
@@ -596,6 +601,8 @@ values. Unknown fields are errors (they name the known fields).
 | `asset.list` | `{kind?: model\|animation\|texture\|hdri\|audio\|scene\|data\|shader\|script\|lut\|font\|text\|other\|any, under?, glob?, limit?=1000}` | `{assets:[{path, kind, bytes, guid?, animations?}], searched:[folders], truncated?, unchecked?}` |
 | `asset.info` | `{path \| guid}` | `{guid, path, kind, managed, import, folder?, warnings?}`; no `.meta`: `{managed:false, guid:null}` |
 | `asset.mint` | `{path}` | `{guid, path, kind, created}`; writes the `.meta` (idempotent) |
+| `asset.references` | `{path \| guid}` | `{guid?, path, scenes:[{scene, sites:[...]}], scripts:[...], truncated?}` |
+| `asset.migrate` | `{dry_run? = true}` | `{dry_run, changed, minted, minted_total, scenes:[{path, version_from, references}], scenes_total, warnings}`; false writes `.meta` files and format-3 scenes (idempotent) |
 | `asset.resolve` | `{refs:[path \| "guid:<hex>" \| {guid?, path?}]}` | `{resolved:[{guid, path, state: ok\|stale_hint\|missing, managed, kind?}]}` |
 | `asset.missing` | — | `{manifests:[{manifest, fetch, referenced, missing:[{asset, path}]}], missing_total, referenced_total}`: the files the loaded scene names that an `assets.json` manifest produces (the CC0 Poly Haven showcases) and that are not on disk, with each manifest's fetch command (#667). Read-only; a fetch run since the load is seen at once |
 | `asset.list_models` | — | `{models:[project-relative paths of .gltf/.glb]}` (the models-only form of `asset.list`) |

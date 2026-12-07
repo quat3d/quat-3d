@@ -12,7 +12,8 @@ add_library(engine_pack STATIC
     dependencies.cpp
     import_licence.cpp
     stage.cpp
-    pack_cli.cpp)
+    pack_cli.cpp
+    assets_cli.cpp)
 target_link_libraries(engine_pack PUBLIC engine_flags engine_core engine_project engine_scene engine_terrain)
 target_link_libraries(engine_pack PRIVATE OpenSSL::Crypto)
 target_include_directories(engine_pack PUBLIC ${ENGINE_PUBLIC_INCLUDE})
@@ -22,6 +23,12 @@ include(${PROJECT_SOURCE_DIR}/cmake/Quat3dRuntimeData.cmake)
 list(JOIN QUAT3D_RUNTIME_DATA "|" quat3d_runtime_data_joined)
 set_property(SOURCE stage.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     QUAT_ENGINE_RUNTIME_DATA="${quat3d_runtime_data_joined}")
+
+# quat-assets: migrate a project to asset GUIDs, find an asset's referrers
+# (ROADMAP E2.3); a thin entry point over engine::pack::run_assets_cli.
+add_executable(quat-assets ${PROJECT_SOURCE_DIR}/tools/quat-assets/main.cpp)
+target_link_libraries(quat-assets PRIVATE engine_flags engine_pack)
+set_target_properties(quat-assets PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
 
 add_executable(quat-pack ${PROJECT_SOURCE_DIR}/tools/quat-pack/main.cpp)
 target_link_libraries(quat-pack PRIVATE engine_flags engine_pack)

@@ -52,3 +52,22 @@ pub struct AssetResolveParams {
     /// The references to resolve (at most 10000).
     pub refs: Vec<AssetRefSpec>,
 }
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssetReferencesParams {
+    /// Project-relative path of the asset. Give exactly one of `path` and `guid`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The asset's GUID (32 hex digits).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guid: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssetMigrateParams {
+    /// true (default): only report what would change. false: write it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dry_run: Option<bool>,
+}

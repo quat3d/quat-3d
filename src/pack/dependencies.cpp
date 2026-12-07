@@ -10,11 +10,14 @@
 
 #include <nlohmann/json.hpp>
 
+#include "engine/asset_db/asset_database.hpp"
+#include "engine/asset_db/meta_layout.hpp"
 #include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/pack/gltf_refs.hpp"
 #include "engine/pack/import_licence.hpp"
 #include "engine/pack/lua_refs.hpp"
+#include "engine/scene/asset_refs.hpp"
 #include "engine/scene/scene_references.hpp"
 #include "engine/terrain/texture_set.hpp"
 
@@ -74,6 +77,14 @@ public:
 
     std::expected<GameFiles, core::Error> run(const project::GameProject& project) {
         native_modules_ = project.modules;
+        // Scene references resolve through the project's asset database for the
+        // whole collection (read-only: nothing is minted, repaired or cached).
+        db_ = std::make_shared<asset_db::AssetDatabase>(root_);
+        asset_db::ScanOptions db_scan;
+        db_scan.use_cache = false;
+        db_scan.write_cache = false;
+        if (auto ok = db_->scan(db_scan); !ok) return fail("asset database: " + ok.error().message);
+        const scene::ScopedAssetRefs refs_scope(scene::ScopedAssetRefs::Options{db_, nullptr, false});
         add(std::string(project::k_game_project_file), FileKind::project, "the game project");
         // Every path game.json names, from the same list load_game_project
         // checks: whatever the player needs at boot is shipped (#261).
@@ -119,10 +130,29 @@ public:
         for (auto& [name, reason] : terrain_sets_) out.terrain_sets.push_back({name, std::move(reason)});
         out.scene_rewrites = std::move(rewrites_);
         out.warnings = std::move(warnings_);
+        out.assets = packaged_assets(out);
         return out;
     }
 
 private:
+    // The shipped files (and terrain-set folders) that have a GUID, with their import hashes.
+    [[nodiscard]] std::vector<asset_db::PackagedAsset> packaged_assets(const GameFiles& files) const {
+        std::vector<asset_db::PackagedAsset> out;
+        const auto index = db_->snapshot();
+        const auto add_path = [&](const std::string& path) {
+            const asset_db::IndexEntry* e = index->find_path(path);
+            if (e == nullptr || e->builtin || e->provisional) return;
+            std::uint64_t hash = 0;
+            if (auto meta = db_->read_meta(*e)) hash = asset_db::import_settings_hash(meta->import);
+            out.push_back({e->guid, e->path, e->type, hash});
+        };
+        for (const PackFile& f : files.files) add_path(f.path);
+        for (const TerrainSetUse& t : files.terrain_sets) add_path(t.name);
+        std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.path < b.path; });
+        out.erase(std::unique(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.path == b.path; }), out.end());
+        return out;
+    }
+
     // Registers a file (first reason wins) and queues it for scanning. A
     // source file of a non-redistributable import is withheld instead.
     void add(const std::string& path, FileKind kind, const std::string& reason) {
@@ -177,7 +207,9 @@ private:
                 continue;
             }
             if (!it->is_regular_file(ec)) continue;
-            found.push_back(core::path_to_generic_utf8(it->path().lexically_relative(root_)));
+            std::string rel = core::path_to_generic_utf8(it->path().lexically_relative(root_));
+            if (asset_db::is_meta_path(rel)) continue; // identity ships in assets.index, never as .meta files
+            found.push_back(std::move(rel));
         }
         if (ec) return fail(who + ": cannot list (" + ec.message() + ")");
         std::sort(found.begin(), found.end());
@@ -261,8 +293,9 @@ private:
             }
             auto path = resolve_scene_path(scene, ref.path, ref.where);
             if (!path) return std::unexpected(path.error());
-            const FileKind kind =
-                ref.kind == scene::SceneRefKind::model ? FileKind::model : FileKind::audio;
+            const FileKind kind = ref.kind == scene::SceneRefKind::model ? FileKind::model
+                                  : ref.kind == scene::SceneRefKind::map ? FileKind::content
+                                                                         : FileKind::audio;
             add(*path, kind, "scene '" + scene + "' " + ref.where);
         }
         return {};
@@ -369,6 +402,7 @@ private:
 
     fs::path                                         root_;
     ImportLicences                                   licences_;
+    std::shared_ptr<asset_db::AssetDatabase>         db_;
     std::map<std::string, std::size_t>               withheld_; // restricted import -> files left out
     std::map<std::string, PackFile>                  files_;
     std::set<std::string>                            scanned_;

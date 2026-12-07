@@ -28,6 +28,10 @@ inline constexpr int           k_meta_format = 1;
 inline constexpr std::uint64_t k_meta_max_bytes = 64ULL << 10U;
 inline constexpr std::size_t   k_meta_max_depth = 32; // [ and { nesting, the document included
 
+// The deepest [ / { nesting in `text`, outside strings, counted without
+// recursion (untrusted JSON must not reach a recursive dump or visitor).
+[[nodiscard]] std::size_t json_nesting_depth(std::string_view text);
+
 // What an asset is: the extension's kind, or a folder that carries a meta.
 struct AssetType {
     asset::AssetKind kind = asset::AssetKind::other;

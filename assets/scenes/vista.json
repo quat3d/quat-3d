@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "render_settings": {"version": 1, "shadows": {"max_distance": 6000, "caster_distance": 3000},
     "clouds": {"bottom_km": 3.2}},
   "entities": [

@@ -84,14 +84,16 @@ std::vector<std::string> AssetRefReport::warnings() const {
     return out;
 }
 
+std::shared_ptr<asset_db::AssetDatabase> active_asset_database() {
+    if (t_scope != nullptr && t_scope->database) return t_scope->database;
+    return default_asset_database();
+}
+
 namespace detail {
 
 namespace {
 
-[[nodiscard]] std::shared_ptr<asset_db::AssetDatabase> active_database() {
-    if (t_scope != nullptr && t_scope->database) return t_scope->database;
-    return default_asset_database();
-}
+[[nodiscard]] std::shared_ptr<asset_db::AssetDatabase> active_database() { return active_asset_database(); }
 
 [[nodiscard]] std::string strip_prefix(const std::string& path, std::string_view prefix) {
     if (prefix.empty()) return path;

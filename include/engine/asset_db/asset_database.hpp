@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -25,6 +26,7 @@
 #include <vector>
 
 #include "engine/asset_db/asset_index.hpp"
+#include "engine/asset_db/asset_index_file.hpp"
 #include "engine/asset_db/guid.hpp"
 #include "engine/core/error.hpp"
 
@@ -43,6 +45,9 @@ struct ScanOptions {
     std::vector<std::string> roots;
     // Create a `.meta` for every asset file that has none.
     bool mint_missing = false;
+    // With mint_missing: which files get one (empty: all). A project migration
+    // skips shaders and text files, which are not assets a game loads.
+    std::function<bool(std::string_view path, AssetType type)> should_mint;
     // D7: a GUID found on two assets (a copied file brings its meta) stays with
     // one of them. What happens to the other:
     DuplicateRepair duplicates = DuplicateRepair::in_memory;
@@ -106,6 +111,11 @@ public:
     // Walks the roots, builds a new index and publishes it. Problems with single
     // files are diagnostics in the index, not failures.
     [[nodiscard]] std::expected<ScanStats, core::Error> scan(const ScanOptions& options = {});
+
+    // The player's path (D9): replaces the index with the records of a packaged
+    // `assets.index`, no scan, no files read. Mutation as scan(): publishes a new
+    // snapshot. read_meta has no `.meta` to read for such an entry.
+    void adopt(const std::vector<PackagedAsset>& records);
 
     // Scans again with the roots and built-in root of the last scan, writing
     // nothing (no mint, no meta repair, no cache): what a file change or a remote

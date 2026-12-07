@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 3,
   "render_settings": {
     "version": 1,
     "ocean": {
@@ -14,16 +14,16 @@
     {"name": "sun", "parent": -1,
      "dir_light": {"direction": [0.83, -0.55, 0.09], "color": [1.0, 0.95, 0.88], "intensity": 7.0}},
     {"name": "sea_stack", "parent": -1, "transform": {"position": [0, 0, 0]},
-     "instanced_mesh": {"gltf": "assets/meshes/nature/rock_spire.glb", "cast_shadows": true, "instances": [
+     "instanced_mesh": {"gltf": { "guid": "c20d9ed40bf6690d2bd77608b0e2102f", "path": "assets/meshes/nature/rock_spire.glb" }, "cast_shadows": true, "instances": [
        {"position": [-78, -4, -26], "rotation": [3, 25, 4], "scale": [12, 10, 11]},
        {"position": [-64, -3, -14], "rotation": [-6, 140, 8], "scale": [6, 5.5, 6]}]}},
     {"name": "rocks", "parent": -1, "transform": {"position": [0, 0, 0]},
-     "instanced_mesh": {"gltf": "assets/meshes/nature/rock_boulder.glb", "cast_shadows": true, "instances": [
+     "instanced_mesh": {"gltf": { "guid": "c484f78f2d973cbe712ddeadde3fcd90", "path": "assets/meshes/nature/rock_boulder.glb" }, "cast_shadows": true, "instances": [
        {"position": [-52, -1.5, -38], "rotation": [0, 40, 6], "scale": [4, 3.5, 4]},
        {"position": [-88, -1.5, -12], "rotation": [5, 200, 0], "scale": 3.5},
        {"position": [-44, -1.2, -26], "rotation": [0, 95, -8], "scale": 2}]}},
     {"name": "ledges", "parent": -1, "transform": {"position": [0, 0, 0]},
-     "instanced_mesh": {"gltf": "assets/meshes/nature/rock_slab.glb", "cast_shadows": true, "instances": [
+     "instanced_mesh": {"gltf": { "guid": "2040b8094ec94a8faf8fa97d708f061e", "path": "assets/meshes/nature/rock_slab.glb" }, "cast_shadows": true, "instances": [
        {"position": [-70, -0.8, -36], "rotation": [4, 10, -3], "scale": [6, 2.5, 5]},
        {"position": [-92, -0.6, -30], "rotation": [-3, 75, 5], "scale": [5, 2, 4]}]}},
     {"name": "camera", "parent": -1, "transform": {"position": [0, 8, 0], "look_at": [-100, -4, -18]},

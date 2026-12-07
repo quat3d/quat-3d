@@ -26,6 +26,12 @@ fn handler(method: &str, params: &Value) -> Action {
             "guid": GUID, "path": "assets/a.png", "kind": "texture", "managed": true, "import": {}})),
         "asset.mint" => Action::Reply(json!({
             "guid": GUID, "path": params["path"], "kind": "texture", "created": true})),
+        "asset.references" => Action::Reply(json!({
+            "guid": GUID, "path": params["path"], "scenes": [{"scene": "assets/scenes/a.json",
+            "sites": ["entities[0] 'Music' audio_source.clip"]}], "scripts": []})),
+        "asset.migrate" => Action::Reply(json!({
+            "dry_run": params["dry_run"].as_bool().unwrap_or(true), "changed": false, "minted": [],
+            "minted_total": 0, "scenes": [], "scenes_total": 0, "warnings": []})),
         "asset.resolve" => Action::Reply(json!({"resolved": [
             {"guid": GUID, "path": "assets/a.png", "state": "stale_hint", "managed": true, "kind": "texture"}]})),
         _ => Action::Error(-32601, format!("unknown method '{method}'")),
@@ -66,7 +72,13 @@ async fn asset_identity_tools_are_listed_with_descriptions() {
     let engine = MockEngine::start(None, handler).await;
     let client = connect(&engine.addr_string()).await;
     let tools = client.list_all_tools().await.unwrap();
-    for name in ["asset_info", "asset_mint", "asset_resolve"] {
+    for name in [
+        "asset_info",
+        "asset_mint",
+        "asset_resolve",
+        "asset_references",
+        "asset_migrate",
+    ] {
         let tool = tools
             .iter()
             .find(|t| t.name == name)
@@ -122,6 +134,23 @@ async fn asset_tools_forward_typed_params() {
         engine.last_params("asset.resolve"),
         Some(json!({"refs": refs}))
     );
+    // The whole-project tools forward as given; migrate defaults to a dry run engine-side.
+    let r = call(&client, "asset_references", json!({"path": "assets/a.png"})).await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert!(text(&r).contains("audio_source.clip"), "{}", text(&r));
+    assert_eq!(
+        engine.last_params("asset.references"),
+        Some(json!({"path": "assets/a.png"}))
+    );
+    let r = call(&client, "asset_migrate", json!({})).await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(engine.last_params("asset.migrate"), Some(json!({})));
+    let r = call(&client, "asset_migrate", json!({"dry_run": false})).await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(
+        engine.last_params("asset.migrate"),
+        Some(json!({"dry_run": false}))
+    );
     client.cancel().await.unwrap();
 }
 
@@ -141,6 +170,8 @@ async fn asset_tool_errors_reach_the_model() {
         ("asset_mint", json!({})),
         ("asset_resolve", json!({"refs": [3]})),
         ("asset_resolve", json!({"refs": [{"uid": "x"}]})),
+        ("asset_references", json!({"colour": 1})),
+        ("asset_migrate", json!({"dry_run": "yes"})),
     ] {
         let mut req = CallToolRequestParams::new(tool);
         req = req.with_arguments(args.as_object().unwrap().clone());

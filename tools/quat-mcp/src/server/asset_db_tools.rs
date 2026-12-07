@@ -10,7 +10,9 @@ use rmcp::{tool, tool_router};
 
 use super::QuatServer;
 use super::results::to_params;
-use crate::params::{AssetInfoParams, AssetMintParams, AssetResolveParams};
+use crate::params::{
+    AssetInfoParams, AssetMigrateParams, AssetMintParams, AssetReferencesParams, AssetResolveParams,
+};
 
 #[tool_router(router = asset_db_tools, vis = "pub(super)")]
 impl QuatServer {
@@ -24,6 +26,20 @@ impl QuatServer {
     #[tool]
     async fn asset_mint(&self, params: Parameters<AssetMintParams>) -> CallToolResult {
         self.run("asset.mint", Some(to_params(&params.0))).await
+    }
+
+    #[doc = include_str!("../../content/tools/asset_references.md")]
+    #[tool]
+    async fn asset_references(&self, params: Parameters<AssetReferencesParams>) -> CallToolResult {
+        self.run("asset.references", Some(to_params(&params.0)))
+            .await
+    }
+
+    #[doc = include_str!("../../content/tools/asset_migrate.md")]
+    #[tool]
+    async fn asset_migrate(&self, params: Parameters<AssetMigrateParams>) -> CallToolResult {
+        self.run_long("asset.migrate", Some(to_params(&params.0)))
+            .await
     }
 
     #[doc = include_str!("../../content/tools/asset_resolve.md")]
@@ -42,5 +58,7 @@ use super::policy::{Policy, read, write};
 pub(super) const POLICIES: &[Policy] = &[
     read("asset_info", "Asset identity", Asset),
     write("asset_mint", "Give asset a GUID", Asset, true),
+    read("asset_references", "Find asset referrers", Asset).large(),
+    write("asset_migrate", "Migrate assets to GUIDs", Asset, true).large(),
     read("asset_resolve", "Resolve asset references", Asset).large(),
 ];

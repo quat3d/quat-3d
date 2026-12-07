@@ -10,10 +10,22 @@ namespace {
 
 constexpr std::string_view k_folder = "folder";
 
+// "kind 'texture' ..." messages need the name of what the file is.
+[[nodiscard]] std::optional<AssetType> type_from_name(std::string_view name) {
+    if (name == k_folder) return AssetType{asset::AssetKind::other, true};
+    // `other` is not a kind a meta may claim: such files are not assets.
+    if (const auto kind = asset::asset_kind_from_name(name); kind && *kind != asset::AssetKind::other) {
+        return AssetType{*kind, false};
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
 // The deepest [ / { nesting in `text`, outside strings, counted without
 // recursion: a hostile meta must not reach the recursive dump() in
 // serialize_meta or in a reply. Unbalanced text is the parser's to refuse.
-[[nodiscard]] std::size_t nesting_depth(std::string_view text) {
+std::size_t json_nesting_depth(std::string_view text) {
     std::size_t depth = 0;
     std::size_t deepest = 0;
     bool        in_string = false;
@@ -38,18 +50,6 @@ constexpr std::string_view k_folder = "folder";
     return deepest;
 }
 
-// "kind 'texture' ..." messages need the name of what the file is.
-[[nodiscard]] std::optional<AssetType> type_from_name(std::string_view name) {
-    if (name == k_folder) return AssetType{asset::AssetKind::other, true};
-    // `other` is not a kind a meta may claim: such files are not assets.
-    if (const auto kind = asset::asset_kind_from_name(name); kind && *kind != asset::AssetKind::other) {
-        return AssetType{*kind, false};
-    }
-    return std::nullopt;
-}
-
-} // namespace
-
 std::string type_name(AssetType type) {
     return type.folder ? std::string(k_folder) : std::string(asset::asset_kind_name(type.kind));
 }
@@ -69,7 +69,7 @@ std::expected<AssetMeta, core::Error> parse_meta(std::span<const std::byte> byte
         return std::unexpected(core::Error{"the meta is larger than " + std::to_string(k_meta_max_bytes) + " bytes"});
     }
     const auto* text = reinterpret_cast<const char*>(bytes.data());
-    if (nesting_depth(std::string_view(text, bytes.size())) > k_meta_max_depth) {
+    if (json_nesting_depth(std::string_view(text, bytes.size())) > k_meta_max_depth) {
         return std::unexpected(core::Error{"nested deeper than " + std::to_string(k_meta_max_depth) + " levels"});
     }
     // allow_exceptions=false: the engine builds without exceptions. A truncated

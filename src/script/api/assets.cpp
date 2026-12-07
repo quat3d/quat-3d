@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/asset_db/asset_db_api.hpp"
+#include "engine/scene/asset_migrate_api.hpp"
 #include "script/lua_vm.hpp"
 #include "script/script_api.hpp"
 
@@ -30,6 +31,22 @@ Result<sol::object> call(ApiContext& ctx, lua_State* L, Api api, const sol::obje
     return json_to_lua(L, *out);
 }
 
+using ProjectApi = std::expected<nlohmann::json, asset_db::ApiError> (*)(const std::filesystem::path&, const nlohmann::json&);
+
+// The same for the calls that work on the whole project (scenes, scripts).
+Result<sol::object> call_project(ApiContext& ctx, lua_State* L, ProjectApi api, const sol::object& spec, const char* name) {
+    if (ctx.services.project_root.empty()) return fail(std::string(name) + ": the game has no project folder");
+    nlohmann::json params = nlohmann::json::object();
+    if (spec.valid() && spec.get_type() != sol::type::lua_nil) {
+        auto json = lua_to_json(spec, true);
+        if (!json.value) return fail(std::string(name) + ": " + json.value.error().message);
+        params = std::move(*json.value);
+    }
+    auto out = api(ctx.services.project_root, params);
+    if (!out) return fail(std::string(name) + ": " + out.error().message);
+    return json_to_lua(L, *out);
+}
+
 } // namespace
 
 void register_assets(LuaVm& vm, ApiContext& c) {
@@ -43,6 +60,14 @@ void register_assets(LuaVm& vm, ApiContext& c) {
     // assets.mint{path = "assets/crate.glb"}: gives a file a .meta (idempotent)
     assets.set("mint", bind(L, [ctx](sol::object spec, sol::this_state s) {
                    return call(*ctx, s.lua_state(), asset_db::asset_mint, spec, "assets.mint");
+               }));
+    // assets.references{path = "assets/crate.glb"} or {guid = "..."}: the scenes and scripts that name it
+    assets.set("references", bind(L, [ctx](sol::object spec, sol::this_state s) {
+                   return call_project(*ctx, s.lua_state(), scene::asset_references_call, spec, "assets.references");
+               }));
+    // assets.migrate{dry_run = true}: .meta for every asset, scenes to format 3 (dry_run = false writes)
+    assets.set("migrate", bind(L, [ctx](sol::object spec, sol::this_state s) {
+                   return call_project(*ctx, s.lua_state(), scene::asset_migrate_call, spec, "assets.migrate");
                }));
     // assets.resolve{refs = {"assets/a.png", "guid:5f0c...", {guid = "...", path = "..."}}}
     assets.set("resolve", bind(L, [ctx](sol::object spec, sol::this_state s) {
