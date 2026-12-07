@@ -183,6 +183,67 @@ TEST(AssetRef, SavingWritesGuidAndTheCurrentPathOnlyWhenAsked) {
               (json{{"guid", g(1)}, {"path", "assets/music/theme.ogg"}}));
 }
 
+// Every component field the codec reads as an asset reference: a GUID reference
+// with a stale hint resolves to the file's current path, and saving writes
+// {guid, path} again. A field added to the codec belongs in this table (and in
+// src/scene/asset_ref_walk.cpp, which the migration uses).
+struct FieldCase {
+    const char*              component;
+    std::vector<std::string> path;     // where the reference sits in the component's JSON
+    std::string              asset;    // the managed asset it names (project-relative)
+    std::string              prefix;   // folder the field is relative to ("" or "assets/scripts/")
+    int                      guid = 0; // guid_n
+};
+
+TEST(AssetRef, EveryCodecFieldThatNamesAnAssetResolvesAndSavesAReference) {
+    quat::test::TempProject p("quat_assetref_fields");
+    const std::vector<FieldCase> cases = {
+        {"instanced_mesh", {"gltf"}, "assets/meshes/tree.glb", "", 11},
+        {"audio_source", {"clip"}, "assets/audio/a.ogg", "", 12},
+        {"decal", {"albedo"}, "assets/decals/a.png", "", 13},
+        {"decal", {"normal_map"}, "assets/decals/n.png", "", 14},
+        {"decal", {"orm"}, "assets/decals/o.png", "", 15},
+        {"particle_emitter", {"texture"}, "assets/particles/p.png", "", 16},
+        {"script", {"path"}, "assets/scripts/s.lua", "assets/scripts/", 17},
+    };
+    for (const FieldCase& c : cases) {
+        p.write(c.asset, "x");
+        const std::string kind = c.asset.ends_with(".glb") ? "model" : c.asset.ends_with(".ogg") ? "audio" : c.asset.ends_with(".lua") ? "script" : "texture";
+        p.write(c.asset + ".meta", meta_text(guid_n(static_cast<std::uint64_t>(c.guid)), kind));
+    }
+    auto db = std::make_shared<AssetDatabase>(p.path());
+    ASSERT_TRUE(db->scan(plain_scan()).has_value());
+    for (const FieldCase& c : cases) {
+        const std::string current = c.prefix.empty() ? c.asset : c.asset.substr(c.prefix.size());
+        const std::string stale = "old/" + current.substr(current.find_last_of('/') + 1);
+        json component = json::object();
+        json* slot = &component;
+        for (const std::string& key : c.path) slot = &(*slot)[key];
+        *slot = {{"guid", g(static_cast<std::uint64_t>(c.guid))}, {"path", stale}};
+        const std::string who = std::string(c.component) + "." + c.path.back();
+
+        entt::registry registry;
+        const entt::entity e = registry.create();
+        {
+            AssetRefReport report;
+            ScopedAssetRefs reading({db, &report, false});
+            auto ok = engine::scene::apply_component(registry, e, c.component, component, false);
+            ASSERT_TRUE(ok.has_value()) << who << ": " << ok.error().message;
+            EXPECT_EQ(report.warnings().size(), 1U) << who << " reports its stale hint";
+        }
+        const auto field_of = [&](const json& encoded) {
+            const json* at = &encoded[c.component];
+            for (const std::string& key : c.path) at = &(*at)[key];
+            return *at;
+        };
+        EXPECT_EQ(field_of(engine::scene::encode_components(registry, e, {})), current) << who << " holds the current path";
+        ScopedAssetRefs writing({db, nullptr, true});
+        EXPECT_EQ(field_of(engine::scene::encode_components(registry, e, {})),
+                  (json{{"guid", g(static_cast<std::uint64_t>(c.guid))}, {"path", current}}))
+            << who << " is saved as a reference";
+    }
+}
+
 TEST(AssetRef, AScriptPathIsRelativeToTheScriptsFolderButItsGuidIsTheFiles) {
     Project proj;
     entt::registry registry;

@@ -27,7 +27,7 @@ std::expected<void, core::Error> register_model_node(ComponentRegistry& registry
                          .after = {"mesh"}};
     codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& /*options*/) {
         const ModelNode& m = r.get<ModelNode>(e);
-        json out = {{"gltf", m.gltf}, {"node", m.node}};
+        json out = {{"gltf", asset_ref_json(m.gltf)}, {"node", m.node}};
         if (m.model_root) out["model_root"] = true;
         return out;
     };
