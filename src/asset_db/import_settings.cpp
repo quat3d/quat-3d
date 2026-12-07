@@ -1,5 +1,8 @@
 #include "engine/asset_db/import_settings.hpp"
 
+#include <array>
+#include <charconv>
+#include <cstdlib>
 #include <string_view>
 #include <vector>
 
@@ -39,6 +42,14 @@ constexpr std::int32_t k_max_hdri_width = 32768;
     return {};
 }
 
+// A float as the shortest decimal that reads back to it (0.01F is 0.01, not
+// 0.009999999776...), so a stored override stays readable in the meta.
+[[nodiscard]] json num(float f) {
+    std::array<char, 32> buf{};
+    const auto           r = std::to_chars(buf.data(), buf.data() + buf.size(), f);
+    return json(std::strtod(std::string(buf.data(), r.ptr).c_str(), nullptr));
+}
+
 // The full settings of each kind as JSON: the one place key names live for
 // output (canonical overrides, effective values, the schema's defaults).
 [[nodiscard]] json full_json(const TextureImport& t) {
@@ -50,12 +61,12 @@ constexpr std::int32_t k_max_hdri_width = 32768;
 }
 
 [[nodiscard]] json full_json(const ModelImport& m) {
-    return json{{"scale", m.scale},
+    return json{{"scale", num(m.scale)},
                 {"up_axis", name_of(k_up_axes, m.up_axis)},
-                {"simplify", m.simplify},
+                {"simplify", num(m.simplify)},
                 {"lods", m.lods},
-                {"lod_ratio", json::array({m.lod_ratio[0], m.lod_ratio[1], m.lod_ratio[2]})},
-                {"blend_to_mask", m.blend_to_mask ? json(*m.blend_to_mask) : json("off")},
+                {"lod_ratio", json::array({num(m.lod_ratio[0]), num(m.lod_ratio[1]), num(m.lod_ratio[2])})},
+                {"blend_to_mask", m.blend_to_mask ? num(*m.blend_to_mask) : json("off")},
                 {"colliders", name_of(k_colliders, m.colliders)}};
 }
 
@@ -64,7 +75,7 @@ constexpr std::int32_t k_max_hdri_width = 32768;
 }
 
 [[nodiscard]] json full_json(const AudioImport& a) {
-    return json{{"stream", name_of(k_streams, a.stream)}, {"loop", a.loop}, {"gain_db", a.gain_db}};
+    return json{{"stream", name_of(k_streams, a.stream)}, {"loop", a.loop}, {"gain_db", num(a.gain_db)}};
 }
 
 // Keys whose value differs from the default.

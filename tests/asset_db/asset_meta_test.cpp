@@ -121,15 +121,21 @@ TEST(AssetMeta, RefusesOversizeText) {
 TEST(AssetMeta, RefusesDeeplyNestedImport) {
     const std::string head = R"({"format":1,"guid":")" + k_good_guid + R"(","kind":"model","import":)";
     const auto        nest = [](std::size_t n) { return R"({"a":)" + std::string(n, '[') + std::string(n, ']') + "}"; };
-    EXPECT_OK(parse(head + nest(20) + "}")) << "within the cap";
+    // Within the cap the nesting is not the problem: the schema is ('a' is no model setting).
+    auto within = parse(head + nest(20) + "}");
+    ASSERT_FALSE(within.has_value());
+    EXPECT_EQ(within.error().message.find("nested deeper"), std::string::npos) << within.error().message;
     auto deep = parse(head + nest(k_meta_max_depth + 1) + "}");
     EXPECT_FALSE(deep.has_value());
     // 30 000 levels fit in 64 KiB: the cap must hold before anything recurses.
     auto hostile = parse(head + nest(30'000) + "}");
     ASSERT_FALSE(hostile.has_value());
     EXPECT_NE(hostile.error().message.find("nested deeper"), std::string::npos) << hostile.error().message;
-    // Brackets inside strings do not count.
-    EXPECT_OK(parse(meta_with(R"("guid":")" + k_good_guid + R"(","kind":"model","import":{"s":")" + std::string(100, '[') + R"("})")));
+    // Brackets inside strings do not count towards the depth (the value is then a schema error, not a nesting one).
+    auto in_string = parse(meta_with(R"("guid":")" + k_good_guid + R"(","kind":"model","import":{"colliders":")" +
+                                     std::string(100, '[') + R"("})"));
+    ASSERT_FALSE(in_string.has_value());
+    EXPECT_EQ(in_string.error().message.find("nested deeper"), std::string::npos) << in_string.error().message;
 }
 
 TEST(AssetGuid, RoundTripsAndRandomGuidsDiffer) {

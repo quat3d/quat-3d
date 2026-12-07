@@ -171,6 +171,21 @@ cooks that kind)
 A later `platform` override (`"import_ios": {…}`) fits beside `import` without
 a format change.
 
+**As built (E2.4).** The schemas are `engine/asset_db/import_settings.hpp`
+(typed structs read through `JsonFields`; a `.meta` whose `import` breaks its
+kind's schema does not parse, like any other broken meta; a glTF with only
+animations, kind `animation`, uses the model schema). A writer stores overrides
+only (`canonical_import`). The cook stamp is `engine/asset_db/cook_stamp.hpp`:
+`cooked/<asset path>` plus `<file>.cook-stamp` holding the cook version, the
+source's content hash, the hashes of the buffers and images a `.gltf` names,
+the effective settings and any quat-cook flags that are not settings. Today
+only models are cooked, so only models have a stamp and a `stale` flag;
+texture, HDRI and audio settings are validated, stored and shown, and their
+cookers read them when they exist. `colliders` is likewise stored and stamped
+but not yet consumed (it chooses what the spawn builds). `asset.set_import
+{recook}` runs `quat-cook` as a child process on a worker thread and answers a
+job (`asset.cook_job`), the shape of `rts.map.bake{async}`.
+
 ## 5. Engine changes
 
 **`engine_asset_db`** (a new library below `engine_asset`'s consumers; no

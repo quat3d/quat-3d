@@ -50,7 +50,7 @@ constexpr std::size_t   k_max_files = 4096;               // external files one 
             if (uri == item.end() || !uri->is_string()) continue;
             const std::string& u = uri->get_ref<const std::string&>();
             if (u.empty() || u.starts_with("data:") || u.find("://") != std::string::npos) continue;
-            out.insert(core::path_to_utf8((dir / core::path_from_utf8(u)).lexically_normal().generic_string()));
+            out.insert(core::path_to_generic_utf8((dir / core::path_from_utf8(u)).lexically_normal()));
         }
     }
     return out;
@@ -99,7 +99,8 @@ std::expected<std::string, core::Error> model_cook_stamp(const fs::path& project
 std::expected<void, core::Error> write_cook_stamp(const fs::path& cooked_file, const std::string& stamp) {
     const fs::path path = cook_stamp_path(cooked_file);
     // Written beside and renamed over (a link at the stamp's path is replaced).
-    const fs::path tmp = path.string() + ".tmp";
+    fs::path tmp = path;
+    tmp += ".tmp";
     std::error_code ec;
     fs::remove(tmp, ec);
     {
