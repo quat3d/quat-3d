@@ -109,6 +109,7 @@ public:
     void select_asset(std::string path, bool show_references) {
         assets.ops.selected = std::move(path);
         assets.ops.show_references = show_references;
+        assets.dir = std::filesystem::path(assets.ops.selected).parent_path(); // show its folder
     }
     void notify(NoticeKind kind, std::string text);
     // Loads the saved layout (QUAT_EDITOR_LAYOUT=default ignores and does not

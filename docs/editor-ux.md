@@ -11,7 +11,8 @@ commands) and `src/editor/panels/` (panels rebuilt on the kit).
 `scripts/editor-screenshots.sh [game] [out-dir] [prefix]` runs an
 `ENGINE_EDITOR=ON` build under Xvfb + lavapipe at 1600x900 and writes one PNG
 per state: `default`, `inspector` (an entity selected), `assets` (asset
-browser in front) and `behaviour` (behaviour editor in front). The states
+browser in front), `behaviour` (behaviour editor in front), `console`,
+`assets-selected` (an asset selected) and `assets-references` (its References tab). The states
 come from startup hooks: `QUAT_EDITOR_SELECT=<entity name>`,
 `QUAT_EDITOR_FOCUS=<panel title>`, and `QUAT_EDITOR_ASSET=<project-relative
 path>` (selects an asset; with `QUAT_EDITOR_ASSET_TAB=references` the
@@ -20,6 +21,10 @@ size. `QUAT_SCREENSHOT` copies the presented swapchain image, so the capture
 is the whole editor window with the UI drawn.
 
 Before and after images: [`docs/screenshots/editor/`](screenshots/editor/).
+E2.5 (asset operations): before is `after-assets.png`; after are
+`e2.5-assets-after.png` (the panel now has Files / References tabs),
+`e2.5-assets-selected.png` (a selected asset) and `e2.5-assets-references.png`
+(what names it).
 
 **Why CI's editor capture looked wrong.** The capture itself works: the CI
 `showcase-editor` image on the `ci-screenshots` branch does contain the docked
