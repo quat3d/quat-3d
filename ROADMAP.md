@@ -1484,7 +1484,7 @@ the engine.
     editor's history (a recording call filter on the RPC server); `edit.undo`,
     `edit.redo`, `edit.history` and the quat-mcp tools `edit_undo`,
     `edit_redo`, `edit_history`.
-- [ ] **E2 — Project + asset database.** Project file, stable asset GUIDs
+- [x] **E2 — Project + asset database.** Project file, stable asset GUIDs
   instead of paths, import settings. Design and staging:
   `docs/design/asset-db.md` (owner decisions in its §12).
   - [x] **E2.0 Design** (#646).
@@ -1497,7 +1497,7 @@ the engine.
     `quat-pack` index, `asset.migrate` / `quat-assets`, `asset.references`.
   - [x] **E2.4 Import settings**: per-kind schemas, the cooker reads them,
     cook stamp, `asset.set_import`.
-  - [ ] **E2.5 Editor**: browser rename / move / delete / duplicate, Import
+  - [x] **E2.5 Editor**: browser rename / move / delete / duplicate, Import
     inspector, Relink; `asset.move`, `asset.delete`.
 - [ ] **E3 — Prefabs.**
 - [ ] **E4 — Workflow.** Multi-select, copy/paste, snapping, focus, search.
