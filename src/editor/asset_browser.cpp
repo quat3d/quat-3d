@@ -521,7 +521,7 @@ void draw_asset_browser(const std::string& project_root, std::string& instantiat
         ImGui::EndTabBar();
     }
     if (state.ops.references_visible) {
-        draw_references_tab(ops, state.ops, root);
+        draw_references_tab(ops, state.ops);
         ImGui::End();
         return;
     }

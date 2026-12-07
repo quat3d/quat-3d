@@ -12,6 +12,8 @@
 #include "editor/asset_browser.hpp"
 #include "editor/asset_browser_ops.hpp"
 #include "editor/ui/toasts.hpp"
+#include "editor/ui/widgets.hpp"
+#include "engine/asset_db/asset_db_api.hpp"
 #include "engine/asset_db/asset_database.hpp"
 #include "engine/core/command_stack.hpp"
 #include "support/expect_ok.hpp"
@@ -159,15 +161,15 @@ TEST(AssetBrowserOps, DuplicateSelectsTheCopyAndUndoRemovesIt) {
 TEST(AssetBrowserOps, ReferencesTabListsTheSelectedAssetsReferrers) {
     Fixture f;
     f.state.selected = "assets/audio/theme.ogg";
-    ed::refresh_references(f.ops, f.state, f.p.path(), false);
+    ed::refresh_references(f.ops, f.state, false);
     ASSERT_TRUE(f.state.refs_valid);
     ASSERT_EQ(f.state.refs.scenes.size(), 1U);
     EXPECT_NE(f.state.refs.scenes[0].sites[0].find("audio_source.clip"), std::string::npos);
     f.state.selected = "assets/a.png";
-    ed::refresh_references(f.ops, f.state, f.p.path(), false);
+    ed::refresh_references(f.ops, f.state, false);
     EXPECT_TRUE(f.state.refs.scenes.empty());
     f.state.selected.clear();
-    ed::refresh_references(f.ops, f.state, f.p.path(), false);
+    ed::refresh_references(f.ops, f.state, false);
     EXPECT_FALSE(f.state.refs_valid);
 }
 
@@ -177,6 +179,33 @@ TEST(AssetBrowserOps, TheListingHidesMetaFiles) {
     for (const auto& e : entries) EXPECT_FALSE(e.name.ends_with(".meta")) << e.name;
     EXPECT_FALSE(ed::list_assets(f.p.path(), "assets", "png").empty());
     for (const auto& e : ed::list_assets(f.p.path(), "assets", "a.png")) EXPECT_FALSE(e.name.ends_with(".meta")) << e.name;
+}
+
+
+// A loaded scene keeps the path it was loaded with: after an in-editor move the field is not red
+// (the asset resolves by GUID), and a genuinely deleted or never-known asset is.
+TEST(AssetBrowserOps, AFieldHoldingAMovedAssetsOldPathIsNotMissing) {
+    Fixture f;
+    const auto shared = engine::asset_db::shared_database(f.p.path());
+    ASSERT_OK(engine::asset_db::refresh(*shared));
+    ed::AssetBrowserOps ops;
+    ops.db = shared;
+    ops.undo = &f.stack;
+    ops.enabled = true;
+    EXPECT_FALSE(ed::ui::asset_path_missing(f.p.path(), "assets/a.png")) << "on disk";
+    EXPECT_FALSE(ed::ui::asset_path_missing(f.p.path(), "")) << "an empty field is not a missing file";
+    ASSERT_TRUE(ed::asset_move(ops, "assets/a.png", "assets/props/a2.png"));
+    EXPECT_FALSE(ed::ui::asset_path_missing(f.p.path(), "assets/a.png")) << "moved: resolves by GUID";
+    EXPECT_EQ(shared->resolve({std::nullopt, "assets/a.png"}).path, "assets/props/a2.png");
+    EXPECT_TRUE(ed::ui::asset_path_missing(f.p.path(), "assets/never.png"));
+    // Deleted (not just moved): the old path names nothing.
+    ASSERT_TRUE(ed::asset_delete(ops, f.state, "assets/props/a2.png", false));
+    EXPECT_TRUE(ed::ui::asset_path_missing(f.p.path(), "assets/a.png")) << "deleted: red";
+    EXPECT_TRUE(ed::ui::asset_path_missing(f.p.path(), "assets/props/a2.png"));
+    // Undo brings it back: found again, on disk at its new path.
+    ASSERT_OK(f.stack.undo());
+    EXPECT_FALSE(ed::ui::asset_path_missing(f.p.path(), "assets/props/a2.png"));
+    EXPECT_FALSE(ed::ui::asset_path_missing(f.p.path(), "assets/a.png"));
 }
 
 } // namespace

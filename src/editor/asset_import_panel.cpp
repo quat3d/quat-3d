@@ -47,7 +47,6 @@ void fetch(const AssetBrowserOps& ops, AssetImportState& s, const std::string& r
     s.draft = std::monostate{};
     if (!s.info.value("managed", false)) return;
     const AssetType type{asset::asset_kind_from_extension(core::path_from_utf8(rel)), false};
-    const json&     settings = s.info.contains("settings") ? s.info["settings"] : json::object();
     switch (type.kind) {
     case asset::AssetKind::texture:
         if (auto v = asset_db::parse_texture_import(s.stored)) s.draft = *v;
@@ -64,7 +63,6 @@ void fetch(const AssetBrowserOps& ops, AssetImportState& s, const std::string& r
         break;
     default: break;
     }
-    (void)settings;
 }
 
 } // namespace

@@ -74,11 +74,11 @@ bool asset_duplicate(const AssetBrowserOps& ops, AssetOpsState& state, const std
 bool asset_delete(const AssetBrowserOps& ops, AssetOpsState& state, const std::string& rel, bool force);
 
 // Refreshes the References tab's data for `state.selected` when it is stale.
-void refresh_references(const AssetBrowserOps& ops, AssetOpsState& state, const std::filesystem::path& root, bool force);
+void refresh_references(const AssetBrowserOps& ops, AssetOpsState& state, bool force);
 
 // ImGui: the rename popup and the delete confirmation (call once per frame inside
 // the panel's window), and the References tab body.
 void draw_asset_popups(const AssetBrowserOps& ops, AssetOpsState& state);
-void draw_references_tab(const AssetBrowserOps& ops, AssetOpsState& state, const std::filesystem::path& root);
+void draw_references_tab(const AssetBrowserOps& ops, AssetOpsState& state);
 
 } // namespace engine::editor

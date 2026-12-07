@@ -9,6 +9,7 @@
 #include <imgui.h>
 #include <imgui_stdlib.h>
 
+#include "engine/asset_db/asset_db_api.hpp"
 #include "fonts.hpp"
 #include "icons.hpp"
 #include "metrics.hpp"
@@ -70,6 +71,15 @@ void scan(const fs::path& root, std::span<const std::string_view> exts,
 
 } // namespace
 
+bool asset_path_missing(const fs::path& root, const std::string& path) {
+    if (path.empty()) return false;
+    std::error_code ec;
+    if (fs::exists(root / fs::path(std::u8string(path.begin(), path.end())), ec)) return false;
+    // Not on disk under that name: the database knows where an asset that moved this session is now.
+    const auto db = asset_db::shared_database(root);
+    return db->resolve({std::nullopt, path}).state == asset_db::Resolution::State::missing;
+}
+
 bool prop_asset(const char* text, std::string& path, const AssetSpec& spec,
                 const PropOpts<std::string>& opts) {
     const bool has_reset = opts.reset.has_value() && !opts.read_only;
@@ -85,8 +95,7 @@ bool prop_asset(const char* text, std::string& path, const AssetSpec& spec,
     std::string draft = path;
     // A reference whose file is gone (moved or deleted outside the database, or a GUID no
     // asset has): shown red with its last path, the browse button relinks (ROADMAP E2.5).
-    std::error_code missing_ec;
-    const bool      missing = !path.empty() && !spec.root.empty() && !fs::exists(spec.root / fs::path(std::u8string(path.begin(), path.end())), missing_ec);
+    const bool missing = !spec.root.empty() && asset_path_missing(spec.root, path);
     if (missing) {
         ImGui::PushStyleColor(ImGuiCol_Text, to_imvec4(tokens().error));
         ImGui::PushStyleColor(ImGuiCol_Border, to_imvec4(tokens().error));

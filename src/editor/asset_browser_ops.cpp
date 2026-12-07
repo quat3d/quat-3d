@@ -104,7 +104,11 @@ bool asset_delete(const AssetBrowserOps& ops, AssetOpsState& state, const std::s
     if (!force) {
         std::vector<std::string> assets = scene::assets_at(*ops.db, rel);
         auto                     found = scene::find_referrers_of_any(ops.db->project_root(), *ops.db, assets);
-        if (found) {
+        if (!found) { // cannot tell what references it: do not delete
+            ui::notify(ui::ToastKind::error, "Not deleted: the referrer search failed (" + found.error().message + ")", 8.0F);
+            return false;
+        }
+        {
             // What lives inside a deleted folder does not count against it.
             std::erase_if(found->scenes, [&](const scene::SceneReferrer& s) { return s.scene == rel || s.scene.starts_with(rel + "/"); });
             std::erase_if(found->scripts, [&](const std::string& s) { return s == rel || s.starts_with(rel + "/"); });
@@ -122,8 +126,7 @@ bool asset_delete(const AssetBrowserOps& ops, AssetOpsState& state, const std::s
     return true;
 }
 
-void refresh_references(const AssetBrowserOps& ops, AssetOpsState& state, const fs::path& root, bool force) {
-    (void)root;
+void refresh_references(const AssetBrowserOps& ops, AssetOpsState& state, bool force) {
     if (state.selected.empty() || ops.db == nullptr) {
         state.refs_valid = false;
         return;
@@ -224,8 +227,8 @@ void draw_asset_popups(const AssetBrowserOps& ops, AssetOpsState& state) {
     }
 }
 
-void draw_references_tab(const AssetBrowserOps& ops, AssetOpsState& state, const fs::path& root) {
-    refresh_references(ops, state, root, false);
+void draw_references_tab(const AssetBrowserOps& ops, AssetOpsState& state) {
+    refresh_references(ops, state, false);
     if (state.selected.empty()) {
         (void)ui::empty_state(icon::link, "Nothing selected", "Select an asset in the Files tab to see what references it.");
         return;
@@ -238,7 +241,7 @@ void draw_references_tab(const AssetBrowserOps& ops, AssetOpsState& state, const
         ui::text_secondary(state.refs.guid);
     }
     ImGui::SameLine(ImGui::GetContentRegionMax().x - ImGui::GetFrameHeight());
-    if (ui::icon_button("refresh_refs", icon::refresh_cw, "Search the scenes and scripts again")) refresh_references(ops, state, root, true);
+    if (ui::icon_button("refresh_refs", icon::refresh_cw, "Search the scenes and scripts again")) refresh_references(ops, state, true);
     ImGui::Separator();
     if (!state.refs_error.empty()) {
         ui::text_colored(ui::tokens().error, state.refs_error);

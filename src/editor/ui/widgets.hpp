@@ -236,6 +236,10 @@ struct AssetSpec {
     std::span<const std::string_view> extensions{}; // e.g. {".gltf", ".glb"}; empty = any
     bool                              commit_on_enter = true;
 };
+// Is the asset field's `path` really gone? True when no such file exists under `root` AND the
+// asset database cannot find it either (by GUID after an in-editor move, through the path it had).
+// A loaded scene keeps the path it was loaded with, so a moved asset is not missing.
+[[nodiscard]] bool asset_path_missing(const std::filesystem::path& root, const std::string& path);
 bool prop_asset(const char* label, std::string& path, const AssetSpec& spec,
                 const PropOpts<std::string>& opts = {});
 

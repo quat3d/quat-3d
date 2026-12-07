@@ -107,7 +107,7 @@ std::expected<json, ApiError> asset_delete_call(const std::filesystem::path& pro
         listed.push_back(json{{"guid", g ? json(asset_db::guid_to_string(*g)) : json(nullptr)}, {"path", assets[i]}});
     }
     auto referrers = find_referrers_of_any(project_root, *db, assets);
-    if (!referrers) return invalid(referrers.error().message);
+    if (!referrers) return std::unexpected(ApiError{ApiError::Kind::failed, referrers.error().message});
     // The assets inside a folder reference each other through scenes living there too; those scenes
     // are deleted with it and are no referrers worth refusing for.
     std::erase_if(referrers->scenes, [&](const SceneReferrer& s) { return s.scene == path || s.scene.starts_with(path + "/"); });
