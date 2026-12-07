@@ -10,6 +10,7 @@ add_library(engine_asset_db STATIC
     meta_layout.cpp
     asset_meta.cpp
     asset_index.cpp
+    asset_index_file.cpp
     scan_cache.cpp
     scan_walk.cpp
     scan.cpp

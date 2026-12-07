@@ -68,6 +68,14 @@ bool AssetDatabase::in_roots(std::string_view path) const {
     return std::any_of(roots_.begin(), roots_.end(), [&](const std::string& r) { return r == first; });
 }
 
+void AssetDatabase::adopt(const std::vector<PackagedAsset>& records) {
+    const std::scoped_lock lock(writers_);
+    std::vector<IndexEntry> entries;
+    entries.reserve(records.size());
+    for (const PackagedAsset& r : records) entries.push_back({r.path, r.guid, r.type, false, false});
+    publish(Index::build(std::move(entries), {}, {}));
+}
+
 std::optional<Guid> AssetDatabase::guid_of(std::string_view path) const {
     const auto normal = normalize_asset_path(path);
     if (!normal) return std::nullopt;

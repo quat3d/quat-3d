@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "engine/asset_db/asset_index.hpp"
+#include "engine/asset_db/asset_index_file.hpp"
 #include "engine/asset_db/guid.hpp"
 #include "engine/core/error.hpp"
 
@@ -106,6 +107,11 @@ public:
     // Walks the roots, builds a new index and publishes it. Problems with single
     // files are diagnostics in the index, not failures.
     [[nodiscard]] std::expected<ScanStats, core::Error> scan(const ScanOptions& options = {});
+
+    // The player's path (D9): replaces the index with the records of a packaged
+    // `assets.index`, no scan, no files read. Mutation as scan(): publishes a new
+    // snapshot. read_meta has no `.meta` to read for such an entry.
+    void adopt(const std::vector<PackagedAsset>& records);
 
     // Scans again with the roots and built-in root of the last scan, writing
     // nothing (no mint, no meta repair, no cache): what a file change or a remote
