@@ -123,7 +123,9 @@ private:
             const fs::path out = dst(f.path);
             if (auto ok = make_parent(out); !ok) return ok;
             log("cook " + f.path);
-            if (auto ok = run_cook({core::path_to_utf8(src(f.path)), core::path_to_utf8(out)},
+            // --project: the model's .meta import settings drive the cook (E2.4).
+            if (auto ok = run_cook({core::path_to_utf8(src(f.path)), core::path_to_utf8(out), "--project",
+                                    core::path_to_utf8(o_.project_root)},
                                    "'" + f.path + "'");
                 !ok) {
                 return ok;

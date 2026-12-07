@@ -12,6 +12,9 @@ add_library(engine_asset_db STATIC
     gltf_files.cpp
     asset_ops.cpp
     asset_commands.cpp
+    import_settings.cpp
+    cook_stamp.cpp
+    cook_jobs.cpp
     asset_index.cpp
     asset_index_file.cpp
     scan_cache.cpp

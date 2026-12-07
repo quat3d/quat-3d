@@ -73,6 +73,14 @@ void register_assets(LuaVm& vm, ApiContext& c) {
     // assets.delete{path = "assets/a.png", force = false}: refuses while referenced unless forced
     assets.set("delete", bind(L, [ctx](sol::object spec, sol::this_state s) {
                    return call_project(*ctx, s.lua_state(), scene::asset_delete_call, spec, "assets.delete");
+    // assets.set_import{path = "assets/tree.glb", import = {lods = 3}, recook = false}: the import
+    // settings (replaces the stored overrides; {} restores the defaults)
+    assets.set("set_import", bind(L, [ctx](sol::object spec, sol::this_state s) {
+                   return call(*ctx, s.lua_state(), asset_db::asset_set_import, spec, "assets.set_import");
+               }));
+    // assets.cook_job{id = "cook-1", cancel = false}: a re-cook started with recook = true
+    assets.set("cook_job", bind(L, [ctx](sol::object spec, sol::this_state s) {
+                   return call(*ctx, s.lua_state(), asset_db::asset_cook_job, spec, "assets.cook_job");
                }));
     // assets.references{path = "assets/crate.glb"} or {guid = "..."}: the scenes and scripts that name it
     assets.set("references", bind(L, [ctx](sol::object spec, sol::this_state s) {

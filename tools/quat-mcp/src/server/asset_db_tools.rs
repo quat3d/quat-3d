@@ -11,8 +11,8 @@ use rmcp::{tool, tool_router};
 use super::QuatServer;
 use super::results::to_params;
 use crate::params::{
-    AssetDeleteParams, AssetDuplicateParams, AssetInfoParams, AssetMigrateParams, AssetMintParams,
-    AssetMoveParams, AssetReferencesParams, AssetResolveParams,
+    AssetCookJobParams, AssetDeleteParams, AssetDuplicateParams, AssetInfoParams, AssetMigrateParams,
+    AssetMintParams, AssetMoveParams, AssetReferencesParams, AssetResolveParams, AssetSetImportParams,
 };
 
 #[tool_router(router = asset_db_tools, vis = "pub(super)")]
@@ -45,6 +45,19 @@ impl QuatServer {
     #[tool]
     async fn asset_delete(&self, params: Parameters<AssetDeleteParams>) -> CallToolResult {
         self.run("asset.delete", Some(to_params(&params.0))).await
+    }
+
+    #[doc = include_str!("../../content/tools/asset_set_import.md")]
+    #[tool]
+    async fn asset_set_import(&self, params: Parameters<AssetSetImportParams>) -> CallToolResult {
+        self.run("asset.set_import", Some(to_params(&params.0)))
+            .await
+    }
+
+    #[doc = include_str!("../../content/tools/asset_cook_job.md")]
+    #[tool]
+    async fn asset_cook_job(&self, params: Parameters<AssetCookJobParams>) -> CallToolResult {
+        self.run("asset.cook_job", Some(to_params(&params.0))).await
     }
 
     #[doc = include_str!("../../content/tools/asset_references.md")]
@@ -80,6 +93,8 @@ pub(super) const POLICIES: &[Policy] = &[
     destroy("asset_move", "Move or rename asset", Asset, false),
     write("asset_duplicate", "Duplicate asset", Asset, false),
     destroy("asset_delete", "Delete asset", Asset, true).confirm_when("force"),
+    write("asset_set_import", "Set asset import settings", Asset, true),
+    write("asset_cook_job", "Follow or cancel a re-cook", Asset, false),
     read("asset_references", "Find asset referrers", Asset).large(),
     write("asset_migrate", "Migrate assets to GUIDs", Asset, true).large(),
     read("asset_resolve", "Resolve asset references", Asset).large(),

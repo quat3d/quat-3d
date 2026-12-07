@@ -96,6 +96,29 @@ TEST_F(AssetDbCommands, MoveDuplicateAndDeleteGoThroughTheDatabase) {
     err("asset.delete", {{"guid", "00000000000000000000000000000099"}}, rc::not_found);
 }
 
+TEST_F(AssetDbCommands, SetImportStoresValidatedOverridesAndReportsTheCook) {
+    const Json r = ok("asset.set_import", {{"path", "assets/m.glb"}, {"import", {{"lods", 2}, {"scale", 1}}}});
+    EXPECT_EQ(r["guid"], k_guid_m);
+    EXPECT_EQ(r["import"], (Json{{"lods", 2}}));
+    EXPECT_EQ(r["changed"], true);
+    EXPECT_EQ(r["settings"]["lods"], 2);
+    EXPECT_EQ(r["cook"], "uncooked");
+    EXPECT_EQ(r["stale"], false);
+    EXPECT_EQ(ok("asset.info", {{"guid", k_guid_m}})["import"], (Json{{"lods", 2}}));
+    EXPECT_EQ(ok("asset.set_import", {{"guid", k_guid_m}, {"import", {{"lods", 2}}}})["changed"], false);
+    // Errors name the field and the known keys; a schema problem is invalid_params.
+    const std::string unknown = err("asset.set_import", {{"path", "assets/m.glb"}, {"import", {{"lod", 2}}}}, rc::invalid_params);
+    EXPECT_NE(unknown.find("known:"), std::string::npos) << unknown;
+    err("asset.set_import", {{"path", "assets/m.glb"}, {"import", {{"lods", 99}}}}, rc::invalid_params);
+    err("asset.set_import", {{"path", "assets/a.png"}, {"import", {{"nope", 1}}}}, rc::invalid_params);
+    err("asset.set_import", {{"path", "assets/nope.glb"}, {"import", Json::object()}}, rc::not_found);
+    err("asset.set_import", {{"path", "assets/bare.wav"}, {"import", Json::object()}}, rc::not_found);
+    err("asset.set_import", {{"path", "assets/m.glb"}}, rc::invalid_params);
+    // A job id that does not exist, and the empty listing.
+    err("asset.cook_job", {{"id", "cook-424242"}}, rc::not_found);
+    EXPECT_TRUE(ok("asset.cook_job", Json::object())["jobs"].is_array());
+}
+
 TEST_F(AssetDbCommands, InfoErrorsUseTheRightCodes) {
     EXPECT_NE(err("asset.info", Json::object(), rc::invalid_params).find("exactly one"), std::string::npos);
     err("asset.info", {{"path", "../etc/passwd"}}, rc::invalid_params);

@@ -163,6 +163,16 @@ public:
     // fresh GUID (its import settings are kept). Returns the new assets with the
     // source's path in `from` and the copy's GUID. `to` must not exist.
     [[nodiscard]] std::expected<std::vector<Moved>, core::Error> duplicate(std::string_view from, std::string_view to);
+    // Replaces the asset's import settings with `import` (validated against its
+    // kind's schema, stored as overrides of the defaults only: ROADMAP E2.4) and
+    // rewrites its `.meta`. Returns the stored overrides and whether the file
+    // changed; an unchanged result writes nothing. Errors: unknown GUID, a
+    // provisional GUID (mint first), an invalid `import`, a write failure.
+    struct SetImport {
+        nlohmann::json import;
+        bool           changed = false;
+    };
+    [[nodiscard]] std::expected<SetImport, core::Error> set_import(const Guid& guid, const nlohmann::json& import);
 
     [[nodiscard]] Resolution resolve(const AssetRef& ref) const;
     [[nodiscard]] std::optional<Guid> guid_of(std::string_view path) const;

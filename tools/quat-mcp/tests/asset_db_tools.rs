@@ -39,6 +39,11 @@ fn handler(method: &str, params: &Value) -> Action {
         "asset.delete" => Action::Reply(json!({
             "deleted": false, "path": "assets/a.png",
             "referenced_by": {"scenes": [{"scene": "assets/scenes/a.json", "sites": ["entities[0] audio_source.clip"]}], "scripts": []}})),
+        "asset.set_import" => Action::Reply(json!({
+            "guid": GUID, "path": params["path"], "kind": "texture", "import": params["import"],
+            "changed": true, "stale": false})),
+        "asset.cook_job" => Action::Reply(json!({
+            "id": params["id"], "path": "assets/m.glb", "state": "running"})),
         "asset.resolve" => Action::Reply(json!({"resolved": [
             {"guid": GUID, "path": "assets/a.png", "state": "stale_hint", "managed": true, "kind": "texture"}]})),
         _ => Action::Error(-32601, format!("unknown method '{method}'")),
@@ -88,6 +93,8 @@ async fn asset_identity_tools_are_listed_with_descriptions() {
         "asset_move",
         "asset_duplicate",
         "asset_delete",
+        "asset_set_import",
+        "asset_cook_job",
     ] {
         let tool = tools
             .iter()
@@ -131,6 +138,28 @@ async fn asset_tools_forward_typed_params() {
         Some(json!({"path": "assets/b.png"}))
     );
 
+    let r = call(
+        &client,
+        "asset_set_import",
+        json!({"path": "assets/a.png", "import": {"max_size": 1024}}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(
+        engine.last_params("asset.set_import"),
+        Some(json!({"path": "assets/a.png", "import": {"max_size": 1024}}))
+    );
+    let r = call(
+        &client,
+        "asset_cook_job",
+        json!({"id": "cook-1", "cancel": true}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(
+        engine.last_params("asset.cook_job"),
+        Some(json!({"id": "cook-1", "cancel": true}))
+    );
     let r = call(
         &client,
         "asset_move",
@@ -211,6 +240,8 @@ async fn asset_tool_errors_reach_the_model() {
         ("asset_mint", json!({})),
         ("asset_move", json!({"from": "assets/a.png"})),
         ("asset_delete", json!({"force": "yes"})),
+        ("asset_set_import", json!({"path": "assets/a.png"})),
+        ("asset_cook_job", json!({"cancel": "yes"})),
         ("asset_resolve", json!({"refs": [3]})),
         ("asset_resolve", json!({"refs": [{"uid": "x"}]})),
         ("asset_references", json!({"colour": 1})),

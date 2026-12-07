@@ -1495,7 +1495,7 @@ the engine.
     data-root metas with fixed GUIDs, hot reload through the index.
   - [x] **E2.3 `AssetRef` in scenes**: scene format 3, reference scanner,
     `quat-pack` index, `asset.migrate` / `quat-assets`, `asset.references`.
-  - [ ] **E2.4 Import settings**: per-kind schemas, the cooker reads them,
+  - [x] **E2.4 Import settings**: per-kind schemas, the cooker reads them,
     cook stamp, `asset.set_import`.
   - [ ] **E2.5 Editor**: browser rename / move / delete / duplicate, Import
     inspector, Relink; `asset.move`, `asset.delete`.

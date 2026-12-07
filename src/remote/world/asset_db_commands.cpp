@@ -1,4 +1,4 @@
-// asset.info, asset.mint, asset.resolve, asset.references and asset.migrate (ROADMAP E2.1/E2.3, docs/design/asset-db.md §7): an
+// asset.info, asset.mint, asset.resolve, asset.set_import, asset.cook_job, asset.references and asset.migrate (ROADMAP E2.1/E2.3/E2.4, docs/design/asset-db.md §7): an
 // asset's identity — GUID, current path, kind, import settings — and the
 // resolution of references (GUID + path hint) to current paths. The logic is
 // engine/asset_db/asset_db_api.hpp, shared with the Lua `assets` table; this
@@ -83,6 +83,17 @@ void register_asset_db_commands(RpcServer& server, const ContextPtr& ctx) {
                       "touched; force: true deletes anyway (those references become missing). Deleted files "
                       "are kept under .quat/trash until the engine next starts.",
                       [ctx](const Json& p) { return call_project(*ctx, &scene::asset_delete_call, p); });
+    server.add_method("asset.set_import",
+                      "Changes an asset's import settings: {path | guid, import: {key: value}, recook?} -> "
+                      "{guid, path, kind, import, changed, settings?, cook?, stale, job?}. import replaces the stored "
+                      "overrides ({} restores the defaults; unknown keys and bad values are errors naming the known "
+                      "ones). Models cook with these settings: stale says the cooked file under cooked/ is out of "
+                      "date; recook: true starts the re-cook as a job (asset.cook_job).",
+                      [ctx](const Json& p) { return call(*ctx, &asset_db::asset_set_import, p); });
+    server.add_method("asset.cook_job",
+                      "A re-cook started by asset.set_import {recook: true}: {id?, cancel?} -> {id, path, state: "
+                      "running | done | failed | cancelled, error?, output?}; without an id {jobs: [...]}.",
+                      [ctx](const Json& p) { return call(*ctx, &asset_db::asset_cook_job, p); });
     server.add_method("asset.resolve",
                       "Resolves references to current paths: {refs: [path | \"guid:<hex>\" | {guid?, path?}]} -> "
                       "{resolved: [{guid, path, state: ok|stale_hint|missing, managed, kind?}]}.",

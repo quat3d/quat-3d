@@ -1,4 +1,5 @@
 #include "engine/asset_db/asset_database.hpp"
+#include "engine/asset_db/import_settings.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -180,6 +181,27 @@ std::expected<Guid, core::Error> AssetDatabase::reassign(const IndexEntry& entry
     options.builtin_root = builtin_root_;
     if (auto ok = scan_locked(options); !ok) return std::unexpected(ok.error());
     return guid;
+}
+
+std::expected<AssetDatabase::SetImport, core::Error> AssetDatabase::set_import(const Guid& guid, const nlohmann::json& import) {
+    const std::scoped_lock lock(writers_);
+    const IndexEntry*      entry = snapshot()->find_guid(guid);
+    if (entry == nullptr) return std::unexpected(core::Error{"guid: no asset has GUID " + guid_to_string(guid)});
+    if (entry->provisional) {
+        return std::unexpected(core::Error{"'" + entry->path + "' has a duplicate GUID that is not stored; asset.mint it first"});
+    }
+    auto canonical = canonical_import(entry->type, import);
+    if (!canonical) return std::unexpected(core::Error{"import: " + canonical.error().message});
+    auto meta = read_meta(*entry);
+    if (!meta) return std::unexpected(core::Error{"'" + meta_path_for(entry->path) + "': " + meta.error().message});
+    if (meta->import == *canonical) return SetImport{std::move(*canonical), false};
+    meta->import = *canonical;
+    const std::string text = serialize_meta(*meta);
+    const std::string meta_path = meta_path_for(entry->path);
+    if (auto ok = core::write_confined(root_, meta_path, std::as_bytes(std::span<const char>(text.data(), text.size()))); !ok) {
+        return std::unexpected(core::Error{"cannot write '" + meta_path + "': " + ok.error().message});
+    }
+    return SetImport{std::move(*canonical), true};
 }
 
 std::expected<Guid, core::Error> AssetDatabase::mint(std::string_view path, GuidSource source) {

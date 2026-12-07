@@ -329,6 +329,25 @@ Details the contract leaves open, as implemented:
   tools, `asset_duplicate` a write; Lua: `assets.move`, `assets.duplicate`,
   `assets.delete`. The editor's asset browser offers the same as undoable
   steps ([`editor-ux.md`](editor-ux.md)).
+  **Import settings (E2.4).** The `.meta`'s `import` holds per-kind overrides of
+  defaults (only keys that differ are stored); `asset.info` also answers
+  `settings` (every setting, defaults filled in) and, for a model, `cook`
+  (`uncooked | cooked | stale`) and `stale`. `asset.set_import {path | guid,
+  import, recook?}` replaces the overrides (`{}` restores the defaults) and
+  answers `{guid, path, kind, import, changed, settings, cook?, stale, job?}`;
+  unknown keys and bad values are errors naming the field and the known keys,
+  and kinds without settings accept only `{}`. Texture: `color_space`
+  (srgb/linear/normal), `normal_layout` (xy/rgb), `mips`, `max_size`, `codec`
+  (etc1s/uastc). Model: `scale`, `up_axis` (y/z), `simplify`, `lods`,
+  `lod_ratio`, `blend_to_mask` ("off" or a cutoff), `colliders`
+  (none/convex/mesh). HDRI: `max_width`, `extract_sun`. Audio: `stream`
+  (auto/always/never), `loop`, `gain_db`. Models cook with these settings
+  (`quat-cook --project`, `quat-pack`); `stale` means the file under
+  `cooked/` no longer matches the source or the settings. `recook: true`
+  starts the re-cook as a job (`quat-cook` found by `QUAT_COOK`, beside the
+  engine or on PATH) and `asset.cook_job {id?, cancel?}` reports on it
+  (`running | done | failed | cancelled`). Quat-mcp: `asset_set_import`,
+  `asset_cook_job`; Lua: `assets.set_import`, `assets.cook_job`.
   `asset.references {path | guid}` lists the scene fields (by entity and field)
   and scripts that name an asset; `asset.migrate {dry_run? = true}` gives every
   asset a `.meta` and rewrites scene files to format 3 (the `quat-assets
@@ -617,11 +636,13 @@ values. Unknown fields are errors (they name the known fields).
 | `view.record` *(deferred)* | `{count, stride?=1, directory, prefix?="frame_", format?="png"\|"ppm"}` | `{directory, files:["<directory>/<prefix>00000.png", ...], count, stride, first_frame, width, height, format, bytes}` (see "Recording frames") |
 | `view.record_cancel` | — | `{cancelled}`: ends the running or waiting `view.record` (which answers with a "cancelled" error); `false` when none ran |
 | `asset.list` | `{kind?: model\|animation\|texture\|hdri\|audio\|scene\|data\|shader\|script\|lut\|font\|text\|other\|any, under?, glob?, limit?=1000}` | `{assets:[{path, kind, bytes, guid?, animations?}], searched:[folders], truncated?, unchecked?}` |
-| `asset.info` | `{path \| guid}` | `{guid, path, kind, managed, import, folder?, warnings?}`; no `.meta`: `{managed:false, guid:null}` |
+| `asset.info` | `{path \| guid}` | `{guid, path, kind, managed, import, settings?, cook?, stale?, folder?, warnings?}`; no `.meta`: `{managed:false, guid:null}` |
 | `asset.mint` | `{path}` | `{guid, path, kind, created}`; writes the `.meta` (idempotent) |
 | `asset.move` | `{from, to}` | `{moved:[{guid?, from, to}], moved_total}`; file or folder, `.meta` carried along, nothing overwritten |
 | `asset.duplicate` | `{from, to}` | `{created:[{guid, from, to}], created_total}`; fresh GUIDs, same import settings |
 | `asset.delete` | `{path \| guid, force?}` | `{deleted:true, path, assets:[{guid?, path}], trash}`, or `{deleted:false, referenced_by:{scenes, scripts}}` while referenced (nothing touched) |
+| `asset.set_import` | `{path \| guid, import, recook?}` | `{guid, path, kind, import, changed, settings?, cook?, stale, job?, recook_error?}`; replaces the stored import overrides (validated per kind); `recook` re-cooks a model as a job |
+| `asset.cook_job` | `{id?, cancel?}` | `{id, path, state: running\|done\|failed\|cancelled, error?, output?}`; no `id`: `{jobs:[...]}` |
 | `asset.references` | `{path \| guid}` | `{guid?, path, scenes:[{scene, sites:[...]}], scripts:[...], truncated?}` |
 | `asset.migrate` | `{dry_run? = true}` | `{dry_run, changed, minted, minted_total, scenes:[{path, version_from, references}], scenes_total, warnings}`; false writes `.meta` files and format-3 scenes (idempotent) |
 | `asset.resolve` | `{refs:[path \| "guid:<hex>" \| {guid?, path?}]}` | `{resolved:[{guid, path, state: ok\|stale_hint\|missing, managed, kind?}]}` |
