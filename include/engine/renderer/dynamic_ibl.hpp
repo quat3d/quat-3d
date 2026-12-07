@@ -72,7 +72,13 @@ struct IblCycleParams {
 // of the old sky for a whole cycle. Smooth changes (the sun's motion, a
 // weather blend, the drift) change little a frame and keep the sliced cycle.
 // Compares two consecutive frames' params; the cloud layer's drift offsets
-// are not part of it.
+// are not part of it, nor are the layer's sun, moon and phase (the sun's
+// direction is `sun_to`, compared above). The first frame is not a jump by
+// itself: create() seeds the "previous" params with the creation sky, so
+// frame one jumps only when its sky differs from that. The limits are per
+// frame, so a long frame makes a bigger step: a cooldown or a comparison with
+// the last baked params is a follow-up if time-lapse sky changes ever show
+// repeated whole bakes.
 inline constexpr float k_ibl_jump_sun_degrees = 1.0F;    // sun angle between two frames
 inline constexpr float k_ibl_jump_layer_change = 0.15F;  // relative change of a layer value
 [[nodiscard]] bool ibl_sky_jumped(const IblCycleParams& before, const IblCycleParams& now);
@@ -116,6 +122,9 @@ public:
     [[nodiscard]] static std::uint32_t cycle_step_count();
     // This probe's steps in a cycle (its schedule's slice size may differ).
     [[nodiscard]] std::uint32_t steps_in_cycle() const;
+    // True while a cycle has left a back map in GENERAL (the convolution is
+    // under way): a whole bake must close it before it starts (tests).
+    [[nodiscard]] bool convolution_open() const { return irr_open_ || pre_open_; }
 
     // Raw front-set irradiance image (SHADER_READ_ONLY_OPTIMAL between
     // steps), for readback.
