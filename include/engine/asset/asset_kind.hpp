@@ -28,6 +28,7 @@ enum class AssetKind : std::uint8_t {
     lut,       // .cube colour grading LUT
     font,      // .ttf / .otf
     text,      // .txt / .md
+    map,       // .rtsmap (RTS map for sim_world.map)
 };
 
 // By extension, case-insensitive. .json is `data` and glTF is `model` until a
@@ -39,7 +40,7 @@ enum class AssetKind : std::uint8_t {
 [[nodiscard]] std::optional<AssetKind> asset_kind_from_name(std::string_view name);
 
 // Every kind, in declaration order.
-[[nodiscard]] std::array<AssetKind, 13> asset_kinds();
+[[nodiscard]] std::array<AssetKind, 14> asset_kinds();
 
 // The project folders that hold assets: the asset browser's top level and
 // asset.list's default search roots.
