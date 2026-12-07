@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "render_settings": {
     "version": 1,
     "exposure": {
@@ -122,7 +122,7 @@
         ]
       },
       "instanced_mesh": {
-        "gltf": "assets/meshes/nature/broadleaf_oak.glb",
+        "gltf": { "guid": "9aaed7ee0b2858122c9fe3828a55795e", "path": "assets/meshes/nature/broadleaf_oak.glb" },
         "instances": [
           {
             "position": [
@@ -162,7 +162,7 @@
         ]
       },
       "instanced_mesh": {
-        "gltf": "assets/meshes/nature/broadleaf_birch.glb",
+        "gltf": { "guid": "dc9d7171f2a566d37ed06f697df13f74", "path": "assets/meshes/nature/broadleaf_birch.glb" },
         "instances": [
           {
             "position": [
@@ -202,7 +202,7 @@
         ]
       },
       "instanced_mesh": {
-        "gltf": "assets/meshes/nature/bush.glb",
+        "gltf": { "guid": "4555a598cf754bad75b977d164d20680", "path": "assets/meshes/nature/bush.glb" },
         "instances": [
           {
             "position": [
@@ -254,7 +254,7 @@
         ]
       },
       "instanced_mesh": {
-        "gltf": "assets/meshes/nature/conifer_spruce.glb",
+        "gltf": { "guid": "753d01ffebf9930db722c8bf5d830299", "path": "assets/meshes/nature/conifer_spruce.glb" },
         "instances": [
           {
             "position": [

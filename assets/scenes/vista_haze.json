@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "render_settings": {"version": 1, "shadows": {"max_distance": 4000, "caster_distance": 3000}, "clouds": {"coverage": 0.25, "bottom_km": 3.8, "thickness_km": 2.0}, "atmosphere": {"mie_density": 1.6}, "fog": {"density": 0.00012, "base_height_m": 450, "height_falloff": 0.0025, "albedo": 0.9, "anisotropy": 0.6}},
   "entities": [
     {

@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "render_settings": {"version": 1, "shadows": {"max_distance": 600, "caster_distance": 250}, "clouds": {"coverage": 0.55}},
   "entities": [
     {
@@ -28,112 +28,112 @@
       "name": "forest_spruce",
       "parent": -1,
       "transform": {"position": [-550, 0, -50]},
-      "instanced_mesh": {"gltf": "assets/meshes/nature/conifer_spruce.glb"},
+      "instanced_mesh": {"gltf": { "guid": "753d01ffebf9930db722c8bf5d830299", "path": "assets/meshes/nature/conifer_spruce.glb" }},
       "scatter": {"size": [800, 400], "seed": 101, "density": 0.008, "min_spacing": 3.5, "scale": [0.7, 1.3], "slope": [0, 38], "height": [268, 490], "max_instances": 40000}
     },
     {
       "name": "forest_spruce_far_e",
       "parent": -1,
       "transform": {"position": [350, 0, -250]},
-      "instanced_mesh": {"gltf": "assets/meshes/nature/conifer_spruce_far.glb"},
+      "instanced_mesh": {"gltf": { "guid": "ac02560d8df908c2782c288d233d1269", "path": "assets/meshes/nature/conifer_spruce_far.glb" }},
       "scatter": {"size": [1100, 1400], "seed": 111, "density": 0.008, "min_spacing": 3.5, "scale": [0.7, 1.3], "slope": [0, 38], "height": [268, 490], "max_instances": 40000}
     },
     {
       "name": "forest_spruce_far_n",
       "parent": -1,
       "transform": {"position": [-550, 0, -575]},
-      "instanced_mesh": {"gltf": "assets/meshes/nature/conifer_spruce_far.glb"},
+      "instanced_mesh": {"gltf": { "guid": "ac02560d8df908c2782c288d233d1269", "path": "assets/meshes/nature/conifer_spruce_far.glb" }},
       "scatter": {"size": [700, 750], "seed": 121, "density": 0.008, "min_spacing": 3.5, "scale": [0.7, 1.3], "slope": [0, 38], "height": [268, 490], "max_instances": 40000}
     },
     {
       "name": "forest_fir",
       "parent": -1,
       "transform": {"position": [-550, 0, -50]},
-      "instanced_mesh": {"gltf": "assets/meshes/nature/conifer_fir.glb"},
+      "instanced_mesh": {"gltf": { "guid": "3490130a4a9a12e2c2e85086a0e45ae6", "path": "assets/meshes/nature/conifer_fir.glb" }},
       "scatter": {"size": [800, 400], "seed": 102, "density": 0.005, "min_spacing": 3.5, "scale": [0.7, 1.25], "slope": [0, 36], "height": [266, 460], "max_instances": 40000}
     },
     {
       "name": "forest_fir_far_e",
       "parent": -1,
       "transform": {"position": [350, 0, -250]},
-      "instanced_mesh": {"gltf": "assets/meshes/nature/conifer_fir_far.glb"},
+      "instanced_mesh": {"gltf": { "guid": "12c18fe5310eaf874214a50621c7dc7a", "path": "assets/meshes/nature/conifer_fir_far.glb" }},
       "scatter": {"size": [1100, 1400], "seed": 112, "density": 0.005, "min_spacing": 3.5, "scale": [0.7, 1.25], "slope": [0, 36], "height": [266, 460], "max_instances": 40000}
     },
     {
       "name": "forest_fir_far_n",
       "parent": -1,
       "transform": {"position": [-550, 0, -575]},
-      "instanced_mesh": {"gltf": "assets/meshes/nature/conifer_fir_far.glb"},
+      "instanced_mesh": {"gltf": { "guid": "12c18fe5310eaf874214a50621c7dc7a", "path": "assets/meshes/nature/conifer_fir_far.glb" }},
       "scatter": {"size": [700, 750], "seed": 122, "density": 0.005, "min_spacing": 3.5, "scale": [0.7, 1.25], "slope": [0, 36], "height": [266, 460], "max_instances": 40000}
     },
     {
       "name": "forest_pine_far_e",
       "parent": -1,
       "transform": {"position": [350, 0, -250]},
-      "instanced_mesh": {"gltf": "assets/meshes/nature/conifer_pine_far.glb"},
+      "instanced_mesh": {"gltf": { "guid": "f9ec7da3f8adad13de20c496269ff90c", "path": "assets/meshes/nature/conifer_pine_far.glb" }},
       "scatter": {"size": [1100, 1400], "seed": 113, "density": 0.004, "min_spacing": 4.0, "scale": [0.75, 1.2], "slope": [0, 40], "height": [320, 495], "max_instances": 40000}
     },
     {
       "name": "forest_pine_far_n",
       "parent": -1,
       "transform": {"position": [-550, 0, -575]},
-      "instanced_mesh": {"gltf": "assets/meshes/nature/conifer_pine_far.glb"},
+      "instanced_mesh": {"gltf": { "guid": "f9ec7da3f8adad13de20c496269ff90c", "path": "assets/meshes/nature/conifer_pine_far.glb" }},
       "scatter": {"size": [700, 750], "seed": 123, "density": 0.004, "min_spacing": 4.0, "scale": [0.75, 1.2], "slope": [0, 40], "height": [320, 495], "max_instances": 40000}
     },
     {
       "name": "valley_oak",
       "parent": -1,
       "transform": {"position": [-550, 0, -65]},
-      "instanced_mesh": {"gltf": "assets/meshes/nature/broadleaf_oak.glb"},
+      "instanced_mesh": {"gltf": { "guid": "9aaed7ee0b2858122c9fe3828a55795e", "path": "assets/meshes/nature/broadleaf_oak.glb" }},
       "scatter": {"size": [900, 570], "seed": 201, "density": 0.0009, "min_spacing": 8, "scale": [0.8, 1.25], "slope": [0, 12], "height": [240, 285], "max_instances": 5000}
     },
     {
       "name": "valley_birch",
       "parent": -1,
       "transform": {"position": [-550, 0, -65]},
-      "instanced_mesh": {"gltf": "assets/meshes/nature/broadleaf_birch.glb"},
+      "instanced_mesh": {"gltf": { "guid": "dc9d7171f2a566d37ed06f697df13f74", "path": "assets/meshes/nature/broadleaf_birch.glb" }},
       "scatter": {"size": [900, 570], "seed": 202, "density": 0.0004, "min_spacing": 6, "scale": [0.8, 1.2], "slope": [0, 15], "height": [242, 290], "max_instances": 5000}
     },
     {
       "name": "rocks_boulders",
       "parent": -1,
       "transform": {"position": [-100, 0, -400]},
-      "instanced_mesh": {"gltf": "assets/meshes/nature/rock_boulder.glb"},
+      "instanced_mesh": {"gltf": { "guid": "c484f78f2d973cbe712ddeadde3fcd90", "path": "assets/meshes/nature/rock_boulder.glb" }},
       "scatter": {"size": [1600, 1100], "seed": 301, "density": 0.0007, "min_spacing": 5, "scale": [0.8, 3.0], "align_to_normal": 0.7, "slope": [30, 70], "height": [250, 480], "max_instances": 20000}
     },
     {
       "name": "rocks_scree",
       "parent": -1,
       "transform": {"position": [-100, 0, -250]},
-      "instanced_mesh": {"gltf": "assets/meshes/nature/rock_slab.glb"},
+      "instanced_mesh": {"gltf": { "guid": "2040b8094ec94a8faf8fa97d708f061e", "path": "assets/meshes/nature/rock_slab.glb" }},
       "scatter": {"size": [1600, 1400], "seed": 302, "density": 0.002, "min_spacing": 4, "scale": [0.5, 2.0], "align_to_normal": 0.9, "slope": [15, 48], "height": [470, 650], "max_instances": 20000}
     },
     {
       "name": "rocks_spires",
       "parent": -1,
       "transform": {"position": [-100, 0, -400]},
-      "instanced_mesh": {"gltf": "assets/meshes/nature/rock_spire.glb"},
+      "instanced_mesh": {"gltf": { "guid": "c20d9ed40bf6690d2bd77608b0e2102f", "path": "assets/meshes/nature/rock_spire.glb" }},
       "scatter": {"size": [1600, 1100], "seed": 303, "density": 0.0004, "min_spacing": 8, "scale": [1.0, 3.5], "align_to_normal": 0.4, "slope": [38, 75], "height": [260, 520], "max_instances": 5000}
     },
     {
       "name": "forest_edge_bushes",
       "parent": -1,
       "transform": {"position": [-550, 0, -65]},
-      "instanced_mesh": {"gltf": "assets/meshes/nature/bush.glb"},
+      "instanced_mesh": {"gltf": { "guid": "4555a598cf754bad75b977d164d20680", "path": "assets/meshes/nature/bush.glb" }},
       "scatter": {"size": [900, 570], "seed": 401, "density": 0.003, "min_spacing": 2.5, "scale": [0.7, 1.4], "align_to_normal": 0.3, "slope": [0, 26], "height": [266, 292], "max_instances": 20000}
     },
     {
       "name": "meadow_copse",
       "parent": -1,
       "transform": {"position": [-625, 0, 180]},
-      "instanced_mesh": {"gltf": "assets/meshes/nature/conifer_spruce.glb"},
+      "instanced_mesh": {"gltf": { "guid": "753d01ffebf9930db722c8bf5d830299", "path": "assets/meshes/nature/conifer_spruce.glb" }},
       "scatter": {"seed": 501, "area": "circle", "radius": 28, "density": 0.008, "min_spacing": 5, "scale": [0.8, 1.3], "slope": [0, 30], "max_instances": 50}
     },
     {
       "name": "meadow_rocks",
       "parent": -1,
       "transform": {"position": [-560, 0, 230]},
-      "instanced_mesh": {"gltf": "assets/meshes/nature/rock_boulder.glb"},
+      "instanced_mesh": {"gltf": { "guid": "c484f78f2d973cbe712ddeadde3fcd90", "path": "assets/meshes/nature/rock_boulder.glb" }},
       "scatter": {"seed": 502, "area": "circle", "radius": 30, "density": 0.005, "min_spacing": 4, "scale": [0.5, 1.6], "align_to_normal": 0.7, "slope": [0, 40], "max_instances": 50}
     }
   ]

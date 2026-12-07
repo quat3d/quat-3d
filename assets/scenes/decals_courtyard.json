@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "entities": [
     {
       "name": "sun",
@@ -119,8 +119,8 @@
         ]
       },
       "decal": {
-        "albedo": "assets/decals/crack_albedo.png",
-        "normal_map": "assets/decals/crack_normal.png",
+        "albedo": { "guid": "c922f9017df6bef3982538aef8f281ee", "path": "assets/decals/crack_albedo.png" },
+        "normal_map": { "guid": "5f68c097439eac3a3d6ac1d698fa399c", "path": "assets/decals/crack_normal.png" },
         "channels": [
           "albedo",
           "normal"
@@ -150,8 +150,8 @@
         ]
       },
       "decal": {
-        "albedo": "assets/decals/arrow_albedo.png",
-        "orm": "assets/decals/arrow_orm.png",
+        "albedo": { "guid": "b490da1adcc11d41ffa2f2aa392ff48f", "path": "assets/decals/arrow_albedo.png" },
+        "orm": { "guid": "9ae0ea81c1dba82b783154028870b14a", "path": "assets/decals/arrow_orm.png" },
         "channels": [
           "albedo",
           "roughness"
@@ -175,8 +175,8 @@
         ]
       },
       "decal": {
-        "albedo": "assets/decals/oil_stain_albedo.png",
-        "orm": "assets/decals/oil_stain_orm.png",
+        "albedo": { "guid": "012946d6a0e1f19305d021d23534dbfa", "path": "assets/decals/oil_stain_albedo.png" },
+        "orm": { "guid": "f8109f0a692598070242bb69d052e7dc", "path": "assets/decals/oil_stain_orm.png" },
         "channels": [
           "albedo",
           "roughness"
@@ -203,9 +203,9 @@
         ]
       },
       "decal": {
-        "albedo": "assets/decals/grate_albedo.png",
-        "normal_map": "assets/decals/grate_normal.png",
-        "orm": "assets/decals/grate_orm.png",
+        "albedo": { "guid": "61bc9cd0101604bf01a52cf8eb802872", "path": "assets/decals/grate_albedo.png" },
+        "normal_map": { "guid": "48c87f8717674e271b64a05a987fcc3d", "path": "assets/decals/grate_normal.png" },
+        "orm": { "guid": "693712286e32149dfebead17ec2ec1bd", "path": "assets/decals/grate_orm.png" },
         "channels": [
           "albedo",
           "normal",
@@ -236,8 +236,8 @@
         ]
       },
       "decal": {
-        "albedo": "assets/decals/moss_albedo.png",
-        "orm": "assets/decals/moss_orm.png",
+        "albedo": { "guid": "8bc433fffd682164c8f6e012cc3ba153", "path": "assets/decals/moss_albedo.png" },
+        "orm": { "guid": "0590a1c6f9bcad173fd02d871d99b2f4", "path": "assets/decals/moss_orm.png" },
         "channels": [
           "albedo",
           "roughness"
@@ -292,7 +292,7 @@
         ]
       },
       "decal": {
-        "albedo": "assets/decals/arrow_albedo.png",
+        "albedo": { "guid": "b490da1adcc11d41ffa2f2aa392ff48f", "path": "assets/decals/arrow_albedo.png" },
         "channels": [
           "albedo"
         ]
@@ -319,7 +319,7 @@
         ]
       },
       "decal": {
-        "albedo": "assets/decals/arrow_albedo.png",
+        "albedo": { "guid": "b490da1adcc11d41ffa2f2aa392ff48f", "path": "assets/decals/arrow_albedo.png" },
         "channels": [
           "emissive"
         ],

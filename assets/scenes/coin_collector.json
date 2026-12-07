@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "entities": [
     {
       "name": "Sun",
@@ -34,7 +34,7 @@
       "transform": { "position": [0, 1, 0], "scale": [0.6, 0.9, 0.6] },
       "primitive": { "shape": "capsule", "color": "#3d7fd9", "roughness": 0.4 },
       "character": { "radius": 0.3, "half_height": 0.6, "speed": 5.0 },
-      "script": { "path": "coin_collector/player.lua", "enabled": true, "properties": {} }
+      "script": { "path": { "guid": "a75b8009e7f1507fc9933a423e8c85ff", "path": "coin_collector/player.lua" }, "enabled": true, "properties": {} }
     },
     {
       "name": "Camera",
@@ -46,13 +46,13 @@
                       "look_ahead_s": 0.25, "look_ahead_max": 1.5 },
       "follow_rig_input": { "orbit": "look_x", "pitch": "look_y", "orbit_delta": "camera.orbit_mouse",
                             "pitch_delta": "camera.pitch_mouse", "zoom": "camera.zoom" },
-      "script": { "path": "coin_collector/follow_camera.lua", "enabled": true, "properties": {} }
+      "script": { "path": { "guid": "e7d85ec41567ce10323cb5319e20781c", "path": "coin_collector/follow_camera.lua" }, "enabled": true, "properties": {} }
     },
     {
       "name": "Game",
       "parent": -1,
       "transform": { "position": [0, 0, 0] },
-      "script": { "path": "coin_collector/game.lua", "enabled": true, "properties": { "coins": 8 } }
+      "script": { "path": { "guid": "c62b1826aa55a7a3def4bafad50149ed", "path": "coin_collector/game.lua" }, "enabled": true, "properties": { "coins": 8 } }
     }
   ]
 }
