@@ -1499,7 +1499,23 @@ the engine.
     cook stamp, `asset.set_import`.
   - [ ] **E2.5 Editor**: browser rename / move / delete / duplicate, Import
     inspector, Relink; `asset.move`, `asset.delete`.
-- [ ] **E3 — Prefabs.**
+- [ ] **E3 — Prefabs.** Saved entity trees with instances, overrides, nested
+  prefabs and variants (RTS unit tiers, mods). Design and staging:
+  `docs/design/prefabs.md` (owner questions in its §13).
+  - [x] **E3.0 Design.**
+  - [ ] **E3.1 Prefab asset**: `prefab` kind, node ids, resolve for nested
+    prefabs and variants, `PrefabLibrary`, packager; `prefab.read`,
+    `prefab.create_variant`.
+  - [ ] **E3.2 Instances in scenes**: overrides diff / apply, scene format 4,
+    `scene.spawn_prefab`, `prefab.create` / `instance` / `unpack`, Lua and MCP.
+  - [ ] **E3.3 Propagation**: reconcile on prefab change, orphaned overrides,
+    `prefab.update`, `prefab.diagnostics`.
+  - [ ] **E3.4 Apply / revert and spawning**: E1 undo for apply, template and
+    batch spawn with a measured budget, `prefab.apply` / `prefab.revert`.
+  - [ ] **E3.5 Editor**: Create Prefab, Inspector overrides, Apply / Revert,
+    prefab stage.
+  - [ ] **E3.6 RTS fit**: unit definitions name a prefab, crowd renderer reads
+    resolved prefabs, mod shadowing, lockstep data hash. *(needs G21.1)*
 - [ ] **E4 — Workflow.** Multi-select, copy/paste, snapping, focus, search.
 - [ ] **E5 — Preferences + layouts.** Persisted settings, key bindings.
 - [ ] **E6 — Asset thumbnails + previews.**
