@@ -55,6 +55,40 @@ TEST(EditorCaptureHooks, UnknownTokensAreReportedNotFatal) {
     EXPECT_TRUE(sh::parse_capture_state("").problems.empty());
 }
 
+TEST(EditorCaptureHooks, UnknownPanelTitlesAreFound) {
+    EXPECT_TRUE(sh::unknown_panel_titles("Renderer,Console,physics").empty())
+        << "titles match case-insensitively";
+    EXPECT_EQ(sh::unknown_panel_titles("Renderer,Rendrer,,Nope"),
+              (std::vector<std::string>{"Rendrer", "Nope"}));
+    EXPECT_NE(sh::valid_panel_titles_text().find("Console"), std::string::npos);
+    EXPECT_NE(sh::valid_state_tokens_text().find("palette"), std::string::npos);
+}
+
+TEST(EditorCaptureHooks, ApplySetsTheShellState) {
+    sh::GizmoOp gizmo = sh::GizmoOp::translate;
+    bool palette = false;
+    std::string seed;
+    bool build = false;
+    pn::ConsoleState console;
+    const sh::CaptureTargets t{gizmo, palette, seed, build, console};
+
+    sh::apply_capture_hooks(t, sh::parse_capture_state(""));
+    EXPECT_EQ(gizmo, sh::GizmoOp::translate);
+    EXPECT_FALSE(palette);
+    EXPECT_FALSE(build);
+    EXPECT_FALSE(console.pinned_times);
+
+    sh::apply_capture_hooks(t, sh::parse_capture_state("palette=snap,build,gizmo=scale,log,bogus"));
+    EXPECT_EQ(gizmo, sh::GizmoOp::scale);
+    EXPECT_TRUE(palette);
+    EXPECT_EQ(seed, "snap");
+    EXPECT_TRUE(build);
+    EXPECT_TRUE(console.pinned_times);
+    EXPECT_EQ(console.model.only_category, sh::k_capture_log_category);
+    // The seeded lines reached the process-wide ring (a later console poll shows them).
+    EXPECT_GE(core::log_ring().size(), sh::seeded_log_lines().size());
+}
+
 TEST(EditorCaptureHooks, SeededLogHasAWarningAndAnError) {
     bool warn = false;
     bool error = false;

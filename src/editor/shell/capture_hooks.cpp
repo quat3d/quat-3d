@@ -1,9 +1,10 @@
 #include "capture_hooks.hpp"
 
-#include <cstdio>
+#include <algorithm>
 
 #include "engine/core/log.hpp"
 #include "../panels/console.hpp"
+#include "panels.hpp"
 
 namespace engine::editor::shell {
 
@@ -59,7 +60,7 @@ CaptureHooks parse_capture_state(std::string_view spec) {
 std::vector<SeedLine> seeded_log_lines() {
     using core::LogLevel;
     return {
-        {LogLevel::info, "Scene loaded: 9 entities, 2 materials"},
+        {LogLevel::info, "Scene loaded"},
         {LogLevel::info, "Shaders ready (31 pipelines)"},
         {LogLevel::warn, "Texture 'rock_albedo' has no mipmaps; sampling will alias"},
         {LogLevel::info, "Physics world created (120 Hz fixed step)"},
@@ -68,23 +69,52 @@ std::vector<SeedLine> seeded_log_lines() {
     };
 }
 
-void apply_capture_hooks(EditorShell& shell, const CaptureHooks& hooks) {
+std::vector<std::string> unknown_panel_titles(std::string_view list) {
+    std::vector<std::string> out;
+    for (std::string& title : split_focus_list(list)) {
+        if (!find_panel(title)) out.push_back(std::move(title));
+    }
+    return out;
+}
+
+std::string valid_panel_titles_text() {
+    std::string out;
+    for (const PanelInfo& p : panel_infos()) {
+        if (!out.empty()) out += ", ";
+        out += p.title;
+    }
+    return out;
+}
+
+std::string valid_state_tokens_text() {
+    return "palette, palette=<query>, build, log, gizmo=translate|rotate|scale";
+}
+
+void apply_capture_hooks(const CaptureTargets& t, const CaptureHooks& hooks) {
     for (const std::string& problem : hooks.problems) {
-        std::fprintf(stderr, "[warn] QUAT_EDITOR_STATE: unknown token '%s'\n", problem.c_str());
+        core::log(core::LogLevel::warn, "editor",
+                  "QUAT_EDITOR_STATE: unknown token '{}' (valid: {})", problem,
+                  valid_state_tokens_text());
     }
-    if (hooks.gizmo) shell.gizmo_op = *hooks.gizmo;
+    if (hooks.gizmo) t.gizmo_op = *hooks.gizmo;
     if (hooks.palette) {
-        shell.palette_open = true;
-        shell.palette_seed_query = hooks.palette_query;
+        t.palette_open = true;
+        t.palette_seed_query = hooks.palette_query;
     }
-    if (hooks.build_dialog) shell.export_dialog.open_request = true;
+    if (hooks.build_dialog) t.build_open_request = true;
     if (hooks.seed_log) {
         for (const SeedLine& line : seeded_log_lines()) {
             (void)core::log_ring().push(line.level, k_capture_log_category, line.message);
         }
-        shell.console->model.only_category = k_capture_log_category;
-        shell.console->pinned_times = true;
+        t.console.model.only_category = k_capture_log_category;
+        t.console.pinned_times = true;
     }
+}
+
+void apply_capture_hooks(EditorShell& shell, const CaptureHooks& hooks) {
+    apply_capture_hooks({shell.gizmo_op, shell.palette_open, shell.palette_seed_query,
+                         shell.export_dialog.open_request, *shell.console},
+                        hooks);
 }
 
 } // namespace engine::editor::shell

@@ -29,7 +29,6 @@
 namespace engine::editor::shell {
 
 struct CaptureHooks {
-    std::vector<std::string> focus;        // panel titles, in the order given
     std::optional<GizmoOp>   gizmo;
     bool                     palette = false;
     std::string              palette_query;
@@ -52,6 +51,25 @@ struct SeedLine {
 };
 [[nodiscard]] std::vector<SeedLine> seeded_log_lines();
 inline constexpr const char* k_capture_log_category = "capture";
+
+// Titles in a QUAT_EDITOR_FOCUS list that name no panel (find_panel).
+[[nodiscard]] std::vector<std::string> unknown_panel_titles(std::string_view list);
+// "Hierarchy, Inspector, ..." and the state tokens: what a warning offers.
+[[nodiscard]] std::string valid_panel_titles_text();
+[[nodiscard]] std::string valid_state_tokens_text();
+
+// The shell state the hooks set, as plain references (so a test needs no
+// ImGui context). Seeding pushes into the process-wide log ring: the seeded
+// error is visible to the ring's error counters and remote log queries for
+// the run, which only a `log` capture (CI) ever does.
+struct CaptureTargets {
+    GizmoOp&              gizmo_op;
+    bool&                 palette_open;
+    std::string&          palette_seed_query;
+    bool&                 build_open_request;
+    panels::ConsoleState& console;
+};
+void apply_capture_hooks(const CaptureTargets& targets, const CaptureHooks& hooks);
 
 // Applies the hooks to a shell (state only: the palette, dialog and Console
 // draw on the next frames). Seeding pushes into the process-wide log ring.

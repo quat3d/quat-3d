@@ -175,6 +175,10 @@ std::string EditorShell::shortcut_text(std::string_view command_id) const {
 void EditorShell::focus_panel(const std::string& titles) {
     pending_focus_ = split_focus_list(titles);
     focus_frames_ = 0;
+    for (const std::string& unknown : unknown_panel_titles(titles)) {
+        core::log(core::LogLevel::warn, "editor", "focus: unknown panel '{}' (valid: {})",
+                  unknown, valid_panel_titles_text());
+    }
 }
 
 void EditorShell::show_panel(Panel p) {
