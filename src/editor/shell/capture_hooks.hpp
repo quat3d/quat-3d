@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "editor_shell.hpp"
+#include "engine/core/log.hpp"
 
 namespace engine::editor::shell {
 

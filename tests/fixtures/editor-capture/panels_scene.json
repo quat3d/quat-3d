@@ -181,7 +181,7 @@
     "roughness": 0.5
    },
    "behavior": {
-    "source": "{\"type\": \"reactive_selector\", \"children\": [{\"type\": \"sequence\", \"children\": [{\"type\": \"leaf\", \"name\": \"near_camera\", \"range\": 6}, {\"type\": \"inverter\", \"children\": [{\"type\": \"leaf\", \"name\": \"near_point\", \"x\": 1, \"y\": 0, \"z\": 2, \"range\": 1.5}]}]}, {\"type\": \"sequence\", \"children\": [{\"type\": \"leaf\", \"name\": \"move_to\", \"x\": 4, \"z\": -3, \"speed\": 2.5}, {\"type\": \"leaf\", \"name\": \"wait\", \"seconds\": 0.1}]}]}",
+    "source": "{\"type\": \"reactive_selector\", \"children\": [{\"type\": \"sequence\", \"children\": [{\"type\": \"leaf\", \"name\": \"near_camera\", \"range\": 6}, {\"type\": \"leaf\", \"name\": \"wait\", \"seconds\": 0.5}]}, {\"type\": \"leaf\", \"name\": \"move_to\", \"x\": 4, \"z\": -3, \"speed\": 2.5}]}",
     "enabled": true
    }
   },
@@ -219,6 +219,18 @@
     "friction": 0.6,
     "restitution": 0.2
    }
+  },
+  {
+   "name": "Meadow",
+   "parent": -1,
+   "transform": {
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "grass": {}
   }
  ]
 }
