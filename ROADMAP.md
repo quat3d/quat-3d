@@ -1508,7 +1508,7 @@ the engine.
   runs `quat-pack` in the background with progress, its log and a "Show in
   folder" toast. Restyled on E8's widget kit, toasts and command registry
   when those land.
-- [ ] **E8 — Editor UI/UX redesign** *(owner request, top editor priority)*.
+- [x] **E8 — Editor UI/UX redesign** *(owner request, top editor priority)*.
   A coherent, modern editor on par with Unreal 5 / Godot 4 / Blender:
   - [x] **E8.1 Design system** (`src/editor/ui/`): theme tokens (dark + light,
     one accent, semantic colours), Inter + JetBrains Mono + an icon font,
@@ -1557,7 +1557,11 @@ the engine.
     docked editor) with before/after images for every slice:
     `scripts/editor-screenshots.sh` and `docs/screenshots/editor/`; the CI
     screenshot job captures the editor at 1600x900 once it adopts that
-    script's settings.
+    script's settings. Done in #694 (#312): seven standing CI editor rows
+    (Renderer + Console, Physics + rotate gizmo, Animation + scale gizmo,
+    Behaviour graph, Grass + Stats, light theme + command palette, Build &
+    Export dialog) through the `QUAT_EDITOR_STATE` capture hooks; the
+    Profiler tab stays uncaptured (live timings).
 
 ---
 

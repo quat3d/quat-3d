@@ -1457,3 +1457,12 @@ the queue is empty, or land them first and only then start the others' CI.
   - The watchdog once reported 40 long-open issues as "opened" (an empty or short issue page read as a reset baseline). → Check a burst of watchdog events against GitHub before acting on any of them.
   - #311 was closed by hand before its fix (#680) merged. → Leave issues open until the fixing PR merges; put "Fixes #N" in that PR's body so the merge closes them.
   - Freshness hits on docs-only files (ROADMAP, docs/*) still get a master merge and a fresh run until the owner relaxes the rule.
+- **Orchestrator lessons** (2026-12-08):
+  - An idle worker refused a new task sent by `send_message`: it treats a peer message as information, not an assignment, so it would not branch, push or open a PR on that basis. → Start a new session with the task as its initial prompt; use messages only for follow-ups to that same task.
+  - A new worker pushed its first commit 8 minutes in, while its cloud vcpkg build was still running, and CI failed to compile on every OS. → Worker briefs say "set up and finish the local build before the first push"; a draft PR can be opened from an empty or docs-only commit if visibility is needed earlier.
+  - `watchdog.py --quiet-pr` silences only a PR's pushes, not its check failures; expect one event per failing job for a quiet PR.
+- **Worker lessons** (#694, 2026-12-08):
+  - Capture rows that show logs need pinned inputs: the Console shows the live ring with timestamps, so the `log` hook seeds fixed, generic lines and filters the Console to them.
+  - Several rows share one fixture scene (`tests/fixtures/editor-capture/panels_scene.json`), and one row per dock state keeps CI cost near 20 s per row.
+  - `screenshot_shards.py` only requires committed shards within 10 %; placing new rows by hand on the lightest shards avoids the reshuffle of 39 unrelated row files that `apply` would produce.
+  - Hooks that set editor state take plain references (`CaptureTargets`), so their test needs no ImGui context.
