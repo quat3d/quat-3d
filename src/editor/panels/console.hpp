@@ -39,6 +39,9 @@ public:
     // Per-level visibility (trace .. error) and the search text.
     std::array<bool, 5> show{false, false, true, true, true}; // trace/debug hidden by default
     std::string         search;
+    // Only lines of this category (empty: all). Capture mode pins it to the
+    // seeded "capture" lines, so a screenshot does not show live engine logs.
+    std::string         only_category;
     [[nodiscard]] bool  visible(const core::LogLine& line) const;
     [[nodiscard]] std::array<std::size_t, 5> counts() const; // lines per level held
 
@@ -52,6 +55,7 @@ struct ConsoleState {
     ConsoleModel model;
     bool         auto_scroll = true;
     bool         scroll_to_bottom = false;
+    bool         pinned_times = false; // capture mode: line n shows 0.50 s * (n + 1)
 };
 
 // "[12.345] [category] message" as copied to the clipboard.

@@ -29,6 +29,7 @@
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/scene/scene_changes.hpp"
+#include "capture_hooks.hpp"
 #include "scene_actions.hpp"
 
 namespace engine::editor::shell {
@@ -171,9 +172,18 @@ std::string EditorShell::shortcut_text(std::string_view command_id) const {
     return c != nullptr ? format_chord(c->shortcut) : std::string();
 }
 
+void EditorShell::focus_panel(const std::string& titles) {
+    pending_focus_ = split_focus_list(titles);
+    focus_frames_ = 0;
+    for (const std::string& unknown : unknown_panel_titles(titles)) {
+        core::log(core::LogLevel::warn, "editor", "focus: unknown panel '{}' (valid: {})",
+                  unknown, valid_panel_titles_text());
+    }
+}
+
 void EditorShell::show_panel(Panel p) {
     panel_open[static_cast<std::size_t>(p)] = true;
-    pending_focus_ = panel_info(p).title;
+    pending_focus_ = {panel_info(p).title};
     focus_frames_ = 0;
 }
 
@@ -610,14 +620,18 @@ void EditorShell::draw(const EditorContext& context) {
         ImGui::SetWindowFocus(panel_window_id(Panel::viewport).c_str());
         select_docked_tab(panel_window_id(Panel::assets).c_str());
         select_docked_tab(panel_window_id(Panel::inspector).c_str());
-        if (const std::optional<Panel> p = find_panel(pending_focus_)) {
-            select_docked_tab(panel_window_id(*p).c_str()); // a requested panel wins
+        for (const std::string& title : pending_focus_) {
+            if (const std::optional<Panel> p = find_panel(title)) {
+                select_docked_tab(panel_window_id(*p).c_str()); // a requested panel wins
+            }
         }
     }
     // Docked windows exist after their first frame; keep asking for a few.
     if (!pending_focus_.empty()) {
-        const std::optional<Panel> p = find_panel(pending_focus_);
-        ImGui::SetWindowFocus(p ? panel_window_id(*p).c_str() : pending_focus_.c_str());
+        for (const std::string& title : pending_focus_) {
+            const std::optional<Panel> p = find_panel(title);
+            ImGui::SetWindowFocus(p ? panel_window_id(*p).c_str() : title.c_str());
+        }
         if (++focus_frames_ >= 3 && layout_focus_frames_ == 0) {
             pending_focus_.clear();
             focus_frames_ = 0;

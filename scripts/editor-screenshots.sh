@@ -11,7 +11,10 @@
 # QUAT_SCREENSHOT, which copies the presented swapchain image -- the whole
 # editor window with ImGui drawn, not just the scene viewport. The editor's
 # startup hooks pick the state: QUAT_EDITOR_SELECT=<entity name> selects an
-# entity, QUAT_EDITOR_FOCUS=<panel title> brings a docked panel to the front.
+# entity, QUAT_EDITOR_FOCUS=<panel title>[,<panel title>] brings docked panels
+# to the front, QUAT_EDITOR_STATE=palette|build|gizmo=rotate|log,... poses the
+# palette, the Build & Export dialog, the gizmo and the Console
+# (src/editor/shell/capture_hooks.hpp).
 # A saved layout would change the captures, so QUAT_EDITOR_LAYOUT=default
 # makes each run start from the default layout without touching the user's.
 #
@@ -38,6 +41,9 @@ STATE_TABLE=(
   "assets|QUAT_EDITOR_FOCUS=Assets"
   "behaviour|QUAT_EDITOR_SELECT=metal_sphere QUAT_EDITOR_FOCUS=Behaviour"
   "console|QUAT_EDITOR_FOCUS=Console"
+  "renderer-console|QUAT_EDITOR_SELECT=metal_sphere QUAT_EDITOR_FOCUS=Renderer,Console QUAT_EDITOR_STATE=log"
+  "palette|QUAT_EDITOR_STATE=palette"
+  "build-dialog|QUAT_EDITOR_STATE=build"
   "assets-selected|QUAT_EDITOR_FOCUS=Assets QUAT_EDITOR_ASSET=assets/audio/weather/thunder.wav"
   "assets-import|QUAT_EDITOR_FOCUS=Assets QUAT_EDITOR_ASSET=assets/meshes/morph/flapping_bird.gltf"
   "assets-references|QUAT_EDITOR_FOCUS=Assets QUAT_EDITOR_ASSET=assets/audio/weather/thunder.wav QUAT_EDITOR_ASSET_TAB=references"

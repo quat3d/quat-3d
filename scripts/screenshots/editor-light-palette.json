@@ -1,0 +1,14 @@
+{
+  "order": 260,
+  "frames": 30,
+  "env": {
+    "QUAT_WINDOW_SIZE": "1600x900",
+    "QUAT_EDITOR_LAYOUT": "default",
+    "QUAT_EDITOR_CAPTURE": "1",
+    "QUAT_EDITOR_THEME": "light",
+    "QUAT_EDITOR_SELECT": "metal_sphere",
+    "QUAT_EDITOR_STATE": "palette"
+  },
+  "caption": "Editor in the light theme with the command palette open (recent and all commands)",
+  "editor": true
+}

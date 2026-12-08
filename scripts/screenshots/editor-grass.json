@@ -1,0 +1,14 @@
+{
+  "order": 250,
+  "frames": 30,
+  "env": {
+    "QUAT_WINDOW_SIZE": "1600x900",
+    "QUAT_EDITOR_LAYOUT": "default",
+    "QUAT_EDITOR_CAPTURE": "1",
+    "QUAT_EDITOR_SELECT": "Meadow",
+    "QUAT_EDITOR_FOCUS": "Stats",
+    "QUAT_SCENE": "tests/fixtures/editor-capture/panels_scene.json"
+  },
+  "caption": "Editor: the Grass inspector for a grass entity, and the Stats panel",
+  "editor": true
+}

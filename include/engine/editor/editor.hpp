@@ -279,7 +279,12 @@ public:
     void set_selected(entt::entity entity);
     // Brings the panel titled `title` to the front of its dock tab bar over
     // the next few frames (startup state for headless captures).
+    // `title` may list several panels separated by commas, one per dock group.
     void focus_panel(std::string title);
+    // QUAT_EDITOR_STATE (src/editor/shell/capture_hooks.hpp): opens the command
+    // palette or the Build & Export dialog, sets the gizmo mode, seeds the
+    // Console (startup state for headless captures).
+    void set_capture_state(std::string_view spec);
     // Selects the file or folder `path` (project-relative) in the Assets panel, and
     // with `show_references` its References tab (startup state for headless captures).
     void select_asset(std::string path, bool show_references);

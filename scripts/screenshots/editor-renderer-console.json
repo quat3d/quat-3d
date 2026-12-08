@@ -1,0 +1,15 @@
+{
+  "order": 210,
+  "frames": 30,
+  "env": {
+    "QUAT_WINDOW_SIZE": "1600x900",
+    "QUAT_EDITOR_LAYOUT": "default",
+    "QUAT_EDITOR_CAPTURE": "1",
+    "QUAT_EDITOR_SELECT": "metal_sphere",
+    "QUAT_EDITOR_FOCUS": "Renderer,Console",
+    "QUAT_EDITOR_STATE": "log"
+  },
+  "caption": "Editor: the Renderer tab (right dock) and the Console (bottom dock) with an info, a warning and an error line",
+  "shard": 2,
+  "editor": true
+}

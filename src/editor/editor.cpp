@@ -14,6 +14,7 @@
 #include "behavior_panel.hpp"
 #include "mouse_look.hpp"
 #include "engine/core/utf8_path.hpp"
+#include "shell/capture_hooks.hpp"
 #include "shell/editor_shell.hpp"
 #include "vendor/imgui_impl_sdl3.h"
 
@@ -169,6 +170,11 @@ void EditorLayer::notify(NoticeKind kind, std::string text) {
 }
 void EditorLayer::use_saved_layout(bool use) {
     if (shell_ != nullptr) shell_->set_use_saved_layout(use);
+}
+
+void EditorLayer::set_capture_state(std::string_view spec) {
+    if (shell_ == nullptr) return;
+    shell::apply_capture_hooks(*shell_, shell::parse_capture_state(spec));
 }
 
 void EditorLayer::set_capture_mode(const std::string& asset_root) {

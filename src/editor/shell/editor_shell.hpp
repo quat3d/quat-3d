@@ -106,7 +106,8 @@ public:
     // A theme the user picks in the editor (menu, palette, Preferences):
     // shown and saved.
     void choose_theme(ui::ThemeId theme);
-    void focus_panel(std::string title) { pending_focus_ = std::move(title); }
+    // One title, or several separated by commas (one per dock group).
+    void focus_panel(const std::string& titles);
     void select_asset(std::string path, bool show_references) {
         assets.ops.selected = std::move(path);
         assets.ops.show_references = show_references;
@@ -132,6 +133,7 @@ public:
     SnapSettings             snap;
     bool                     show_viewport_stats = true;
     bool                     palette_open = false;
+    std::string              palette_seed_query; // typed in when the palette next opens (captures)
     bool                     shortcuts_open = false;
     bool                     about_open = false;
     bool                     preferences_open = false;
@@ -187,7 +189,7 @@ private:
     void run_undo(bool redo);
 
     ui::Appearance appearance_;
-    std::string    pending_focus_;
+    std::vector<std::string> pending_focus_; // panel titles to bring forward
     int            focus_frames_ = 0;
     bool           layout_checked_ = false;
     bool           settings_installed_ = false;

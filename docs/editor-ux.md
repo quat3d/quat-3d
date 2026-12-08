@@ -17,7 +17,13 @@ Inspector's Import section) and `assets-references` (its References tab). The st
 come from startup hooks: `QUAT_EDITOR_SELECT=<entity name>`,
 `QUAT_EDITOR_FOCUS=<panel title>`, and `QUAT_EDITOR_ASSET=<project-relative
 path>` (selects an asset; with `QUAT_EDITOR_ASSET_TAB=references` the
-References tab shows); `QUAT_WINDOW_SIZE=<w>x<h>` sets the window
+References tab shows); `QUAT_EDITOR_FOCUS` takes a comma-separated list (one
+panel per dock group, e.g. `Renderer,Console`); `QUAT_EDITOR_STATE=<tokens>`
+(`src/editor/shell/capture_hooks.hpp`, #312) opens the command palette
+(`palette[=<query>]`) or the Build & Export dialog (`build`), sets the gizmo
+(`gizmo=rotate|scale`) and seeds the Console with an info, a warning and an
+error line (`log`; the Console then lists only those, so live logs do not
+leak into a capture); `QUAT_WINDOW_SIZE=<w>x<h>` sets the window
 size. `QUAT_SCREENSHOT` copies the presented swapchain image, so the capture
 is the whole editor window with the UI drawn.
 
@@ -38,7 +44,13 @@ of the editor gets only the scene. Editor captures therefore use `QUAT_SCREENSHO
 1600x900 without downscaling (`scripts/editor-screenshots.sh`). The CI
 screenshot job (`scripts/ci-screenshots.sh`) captures `showcase-editor` and
 `editor-inspector` the same way: `QUAT_WINDOW_SIZE=1600x900`,
-`QUAT_EDITOR_LAYOUT=default`, no downscale.
+`QUAT_EDITOR_LAYOUT=default`, no downscale. Seven more rows (#312) cover one
+dock state each: `editor-renderer-console` (Renderer tab + Console with a
+warning and an error), `editor-physics` (+ rotate gizmo), `editor-animation`
+(+ scale gizmo), `editor-behaviour-graph`, `editor-grass` (+ Stats),
+`editor-light-palette` (light theme, command palette open) and
+`editor-build-dialog`. The scene entities they select live in
+`tests/fixtures/editor-capture/panels_scene.json`.
 
 ## UX problems in the old editor
 

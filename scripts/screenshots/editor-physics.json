@@ -1,0 +1,16 @@
+{
+  "order": 220,
+  "frames": 30,
+  "env": {
+    "QUAT_WINDOW_SIZE": "1600x900",
+    "QUAT_EDITOR_LAYOUT": "default",
+    "QUAT_EDITOR_CAPTURE": "1",
+    "QUAT_SCENE": "tests/fixtures/editor-capture/panels_scene.json",
+    "QUAT_EDITOR_SELECT": "Crate",
+    "QUAT_EDITOR_FOCUS": "Physics",
+    "QUAT_EDITOR_STATE": "gizmo=rotate"
+  },
+  "caption": "Editor: the Physics panel with a dynamic box selected, and the rotate gizmo",
+  "shard": 2,
+  "editor": true
+}

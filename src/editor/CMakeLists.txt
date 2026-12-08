@@ -38,6 +38,7 @@ if(ENGINE_EDITOR)
         panels/console.cpp
         panels/inspector_parts.cpp
         panels/profiler.cpp
+        shell/capture_hooks.cpp
         shell/command_palette.cpp
         shell/commands.cpp
         shell/dialogs.cpp
