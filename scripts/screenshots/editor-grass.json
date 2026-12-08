@@ -1,0 +1,13 @@
+{
+  "order": 250,
+  "frames": 30,
+  "env": {
+    "QUAT_WINDOW_SIZE": "1600x900",
+    "QUAT_EDITOR_LAYOUT": "default",
+    "QUAT_EDITOR_CAPTURE": "1",
+    "QUAT_EDITOR_SELECT": "grass",
+    "QUAT_EDITOR_FOCUS": "Stats"
+  },
+  "caption": "Editor: the Grass inspector for the showcase's grass entity, and the Stats panel",
+  "editor": true
+}

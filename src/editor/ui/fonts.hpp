@@ -6,11 +6,12 @@
 // Missing files degrade gracefully: the UI falls back to ImGui's built-in
 // font and icon strings collapse to nothing (ic()), never to tofu boxes.
 //
-// The renderer's ImGuiPass uploads the atlas once (it does not implement
-// ImGuiBackendFlags_RendererHasTextures), so fonts are baked at fixed sizes:
-// always push them through push_font()/FontScope, which select the baked
-// size. A DPI change rebuilds the atlas (Appearance, which also builds it
-// before the next NewFrame — see #320) and the renderer re-uploads it.
+// ImGuiPass implements ImGuiBackendFlags_RendererHasTextures (#666, E8.4c), so
+// the renderer follows ImGui's texture requests and re-uploads the atlas
+// whenever it changes. Fonts are still baked at fixed sizes: always push them
+// through push_font()/FontScope, which select the baked size. A DPI change
+// rebuilds the atlas (Appearance, which also builds it before the next
+// NewFrame — see #320).
 
 #include <array>
 #include <cstdint>

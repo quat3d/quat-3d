@@ -1,0 +1,16 @@
+{
+  "order": 230,
+  "frames": 30,
+  "env": {
+    "QUAT_WINDOW_SIZE": "1600x900",
+    "QUAT_EDITOR_LAYOUT": "default",
+    "QUAT_EDITOR_CAPTURE": "1",
+    "QUAT_SCENE": "tests/fixtures/editor-capture/panels_scene.json",
+    "QUAT_EDITOR_SELECT": "Bird",
+    "QUAT_EDITOR_FOCUS": "Animation",
+    "QUAT_EDITOR_STATE": "gizmo=scale"
+  },
+  "caption": "Editor: the Animation panel with an animated bird selected, and the scale gizmo",
+  "shard": 2,
+  "editor": true
+}

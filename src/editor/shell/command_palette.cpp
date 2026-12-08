@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <imgui.h>
@@ -52,6 +53,7 @@ void draw_command_palette(EditorShell& shell) {
     if (shell.palette_open && !ImGui::IsPopupOpen("##command_palette")) {
         ImGui::OpenPopup("##command_palette");
         shell.palette = {};
+        shell.palette.query = std::exchange(shell.palette_seed_query, {});
         shell.palette.focus_input = true;
     }
     const ImGuiViewport* vp = ImGui::GetMainViewport();

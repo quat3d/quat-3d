@@ -58,6 +58,10 @@ void EditorBridge::create(SDL_Window* window, bool enabled) {
         if (const char* focus = std::getenv("QUAT_EDITOR_FOCUS"); focus != nullptr) {
             editor_.focus_panel(focus);
         }
+        // QUAT_EDITOR_STATE=palette|build|gizmo=rotate|log,... (capture_hooks.hpp).
+        if (const char* state = std::getenv("QUAT_EDITOR_STATE"); state != nullptr) {
+            editor_.set_capture_state(state);
+        }
         // QUAT_EDITOR_ASSET=<project-relative path> selects an asset in the Assets
         // panel; QUAT_EDITOR_ASSET_TAB=references shows its References tab.
         if (const char* asset = std::getenv("QUAT_EDITOR_ASSET"); asset != nullptr) {

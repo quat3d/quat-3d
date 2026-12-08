@@ -1,0 +1,224 @@
+{
+ "version": 3,
+ "entities": [
+  {
+   "name": "Sun",
+   "parent": -1,
+   "transform": {
+    "position": [
+     0,
+     10,
+     0
+    ]
+   },
+   "dir_light": {
+    "direction": [
+     -0.45,
+     -0.8,
+     -0.4
+    ],
+    "color": [
+     1.0,
+     0.95,
+     0.88
+    ],
+    "intensity": 4.0
+   }
+  },
+  {
+   "name": "Ground",
+   "parent": -1,
+   "transform": {
+    "position": [
+     0,
+     -0.5,
+     0
+    ],
+    "scale": [
+     40,
+     1,
+     40
+    ]
+   },
+   "primitive": {
+    "shape": "cube",
+    "color": "#6f8f5a",
+    "roughness": 0.9
+   }
+  },
+  {
+   "name": "Camera",
+   "parent": -1,
+   "transform": {
+    "position": [
+     0,
+     1.5,
+     4.2
+    ],
+    "look_at": [
+     0,
+     1.55,
+     0
+    ]
+   },
+   "camera": {
+    "fov_deg": 45,
+    "near": 0.1,
+    "far": 500,
+    "active": true
+   }
+  },
+  {
+   "name": "Bird",
+   "parent": -1,
+   "transform": {
+    "position": [
+     1.2,
+     1.35,
+     0.0
+    ],
+    "rotation": [
+     0,
+     35,
+     0
+    ]
+   },
+   "model_node": {
+    "gltf": {
+     "guid": "c1f3ef2aa9e1a6d1726bea40a99de239",
+     "path": "assets/meshes/morph/flapping_bird.gltf"
+    },
+    "node": 0,
+    "model_root": true
+   },
+   "animator": {
+    "clip": "Flap",
+    "time": 0.0,
+    "looping": true
+   }
+  },
+  {
+   "name": "Rig",
+   "parent": 3,
+   "model_node": {
+    "gltf": {
+     "guid": "c1f3ef2aa9e1a6d1726bea40a99de239",
+     "path": "assets/meshes/morph/flapping_bird.gltf"
+    },
+    "node": 1
+   }
+  },
+  {
+   "name": "Body",
+   "parent": 4,
+   "model_node": {
+    "gltf": {
+     "guid": "c1f3ef2aa9e1a6d1726bea40a99de239",
+     "path": "assets/meshes/morph/flapping_bird.gltf"
+    },
+    "node": 2
+   }
+  },
+  {
+   "name": "Body.prim0",
+   "parent": 5,
+   "mesh": {
+    "mesh_key": "assets/meshes/morph/flapping_bird.gltf#mesh0.prim0",
+    "material_key": "assets/meshes/morph/flapping_bird.gltf#mat0",
+    "gltf": {
+     "guid": "c1f3ef2aa9e1a6d1726bea40a99de239",
+     "path": "assets/meshes/morph/flapping_bird.gltf"
+    },
+    "node": 2
+   }
+  },
+  {
+   "name": "Body.prim1",
+   "parent": 5,
+   "mesh": {
+    "mesh_key": "assets/meshes/morph/flapping_bird.gltf#mesh0.prim1",
+    "material_key": "assets/meshes/morph/flapping_bird.gltf#mat1",
+    "gltf": {
+     "guid": "c1f3ef2aa9e1a6d1726bea40a99de239",
+     "path": "assets/meshes/morph/flapping_bird.gltf"
+    },
+    "node": 2
+   }
+  },
+  {
+   "name": "Wings",
+   "parent": 4,
+   "model_node": {
+    "gltf": {
+     "guid": "c1f3ef2aa9e1a6d1726bea40a99de239",
+     "path": "assets/meshes/morph/flapping_bird.gltf"
+    },
+    "node": 3
+   },
+   "mesh": {
+    "mesh_key": "assets/meshes/morph/flapping_bird.gltf#mesh1.prim0",
+    "material_key": "assets/meshes/morph/flapping_bird.gltf#mat2",
+    "gltf": {
+     "guid": "c1f3ef2aa9e1a6d1726bea40a99de239",
+     "path": "assets/meshes/morph/flapping_bird.gltf"
+    },
+    "node": 3
+   }
+  },
+  {
+   "name": "Guard",
+   "parent": -1,
+   "transform": {
+    "position": [
+     -1.6,
+     0.5,
+     0.0
+    ]
+   },
+   "primitive": {
+    "shape": "cube",
+    "color": "#b8503a",
+    "roughness": 0.5
+   },
+   "behavior": {
+    "source": "{\"type\": \"reactive_selector\", \"children\": [{\"type\": \"sequence\", \"children\": [{\"type\": \"leaf\", \"name\": \"near_camera\", \"range\": 6}, {\"type\": \"inverter\", \"children\": [{\"type\": \"leaf\", \"name\": \"near_point\", \"x\": 1, \"y\": 0, \"z\": 2, \"range\": 1.5}]}]}, {\"type\": \"sequence\", \"children\": [{\"type\": \"leaf\", \"name\": \"move_to\", \"x\": 4, \"z\": -3, \"speed\": 2.5}, {\"type\": \"leaf\", \"name\": \"wait\", \"seconds\": 0.1}]}]}",
+    "enabled": true
+   }
+  },
+  {
+   "name": "Crate",
+   "parent": -1,
+   "transform": {
+    "position": [
+     0.0,
+     2.0,
+     0.0
+    ],
+    "rotation": [
+     0,
+     20,
+     0
+    ]
+   },
+   "primitive": {
+    "shape": "cube",
+    "color": "#c9a35a",
+    "roughness": 0.6
+   },
+   "collider": {
+    "shape": "box",
+    "half_extents": [
+     0.5,
+     0.5,
+     0.5
+    ]
+   },
+   "rigidbody": {
+    "motion": "dynamic",
+    "mass": 12.0,
+    "friction": 0.6,
+    "restitution": 0.2
+   }
+  }
+ ]
+}

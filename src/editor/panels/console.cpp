@@ -64,6 +64,7 @@ const core::LogLine* ConsoleModel::last(core::LogLevel min_level) const {
 }
 
 bool ConsoleModel::visible(const core::LogLine& line) const {
+    if (!only_category.empty() && line.category != only_category) return false;
     if (!show[level_index(line.level)]) return false;
     if (search.empty()) return true;
     return ui::matches_filter(line.message, search) || ui::matches_filter(line.category, search);
@@ -71,7 +72,9 @@ bool ConsoleModel::visible(const core::LogLine& line) const {
 
 std::array<std::size_t, 5> ConsoleModel::counts() const {
     std::array<std::size_t, 5> c{};
-    for (const core::LogLine& l : lines_) ++c[level_index(l.level)];
+    for (const core::LogLine& l : lines_) {
+        if (only_category.empty() || l.category == only_category) ++c[level_index(l.level)];
+    }
     return c;
 }
 
@@ -183,7 +186,8 @@ void draw_console(ConsoleState& state, const char* window_name, bool* open) {
                 const core::LogLine& l = m.lines()[index];
                 ImGui::PushID(row);
                 char time[24];
-                std::snprintf(time, sizeof(time), "%8.2f", l.time_s);
+                std::snprintf(time, sizeof(time), "%8.2f",
+                              state.pinned_times ? 0.5 * (row + 1) : l.time_s);
                 ui::text_colored(t.text_disabled, time);
                 ImGui::SameLine(0.0F, ui::scaled(ui::Spacing::xs));
                 if (!l.category.empty()) {
