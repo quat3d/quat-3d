@@ -59,6 +59,7 @@ add_library(engine_renderer STATIC
     ibl_pass.cpp
     ibl_kernels.cpp
     dynamic_ibl.cpp
+    ibl_schedule.cpp
     compute_kernel.cpp
     hdri_environment.cpp
     hdri_sun.cpp

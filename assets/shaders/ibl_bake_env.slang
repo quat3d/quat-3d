@@ -23,7 +23,10 @@ struct BakeParams {
     float4 sun_dir;  // xyz = direction to the sun, w = 1 to use the LUT sky
     float4 cloud_a;  // x = cloud march steps (0 = no clouds), y = the sky-view LUT's view
                      // radius (km; 0 = the reference height, R27.4), zw unused
-    float4 cloud_b;  // unused
+    float4 cloud_b;  // x > 0: the dynamic probe's interleaved bake (#673): x = steps in the
+                     // cycle, y = this step; the dispatch is blocks / steps workgroups of 8x8
+                     // texels and workgroup g bakes block g * steps + step of the cube's
+                     // 6 x 32 x 32 (k_ibl_env_blocks). x = 0: the tile / face-offset mode
     uint   face_size;   // pixels per cube face edge
     uint   face_offset; // first cube face this dispatch covers (dynamic IBL
                         // bakes per-face tiles; the full bake passes 0 and
@@ -47,12 +50,24 @@ SamplerState g_noise_sampler;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void compute_main(uint3 tid : SV_DispatchThreadID) {
+void compute_main(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID,
+                  uint3 lid : SV_GroupThreadID) {
+    bool interleaved = pc.cloud_b.x > 0.5;
     uint2 px = tid.xy + uint2(pc.tile_x, pc.tile_y);
-    if (px.x >= pc.face_size || px.y >= pc.face_size) {
+    uint face = tid.z + pc.face_offset;
+    bool first_step = pc.face_offset == 0 && pc.tile_x == 0 && pc.tile_y == 0;
+    if (interleaved) {
+        uint blocks_per_edge = pc.face_size / 8u;
+        uint block = gid.x * uint(pc.cloud_b.x) + uint(pc.cloud_b.y);
+        uint per_face = blocks_per_edge * blocks_per_edge;
+        face = block / per_face;
+        uint in_face = block % per_face;
+        px = uint2(in_face % blocks_per_edge, in_face / blocks_per_edge) * 8u + lid.xy;
+        first_step = pc.cloud_b.y < 0.5;
+    }
+    if (px.x >= pc.face_size || px.y >= pc.face_size || face >= 6u) {
         return;
     }
-    uint face = tid.z + pc.face_offset;
     float2 uv = (float2(px) + 0.5) / float(pc.face_size);
     float3 dir = cube_dir(face, uv);
     float3 sun = normalize(pc.sun_dir.xyz);
@@ -65,8 +80,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     // so one cycle never mixes exponents while the LUT updates.
     float e = 0.0;
     if (pc.sun_dir.w > 0.5) {
-        bool first = pc.face_offset == 0 && pc.tile_x == 0 && pc.tile_y == 0;
-        e = first ? g_skyview.Load(int3(0, 0, 0)).a : g_out[uint3(0, 0, 0)].a;
+        e = first_step ? g_skyview.Load(int3(0, 0, 0)).a : g_out[uint3(0, 0, 0)].a;
     }
 
     float3 radiance;

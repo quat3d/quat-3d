@@ -9,7 +9,7 @@ import ibl_common;
 
 struct IrrParams {
     uint face_size;
-    uint pad0;
+    uint face_offset; // the first face this dispatch writes (the cycle slices by face, #673)
     uint pad1;
     uint pad2;
 }
@@ -26,14 +26,15 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         return;
     }
     float2 uv = (float2(tid.xy) + 0.5) / float(pc.face_size);
-    float3 N = cube_dir(tid.z, uv);
+    uint face = tid.z + pc.face_offset;
+    float3 N = cube_dir(face, uv);
 
     float3 up = abs(N.y) < 0.999 ? float3(0.0, 1.0, 0.0) : float3(0.0, 0.0, 1.0);
     float3 right = normalize(cross(up, N));
     up = cross(N, right);
 
     float3 irradiance = float3(0.0, 0.0, 0.0);
-    float sample_delta = 0.05;
+    float sample_delta = 0.05; // k_ibl_irradiance_delta (ibl_schedule.hpp)
     uint n = 0;
     for (float phi = 0.0; phi < 2.0 * IBL_PI; phi += sample_delta) {
         for (float theta = 0.0; theta < 0.5 * IBL_PI; theta += sample_delta) {
@@ -46,5 +47,5 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     }
     irradiance = IBL_PI * irradiance / float(max(n, 1u));
     // The env's exponent (constant over the cube) carries through (decode_ibl).
-    g_out[tid] = float4(irradiance, g_env.SampleLevel(g_samp, N, 0.0).a);
+    g_out[uint3(tid.xy, face)] = float4(irradiance, g_env.SampleLevel(g_samp, N, 0.0).a);
 }
