@@ -289,3 +289,259 @@ TEST(GpuDynamicIbl, NightSkyKeepsItsPrecision) {
     EXPECT_GT(zenith, dome * 0.3F);
     EXPECT_LT(zenith, dome * 4.0F);
 }
+
+// #673: the cycle's convolution is cut into slices (ibl_schedule.hpp). Run one
+// step per frame as at runtime, the front set (what lighting samples) must not
+// change until the cycle completes (no half-updated map is ever visible), and
+// the completed set must be the whole of what one blocking bake of the same
+// sky gives: a slice that missed a face would leave the old sun's light there.
+TEST(GpuDynamicIbl, SlicedStepsNeverShowAHalfUpdatedMapAndCompleteTheWholeSet) {
+    QUAT_REQUIRE_GPU(g);
+    auto atmos = r::AtmospherePass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(atmos);
+    // The start is 0.8 degrees of sun elevation from the target: under k_ibl_jump_sun_degrees, so
+    // the probe takes the sliced path (a bigger move is a jump and bakes whole: the next test).
+    const glm::vec3 dusk_dir = glm::normalize(glm::vec3(0.95F, 0.12F, 0.0F));
+    const float start_elev = std::asin(dusk_dir.y) + glm::radians(0.8F);
+    const glm::vec3 noon_dir(std::cos(start_elev), std::sin(start_elev), 0.0F);
+
+    // The reference: a blocking bake of the dusk sky with no slicing.
+    auto dusk = lut_sky(*atmos, dusk_dir);
+    ASSERT_OK(dusk);
+    // Unsliced: the env cube in one step, one dispatch for the irradiance and one a mip, with no
+    // face offsets, so it is independent of the slicing and the block interleave under test.
+    auto reference = r::DynamicIbl::create(
+        g->device, g->allocator, g->cache, g->shader_dir, *dusk,
+        r::IblCycleShape{.slice_samples = std::numeric_limits<std::uint64_t>::max(),
+                         .env_phases = 1});
+    ASSERT_OK(reference);
+
+    using Maps = std::vector<std::vector<glm::vec4>>; // irradiance faces, then every (mip, face)
+    const auto read_maps = [&](const r::DynamicIbl& p) -> std::expected<Maps, Error> {
+        Maps out;
+        for (std::uint32_t face = 0; face < 6; ++face) {
+            auto irr = quat::test::read_rgba16f(*g, p.front_irradiance_image(), 0, face,
+                                                r::ibl_irradiance_size, r::ibl_irradiance_size);
+            if (!irr) return std::unexpected(irr.error());
+            out.push_back(std::move(*irr));
+        }
+        for (std::uint32_t mip = 0; mip < r::prefilter_mip_count; ++mip) {
+            for (std::uint32_t face = 0; face < 6; ++face) {
+                const std::uint32_t size = r::ibl_prefilter_size >> mip;
+                auto pre = quat::test::read_rgba16f(*g, p.front_prefiltered_image(), mip, face,
+                                                    size, size);
+                if (!pre) return std::unexpected(pre.error());
+                out.push_back(std::move(*pre));
+            }
+        }
+        return out;
+    };
+    auto want = read_maps(*reference);
+    ASSERT_OK(want);
+
+    // The probe under test starts at noon and steps to dusk a frame at a time.
+    auto noon = lut_sky(*atmos, noon_dir);
+    ASSERT_OK(noon);
+    auto probe = r::DynamicIbl::create(g->device, g->allocator, g->cache, g->shader_dir, *noon);
+    ASSERT_OK(probe);
+    auto before = read_maps(*probe);
+    ASSERT_OK(before);
+    ASSERT_NE(*before, *want) << "noon and dusk must differ for the check to mean anything";
+    auto sky = lut_sky(*atmos, dusk_dir);
+    ASSERT_OK(sky);
+    const std::uint32_t steps = probe->steps_in_cycle();
+    ASSERT_GT(steps, reference->steps_in_cycle()) << "the probe is sliced, the reference is not";
+    for (std::uint32_t i = 0; i < steps; ++i) {
+        rhi::RenderGraph graph;
+        ASSERT_OK(probe->add_step_to_graph(graph, *sky));
+        ASSERT_OK(graph.compile());
+        ASSERT_OK(quat::test::submit_and_wait(g->device,
+                                              [&](VkCommandBuffer cmd) { graph.execute(cmd); }));
+        auto now = read_maps(*probe);
+        ASSERT_OK(now);
+        if (i + 1 < steps) {
+            EXPECT_EQ(*now, *before) << "the front set changed at step " << i << " of " << steps;
+        } else {
+            EXPECT_EQ(*now, *want) << "the completed set is not the whole dusk bake";
+        }
+    }
+}
+
+// #673: a scene whose sky is set at load (weather, season) or snaps must not
+// show the old sky until a sliced cycle completes: the frame that sees the
+// jump bakes the whole probe, so its lookups equal a probe created with the
+// new sky. A smooth change keeps the sliced cycle (the front set stays).
+TEST(GpuDynamicIbl, ASkyThatJumpsIsBakedWholeOnTheFrameThatSeesItAndASmoothOneIsNot) {
+    QUAT_REQUIRE_GPU(g);
+    auto atmos = r::AtmospherePass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(atmos);
+    auto noise = r::CloudNoisePass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(noise);
+    const auto params = [&](float coverage, const glm::vec3& sun) {
+        auto p = lut_sky(*atmos, sun);
+        p->clouds.enabled = true;
+        r::CloudSettings c;
+        c.coverage = coverage;
+        p->layer = r::make_cloud_layer(c, false, glm::vec3(0.0F), r::CloudLights{.sun_to = p->sun_to});
+        p->noise = &*noise;
+        return *p;
+    };
+    using Maps = std::vector<std::vector<glm::vec4>>;
+    const auto read_maps = [&](const r::DynamicIbl& p) -> std::expected<Maps, Error> {
+        Maps out;
+        for (std::uint32_t face = 0; face < 6; ++face) {
+            auto irr = quat::test::read_rgba16f(*g, p.front_irradiance_image(), 0, face,
+                                                r::ibl_irradiance_size, r::ibl_irradiance_size);
+            if (!irr) return std::unexpected(irr.error());
+            out.push_back(std::move(*irr));
+        }
+        for (std::uint32_t mip = 0; mip < r::prefilter_mip_count; ++mip) {
+            for (std::uint32_t face = 0; face < 6; ++face) {
+                const std::uint32_t size = r::ibl_prefilter_size >> mip;
+                auto pre = quat::test::read_rgba16f(*g, p.front_prefiltered_image(), mip, face,
+                                                    size, size);
+                if (!pre) return std::unexpected(pre.error());
+                out.push_back(std::move(*pre));
+            }
+        }
+        return out;
+    };
+    const glm::vec3 noon(0.3F, 1.0F, 0.3F);
+    const auto run_frame = [&](r::DynamicIbl& probe, const r::IblCycleParams& p) {
+        rhi::RenderGraph graph;
+        ASSERT_OK(probe.add_step_to_graph(graph, p));
+        ASSERT_OK(graph.compile());
+        ASSERT_OK(quat::test::submit_and_wait(g->device,
+                                              [&](VkCommandBuffer cmd) { graph.execute(cmd); }));
+    };
+
+    // The reference: a probe created with the overcast sky.
+    const r::IblCycleParams overcast = params(1.0F, noon);
+    auto reference = r::DynamicIbl::create(g->device, g->allocator, g->cache, g->shader_dir, overcast);
+    ASSERT_OK(reference);
+    auto want = read_maps(*reference);
+    ASSERT_OK(want);
+
+    // The probe starts with the clear sky (what the renderer creates it with)
+    // and the scene's overcast sky arrives on its first frame.
+    const r::IblCycleParams clear = params(0.0F, noon);
+    auto probe = r::DynamicIbl::create(g->device, g->allocator, g->cache, g->shader_dir, clear);
+    ASSERT_OK(probe);
+    auto before = read_maps(*probe);
+    ASSERT_OK(before);
+    ASSERT_NE(*before, *want) << "clear and overcast must differ for the check to mean anything";
+    run_frame(*probe, overcast);
+    auto first = read_maps(*probe);
+    ASSERT_OK(first);
+    EXPECT_EQ(*first, *want) << "the first frame after the jump does not light with the new sky";
+
+    // A smooth change (the sun a fraction of a degree) refreshes sliced: the
+    // front set does not move on that frame.
+    r::IblCycleParams drift = overcast;
+    drift.sun_to = glm::normalize(overcast.sun_to + glm::vec3(0.01F, 0.0F, 0.0F));
+    run_frame(*probe, drift);
+    auto after = read_maps(*probe);
+    ASSERT_OK(after);
+    EXPECT_EQ(*after, *first) << "a smooth change must not rebuild the whole probe";
+
+    // A jump while a sliced cycle is under way abandons it: the next frame is whole.
+    run_frame(*probe, drift); // a few sliced steps of the drift cycle
+    run_frame(*probe, drift);
+    run_frame(*probe, clear);
+    auto back = read_maps(*probe);
+    ASSERT_OK(back);
+    EXPECT_EQ(*back, *before) << "a jump mid-cycle does not rebuild the whole probe";
+}
+
+// #673: a jump abandons a sliced cycle whose back maps are open (GENERAL) in
+// the convolution: the whole bake must put them back to their sampling layout
+// first (validation would flag a wrong layout) and then overwrite every texel.
+// The cycle is stepped past the 24 environment steps, once into the
+// irradiance slices and once into the prefilter slices, then the sky jumps.
+TEST(GpuDynamicIbl, AJumpInTheMiddleOfTheConvolutionStillBakesTheWholeSky) {
+    QUAT_REQUIRE_GPU(g);
+    auto atmos = r::AtmospherePass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(atmos);
+    auto noise = r::CloudNoisePass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(noise);
+    const glm::vec3 noon(0.3F, 1.0F, 0.3F);
+    const auto params = [&](float coverage) {
+        auto p = lut_sky(*atmos, noon);
+        p->clouds.enabled = true;
+        r::CloudSettings c;
+        c.coverage = coverage;
+        p->layer = r::make_cloud_layer(c, false, glm::vec3(0.0F), r::CloudLights{.sun_to = p->sun_to});
+        p->noise = &*noise;
+        return *p;
+    };
+    using Maps = std::vector<std::vector<glm::vec4>>;
+    const auto read_maps = [&](const r::DynamicIbl& p) -> std::expected<Maps, Error> {
+        Maps out;
+        for (std::uint32_t face = 0; face < 6; ++face) {
+            auto irr = quat::test::read_rgba16f(*g, p.front_irradiance_image(), 0, face,
+                                                r::ibl_irradiance_size, r::ibl_irradiance_size);
+            if (!irr) return std::unexpected(irr.error());
+            out.push_back(std::move(*irr));
+        }
+        for (std::uint32_t mip = 0; mip < r::prefilter_mip_count; ++mip) {
+            for (std::uint32_t face = 0; face < 6; ++face) {
+                const std::uint32_t size = r::ibl_prefilter_size >> mip;
+                auto pre = quat::test::read_rgba16f(*g, p.front_prefiltered_image(), mip, face,
+                                                    size, size);
+                if (!pre) return std::unexpected(pre.error());
+                out.push_back(std::move(*pre));
+            }
+        }
+        return out;
+    };
+    const auto run_frame = [&](r::DynamicIbl& probe, const r::IblCycleParams& p) {
+        rhi::RenderGraph graph;
+        ASSERT_OK(probe.add_step_to_graph(graph, p));
+        ASSERT_OK(graph.compile());
+        ASSERT_OK(quat::test::submit_and_wait(g->device,
+                                              [&](VkCommandBuffer cmd) { graph.execute(cmd); }));
+    };
+
+    const r::IblCycleParams overcast = params(1.0F);
+    auto reference = r::DynamicIbl::create(g->device, g->allocator, g->cache, g->shader_dir, overcast);
+    ASSERT_OK(reference);
+    auto want = read_maps(*reference);
+    ASSERT_OK(want);
+
+    const r::IblCycleParams clear = params(0.0F);
+    r::IblCycleParams drift = clear; // a sub-threshold sun move: starts a sliced cycle
+    drift.sun_to = glm::normalize(clear.sun_to + glm::vec3(0.01F, 0.0F, 0.0F));
+
+    const auto schedule = r::ibl_convolution_schedule();
+    std::uint32_t first_prefilter = 0;
+    while (first_prefilter < schedule.size() &&
+           schedule[first_prefilter].kind != r::IblConvKind::prefilter) {
+        ++first_prefilter;
+    }
+    ASSERT_GT(first_prefilter, 2U);
+    ASSERT_LT(first_prefilter + 1, schedule.size());
+    const std::uint32_t env = r::k_ibl_env_phases;
+    // Steps executed before the jump: two irradiance slices done (the map is
+    // open, more to come); the first prefilter slice done (that map is open).
+    const std::uint32_t cases[] = {env + 2, env + first_prefilter + 1};
+    for (const std::uint32_t executed : cases) {
+        SCOPED_TRACE("steps before the jump: " + std::to_string(executed));
+        auto probe = r::DynamicIbl::create(g->device, g->allocator, g->cache, g->shader_dir, clear);
+        ASSERT_OK(probe);
+        auto before = read_maps(*probe);
+        ASSERT_OK(before);
+        ASSERT_NE(*before, *want) << "clear and overcast must differ for the check to mean anything";
+        for (std::uint32_t i = 0; i < executed; ++i) run_frame(*probe, drift);
+        auto mid = read_maps(*probe);
+        ASSERT_OK(mid);
+        ASSERT_EQ(*mid, *before) << "the front set must not move before the cycle completes";
+        // The case reached the convolution: a back map is open (GENERAL). Lavapipe does not
+        // enforce image layouts, so what the jump must do is observable here: close it.
+        ASSERT_TRUE(probe->convolution_open());
+        run_frame(*probe, overcast);
+        EXPECT_FALSE(probe->convolution_open()) << "the whole bake left a map open";
+        auto got = read_maps(*probe);
+        ASSERT_OK(got);
+        EXPECT_EQ(*got, *want) << "the jump did not bake the whole overcast sky";
+    }
+}

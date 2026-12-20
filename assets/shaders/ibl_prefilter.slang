@@ -10,7 +10,7 @@ import ibl_common;
 struct PrefilterParams {
     float roughness;
     uint  mip_size;
-    uint  pad0;
+    uint  face_offset; // the first face this dispatch writes (the cycle slices, #673)
     uint  pad1;
 }
 [[vk::push_constant]] PrefilterParams pc;
@@ -28,12 +28,13 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         return;
     }
     float2 uv = (float2(tid.xy) + 0.5) / float(pc.mip_size);
-    float3 N = cube_dir(tid.z, uv);
+    uint face = tid.z + pc.face_offset;
+    float3 N = cube_dir(face, uv);
     float3 V = N;
 
     // Mip 0 (roughness 0) is a straight mirror copy — skip the integration.
     if (pc.roughness <= 0.0) {
-        g_out[tid] = g_env.SampleLevel(g_samp, N, 0.0);
+        g_out[uint3(tid.xy, face)] = g_env.SampleLevel(g_samp, N, 0.0);
         return;
     }
 
@@ -51,5 +52,5 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     }
     color = total > 0.0 ? color / total : g_env.SampleLevel(g_samp, N, 0.0).rgb;
     // The env's exponent (constant over the cube) carries through (decode_ibl).
-    g_out[tid] = float4(color, g_env.SampleLevel(g_samp, N, 0.0).a);
+    g_out[uint3(tid.xy, face)] = float4(color, g_env.SampleLevel(g_samp, N, 0.0).a);
 }
