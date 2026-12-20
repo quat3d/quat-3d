@@ -190,7 +190,8 @@ struct PrecipitationFrame {
 
 // Haze extinction (1/m) of precipitation at an intensity / mix: Koschmieder,
 // sigma = 3.912 / V, with the visibility V falling from 20 km (light rain)
-// to 1 km in a downpour and to 250 m in heavy snow.
+// to 1 km in a downpour and to ~500 m in heavy snow (#669: 250 m laid a milky
+// veil over the frame).
 [[nodiscard]] float precipitation_extinction(float intensity, float snow_share);
 
 // Scene inputs of the draw pass.

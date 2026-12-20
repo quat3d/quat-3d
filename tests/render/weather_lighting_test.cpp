@@ -27,6 +27,7 @@
 #include "engine/renderer/weather_gbuffer_pass.hpp"
 #include "engine/renderer/weather_surfaces.hpp"
 #include "engine/rhi/render_graph.hpp"
+#include "engine/weather/snow_cover.hpp"
 #include "render/pbr_reference.hpp"
 #include "render/wet_ground_fixture.hpp"
 #include "engine/renderer/standing_water.hpp"
@@ -37,6 +38,7 @@
 namespace {
 
 namespace r = engine::renderer;
+namespace w = engine::weather;
 namespace rhi = engine::rhi;
 namespace asset = engine::asset;
 using engine::core::Error;
@@ -324,10 +326,16 @@ TEST(GpuWeatherLighting, SnowCoversUpwardFacingGround) {
     const glm::uvec2 c = img->centre();
     const glm::vec3 p = floor_point(c.x, c.y);
     const glm::vec3 N(0.0F, 1.0F, 0.0F);
-    const glm::vec3 want = quat::test::pbr_ref::direct(
+    glm::vec3 want = quat::test::pbr_ref::direct(
         glm::vec3(0.83F, 0.86F, 0.90F), 0.0F, 0.55F, N, glm::normalize(f.camera - p), k_sun,
         glm::vec3(1.0F), 1.0F);
-    expect_rgb_near(glm::vec3(img->rgba16f(c.x, c.y)), want, 0.02F);
+    // #669: snow's diffuse lobe is a wrap diffuse (energy normalised), not
+    // Lambert's: swap the n.l-weighted diffuse for it.
+    const float ndl = glm::dot(N, k_sun);
+    want += w::k_snow_albedo / 3.14159265F *
+            (w::wrap_diffuse(ndl, w::k_snow_wrap) - ndl);
+    // 4 %: the snow surface's low-frequency relief tilts the normal a little.
+    expect_rgb_near(glm::vec3(img->rgba16f(c.x, c.y)), want, 0.04F);
 }
 
 TEST(GpuWeatherLighting, SnowLiesDeeperAboveTheSnowline) {

@@ -10,6 +10,7 @@ add_library(engine_weather STATIC
     lightning.cpp
     precipitation.cpp
     rain_occlusion.cpp
+    snow_cover.cpp
     weather_state.cpp
     weather_transition.cpp
     wind_field.cpp)

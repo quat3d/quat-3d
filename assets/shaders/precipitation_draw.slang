@@ -417,7 +417,14 @@ VsOut vertex_particles() {
     } else {
         // A tumbling disc, a little stretched by the shutter.
         float size_m = p.diameter_mm * 1e-3 * g_frame.look.y * scale;
-        float size = max(size_m, px * 1.2);
+        // Pixel-sized (#669): never below 1.5 px (coverage then moves into
+        // alpha), never above 6 px, so a flake next to the camera is a dot,
+        // not a white disc. It fades in between 0.3 m and 1.5 m from the
+        // camera (on top of the layer's own 0.3..1 m fade: the two stack,
+        // which only thins flakes already inside a dot). Constants and the
+        // CPU reference: engine/weather/snow_cover.hpp (flake_drawn_size,
+        // flake_alpha).
+        float size = clamp(size_m, px * 1.5, px * 6.0);
         float gen = float(precip_generation(p) & 1023u);
         float phase = precip_random01(7u, instance_index(), uint(gen), 0u) * PRECIP_TWO_PI;
         float spin = g_frame.motion.z * (1.0 + 2.0 * frac(phase)) + phase;
@@ -431,8 +438,13 @@ VsOut vertex_particles() {
         world = p.position + (right * r.x + up * r.y) * (0.5 * size) + trail * (c.y - 0.5);
         // Sub-pixel flakes keep their coverage linearly (not by area), so
         // the near snowfall reads at third-person distances.
-        alpha = 0.9 * (size_m / size) * fade;
-        rgb = 0.92 * (sky_light_at(p.position, float3(0.0, 1.0, 0.0)) + (sun + lights) * INV_PI);
+        alpha = 0.9 * min(size_m / size, 1.0) * fade * smoothstep(0.3, 1.5, dist);
+        // Lit, not glowing: the sky's (and the radiance cache's) light, the
+        // sun with the forward-scattering lobe of ice crystals, scaled by
+        // the flake's albedo (0.9).
+        float forward = pow(saturate(dot(view_dir, sun_dir)), 6.0);
+        rgb = 0.9 * (sky_light_at(p.position, float3(0.0, 1.0, 0.0)) +
+                      (sun * (1.0 + 0.5 * forward) + lights) * INV_PI);
         o.kind = 1u;
         o.uv.z = size / px; // pixels across
     }

@@ -489,6 +489,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     surface.transmission = saturate(emission.a);
     surface.hidden = 0.0;
     surface.hidden_lift = 0.0;
+    surface.snow = 0.0;
     surface.water = g_frame.water.x > 0.5 ? g_water.Load(int3(coord, 0)).r : 0.0;
     // Still water's dielectric reflectance (the GBuffer has no f0 channel).
     surface.dielectric_f0 = lerp(surface.dielectric_f0, WATER_F0, surface.water);
@@ -499,14 +500,38 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         exposure = rain_exposure(g_rain_occlusion, g_frame.rain_origin, g_frame.rain_u,
                                  g_frame.rain_v, g_frame.rain_fall, world_pos, surface.normal);
     }
+    // #669: the snow's share of the fall reaching the point is judged at the
+    // top of the snowpack (0.6 of its depth above the surface, where the snow
+    // surface lies), not at the buried geometry: a 3 cm step in 22 cm of snow
+    // is no cover, and judged at its own height the filter read the step's
+    // top as a roof and drew a dark line along every kerb.
+    float snow_exposure = exposure;
+    if (g_frame.rain_misc.x > 0.5 && g_frame.snow.x > 0.0) {
+        snow_exposure = rain_exposure(g_rain_occlusion, g_frame.rain_origin, g_frame.rain_u,
+                                      g_frame.rain_v, g_frame.rain_fall,
+                                      world_pos + float3(0.0, 1.0, 0.0) * (0.6 * g_frame.snow.x * SNOW_DEPTH_M),
+                                      surface.normal);
+    }
     SnowLayer snow;
-    snow.amount = g_frame.snow.x * exposure;
+    snow.amount = g_frame.snow.x * snow_exposure;
     snow.snowline = g_frame.snow.y;
     snow.bed_height = NO_SNOW_BED;
+    snow.burial = 0.0;
+    snow.open = snow_exposure;
+    snow.geometric_normal = surface.normal;
+    if (snow.amount > 0.0) {
+        // #669: snow fills the normal map's relief toward the depth buffer's
+        // geometric normal, where the two agree (not across a silhouette).
+        float3 ng = geometric_normal(coord, width, height, depth, world_pos, v, surface.normal);
+        snow.geometric_normal = dot(ng, surface.normal) > 0.7 ? ng : surface.normal;
+    }
     if (g_frame.rain_misc.x > 0.5 && snow.amount > 0.0) {
         snow.bed_height = snow_bed_height(g_rain_occlusion, g_frame.rain_origin, g_frame.rain_u,
                                           g_frame.rain_v, g_frame.rain_fall, world_pos,
                                           surface.normal);
+        snow.burial = snow_bed_burial(g_rain_occlusion, g_frame.rain_origin, g_frame.rain_u,
+                                      g_frame.rain_v, g_frame.rain_fall, world_pos,
+                                      surface.normal, snow.amount * SNOW_DEPTH_M);
     }
     apply_surface_layer(snow, surface, world_pos);
     float3 n = surface.normal;
@@ -571,6 +596,18 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float3 sun    = surface_brdf(n, v, ldir, base_color, metallic, roughness, f0, energy,
                                  transmission);
     float3 color  = layer_clearcoat_direct(sun, n, v, ldir, cc, ccr) * sun_radiance * shadow;
+    if (surface.snow > 0.0) {
+        // #669: snow's diffuse lobe is a wrap diffuse (light scattered inside
+        // the pack reaches past the terminator; energy normalised, so only
+        // the shape changes), plus the sparkle of ice facets in the sun.
+        float ndl = dot(n, ldir);
+        float3 wrap = base_color * (1.0 - metallic) * 0.31830988618 *
+                      (wrap_diffuse(ndl, SNOW_WRAP) - max(ndl, 0.0));
+        float pixel_m = length(world_from_depth(int2(coord.x, coord.y + 1), width, height, depth) -
+                               world_pos);
+        float sparkle = snow_sparkle(world_pos, n, v, ldir, pixel_m);
+        color += (wrap + sparkle) * surface.snow * sun_radiance * shadow;
+    }
     // Thin surfaces lit from behind: the same visibility, except crown
     // shells (foliage with a canopy extinction), whose casters toward the
     // sun are their own crown: a leaf there is lit through it, attenuated by
