@@ -12,11 +12,13 @@
 
 #include "engine/asset_db/asset_database.hpp"
 #include "engine/asset_db/meta_layout.hpp"
+#include "engine/core/confined_file.hpp"
 #include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/pack/gltf_refs.hpp"
 #include "engine/pack/import_licence.hpp"
 #include "engine/pack/lua_refs.hpp"
+#include "engine/prefab/prefab_doc.hpp"
 #include "engine/scene/asset_refs.hpp"
 #include "engine/scene/scene_references.hpp"
 #include "engine/terrain/texture_set.hpp"
@@ -69,7 +71,7 @@ constexpr std::uintmax_t k_max_json_probe_bytes = 256ULL << 20;
 }
 
 // The work list: files to scan once each, in deterministic order.
-enum class Scan : std::uint8_t { scene, model, script };
+enum class Scan : std::uint8_t { scene, model, script, prefab };
 
 class Collector {
 public:
@@ -112,6 +114,7 @@ public:
             case Scan::scene: ok = scan_scene(path); break;
             case Scan::model: ok = scan_model(path); break;
             case Scan::script: ok = scan_script(path); break;
+            case Scan::prefab: ok = scan_prefab(path); break;
             }
             if (!ok) return std::unexpected(ok.error());
         }
@@ -176,6 +179,8 @@ private:
         if (kind == FileKind::scene) queue(Scan::scene);
         if (kind == FileKind::model) queue(Scan::model);
         if (kind == FileKind::script) queue(Scan::script);
+        // A prefab (`*.prefab.json`, E3.1) ships as content; what it names is followed.
+        if (path.ends_with(".prefab.json")) queue(Scan::prefab);
     }
 
     // A project-relative path that must exist as a file.
@@ -242,7 +247,7 @@ private:
     std::expected<std::string, core::Error> resolve_scene_path(const std::string& scene,
                                                                const std::string& written,
                                                                const std::string& where) {
-        const std::string ctx = "scene '" + scene + "' " + where;
+        const std::string ctx = owner_kind_ + " '" + scene + "' " + where;
         auto resolved = core::resolve_project_path(root_, written);
         if (!resolved) {
             const fs::path p = core::path_from_utf8(written);
@@ -276,19 +281,27 @@ private:
     std::expected<void, core::Error> scan_scene(const std::string& scene) {
         auto refs = scene::scene_file_references(root_ / core::path_from_utf8(scene));
         if (!refs) return std::unexpected(refs.error());
-        for (const scene::SceneReference& ref : *refs) {
+        return add_scene_refs(scene, "scene", *refs);
+    }
+
+    // The files a scene, or the component bodies of a prefab, reference (`kind` names the
+    // owner in messages: "scene" or "prefab").
+    std::expected<void, core::Error> add_scene_refs(const std::string& scene, const std::string& kind_text,
+                                                    const std::vector<scene::SceneReference>& refs) {
+        owner_kind_ = kind_text;
+        for (const scene::SceneReference& ref : refs) {
             if (ref.kind == scene::SceneRefKind::terrain_set) {
                 if (auto ok = add_terrain_set(scene, ref); !ok) return ok;
                 continue;
             }
             if (ref.kind == scene::SceneRefKind::script) {
                 if (auto ok = project::validate_project_path(ref.path); !ok) {
-                    return fail("scene '" + scene + "' " + ref.where + ": " + ok.error().message);
+                    return fail(owner_kind_ + " '" + scene + "' " + ref.where + ": " + ok.error().message);
                 }
-                auto path = check_file("scene '" + scene + "' " + ref.where,
+                auto path = check_file(owner_kind_ + " '" + scene + "' " + ref.where,
                                        std::string(k_scripts_dir) + "/" + ref.path);
                 if (!path) return std::unexpected(path.error());
-                add(*path, FileKind::script, "scene '" + scene + "' " + ref.where);
+                add(*path, FileKind::script, owner_kind_ + " '" + scene + "' " + ref.where);
                 continue;
             }
             auto path = resolve_scene_path(scene, ref.path, ref.where);
@@ -296,16 +309,72 @@ private:
             const FileKind kind = ref.kind == scene::SceneRefKind::model ? FileKind::model
                                   : ref.kind == scene::SceneRefKind::map ? FileKind::content
                                                                          : FileKind::audio;
-            add(*path, kind, "scene '" + scene + "' " + ref.where);
+            add(*path, kind, owner_kind_ + " '" + scene + "' " + ref.where);
         }
+        owner_kind_ = "scene";
         return {};
+    }
+
+    // A prefab (E3.1): its nested prefabs and its variant base ship too, and so does everything its
+    // component bodies (and the bodies of nodes patches add or set) reference.
+    std::expected<void, core::Error> scan_prefab(const std::string& prefab) {
+        const std::string who = "prefab '" + prefab + "'";
+        auto bytes = core::read_confined(root_, prefab, prefab::k_max_file_bytes);
+        if (!bytes) return fail(who + ": " + bytes.error().message);
+        auto doc = prefab::parse_prefab(*bytes, who);
+        if (!doc) return std::unexpected(doc.error());
+        const auto follow = [&](const prefab::PrefabRef& ref, const std::string& what) -> std::expected<void, core::Error> {
+            asset_db::AssetRef lookup;
+            if (!ref.guid.empty()) lookup.guid = asset_db::guid_from_string(ref.guid, /*lenient=*/true);
+            lookup.path = ref.path;
+            const asset_db::Resolution found = db_->resolve(lookup);
+            if (found.state == asset_db::Resolution::State::missing) {
+                return fail(who + ": " + what + ": prefab " + (ref.guid.empty() ? ref.path : ref.guid + " (" + ref.path + ")") + " is not in the project");
+            }
+            if (found.type.kind != asset::AssetKind::prefab) return fail(who + ": " + what + ": '" + found.path + "' is not a prefab (*.prefab.json)");
+            auto path = check_file(who + " " + what, found.path);
+            if (!path) return std::unexpected(path.error());
+            add(*path, FileKind::content, who + " " + what);
+            return {};
+        };
+        json entities = json::array();
+        const auto body = [&](const std::string& name, const json& components) {
+            json entity = json::object();
+            entity["name"] = name;
+            for (const auto& [component, value] : components.items()) entity[component] = value;
+            entities.push_back(std::move(entity));
+        };
+        const auto patch_bodies = [&](const prefab::Patch& patch) {
+            for (const prefab::AddedNode& a : patch.added) body(a.name, a.components);
+            for (const auto& [path, o] : patch.overrides) {
+                if (!o.set.empty()) body(path, o.set);
+                if (!o.add.empty()) body(path, o.add);
+            }
+        };
+        if (doc->is_variant()) {
+            if (auto ok = follow(*doc->base, "base"); !ok) return ok;
+            patch_bodies(doc->patch);
+        }
+        for (const prefab::PrefabNode& n : doc->nodes) {
+            if (n.is_instance()) {
+                if (auto ok = follow(*n.prefab, "node " + n.id + " (nested prefab)"); !ok) return ok;
+                patch_bodies(n.patch);
+            } else {
+                body(n.name, n.components);
+            }
+        }
+        json scene_doc = json::object();
+        scene_doc["entities"] = std::move(entities);
+        auto refs = scene::scene_references(scene_doc);
+        if (!refs) return fail(who + ": " + refs.error().message);
+        return add_scene_refs(prefab, "prefab", *refs);
     }
 
     // A terrain texture set (#187): built-in sets are found when staging; a
     // project folder must be in the project now.
     std::expected<void, core::Error> add_terrain_set(const std::string& scene,
                                                      const scene::SceneReference& ref) {
-        const std::string who = "scene '" + scene + "' " + ref.where;
+        const std::string who = owner_kind_ + " '" + scene + "' " + ref.where;
         if (auto ok = terrain::validate_texture_set_name(ref.path); !ok) {
             return fail(who + ": " + ok.error().message);
         }
@@ -410,6 +479,7 @@ private:
     std::map<std::string, std::vector<PathRewrite>>  rewrites_;
     std::vector<std::string>                         warnings_;
     std::vector<std::string>                         native_modules_; // game.json "modules"
+    std::string                                      owner_kind_ = "scene"; // what messages call the file being scanned
     std::map<std::string, std::string>               terrain_sets_;   // name -> first user
 };
 

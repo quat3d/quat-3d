@@ -28,7 +28,7 @@ quat_generate_registration(engine_remote_world
     INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(engine_remote_world PUBLIC
     engine_flags engine_core engine_input engine_remote engine_scene engine_physics engine_nav engine_weather
-    engine_script engine_project engine_image engine_asset_db)
+    engine_script engine_project engine_image engine_asset_db engine_prefab)
 target_include_directories(engine_remote_world PUBLIC ${ENGINE_PUBLIC_INCLUDE})
 target_include_directories(engine_remote_world SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
 # stb's implementation TU is not warning-clean under our strict flags.

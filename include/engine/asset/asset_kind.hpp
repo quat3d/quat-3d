@@ -29,9 +29,10 @@ enum class AssetKind : std::uint8_t {
     font,      // .ttf / .otf
     text,      // .txt / .md
     map,       // .rtsmap (RTS map for sim_world.map)
+    prefab,    // *.prefab.json (E3: a prefab or a variant; the name decides, not the content)
 };
 
-// By extension, case-insensitive. .json is `data` and glTF is `model` until a
+// By extension, case-insensitive (`.prefab.json` is a prefab). .json is `data` and glTF is `model` until a
 // content check says otherwise.
 [[nodiscard]] AssetKind asset_kind_from_extension(const std::filesystem::path& path);
 
@@ -40,7 +41,7 @@ enum class AssetKind : std::uint8_t {
 [[nodiscard]] std::optional<AssetKind> asset_kind_from_name(std::string_view name);
 
 // Every kind, in declaration order.
-[[nodiscard]] std::array<AssetKind, 14> asset_kinds();
+[[nodiscard]] std::array<AssetKind, 15> asset_kinds();
 
 // The project folders that hold assets: the asset browser's top level and
 // asset.list's default search roots.

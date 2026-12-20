@@ -623,6 +623,17 @@ local status = rts.map.status({ path = "maps/skirmish.rtsmap" })
 if status.stale then rts.map.bake({ path = "maps/skirmish.rtsmap" }) end
 ```
 
+## `prefabs` (E3.1)
+
+Prefab documents, through the same surface as the remote `prefab.read` and
+`prefab.create_variant` ([`remote-control.md`](remote-control.md), design in
+[`design/prefabs.md`](design/prefabs.md)). Failures raise a Lua error.
+
+| Call | Returns |
+|---|---|
+| `prefabs.read{prefab = "assets/units/rifleman.prefab.json", resolved = false}` | `{guid, path, variant, document, base?, chain = {{guid, path}, ...}, diagnostics?, resolved?}`; `prefab` is a path, `"guid:<hex>"` or `{guid, path}`; `resolved = true` adds the flattened `resolved.nodes`. |
+| `prefabs.create_variant{base, path, overrides = {...}}` | `{guid, path, base}`: writes a variant prefab and its `.meta`; nothing is written for a patch that does not apply. Writes project files, so it fails in a packaged player (the project is read-only there). |
+
 ## `assets` (E2.1)
 
 Asset identity, through the same surface as the remote `asset.info`, `asset.mint`

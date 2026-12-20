@@ -195,6 +195,8 @@ pub enum AssetKind {
     Text,
     /// RTS maps (.rtsmap) for `sim_world.map`.
     Map,
+    /// Prefabs and prefab variants (`*.prefab.json`).
+    Prefab,
     /// Anything else.
     Other,
 }

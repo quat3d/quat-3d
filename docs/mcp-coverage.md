@@ -37,7 +37,7 @@ orchestrator's docs PR.
 | Profile | 4 | `profile.*` |
 | Physics and events | 10 | `physics.*`, `character.move`, `events.poll` |
 | Input and camera rig | 8 | `input.*`, `camera.rig.*` |
-| World | 14 | `environment.*`, `world.*`, `terrain.status`, `camera.*`, `render.screenshot`, `view.record` / `view.record_cancel`, `asset.*` (incl. `asset.info`, `asset.mint`, `asset.resolve`, `asset.references`, `asset.migrate`) |
+| World | 14 | `environment.*`, `world.*`, `terrain.status`, `camera.*`, `render.screenshot`, `view.record` / `view.record_cancel`, `asset.*` (incl. `asset.info`, `asset.mint`, `asset.resolve`, `asset.references`, `asset.migrate`, `asset.move`, `prefab.read`, `prefab.create_variant`) |
 | Terrain | 7 | `terrain.get/set`, `terrain.edit.*` |
 | Scatter, spline, geometry | 18 | `scatter.*`, `spline.*`, `geometry.*`, `mesh.dynamic.*` |
 | Weather, season, time, ocean | 11 | `weather.*`, `season.*`, `time.*`, `ocean.*` |

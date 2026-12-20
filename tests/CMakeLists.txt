@@ -42,7 +42,7 @@ target_link_libraries(engine_tests PRIVATE
     engine_renderer engine_physics engine_animation engine_terrain engine_nav engine_net
     engine_remote engine_remote_world engine_audio engine_weather engine_water engine_geometry engine_sim engine_script engine_cook
     engine_gltf_io game_world # gltf_io.hpp internals (fastgltf)
-    engine_project engine_pack engine_game
+    engine_project engine_pack engine_prefab engine_game
     quat_asset_gen
     GTest::gtest)
 # Full libktx in this program (engine_cook encodes; the tests decode ASTC
