@@ -508,3 +508,12 @@ Design: [`docs/design/rts.md`](../design/rts.md) (ROADMAP G21, A14.4).
 |---|---|---|
 | 🔧 | **Design Patterns: Elements of Reusable Object-Oriented Software** — Gamma, Helm, Johnson & Vlissides, Addison-Wesley, 1994, the *Command* pattern: an edit as an object that applies and reverts itself, kept on a history. | E1.1: `engine::core::Command` and `CommandStack` (`include/engine/core/command_stack.hpp`, `src/core/command_stack.cpp`) |
 | 🔧 | **Qt `QUndoStack` / `QUndoCommand`** — The Qt Company, Qt documentation ("Overview of Qt's Undo Framework"). The model for merging by id (a drag is one step), macros (transactions), the clean index, and an undo limit. [doc.qt.io](https://doc.qt.io/qt-6/qundo.html) | E1.1: `Command::merge_id` / `absorb`, `begin_transaction`, `mark_clean`, `CommandStackOptions` |
+
+## Editing: prefabs
+
+| | Source | Where it lives |
+|---|---|---|
+| 🗺 | **Prefabs, Nested Prefabs and Prefab Variants** — Unity Manual (docs.unity3d.com, "Prefabs"). Instances as a reference plus property overrides; apply / revert at instance and asset level; variants as prefabs based on prefabs. | E3: override model, apply / revert and variants (`docs/design/prefabs.md` D4–D6) |
+| 🗺 | **Scene organization, Inheritance and Instancing scenes** — Godot Engine docs (docs.godotengine.org). Scenes instanced into scenes, inherited scenes, per-instance property overrides stored as a delta. | E3: instances stored as reference + overrides, variants as inheritance (D3, D5) |
+| 🗺 | **Blueprint Class Inheritance and Child Actor Component** — Unreal Engine docs (dev.epicgames.com). Class-based variants, and live child actors with their own tick and weaker property sync. | E3: why nested prefabs expand into ordinary entities instead of live children (D9) |
+| 🗺 | **JSON Merge Patch** — RFC 7396, Bryan and Nottingham, IETF 2014. A recursive object merge as a patch format. | E3: override deltas use its object rules, with `null` as a value (D4) |
